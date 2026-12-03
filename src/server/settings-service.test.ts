@@ -271,6 +271,7 @@ describe("SettingsService & Slice 10 Settings/Agent integration", () => {
     expect(result.settings.agent).toEqual({
       defaultModel: null,
       pinnedModels: [],
+      disabledProviders: [],
       customSystemInstructions: "",
       opencodeBinaryOverride: "",
       opencodeUrlOverride: "",
@@ -420,6 +421,64 @@ describe("SettingsService & Slice 10 Settings/Agent integration", () => {
     // Resetting all returns factory defaults.
     const afterFullReset = await fixture.settingsService.resetSettings("all")
     expect(afterFullReset.settings).toEqual(createDefaultStudioSettings())
+  })
+
+  it("validates, normalizes, deduplicates, caps, persists, and resets agent.disabledProviders", async () => {
+    const fixture = await createSettingsFixture({ openWorkspace: true })
+    cleanups.push(fixture.cleanup)
+
+    // Strict API validation rejects invalid shapes and empty/null-byte entries.
+    await expect(
+      fixture.settingsService.updateSettings({
+        agent: { disabledProviders: "openai" as unknown as string[] },
+      })
+    ).rejects.toThrow(WorkspaceError)
+
+    await expect(
+      fixture.settingsService.updateSettings({
+        agent: { disabledProviders: ["openai", "   "] },
+      })
+    ).rejects.toThrow(WorkspaceError)
+
+    await expect(
+      fixture.settingsService.updateSettings({
+        agent: { disabledProviders: [123 as unknown as string] },
+      })
+    ).rejects.toThrow(WorkspaceError)
+
+    await expect(
+      fixture.settingsService.updateSettings({
+        agent: { disabledProviders: ["bad\0provider"] },
+      })
+    ).rejects.toThrow(WorkspaceError)
+
+    // Normalizes casing/whitespace, deduplicates preserving order, and persists across reloads.
+    const updated = await fixture.settingsService.updateSettings({
+      agent: {
+        disabledProviders: ["  OpenAI ", "ANTHROPIC", "openai", "opencode-go", "Anthropic"],
+      },
+    })
+    expect(updated.settings.agent.disabledProviders).toEqual(["openai", "anthropic", "opencode-go"])
+
+    const reloadedService = new SettingsService({
+      workspaceService: fixture.workspaceService,
+      globalSettingsPath: fixture.globalSettingsPath,
+    })
+    const reloaded = await reloadedService.getSettings()
+    expect(reloaded.settings.agent.disabledProviders).toEqual(["openai", "anthropic", "opencode-go"])
+
+    // Caps unique entries at 100.
+    const manyProviders = Array.from({ length: 120 }, (_, idx) => `Provider-${idx}`)
+    const capped = await fixture.settingsService.updateSettings({
+      agent: { disabledProviders: manyProviders },
+    })
+    expect(capped.settings.agent.disabledProviders).toHaveLength(100)
+    expect(capped.settings.agent.disabledProviders[0]).toBe("provider-0")
+    expect(capped.settings.agent.disabledProviders[99]).toBe("provider-99")
+
+    // Resetting clears disabledProviders back to [].
+    const reset = await fixture.settingsService.resetSettings("all")
+    expect(reset.settings.agent.disabledProviders).toEqual([])
   })
 
   it("injects customSystemInstructions into AgentService prompts and re-probes OpenCode on reconnect()", async () => {

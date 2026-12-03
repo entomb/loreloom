@@ -37,6 +37,13 @@ function mergeClientSettings(base: StudioSettings, patch: StudioSettingsPatch): 
         patch.agent?.pinnedModels !== undefined
           ? patch.agent.pinnedModels.map(item => ({ ...item }))
           : base.agent.pinnedModels,
+      disabledProviders:
+        patch.agent?.disabledProviders !== undefined && Array.isArray(patch.agent.disabledProviders)
+          ? patch.agent.disabledProviders
+              .filter((item): item is string => typeof item === "string")
+              .map(item => item.trim().toLowerCase())
+              .filter(Boolean)
+          : base.agent.disabledProviders,
     },
   }
 }

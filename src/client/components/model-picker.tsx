@@ -9,6 +9,7 @@ export interface ModelPickerProps {
   models: readonly AgentModelOption[]
   selectedModel: AgentModelRef | null
   pinnedModels: readonly AgentModelRef[]
+  disabledProviders?: readonly string[]
   isLoadingStatus: boolean
   isRuntimeReady: boolean
   disabled?: boolean
@@ -129,6 +130,7 @@ export function ModelPicker({
   models,
   selectedModel,
   pinnedModels,
+  disabledProviders = [],
   isLoadingStatus,
   isRuntimeReady,
   disabled = false,
@@ -139,6 +141,17 @@ export function ModelPicker({
   const [open, setOpen] = useState(false)
   const [search, setSearch] = useState("")
 
+  const disabledProviderSet = useMemo(
+    () => new Set(disabledProviders.map(id => id.trim().toLowerCase()).filter(Boolean)),
+    [disabledProviders]
+  )
+
+  const enabledModels = useMemo(
+    () => models.filter(item => !disabledProviderSet.has(item.providerID.trim().toLowerCase())),
+    [disabledProviderSet, models]
+  )
+
+  const allProvidersDisabled = isRuntimeReady && models.length > 0 && enabledModels.length === 0
   const selectedKey = selectedModel ? encodeModelKey(selectedModel) : null
 
   const activeModelOption = useMemo(() => {
@@ -146,18 +159,19 @@ export function ModelPicker({
       return null
     }
     return (
-      models.find(item => item.providerID === selectedModel.providerID && item.modelID === selectedModel.modelID) ??
-      null
+      enabledModels.find(
+        item => item.providerID === selectedModel.providerID && item.modelID === selectedModel.modelID
+      ) ?? null
     )
-  }, [models, selectedModel])
+  }, [enabledModels, selectedModel])
 
   const pinnedKeySet = useMemo(() => new Set(pinnedModels.map(encodeModelKey)), [pinnedModels])
 
   const pinnedModelOptions = useMemo(() => {
-    if (pinnedModels.length === 0 || models.length === 0) {
+    if (pinnedModels.length === 0 || enabledModels.length === 0) {
       return []
     }
-    const byKey = new Map(models.map(item => [encodeModelKey(item), item]))
+    const byKey = new Map(enabledModels.map(item => [encodeModelKey(item), item]))
     const resolved: AgentModelOption[] = []
     for (const ref of pinnedModels) {
       const match = byKey.get(encodeModelKey(ref))
@@ -166,11 +180,11 @@ export function ModelPicker({
       }
     }
     return resolved
-  }, [models, pinnedModels])
+  }, [enabledModels, pinnedModels])
 
   const providerGroups = useMemo(() => {
     const groups = new Map<string, { providerID: string; providerName: string; items: AgentModelOption[] }>()
-    for (const model of models) {
+    for (const model of enabledModels) {
       const existing = groups.get(model.providerID)
       if (existing) {
         existing.items.push(model)
@@ -183,9 +197,9 @@ export function ModelPicker({
       }
     }
     return [...groups.values()]
-  }, [models])
+  }, [enabledModels])
 
-  const isTriggerDisabled = disabled || !isRuntimeReady || models.length === 0
+  const isTriggerDisabled = disabled || !isRuntimeReady || (models.length === 0 && !allProvidersDisabled)
   const activeIsFlash = activeModelOption ? isFlashModel(activeModelOption) : false
 
   const handleOpenChange = (nextOpen: boolean): void => {
@@ -220,6 +234,13 @@ export function ModelPicker({
               <Loader2 className="size-3 shrink-0 animate-spin text-muted-foreground" />
               <span className="truncate font-mono text-[11px] text-muted-foreground">Loading models...</span>
             </>
+          ) : allProvidersDisabled ? (
+            <span
+              title="All providers disabled — enable one in Settings"
+              className="truncate text-[11px] text-muted-foreground"
+            >
+              All providers disabled — enable one in Settings
+            </span>
           ) : activeModelOption ? (
             <>
               <span className="shrink-0 rounded bg-muted px-1 py-0.2 font-mono text-[9px] text-muted-foreground">
@@ -266,7 +287,25 @@ export function ModelPicker({
               "data-[ending-style]:scale-[0.98] data-[ending-style]:opacity-0"
             )}
           >
-            {open ? (
+            {open && allProvidersDisabled ? (
+              <div className="flex flex-col items-center gap-2.5 bg-surface px-4 py-6 text-center text-foreground">
+                <p className="text-xs font-medium text-foreground">All providers disabled</p>
+                <p className="text-[11px] leading-relaxed text-muted-foreground">
+                  All providers disabled — enable one in Settings
+                </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    handleOpenChange(false)
+                    onOpenAiSettings()
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-md border border-border bg-panel px-2.5 py-1.5 text-xs font-medium text-foreground transition-colors hover:border-border-strong hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                >
+                  <Settings2 className="size-3.5 text-muted-foreground" />
+                  <span>Open AI &amp; Providers Settings</span>
+                </button>
+              </div>
+            ) : open ? (
               <Command className="flex flex-col bg-surface text-foreground">
                 {/* Search Input Row */}
                 <div className="flex items-center gap-2 border-b border-border px-2.5">
@@ -289,7 +328,7 @@ export function ModelPicker({
                       <X className="size-3" />
                     </button>
                   ) : (
-                    <span className="shrink-0 font-mono text-[10px] text-muted-foreground">{models.length}</span>
+                    <span className="shrink-0 font-mono text-[10px] text-muted-foreground">{enabledModels.length}</span>
                   )}
                 </div>
 

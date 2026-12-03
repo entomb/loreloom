@@ -15,6 +15,7 @@ import { createApp } from "./index.js"
 import { LoreloomMcpServer } from "./loreloom-mcp-server.js"
 import { OpencodeV2Client } from "./opencode-v2-client.js"
 import { ProposalStore } from "./proposal-store.js"
+import { SettingsService } from "./settings-service.js"
 import { SseHub } from "./sse-hub.js"
 import { WorkspaceService } from "./workspace-service.js"
 
@@ -1651,5 +1652,92 @@ describe("formatAgentErrorMessage, resolveOpencodeBinary, and OpencodeV2Client",
     const aborted = await v2Client.session.abort({ path: { id: "ses_v2_abc123" } })
     expect(aborted).toEqual({ data: true })
     expect(interruptedSessions).toEqual(["ses_v2_abc123"])
+  })
+
+  it("skips disabledProviders when choosing the recommended default model while keeping full provider discovery", async () => {
+    const fixture = await createWorkspaceFixture()
+    cleanups.push(fixture.cleanup)
+
+    const globalSettingsPath = path.join(fixture.rootDir, ".loreloom", "test-global-settings.json")
+    const settingsService = new SettingsService({
+      workspaceService: fixture.workspaceService,
+      sseHub: fixture.sseHub,
+      globalSettingsPath,
+    })
+
+    // Disable the free flash provider (`opencode-go`) so AgentService must skip it for defaultModel.
+    await settingsService.updateSettings({
+      agent: { disabledProviders: ["OpenCode-Go"] },
+    })
+
+    const eventQueue = new MockEventQueue<Event>()
+    const mockClient: OpencodeClientLike = {
+      config: {
+        providers: async () => ({
+          data: {
+            providers: createMockProviders(),
+            default: { openai: "gpt-6-luna" },
+          },
+        }),
+      },
+      session: {
+        create: async () => ({ data: { id: "ses_disabled_provider_test" } }),
+        messages: async () => ({ data: [] }),
+        abort: async () => ({ data: true }),
+      },
+      event: {
+        subscribe: async options => ({
+          stream: eventQueue.stream(options?.signal),
+        }),
+      },
+    }
+
+    const agentService = new AgentService({
+      workspaceService: fixture.workspaceService,
+      articleStore: fixture.articleStore,
+      proposalStore: fixture.proposalStore,
+      settingsService,
+      sseHub: fixture.sseHub,
+      getMcpEndpoint: () => ({ url: "http://127.0.0.1:3141/api/mcp", token: "tok" }),
+      binaryResolver: async () => "/usr/local/bin/opencode",
+      opencodeUrl: null,
+      opencodeFactory: async () => ({
+        client: mockClient,
+        serverUrl: "http://127.0.0.1:49998",
+        close: () => {
+          eventQueue.close()
+        },
+      }),
+    })
+    cleanups.push(() => agentService.close())
+
+    // 1. Default model skips disabled `opencode-go` and picks enabled `openai/gpt-6-luna`, while full providers list stays intact.
+    const status = await agentService.getStatus()
+    expect(status.state).toBe("ready")
+    expect(status.providers.map(p => p.id)).toEqual(["openai", "opencode-go"])
+    expect(status.defaultModel).toEqual({ providerID: "openai", modelID: "gpt-6-luna" })
+    expect(status.models.find(m => m.recommended)).toMatchObject({
+      providerID: "openai",
+      modelID: "gpt-6-luna",
+    })
+
+    // 2. When ALL providers are disabled, selectDefaultModel & getStatus fall back cleanly instead of returning null.
+    await settingsService.updateSettings({
+      agent: { disabledProviders: ["opencode-go", "openai"] },
+    })
+    const allDisabledStatus = await agentService.getStatus()
+    expect(allDisabledStatus.providers.map(p => p.id)).toEqual(["openai", "opencode-go"])
+    expect(allDisabledStatus.defaultModel).toEqual({ providerID: "opencode-go", modelID: "glm-5.3-flash" })
+    expect(selectDefaultModel(allDisabledStatus.models, {}, ["opencode-go", "openai"])).toEqual({
+      providerID: "opencode-go",
+      modelID: "glm-5.3-flash",
+    })
+
+    // 3. Re-enabling `opencode-go` restores the preferred free flash default immediately.
+    await settingsService.updateSettings({
+      agent: { disabledProviders: [] },
+    })
+    const reenabledStatus = await agentService.getStatus()
+    expect(reenabledStatus.defaultModel).toEqual({ providerID: "opencode-go", modelID: "glm-5.3-flash" })
   })
 })

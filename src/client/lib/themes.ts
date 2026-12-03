@@ -204,6 +204,7 @@ export const DEFAULT_STUDIO_SETTINGS: StudioSettings = {
   agent: {
     defaultModel: null,
     pinnedModels: [],
+    disabledProviders: [],
     customSystemInstructions: "",
     opencodeBinaryOverride: "",
     opencodeUrlOverride: "",

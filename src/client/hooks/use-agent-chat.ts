@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import type {
   AcceptProposalResponse,
   AgentChatResponse,
@@ -68,6 +68,8 @@ function upsertProposal(proposals: readonly EditProposal[], incoming: EditPropos
 export interface UseAgentChatOptions {
   /** Optional user-configured default model from StudioSettings. */
   defaultModelOverride?: AgentModelRef | null
+  /** Lowercased provider IDs disabled in StudioSettings; excluded from selection and automatic fallback. */
+  disabledProviders?: readonly string[]
   onProposalAccepted?: (response: AcceptProposalResponse) => void
   onProposalCreated?: (proposal: EditProposal) => void
 }
@@ -251,20 +253,54 @@ export function useAgentChat(activeFilePath: string | null, options: UseAgentCha
     }
   }, [activeFilePath])
 
-  const selectedModel = (() => {
-    const available = agentStatus?.models ?? []
-    const isAvailable = (candidate: AgentModelRef): boolean =>
-      available.length === 0 ||
-      available.some(item => item.providerID === candidate.providerID && item.modelID === candidate.modelID)
+  const disabledProviderSet = useMemo(
+    () => new Set((options.disabledProviders ?? []).map(id => id.trim().toLowerCase()).filter(Boolean)),
+    [options.disabledProviders]
+  )
 
-    if (storedModel && isAvailable(storedModel)) {
+  const selectedModel = useMemo((): AgentModelRef | null => {
+    const isProviderDisabled = (providerID: string): boolean => disabledProviderSet.has(providerID.trim().toLowerCase())
+
+    const allModels = agentStatus?.models ?? []
+    if (allModels.length === 0) {
+      if (storedModel && !isProviderDisabled(storedModel.providerID)) {
+        return storedModel
+      }
+      if (options.defaultModelOverride && !isProviderDisabled(options.defaultModelOverride.providerID)) {
+        return options.defaultModelOverride
+      }
+      if (agentStatus?.defaultModel && !isProviderDisabled(agentStatus.defaultModel.providerID)) {
+        return agentStatus.defaultModel
+      }
+      return null
+    }
+
+    const enabledModels = allModels.filter(item => !isProviderDisabled(item.providerID))
+    if (enabledModels.length === 0) {
+      return null
+    }
+
+    const isAvailableEnabled = (candidate: AgentModelRef): boolean =>
+      enabledModels.some(item => item.providerID === candidate.providerID && item.modelID === candidate.modelID)
+
+    if (storedModel && isAvailableEnabled(storedModel)) {
       return storedModel
     }
-    if (options.defaultModelOverride && isAvailable(options.defaultModelOverride)) {
+    if (options.defaultModelOverride && isAvailableEnabled(options.defaultModelOverride)) {
       return options.defaultModelOverride
     }
-    return agentStatus?.defaultModel ?? null
-  })()
+    if (agentStatus?.defaultModel && isAvailableEnabled(agentStatus.defaultModel)) {
+      return agentStatus.defaultModel
+    }
+
+    // Fall back to the best enabled default model when the previously selected provider was disabled.
+    const fallback =
+      enabledModels.find(item => item.recommended) ??
+      enabledModels.find(item => item.free && item.modelID.toLowerCase().includes("flash")) ??
+      enabledModels.find(item => item.free) ??
+      enabledModels[0]
+    return fallback ? { providerID: fallback.providerID, modelID: fallback.modelID } : null
+  }, [agentStatus, disabledProviderSet, options.defaultModelOverride, storedModel])
 
   const setSelectedModel = useCallback((model: AgentModelRef): void => {
     setStoredModel(model)

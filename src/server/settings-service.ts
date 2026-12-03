@@ -10,7 +10,7 @@ import type {
 } from "../shared/api-contracts.js"
 import type {
   AgentModelRef,
-  AgentSettings,
+  AgentSettingsPatch,
   AutosaveDelayMs,
   DefaultCenterView,
   DefaultDiffLayout,
@@ -31,6 +31,7 @@ const MIN_FONT_SIZE = 14
 const MAX_FONT_SIZE = 20
 const MAX_CUSTOM_INSTRUCTIONS_LENGTH = 10_000
 const MAX_PINNED_MODELS = 50
+const MAX_DISABLED_PROVIDERS = 100
 
 const VALID_THEMES = new Set<ThemeId>([
   "obsidian",
@@ -78,6 +79,7 @@ export function createDefaultStudioSettings(): StudioSettings {
     agent: {
       defaultModel: null,
       pinnedModels: [],
+      disabledProviders: [],
       customSystemInstructions: "",
       opencodeBinaryOverride: "",
       opencodeUrlOverride: "",
@@ -136,6 +138,41 @@ function normalizePinnedModels(raw: unknown, strict: boolean): AgentModelRef[] |
       seen.add(key)
       deduped.push(normalized)
       if (deduped.length >= MAX_PINNED_MODELS) {
+        break
+      }
+    }
+  }
+  return deduped
+}
+
+function normalizeDisabledProviders(raw: unknown, strict: boolean): string[] | undefined {
+  if (!Array.isArray(raw)) {
+    if (strict) {
+      throw new WorkspaceError("Invalid agent.disabledProviders: expected an array.", 400)
+    }
+    return undefined
+  }
+
+  const deduped: string[] = []
+  const seen = new Set<string>()
+  for (const item of raw) {
+    if (typeof item !== "string" || item.includes("\0")) {
+      if (strict) {
+        throw new WorkspaceError("Invalid agent.disabledProviders[]: expected a non-empty string.", 400)
+      }
+      continue
+    }
+    const normalized = item.trim().toLowerCase()
+    if (!normalized) {
+      if (strict) {
+        throw new WorkspaceError("Invalid agent.disabledProviders[]: expected a non-empty string.", 400)
+      }
+      continue
+    }
+    if (!seen.has(normalized)) {
+      seen.add(normalized)
+      deduped.push(normalized)
+      if (deduped.length >= MAX_DISABLED_PROVIDERS) {
         break
       }
     }
@@ -279,7 +316,7 @@ function validateEditorPatch(raw: unknown, strict: boolean): Partial<EditorSetti
   return result
 }
 
-function validateAgentPatch(raw: unknown, strict: boolean): Partial<AgentSettings> {
+function validateAgentPatch(raw: unknown, strict: boolean): AgentSettingsPatch {
   if (!isPlainRecord(raw)) {
     if (strict) {
       throw new WorkspaceError("Invalid agent settings payload: expected an object.", 400)
@@ -287,7 +324,7 @@ function validateAgentPatch(raw: unknown, strict: boolean): Partial<AgentSetting
     return {}
   }
 
-  const result: Partial<AgentSettings> = {}
+  const result: AgentSettingsPatch = {}
 
   if (raw.defaultModel !== undefined) {
     if (raw.defaultModel === null) {
@@ -304,6 +341,13 @@ function validateAgentPatch(raw: unknown, strict: boolean): Partial<AgentSetting
     const normalized = normalizePinnedModels(raw.pinnedModels, strict)
     if (normalized !== undefined) {
       result.pinnedModels = normalized
+    }
+  }
+
+  if (raw.disabledProviders !== undefined) {
+    const normalized = normalizeDisabledProviders(raw.disabledProviders, strict)
+    if (normalized !== undefined) {
+      result.disabledProviders = normalized
     }
   }
 
@@ -383,6 +427,7 @@ function mergeStudioSettings(base: StudioSettings, ...patches: StudioSettingsPat
       ...base.agent,
       defaultModel: base.agent.defaultModel ? { ...base.agent.defaultModel } : null,
       pinnedModels: base.agent.pinnedModels.map(item => ({ ...item })),
+      disabledProviders: [...base.agent.disabledProviders],
     },
   }
 
@@ -406,6 +451,10 @@ function mergeStudioSettings(base: StudioSettings, ...patches: StudioSettingsPat
           patch.agent?.pinnedModels !== undefined
             ? patch.agent.pinnedModels.map(item => ({ ...item }))
             : merged.agent.pinnedModels,
+        disabledProviders:
+          patch.agent?.disabledProviders !== undefined
+            ? [...patch.agent.disabledProviders]
+            : merged.agent.disabledProviders,
       },
     }
   }

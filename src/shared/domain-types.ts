@@ -229,10 +229,14 @@ export interface EditorSettings {
 export interface AgentSettings {
   defaultModel: AgentModelRef | null
   pinnedModels: AgentModelRef[]
+  disabledProviders: string[]
   customSystemInstructions: string
   opencodeBinaryOverride: string
   opencodeUrlOverride: string
 }
+
+/** Partial update payload for patching AgentSettings fields. */
+export type AgentSettingsPatch = Partial<AgentSettings>
 
 /** Complete persisted studio configuration (never stores API keys or credentials). */
 export interface StudioSettings {
@@ -245,7 +249,7 @@ export interface StudioSettings {
 export interface StudioSettingsPatch {
   theme?: ThemeId
   editor?: Partial<EditorSettings>
-  agent?: Partial<AgentSettings>
+  agent?: AgentSettingsPatch
 }
 
 /** Scope targeted by a chat turn (whole article, single node, branch, or highlighted passage). */

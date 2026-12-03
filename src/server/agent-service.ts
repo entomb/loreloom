@@ -426,13 +426,9 @@ function isFreeModel(modelId: string, cost?: { input?: number; output?: number }
   return Boolean(cost && cost.input === 0 && cost.output === 0)
 }
 
-/**
- * Selects a cheap/free flash default model when available, preferring built-in free
- * OpenCode flash models first, then preferred flash models, then OpenCode's default.
- */
-export function selectDefaultModel(
+function chooseDefaultModelFromPool(
   models: readonly AgentModelOption[],
-  providerDefaults: Record<string, string> = {}
+  providerDefaults: Record<string, string>
 ): AgentModelRef | null {
   if (models.length === 0) {
     return null
@@ -489,6 +485,31 @@ export function selectDefaultModel(
 
   const first = models[0]
   return first ? { providerID: first.providerID, modelID: first.modelID } : null
+}
+
+/**
+ * Selects a cheap/free flash default model when available, skipping models belonging to
+ * `disabledProviders` unless every discovered provider is disabled.
+ */
+export function selectDefaultModel(
+  models: readonly AgentModelOption[],
+  providerDefaults: Record<string, string> = {},
+  disabledProviders: readonly string[] = []
+): AgentModelRef | null {
+  if (models.length === 0) {
+    return null
+  }
+
+  const disabledSet = new Set(disabledProviders.map(id => id.trim().toLowerCase()).filter(Boolean))
+  if (disabledSet.size > 0) {
+    const enabledModels = models.filter(item => !disabledSet.has(item.providerID.trim().toLowerCase()))
+    if (enabledModels.length > 0) {
+      return chooseDefaultModelFromPool(enabledModels, providerDefaults)
+    }
+  }
+
+  // Fall back to the full pool only when every provider is disabled.
+  return chooseDefaultModelFromPool(models, providerDefaults)
 }
 
 function formatToolTitle(toolName: string, stateTitle?: string): string {
@@ -746,6 +767,7 @@ export class AgentService {
   private runtimeVersion: string | null = null
   private providers: AgentProviderSummary[] = []
   private models: AgentModelOption[] = []
+  private providerDefaults: Record<string, string> = {}
   private defaultModel: AgentModelRef | null = null
 
   private activeWorkspacePath: string | null = null
@@ -783,6 +805,8 @@ export class AgentService {
     } else if (this.runtime && (options.refreshModels || this.workspaceModelsStale)) {
       this.workspaceModelsStale = false
       await this.refreshModelsSafe()
+    } else if (this.runtime && this.models.length > 0) {
+      this.applyRecommendedDefault(await this.readDisabledProviders())
     }
 
     return {
@@ -832,6 +856,7 @@ export class AgentService {
     this.binaryPath = null
     this.providers = []
     this.models = []
+    this.providerDefaults = {}
     this.defaultModel = null
     this.statusReason = null
     this.state = "unavailable"
@@ -933,7 +958,18 @@ export class AgentService {
       : null
 
     const target: ChatTarget = request.target ?? { kind: "article" }
-    const selectedModel = request.model ?? currentSettings?.agent.defaultModel ?? this.defaultModel ?? undefined
+    const disabledProviders = currentSettings?.agent.disabledProviders ?? []
+    const disabledProviderSet = new Set(disabledProviders.map(id => id.trim().toLowerCase()).filter(Boolean))
+    const configuredDefault = currentSettings?.agent.defaultModel ?? null
+    const enabledConfiguredDefault =
+      configuredDefault && !disabledProviderSet.has(configuredDefault.providerID.trim().toLowerCase())
+        ? configuredDefault
+        : null
+    const autoDefault =
+      this.models.length > 0
+        ? selectDefaultModel(this.models, this.providerDefaults, disabledProviders)
+        : this.defaultModel
+    const selectedModel = request.model ?? enabledConfiguredDefault ?? autoDefault ?? undefined
     const workspacePath = this.workspaceService.getCurrentWorkspace()?.path ?? null
 
     // Ensure durable session ID persisted in `.loreloom/articles/<id>.json`.
@@ -1210,6 +1246,7 @@ export class AgentService {
             this.statusReason = `Configured OpenCode binary override was not found or is not executable: ${binaryOverride}`
             this.providers = []
             this.models = []
+            this.providerDefaults = {}
             this.defaultModel = null
             return
           }
@@ -1224,6 +1261,7 @@ export class AgentService {
           this.statusReason = "OpenCode CLI (`opencode`) was not found in PATH or ~/.opencode/bin."
           this.providers = []
           this.models = []
+          this.providerDefaults = {}
           this.defaultModel = null
           return
         }
@@ -1256,6 +1294,7 @@ export class AgentService {
       this.statusReason = `Failed to start OpenCode runtime: ${getErrorMessage(error)}`
       this.providers = []
       this.models = []
+      this.providerDefaults = {}
       this.defaultModel = null
     }
   }
@@ -1495,17 +1534,33 @@ export class AgentService {
         return a.name.localeCompare(b.name, undefined, { sensitivity: "base" })
       })
 
-      const recommended = selectDefaultModel(options, providerDefaults)
-      this.defaultModel = recommended
-      this.models = options.map(item => ({
-        ...item,
-        recommended: Boolean(
-          recommended && item.providerID === recommended.providerID && item.modelID === recommended.modelID
-        ),
-      }))
+      this.providerDefaults = { ...providerDefaults }
+      this.models = options
+      this.applyRecommendedDefault(await this.readDisabledProviders())
     } catch (error) {
       console.warn("Unable to list OpenCode models:", error)
     }
+  }
+
+  private async readDisabledProviders(): Promise<string[]> {
+    if (!this.settingsService) {
+      return []
+    }
+    return this.settingsService
+      .getSettings()
+      .then(res => res.settings.agent.disabledProviders)
+      .catch(() => [])
+  }
+
+  private applyRecommendedDefault(disabledProviders: readonly string[]): void {
+    const recommended = selectDefaultModel(this.models, this.providerDefaults, disabledProviders)
+    this.defaultModel = recommended
+    this.models = this.models.map(item => ({
+      ...item,
+      recommended: Boolean(
+        recommended && item.providerID === recommended.providerID && item.modelID === recommended.modelID
+      ),
+    }))
   }
 
   private async createAndPersistSession(posixPath: string, workspacePath: string | null): Promise<string> {

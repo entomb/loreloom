@@ -1,9 +1,9 @@
 import { useMemo, useState } from "react"
+import type { ReactNode } from "react"
 import {
   AlertCircle,
   Check,
-  CheckCircle2,
-  Cpu,
+  ChevronRight,
   Keyboard,
   Loader2,
   Minus,
@@ -14,11 +14,8 @@ import {
   RefreshCw,
   RotateCcw,
   Search,
-  Server,
-  ShieldCheck,
   SlidersHorizontal,
   Sparkles,
-  Terminal,
   X,
 } from "lucide-react"
 import type { AgentStatusResponse } from "@shared/api-contracts"
@@ -188,7 +185,7 @@ const NAV_ITEMS: ReadonlyArray<{
   {
     id: "ai",
     label: "AI & Providers",
-    subtitle: "OpenCode health, MCP, models & prompt",
+    subtitle: "Providers, default model & OpenCode runtime",
     icon: Sparkles,
   },
   {
@@ -275,6 +272,50 @@ function decodeModelKey(value: string): AgentModelRef | null {
   return { providerID, modelID }
 }
 
+function formatRuntimeVersion(version: string | null | undefined): string | null {
+  const trimmed = version?.trim().replace(/^opencode\s+/i, "")
+  if (!trimmed) {
+    return null
+  }
+  return /^v/i.test(trimmed) ? trimmed : `v${trimmed}`
+}
+
+function SwitchControl({
+  checked,
+  onCheckedChange,
+  ariaLabel,
+  disabled = false,
+}: {
+  checked: boolean
+  onCheckedChange: (next: boolean) => void
+  ariaLabel: string
+  disabled?: boolean
+}) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      aria-label={ariaLabel}
+      disabled={disabled}
+      onClick={() => onCheckedChange(!checked)}
+      className={cn(
+        "relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
+        checked ? "border-accent-warm bg-accent-warm" : "border-border-strong bg-muted",
+        disabled && "pointer-events-none opacity-45"
+      )}
+    >
+      <span
+        aria-hidden="true"
+        className={cn(
+          "inline-block size-3.5 rounded-full bg-white shadow-xs transition-transform",
+          checked ? "translate-x-4" : "translate-x-0.5"
+        )}
+      />
+    </button>
+  )
+}
+
 function ToggleSwitch({
   checked,
   onCheckedChange,
@@ -294,27 +335,52 @@ function ToggleSwitch({
         <div className="text-xs font-medium text-foreground">{label}</div>
         <p className="mt-0.5 text-[11px] leading-snug text-muted-foreground">{description}</p>
       </div>
+      <SwitchControl checked={checked} onCheckedChange={onCheckedChange} ariaLabel={label} disabled={disabled} />
+    </div>
+  )
+}
+
+function SettingsDisclosure({
+  id,
+  title,
+  summary,
+  open,
+  onToggle,
+  children,
+}: {
+  id: string
+  title: string
+  summary: string
+  open: boolean
+  onToggle: () => void
+  children: ReactNode
+}) {
+  const contentId = `settings-disclosure-${id}`
+  return (
+    <div className="overflow-hidden rounded-md border border-border bg-panel/35">
       <button
         type="button"
-        role="switch"
-        aria-checked={checked}
-        aria-label={label}
-        disabled={disabled}
-        onClick={() => onCheckedChange(!checked)}
-        className={cn(
-          "relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
-          checked ? "border-accent-warm bg-accent-warm" : "border-border-strong bg-muted",
-          disabled && "pointer-events-none opacity-45"
-        )}
+        aria-expanded={open}
+        aria-controls={contentId}
+        onClick={onToggle}
+        className="flex w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left transition-colors hover:bg-surface-hover/50 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
       >
-        <span
-          aria-hidden="true"
-          className={cn(
-            "inline-block size-3.5 rounded-full bg-white shadow-xs transition-transform",
-            checked ? "translate-x-4" : "translate-x-0.5"
-          )}
-        />
+        <span className="flex min-w-0 items-center gap-2">
+          <ChevronRight
+            className={cn(
+              "size-3.5 shrink-0 text-muted-foreground transition-transform duration-150",
+              open && "rotate-90"
+            )}
+          />
+          <span className="truncate text-xs font-medium text-foreground">{title}</span>
+        </span>
+        <span className="shrink-0 font-mono text-[11px] text-muted-foreground">{summary}</span>
       </button>
+      {open ? (
+        <div id={contentId} className="border-t border-border/70 px-3.5 py-3">
+          {children}
+        </div>
+      ) : null}
     </div>
   )
 }
@@ -434,6 +500,9 @@ function SettingsModalBody({
   const [urlEdit, setUrlEdit] = useState<{ base: string; value: string } | null>(null)
   const [reconnectNote, setReconnectNote] = useState<{ ok: boolean; text: string } | null>(null)
   const [confirmReset, setConfirmReset] = useState(false)
+  const [pinnedDisclosureOpen, setPinnedDisclosureOpen] = useState(false)
+  const [instructionsDisclosureOpen, setInstructionsDisclosureOpen] = useState(false)
+  const [advancedDisclosureOpen, setAdvancedDisclosureOpen] = useState(false)
 
   const instructionsDraft =
     instructionsEdit && instructionsEdit.base === settings.agent.customSystemInstructions
@@ -446,29 +515,43 @@ function SettingsModalBody({
   const urlDraft =
     urlEdit && urlEdit.base === settings.agent.opencodeUrlOverride ? urlEdit.value : settings.agent.opencodeUrlOverride
 
+  const disabledProviderSet = useMemo(
+    () => new Set(settings.agent.disabledProviders.map(id => id.trim().toLowerCase()).filter(Boolean)),
+    [settings.agent.disabledProviders]
+  )
+
+  const enabledModels = useMemo(
+    () => (agentStatus?.models ?? []).filter(model => !disabledProviderSet.has(model.providerID.trim().toLowerCase())),
+    [agentStatus?.models, disabledProviderSet]
+  )
+
+  const visiblePinnedModels = useMemo(
+    () => settings.agent.pinnedModels.filter(ref => !disabledProviderSet.has(ref.providerID.trim().toLowerCase())),
+    [disabledProviderSet, settings.agent.pinnedModels]
+  )
+
   const pinnedKeys = useMemo(
     () => new Set(settings.agent.pinnedModels.map(encodeModelKey)),
     [settings.agent.pinnedModels]
   )
 
   const filteredModels = useMemo(() => {
-    const all = agentStatus?.models ?? []
     const needle = modelSearch.trim().toLowerCase()
     const matches = needle
-      ? all.filter(
+      ? enabledModels.filter(
           model =>
             model.name.toLowerCase().includes(needle) ||
             model.modelID.toLowerCase().includes(needle) ||
             model.providerName.toLowerCase().includes(needle) ||
             model.providerID.toLowerCase().includes(needle)
         )
-      : all
+      : enabledModels
     return matches.slice(0, 30)
-  }, [agentStatus?.models, modelSearch])
+  }, [enabledModels, modelSearch])
 
   const groupedModelsForSelect = useMemo(() => {
     const groups = new Map<string, { providerName: string; models: NonNullable<AgentStatusResponse["models"]> }>()
-    for (const model of agentStatus?.models ?? []) {
+    for (const model of enabledModels) {
       const existing = groups.get(model.providerID)
       if (existing) {
         existing.models.push(model)
@@ -477,7 +560,19 @@ function SettingsModalBody({
       }
     }
     return [...groups.entries()]
-  }, [agentStatus?.models])
+  }, [enabledModels])
+
+  const discoveredProviders = useMemo(() => agentStatus?.providers ?? [], [agentStatus?.providers])
+  const enabledProviderCount = useMemo(
+    () => discoveredProviders.filter(provider => !disabledProviderSet.has(provider.id.trim().toLowerCase())).length,
+    [disabledProviderSet, discoveredProviders]
+  )
+  const allProvidersDisabled = discoveredProviders.length > 0 && enabledProviderCount === 0
+
+  const activeDefaultModel =
+    settings.agent.defaultModel && !disabledProviderSet.has(settings.agent.defaultModel.providerID.trim().toLowerCase())
+      ? settings.agent.defaultModel
+      : null
 
   const filteredShortcuts = useMemo(() => {
     const needle = shortcutSearch.trim().toLowerCase()
@@ -507,6 +602,20 @@ function SettingsModalBody({
   const overridesDirty =
     binaryDraft.trim() !== settings.agent.opencodeBinaryOverride.trim() ||
     urlDraft.trim() !== settings.agent.opencodeUrlOverride.trim()
+
+  const handleToggleProvider = (providerId: string, enabled: boolean): void => {
+    const normalizedId = providerId.trim().toLowerCase()
+    if (!normalizedId) {
+      return
+    }
+    const existing = settings.agent.disabledProviders
+    const nextDisabled = enabled
+      ? existing.filter(id => id.trim().toLowerCase() !== normalizedId)
+      : existing.some(id => id.trim().toLowerCase() === normalizedId)
+        ? existing
+        : [...existing, normalizedId]
+    void onUpdateSettings({ agent: { disabledProviders: nextDisabled } })
+  }
 
   const handleTogglePinModel = (ref: AgentModelRef): void => {
     const key = encodeModelKey(ref)
@@ -544,7 +653,7 @@ function SettingsModalBody({
     if (freshStatus.state === "ready") {
       setReconnectNote({
         ok: true,
-        text: `Connected (${freshStatus.providers.length} ${freshStatus.providers.length === 1 ? "provider" : "providers"}, ${freshStatus.models.length} models)`,
+        text: `Connected · ${freshStatus.providers.length} ${freshStatus.providers.length === 1 ? "provider" : "providers"}, ${freshStatus.models.length} models`,
       })
     } else {
       setReconnectNote({
@@ -566,21 +675,26 @@ function SettingsModalBody({
       ? "bg-status-ok"
       : agentStatus?.state === "starting" || isLoadingAgentStatus || isReconnectingAgent
         ? "bg-status-warn"
-        : "bg-status-error"
+        : "bg-muted-foreground/50"
 
   const runtimeStatusLabel = isReconnectingAgent
     ? "Reconnecting..."
     : isLoadingAgentStatus
       ? "Checking..."
       : agentStatus?.state === "ready"
-        ? "Connected & Ready"
+        ? "Connected"
         : agentStatus?.state === "starting"
           ? "Starting..."
           : agentStatus?.state === "unavailable"
             ? "Unavailable"
-            : "Connection Error"
+            : "Error"
 
-  const mcpBadgeText = `Loreloom MCP · ${agentStatus?.mcpToolCount ?? 5} tools`
+  const formattedRuntimeVersion = formatRuntimeVersion(agentStatus?.runtimeVersion)
+  const mcpToolCount = agentStatus?.mcpToolCount ?? 5
+  const mcpStatusLabel = isLoadingAgentStatus ? "checking" : (agentStatus?.mcpStatus ?? "unavailable")
+  const advancedSummary = `MCP · ${mcpToolCount} tools · ${mcpStatusLabel}`
+  const instructionsSummary = settings.agent.customSystemInstructions.trim().length > 0 ? "Active" : "Not set"
+  const pinnedSummary = `${visiblePinnedModels.length} pinned`
 
   return (
     <div className="flex min-h-0 flex-1 overflow-hidden">
@@ -991,390 +1105,390 @@ function SettingsModalBody({
 
           {section === "ai" ? (
             <div className="space-y-5">
-              {/* Live OpenCode Runtime Health Card */}
-              <section className="rounded-lg border border-border bg-panel/60 p-4">
-                <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div className="space-y-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className={cn("size-2 rounded-full", runtimeStatusDot)} />
-                      <h3 className="text-xs font-semibold text-foreground">OpenCode Runtime</h3>
-                      <Badge
-                        variant={agentStatus?.state === "ready" ? "default" : "muted"}
-                        className="font-mono text-[10px]"
-                      >
-                        {runtimeStatusLabel}
-                      </Badge>
-                      {agentStatus?.runtimeVersion ? (
-                        <Badge variant="outline" className="font-mono text-[10px]">
-                          {agentStatus.runtimeVersion}
-                        </Badge>
-                      ) : null}
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-2 pt-0.5">
-                      <span
-                        className={cn(
-                          "inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 font-mono text-[10px]",
-                          agentStatus?.mcpStatus === "connected" || agentStatus?.mcpStatus === "registered"
-                            ? "border-status-ok/35 bg-status-ok/10 text-status-ok"
-                            : "border-border bg-muted text-muted-foreground"
-                        )}
-                      >
-                        <Cpu className="size-3" />
-                        <span>{mcpBadgeText}</span>
-                        {agentStatus?.mcpStatus && agentStatus.mcpStatus !== "unavailable" ? (
-                          <span className="opacity-80">· {agentStatus.mcpStatus}</span>
-                        ) : null}
-                      </span>
-                    </div>
+              {/* Quiet OpenCode Runtime Status Strip */}
+              <section className="space-y-1.5">
+                <div className="flex items-center justify-between gap-3 rounded-md border border-border bg-panel/45 px-3.5 py-2.5">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <span className={cn("size-2 shrink-0 rounded-full", runtimeStatusDot)} />
+                    <span className="truncate text-xs font-medium text-foreground">
+                      OpenCode{formattedRuntimeVersion ? ` ${formattedRuntimeVersion}` : ""}
+                    </span>
+                    <span className="text-border-strong">·</span>
+                    <span className="shrink-0 text-[11px] text-muted-foreground">{runtimeStatusLabel}</span>
                   </div>
 
                   <Button
-                    variant="secondary"
-                    size="sm"
+                    variant="outline"
+                    size="xs"
                     disabled={isReconnectingAgent}
                     onClick={() => void handleSaveAndReconnect()}
                     className="shrink-0"
                   >
-                    <RefreshCw className={cn("size-3.5", isReconnectingAgent && "animate-spin")} />
-                    <span>{isReconnectingAgent ? "Testing..." : "Reconnect & Test"}</span>
+                    <RefreshCw className={cn("size-3", isReconnectingAgent && "animate-spin")} />
+                    <span>{isReconnectingAgent ? "Reconnecting..." : "Reconnect"}</span>
                   </Button>
                 </div>
 
-                {/* Runtime Metadata Grid */}
-                <div className="mt-3 grid grid-cols-1 gap-2 rounded-md border border-border/80 bg-background/60 p-2.5 font-mono text-[11px] sm:grid-cols-2">
-                  <div className="min-w-0">
-                    <div className="text-[9px] uppercase tracking-[0.06em] text-muted-foreground">Binary Path</div>
-                    <div title={agentStatus?.binaryPath ?? undefined} className="mt-0.5 truncate text-foreground">
-                      {agentStatus?.binaryPath ?? "(auto-discovered or external URL)"}
-                    </div>
-                  </div>
-                  <div className="min-w-0">
-                    <div className="text-[9px] uppercase tracking-[0.06em] text-muted-foreground">Server URL</div>
-                    <div title={agentStatus?.serverUrl ?? undefined} className="mt-0.5 truncate text-foreground">
-                      {agentStatus?.serverUrl ?? "(not connected)"}
-                    </div>
-                  </div>
-                </div>
-
                 {reconnectNote ? (
-                  <div
+                  <p
                     className={cn(
-                      "mt-2.5 flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-[11px]",
-                      reconnectNote.ok
-                        ? "border-status-ok/35 bg-status-ok/10 text-status-ok"
-                        : "border-status-error/35 bg-status-error/10 text-status-error"
+                      "px-1 text-[11px] leading-snug",
+                      reconnectNote.ok ? "text-muted-foreground" : "text-status-error"
                     )}
                   >
-                    {reconnectNote.ok ? (
-                      <CheckCircle2 className="size-3.5 shrink-0" />
-                    ) : (
-                      <AlertCircle className="size-3.5 shrink-0" />
-                    )}
-                    <span className="break-words">{reconnectNote.text}</span>
-                  </div>
-                ) : null}
-
-                {agentStatus?.reason && !reconnectNote ? (
-                  <p className="mt-2.5 text-[11px] leading-relaxed text-status-warn">{agentStatus.reason}</p>
+                    {reconnectNote.text}
+                  </p>
+                ) : agentStatus?.reason ? (
+                  <p className="px-1 text-[11px] leading-snug text-muted-foreground">{agentStatus.reason}</p>
                 ) : null}
               </section>
 
-              {/* Connected Providers Summary Chips */}
+              {/* Providers List (Open by Default) */}
               <section className="space-y-2">
-                <div className="flex items-center justify-between gap-2">
-                  <h3 className="text-xs font-semibold text-foreground">Connected Providers</h3>
-                  <span className="inline-flex items-center gap-1 font-mono text-[10px] text-muted-foreground">
-                    <ShieldCheck className="size-3 text-status-ok" />
-                    <span>Keys stay in OpenCode auth — never saved here</span>
-                  </span>
+                <div className="flex items-baseline justify-between gap-2">
+                  <div>
+                    <h3 className="text-xs font-semibold text-foreground">Providers</h3>
+                    <p className="mt-0.5 text-[11px] text-muted-foreground">
+                      Enable or disable providers shown in Loreloom. API keys remain in OpenCode.
+                    </p>
+                  </div>
+                  {discoveredProviders.length > 0 ? (
+                    <span className="shrink-0 font-mono text-[11px] text-muted-foreground">
+                      {enabledProviderCount === discoveredProviders.length
+                        ? `${enabledProviderCount} enabled`
+                        : `${enabledProviderCount}/${discoveredProviders.length} enabled`}
+                    </span>
+                  ) : null}
                 </div>
 
-                {agentStatus && agentStatus.providers.length > 0 ? (
-                  <div className="flex flex-wrap gap-1.5">
-                    {agentStatus.providers.map(provider => (
-                      <div
-                        key={provider.id}
-                        className="inline-flex items-center gap-1.5 rounded-md border border-border bg-panel/60 px-2.5 py-1 text-[11px]"
-                      >
-                        <Server className="size-3 text-accent-warm" />
-                        <span className="font-medium text-foreground">{provider.name}</span>
-                        <span className="text-border-strong">·</span>
-                        <span className="font-mono text-[10px] text-muted-foreground">
-                          {provider.modelCount} {provider.modelCount === 1 ? "model" : "models"}
-                        </span>
-                        {provider.freeModelCount > 0 ? (
-                          <>
-                            <span className="text-border-strong">·</span>
-                            <span className="font-mono text-[10px] text-status-ok">{provider.freeModelCount} free</span>
-                          </>
-                        ) : null}
-                      </div>
-                    ))}
+                {discoveredProviders.length > 0 ? (
+                  <div className="divide-y divide-border/70 overflow-hidden rounded-md border border-border bg-panel/35">
+                    {discoveredProviders.map(provider => {
+                      const isDisabled = disabledProviderSet.has(provider.id.trim().toLowerCase())
+                      const isEnabled = !isDisabled
+                      return (
+                        <div
+                          key={provider.id}
+                          className={cn(
+                            "flex items-center justify-between gap-3 px-3.5 py-2.5 transition-opacity",
+                            isDisabled && "opacity-55"
+                          )}
+                        >
+                          <div className="flex min-w-0 items-baseline gap-2">
+                            <span className="truncate text-xs font-medium text-foreground">{provider.name}</span>
+                            <span className="shrink-0 font-mono text-[11px] text-muted-foreground">
+                              {provider.modelCount} {provider.modelCount === 1 ? "model" : "models"}
+                              {provider.freeModelCount > 0 ? ` · ${provider.freeModelCount} free` : ""}
+                            </span>
+                          </div>
+                          <SwitchControl
+                            checked={isEnabled}
+                            onCheckedChange={next => handleToggleProvider(provider.id, next)}
+                            ariaLabel={`Enable ${provider.name}`}
+                          />
+                        </div>
+                      )
+                    })}
                   </div>
                 ) : (
-                  <div className="rounded-md border border-dashed border-border bg-panel/30 px-3 py-2.5 text-[11px] text-muted-foreground">
+                  <div className="rounded-md border border-dashed border-border bg-panel/30 px-3.5 py-3 text-[11px] text-muted-foreground">
                     No providers discovered yet. Authenticate a provider via{" "}
                     <code className="rounded bg-muted px-1 py-0.5 font-mono text-[10px] text-foreground">
                       opencode auth login
                     </code>{" "}
-                    and click <strong>Reconnect &amp; Test</strong>.
+                    and click <strong className="font-medium text-foreground">Reconnect</strong>.
                   </div>
                 )}
-              </section>
 
-              {/* Default Model Picker */}
-              <section className="space-y-2 border-t border-border/80 pt-4">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <label htmlFor="settings-default-model" className="text-xs font-semibold text-foreground">
-                      Default Model
-                    </label>
-                    <p className="text-[11px] text-muted-foreground">
-                      Preferred model for new chat sessions (defaults to OpenCode&apos;s recommended free flash model).
-                    </p>
-                  </div>
-                  <select
-                    id="settings-default-model"
-                    value={settings.agent.defaultModel ? encodeModelKey(settings.agent.defaultModel) : ""}
-                    onChange={event => {
-                      const decoded = event.target.value ? decodeModelKey(event.target.value) : null
-                      void onUpdateSettings({ agent: { defaultModel: decoded } })
-                    }}
-                    className="h-8 max-w-64 rounded-md border border-border bg-background px-2.5 font-mono text-[11px] text-foreground outline-none focus:border-ring"
-                  >
-                    <option value="">Auto (Recommended Flash)</option>
-                    {settings.agent.defaultModel &&
-                    !(agentStatus?.models ?? []).some(
-                      m =>
-                        m.providerID === settings.agent.defaultModel?.providerID &&
-                        m.modelID === settings.agent.defaultModel?.modelID
-                    ) ? (
-                      <option value={encodeModelKey(settings.agent.defaultModel)}>
-                        {settings.agent.defaultModel.providerID} / {settings.agent.defaultModel.modelID} (saved)
-                      </option>
-                    ) : null}
-                    {groupedModelsForSelect.map(([providerId, group]) => (
-                      <optgroup key={providerId} label={group.providerName}>
-                        {group.models.map(model => (
-                          <option key={encodeModelKey(model)} value={encodeModelKey(model)}>
-                            {model.name}
-                            {model.free ? " (free)" : ""}
-                          </option>
-                        ))}
-                      </optgroup>
-                    ))}
-                  </select>
-                </div>
-              </section>
-
-              {/* Pinned Favorite Models Manager */}
-              <section className="space-y-2.5 border-t border-border/80 pt-4">
-                <div className="flex items-center justify-between gap-2">
-                  <div>
-                    <h3 className="text-xs font-semibold text-foreground">Pinned Favorite Models</h3>
-                    <p className="text-[11px] text-muted-foreground">
-                      Pin your go-to models so Chat and the Model Picker surface them at the top.
-                    </p>
-                  </div>
-                  <Badge variant="muted" className="font-mono text-[10px]">
-                    {settings.agent.pinnedModels.length} pinned
-                  </Badge>
-                </div>
-
-                {settings.agent.pinnedModels.length > 0 ? (
-                  <div className="flex flex-wrap gap-1.5">
-                    {settings.agent.pinnedModels.map(ref => {
-                      const key = encodeModelKey(ref)
-                      const match = agentStatus?.models.find(
-                        m => m.providerID === ref.providerID && m.modelID === ref.modelID
-                      )
-                      return (
-                        <span
-                          key={key}
-                          className="inline-flex items-center gap-1.5 rounded-full border border-accent-warm/40 bg-accent-warm-soft/75 px-2.5 py-0.5 text-[11px] text-foreground"
-                        >
-                          <Pin className="size-2.5 text-accent-warm" />
-                          <span className="font-medium">{match?.name ?? ref.modelID}</span>
-                          <span className="font-mono text-[9px] text-muted-foreground">
-                            {match?.providerName ?? ref.providerID}
-                          </span>
-                          <button
-                            type="button"
-                            aria-label={`Unpin ${match?.name ?? ref.modelID}`}
-                            onClick={() => handleTogglePinModel(ref)}
-                            className="rounded-full p-0.5 text-muted-foreground hover:bg-background/60 hover:text-foreground"
-                          >
-                            <X className="size-2.5" />
-                          </button>
-                        </span>
-                      )
-                    })}
-                  </div>
-                ) : null}
-
-                {(agentStatus?.models.length ?? 0) > 0 ? (
-                  <div className="space-y-2">
-                    <div className="relative">
-                      <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
-                      <input
-                        type="text"
-                        value={modelSearch}
-                        onChange={event => setModelSearch(event.target.value)}
-                        placeholder="Search available models to pin or unpin..."
-                        aria-label="Filter models to pin"
-                        className="h-8 w-full rounded-md border border-border bg-background pr-3 pl-8 text-xs text-foreground placeholder:text-muted-foreground outline-none focus:border-ring"
-                      />
-                    </div>
-
-                    <div className="max-h-40 divide-y divide-border/50 overflow-y-auto rounded-md border border-border bg-panel/35">
-                      {filteredModels.length === 0 ? (
-                        <div className="px-3 py-4 text-center text-[11px] text-muted-foreground">
-                          No models match &ldquo;{modelSearch}&rdquo;.
-                        </div>
-                      ) : (
-                        filteredModels.map(model => {
-                          const key = encodeModelKey(model)
-                          const isPinned = pinnedKeys.has(key)
-                          return (
-                            <div
-                              key={key}
-                              className="flex items-center justify-between gap-2 px-3 py-1.5 text-xs hover:bg-surface-hover/50"
-                            >
-                              <div className="min-w-0">
-                                <div className="flex items-center gap-1.5">
-                                  <span className="truncate font-medium text-foreground">{model.name}</span>
-                                  {model.free ? (
-                                    <span className="rounded bg-status-ok/15 px-1 py-0.2 font-mono text-[9px] text-status-ok">
-                                      free
-                                    </span>
-                                  ) : null}
-                                </div>
-                                <div className="truncate font-mono text-[10px] text-muted-foreground">
-                                  {model.providerName} · {model.modelID}
-                                </div>
-                              </div>
-                              <Button
-                                variant={isPinned ? "accent" : "ghost"}
-                                size="xs"
-                                onClick={() =>
-                                  handleTogglePinModel({ providerID: model.providerID, modelID: model.modelID })
-                                }
-                                className="shrink-0"
-                              >
-                                {isPinned ? <PinOff className="size-3" /> : <Pin className="size-3" />}
-                                <span>{isPinned ? "Pinned" : "Pin"}</span>
-                              </Button>
-                            </div>
-                          )
-                        })
-                      )}
-                    </div>
-                  </div>
+                {allProvidersDisabled ? (
+                  <p className="px-1 text-[11px] text-muted-foreground">
+                    All providers are disabled. Enable at least one provider to use AI chat.
+                  </p>
                 ) : null}
               </section>
 
-              {/* Custom Global Writing Instructions */}
-              <section className="space-y-2 border-t border-border/80 pt-4">
-                <div className="flex items-center justify-between gap-2">
-                  <div>
-                    <label htmlFor="settings-system-instructions" className="text-xs font-semibold text-foreground">
-                      Custom Global Writing Instructions
-                    </label>
-                    <p className="text-[11px] text-muted-foreground">
-                      Appended to the editorial system prompt on every article chat turn (tone, voice, constraints).
-                    </p>
-                  </div>
-                  {instructionsDirty ? (
-                    <Button variant="accent" size="xs" onClick={() => void handleSaveInstructions()}>
-                      Save Instructions
-                    </Button>
-                  ) : null}
+              {/* Default Model Row */}
+              <section className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-border bg-panel/45 px-3.5 py-2.5">
+                <div className="min-w-0">
+                  <label htmlFor="settings-default-model" className="text-xs font-medium text-foreground">
+                    Default Model
+                  </label>
+                  <p className="mt-0.5 text-[11px] text-muted-foreground">
+                    Used for new chat sessions when no model is chosen.
+                  </p>
                 </div>
-                <textarea
-                  id="settings-system-instructions"
-                  rows={4}
-                  value={instructionsDraft}
-                  onChange={event =>
-                    setInstructionsEdit({
-                      base: settings.agent.customSystemInstructions,
-                      value: event.target.value,
-                    })
-                  }
-                  onBlur={() => {
-                    if (instructionsDirty) {
-                      void handleSaveInstructions()
-                    }
+                <select
+                  id="settings-default-model"
+                  disabled={allProvidersDisabled}
+                  value={activeDefaultModel ? encodeModelKey(activeDefaultModel) : ""}
+                  onChange={event => {
+                    const decoded = event.target.value ? decodeModelKey(event.target.value) : null
+                    void onUpdateSettings({ agent: { defaultModel: decoded } })
                   }}
-                  placeholder="e.g., Favor crisp active verbs, concrete technical examples, and concise paragraphs. Avoid filler transitions."
-                  className="w-full resize-y rounded-md border border-border bg-background p-2.5 text-xs leading-relaxed text-foreground placeholder:text-muted-foreground outline-none focus:border-ring"
-                />
+                  className="h-8 max-w-64 rounded-md border border-border bg-background px-2.5 font-mono text-[11px] text-foreground outline-none focus:border-ring disabled:cursor-not-allowed disabled:opacity-55"
+                >
+                  <option value="">{allProvidersDisabled ? "No enabled providers" : "Auto (Recommended)"}</option>
+                  {activeDefaultModel &&
+                  !enabledModels.some(
+                    m => m.providerID === activeDefaultModel.providerID && m.modelID === activeDefaultModel.modelID
+                  ) ? (
+                    <option value={encodeModelKey(activeDefaultModel)}>
+                      {activeDefaultModel.providerID} / {activeDefaultModel.modelID} (saved)
+                    </option>
+                  ) : null}
+                  {groupedModelsForSelect.map(([providerId, group]) => (
+                    <optgroup key={providerId} label={group.providerName}>
+                      {group.models.map(model => (
+                        <option key={encodeModelKey(model)} value={encodeModelKey(model)}>
+                          {model.name}
+                          {model.free ? " (free)" : ""}
+                        </option>
+                      ))}
+                    </optgroup>
+                  ))}
+                </select>
               </section>
 
-              {/* Advanced Connection Overrides */}
-              <section className="space-y-3 border-t border-border/80 pt-4">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5">
-                    <Terminal className="size-3.5 text-muted-foreground" />
-                    <h3 className="text-xs font-semibold text-foreground">Advanced Connection Overrides</h3>
-                  </div>
-                  {overridesDirty ? (
-                    <Button
-                      variant="accent"
-                      size="xs"
-                      disabled={isReconnectingAgent}
-                      onClick={() => void handleSaveAndReconnect()}
-                    >
-                      Save &amp; Reconnect
-                    </Button>
-                  ) : null}
-                </div>
+              {/* Collapsible Secondary Disclosures (Closed by Default) */}
+              <section className="space-y-2">
+                <SettingsDisclosure
+                  id="pinned-models"
+                  title="Pinned Models"
+                  summary={pinnedSummary}
+                  open={pinnedDisclosureOpen}
+                  onToggle={() => setPinnedDisclosureOpen(open => !open)}
+                >
+                  <div className="space-y-2.5">
+                    <p className="text-[11px] text-muted-foreground">
+                      Pin frequently used models to keep them at the top of the chat model picker.
+                    </p>
 
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  <div className="space-y-1">
-                    <label
-                      htmlFor="settings-opencode-bin"
-                      className="font-mono text-[10px] font-medium uppercase tracking-[0.06em] text-muted-foreground"
-                    >
-                      OPENCODE_BIN Override
-                    </label>
-                    <input
-                      id="settings-opencode-bin"
-                      type="text"
-                      value={binaryDraft}
+                    {visiblePinnedModels.length > 0 ? (
+                      <div className="flex flex-wrap gap-1.5">
+                        {visiblePinnedModels.map(ref => {
+                          const key = encodeModelKey(ref)
+                          const match = enabledModels.find(
+                            m => m.providerID === ref.providerID && m.modelID === ref.modelID
+                          )
+                          return (
+                            <span
+                              key={key}
+                              className="inline-flex items-center gap-1.5 rounded-md border border-border bg-surface px-2 py-0.5 text-[11px] text-foreground"
+                            >
+                              <Pin className="size-2.5 text-muted-foreground" />
+                              <span className="font-medium">{match?.name ?? ref.modelID}</span>
+                              <span className="font-mono text-[10px] text-muted-foreground">
+                                {match?.providerName ?? ref.providerID}
+                              </span>
+                              <button
+                                type="button"
+                                aria-label={`Unpin ${match?.name ?? ref.modelID}`}
+                                onClick={() => handleTogglePinModel(ref)}
+                                className="rounded p-0.5 text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground"
+                              >
+                                <X className="size-2.5" />
+                              </button>
+                            </span>
+                          )
+                        })}
+                      </div>
+                    ) : null}
+
+                    {enabledModels.length > 0 ? (
+                      <div className="space-y-2">
+                        <div className="relative">
+                          <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
+                          <input
+                            type="text"
+                            value={modelSearch}
+                            onChange={event => setModelSearch(event.target.value)}
+                            placeholder="Search enabled models to pin or unpin..."
+                            aria-label="Filter models to pin"
+                            className="h-8 w-full rounded-md border border-border bg-background pr-3 pl-8 text-xs text-foreground placeholder:text-muted-foreground outline-none focus:border-ring"
+                          />
+                        </div>
+
+                        <div className="max-h-44 divide-y divide-border/50 overflow-y-auto rounded-md border border-border bg-background/50">
+                          {filteredModels.length === 0 ? (
+                            <div className="px-3 py-4 text-center text-[11px] text-muted-foreground">
+                              No models match &ldquo;{modelSearch}&rdquo;.
+                            </div>
+                          ) : (
+                            filteredModels.map(model => {
+                              const key = encodeModelKey(model)
+                              const isPinned = pinnedKeys.has(key)
+                              return (
+                                <div
+                                  key={key}
+                                  className="flex items-center justify-between gap-2 px-3 py-1.5 text-xs hover:bg-surface-hover/50"
+                                >
+                                  <div className="min-w-0">
+                                    <div className="flex items-center gap-1.5">
+                                      <span className="truncate font-medium text-foreground">{model.name}</span>
+                                      {model.free ? (
+                                        <span className="rounded border border-border bg-muted/60 px-1 font-mono text-[9px] text-muted-foreground">
+                                          free
+                                        </span>
+                                      ) : null}
+                                    </div>
+                                    <div className="truncate font-mono text-[10px] text-muted-foreground">
+                                      {model.providerName} · {model.modelID}
+                                    </div>
+                                  </div>
+                                  <Button
+                                    variant={isPinned ? "secondary" : "ghost"}
+                                    size="xs"
+                                    onClick={() =>
+                                      handleTogglePinModel({ providerID: model.providerID, modelID: model.modelID })
+                                    }
+                                    className="shrink-0"
+                                  >
+                                    {isPinned ? <PinOff className="size-3" /> : <Pin className="size-3" />}
+                                    <span>{isPinned ? "Pinned" : "Pin"}</span>
+                                  </Button>
+                                </div>
+                              )
+                            })
+                          )}
+                        </div>
+                      </div>
+                    ) : (
+                      <p className="text-[11px] text-muted-foreground">
+                        {allProvidersDisabled
+                          ? "Enable a provider above to browse and pin models."
+                          : "Connect OpenCode to browse and pin available models."}
+                      </p>
+                    )}
+                  </div>
+                </SettingsDisclosure>
+
+                <SettingsDisclosure
+                  id="writing-instructions"
+                  title="Writing Instructions"
+                  summary={instructionsSummary}
+                  open={instructionsDisclosureOpen}
+                  onToggle={() => setInstructionsDisclosureOpen(open => !open)}
+                >
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <label htmlFor="settings-system-instructions" className="text-[11px] text-muted-foreground">
+                        Appended to the editorial system prompt on every article chat turn.
+                      </label>
+                      {instructionsDirty ? (
+                        <Button variant="secondary" size="xs" onClick={() => void handleSaveInstructions()}>
+                          Save
+                        </Button>
+                      ) : null}
+                    </div>
+                    <textarea
+                      id="settings-system-instructions"
+                      rows={4}
+                      value={instructionsDraft}
                       onChange={event =>
-                        setBinaryEdit({
-                          base: settings.agent.opencodeBinaryOverride,
+                        setInstructionsEdit({
+                          base: settings.agent.customSystemInstructions,
                           value: event.target.value,
                         })
                       }
-                      placeholder="/usr/local/bin/opencode (optional)"
-                      className="h-8 w-full rounded-md border border-border bg-background px-2.5 font-mono text-[11px] text-foreground placeholder:text-muted-foreground/70 outline-none focus:border-ring"
+                      onBlur={() => {
+                        if (instructionsDirty) {
+                          void handleSaveInstructions()
+                        }
+                      }}
+                      placeholder="e.g., Favor crisp active verbs, concrete technical examples, and concise paragraphs. Avoid filler transitions."
+                      className="w-full resize-y rounded-md border border-border bg-background p-2.5 text-xs leading-relaxed text-foreground placeholder:text-muted-foreground outline-none focus:border-ring"
                     />
                   </div>
+                </SettingsDisclosure>
 
-                  <div className="space-y-1">
-                    <label
-                      htmlFor="settings-opencode-url"
-                      className="font-mono text-[10px] font-medium uppercase tracking-[0.06em] text-muted-foreground"
-                    >
-                      OPENCODE_URL Override
-                    </label>
-                    <input
-                      id="settings-opencode-url"
-                      type="text"
-                      value={urlDraft}
-                      onChange={event =>
-                        setUrlEdit({
-                          base: settings.agent.opencodeUrlOverride,
-                          value: event.target.value,
-                        })
-                      }
-                      placeholder="http://127.0.0.1:4096 (optional)"
-                      className="h-8 w-full rounded-md border border-border bg-background px-2.5 font-mono text-[11px] text-foreground placeholder:text-muted-foreground/70 outline-none focus:border-ring"
-                    />
+                <SettingsDisclosure
+                  id="advanced-connection"
+                  title="Advanced Connection & MCP"
+                  summary={advancedSummary}
+                  open={advancedDisclosureOpen}
+                  onToggle={() => setAdvancedDisclosureOpen(open => !open)}
+                >
+                  <div className="space-y-3">
+                    <div className="grid grid-cols-1 gap-2 rounded-md border border-border/80 bg-background/60 p-2.5 font-mono text-[11px] sm:grid-cols-3">
+                      <div className="min-w-0">
+                        <div className="text-[9px] uppercase tracking-[0.06em] text-muted-foreground">Binary Path</div>
+                        <div title={agentStatus?.binaryPath ?? undefined} className="mt-0.5 truncate text-foreground">
+                          {agentStatus?.binaryPath ?? "(auto-discovered)"}
+                        </div>
+                      </div>
+                      <div className="min-w-0">
+                        <div className="text-[9px] uppercase tracking-[0.06em] text-muted-foreground">Server URL</div>
+                        <div title={agentStatus?.serverUrl ?? undefined} className="mt-0.5 truncate text-foreground">
+                          {agentStatus?.serverUrl ?? "(not connected)"}
+                        </div>
+                      </div>
+                      <div className="min-w-0">
+                        <div className="text-[9px] uppercase tracking-[0.06em] text-muted-foreground">Loreloom MCP</div>
+                        <div className="mt-0.5 truncate text-foreground">
+                          {mcpToolCount} tools · {mcpStatusLabel}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                      <div className="space-y-1">
+                        <label
+                          htmlFor="settings-opencode-bin"
+                          className="font-mono text-[10px] font-medium uppercase tracking-[0.06em] text-muted-foreground"
+                        >
+                          OPENCODE_BIN Override
+                        </label>
+                        <input
+                          id="settings-opencode-bin"
+                          type="text"
+                          value={binaryDraft}
+                          onChange={event =>
+                            setBinaryEdit({
+                              base: settings.agent.opencodeBinaryOverride,
+                              value: event.target.value,
+                            })
+                          }
+                          placeholder="/usr/local/bin/opencode (optional)"
+                          className="h-8 w-full rounded-md border border-border bg-background px-2.5 font-mono text-[11px] text-foreground placeholder:text-muted-foreground/70 outline-none focus:border-ring"
+                        />
+                      </div>
+
+                      <div className="space-y-1">
+                        <label
+                          htmlFor="settings-opencode-url"
+                          className="font-mono text-[10px] font-medium uppercase tracking-[0.06em] text-muted-foreground"
+                        >
+                          OPENCODE_URL Override
+                        </label>
+                        <input
+                          id="settings-opencode-url"
+                          type="text"
+                          value={urlDraft}
+                          onChange={event =>
+                            setUrlEdit({
+                              base: settings.agent.opencodeUrlOverride,
+                              value: event.target.value,
+                            })
+                          }
+                          placeholder="http://127.0.0.1:4096 (optional)"
+                          className="h-8 w-full rounded-md border border-border bg-background px-2.5 font-mono text-[11px] text-foreground placeholder:text-muted-foreground/70 outline-none focus:border-ring"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-end gap-2">
+                      <Button
+                        variant={overridesDirty ? "default" : "outline"}
+                        size="xs"
+                        disabled={isReconnectingAgent}
+                        onClick={() => void handleSaveAndReconnect()}
+                      >
+                        <RefreshCw className={cn("size-3", isReconnectingAgent && "animate-spin")} />
+                        <span>{overridesDirty ? "Save & Reconnect" : "Apply & Reconnect"}</span>
+                      </Button>
+                    </div>
                   </div>
-                </div>
+                </SettingsDisclosure>
               </section>
             </div>
           ) : null}

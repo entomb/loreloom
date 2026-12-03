@@ -331,6 +331,7 @@ export function IdeShell() {
 
   const agentChatController = useAgentChat(workspaceController.activeFilePath, {
     defaultModelOverride: settings.agent.defaultModel,
+    disabledProviders: settings.agent.disabledProviders,
     onProposalAccepted: handleProposalAccepted,
     onProposalCreated: handleProposalCreatedNotice,
   })
@@ -1086,6 +1087,35 @@ export function IdeShell() {
   const connectionLabel =
     connection === "connected" ? "Connected" : connection === "connecting" ? "Connecting..." : "Reconnecting..."
 
+  const disabledProviderSet = useMemo(
+    () => new Set(settings.agent.disabledProviders.map(id => id.trim().toLowerCase()).filter(Boolean)),
+    [settings.agent.disabledProviders]
+  )
+
+  const totalProviderCount = agentChatController.agentStatus?.providers.length ?? 0
+  const enabledProviderCount = useMemo(
+    () =>
+      (agentChatController.agentStatus?.providers ?? []).filter(
+        provider => !disabledProviderSet.has(provider.id.trim().toLowerCase())
+      ).length,
+    [agentChatController.agentStatus?.providers, disabledProviderSet]
+  )
+
+  const allProvidersDisabled =
+    agentChatController.agentStatus?.state === "ready" && totalProviderCount > 0 && enabledProviderCount === 0
+
+  const providerCountLabel =
+    totalProviderCount === 0
+      ? "Providers"
+      : enabledProviderCount === totalProviderCount
+        ? `${enabledProviderCount} ${enabledProviderCount === 1 ? "provider" : "providers"}`
+        : `${enabledProviderCount}/${totalProviderCount} providers`
+
+  const providerCountTooltip =
+    totalProviderCount > 0
+      ? `${enabledProviderCount} of ${totalProviderCount} AI providers enabled — open settings`
+      : "Open AI & OpenCode Provider Settings"
+
   const activeModelOption = useMemo(() => {
     const selected = agentChatController.selectedModel
     if (!selected || !agentChatController.agentStatus) {
@@ -1100,15 +1130,18 @@ export function IdeShell() {
 
   const modelStatusDotClass =
     agentChatController.agentStatus?.state === "ready"
-      ? "bg-status-ok"
+      ? allProvidersDisabled
+        ? "bg-muted-foreground/50"
+        : "bg-status-ok"
       : agentChatController.agentStatus?.state === "starting"
         ? "bg-status-warn"
         : "bg-muted-foreground/50"
 
-  const modelStatusLabel =
-    activeModelOption?.name ??
-    agentChatController.selectedModel?.modelID ??
-    (agentChatController.agentStatus?.state === "ready" ? "Select model" : "Agent offline")
+  const modelStatusLabel = allProvidersDisabled
+    ? "All providers disabled"
+    : (activeModelOption?.name ??
+      agentChatController.selectedModel?.modelID ??
+      (agentChatController.agentStatus?.state === "ready" ? "Select model" : "Agent offline"))
 
   return (
     <TooltipProvider delay={300}>
@@ -1392,6 +1425,7 @@ export function IdeShell() {
                   isLoadingStatus={agentChatController.isLoadingStatus}
                   selectedModel={agentChatController.selectedModel}
                   pinnedModels={settings.agent.pinnedModels}
+                  disabledProviders={settings.agent.disabledProviders}
                   sessionId={agentChatController.sessionId}
                   messages={agentChatController.messages}
                   proposals={agentChatController.proposals}
@@ -1520,10 +1554,17 @@ export function IdeShell() {
                 </>
               ) : null}
 
-              <Tooltip content="Focus AI Writing Assistant (⌘J)" side="top">
+              <Tooltip
+                content={
+                  allProvidersDisabled
+                    ? "All providers disabled — open AI & Providers Settings"
+                    : "Focus AI Writing Assistant (⌘J)"
+                }
+                side="top"
+              >
                 <button
                   type="button"
-                  onClick={focusChatComposer}
+                  onClick={allProvidersDisabled ? () => handleOpenSettings("ai") : focusChatComposer}
                   className="inline-flex max-w-44 items-center gap-1.5 rounded px-1.5 py-0.5 transition-colors hover:bg-surface-hover hover:text-foreground"
                 >
                   <span className={cn("size-1.5 shrink-0 rounded-full", modelStatusDotClass)} />
@@ -1532,18 +1573,14 @@ export function IdeShell() {
                 </button>
               </Tooltip>
 
-              <Tooltip content="Open AI & OpenCode Provider Settings" side="top">
+              <Tooltip content={providerCountTooltip} side="top">
                 <button
                   type="button"
                   onClick={() => handleOpenSettings("ai")}
                   className="hidden items-center gap-1 rounded px-1.5 py-0.5 transition-colors hover:bg-surface-hover hover:text-foreground lg:inline-flex"
                 >
                   <Cpu className="size-2.5 text-muted-foreground" />
-                  <span>
-                    {agentChatController.agentStatus?.providers.length
-                      ? `${agentChatController.agentStatus.providers.length} ${agentChatController.agentStatus.providers.length === 1 ? "provider" : "providers"}`
-                      : "Providers"}
-                  </span>
+                  <span>{providerCountLabel}</span>
                 </button>
               </Tooltip>
 

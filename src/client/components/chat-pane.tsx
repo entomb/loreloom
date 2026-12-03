@@ -52,6 +52,7 @@ export interface ChatPaneProps {
   isLoadingStatus: boolean
   selectedModel: AgentModelRef | null
   pinnedModels: readonly AgentModelRef[]
+  disabledProviders?: readonly string[]
   sessionId: string | null
   messages: ChatMessage[]
   proposals: EditProposal[]
@@ -509,6 +510,7 @@ export function ChatPane({
   isLoadingStatus,
   selectedModel,
   pinnedModels,
+  disabledProviders = [],
   sessionId,
   messages,
   proposals,
@@ -620,8 +622,23 @@ export function ChatPane({
     container.scrollTop = container.scrollHeight
   }, [scrollSignature])
 
+  const disabledProviderSet = useMemo(
+    () => new Set(disabledProviders.map(id => id.trim().toLowerCase()).filter(Boolean)),
+    [disabledProviders]
+  )
+
+  const enabledModelCount = useMemo(
+    () =>
+      (agentStatus?.models ?? []).filter(model => !disabledProviderSet.has(model.providerID.trim().toLowerCase()))
+        .length,
+    [agentStatus?.models, disabledProviderSet]
+  )
+
   const isRuntimeReady = agentStatus?.state === "ready"
-  const canCompose = Boolean(activeFilePath && isRuntimeReady)
+  const allProvidersDisabled = Boolean(
+    isRuntimeReady && (agentStatus?.models.length ?? 0) > 0 && enabledModelCount === 0
+  )
+  const canCompose = Boolean(activeFilePath && isRuntimeReady && !allProvidersDisabled)
   const canSubmit = Boolean(canCompose && draftInput.trim().length > 0 && !isBusy && !isSending)
   const canResetChat = Boolean(
     activeFilePath && !isBusy && !isSending && !isResetting && (messages.length > 0 || sessionId !== null)
@@ -710,7 +727,9 @@ export function ChatPane({
 
   const statusTitle =
     agentStatus?.state === "ready"
-      ? `OpenCode connected (${agentStatus.models.length} models)`
+      ? allProvidersDisabled
+        ? "OpenCode connected (all providers disabled)"
+        : `OpenCode connected (${enabledModelCount} ${enabledModelCount === 1 ? "model" : "models"})`
       : isLoadingStatus || agentStatus?.state === "starting"
         ? "Connecting to OpenCode..."
         : (agentStatus?.reason ?? "OpenCode unavailable")
@@ -813,6 +832,7 @@ export function ChatPane({
           models={agentStatus?.models ?? []}
           selectedModel={selectedModel}
           pinnedModels={pinnedModels}
+          disabledProviders={disabledProviders}
           isLoadingStatus={isLoadingStatus}
           isRuntimeReady={isRuntimeReady}
           disabled={isBusy}
@@ -1172,7 +1192,9 @@ export function ChatPane({
                   ? "Open an article to start drafting with AI..."
                   : !isRuntimeReady
                     ? "Connect OpenCode to start chatting..."
-                    : "Ask to outline, research, or propose an edit..."
+                    : allProvidersDisabled
+                      ? "All providers disabled — enable one in Settings..."
+                      : "Ask to outline, research, or propose an edit..."
               }
               aria-label="Article chat prompt"
               className="max-h-32 min-h-[2.75rem] w-full resize-y bg-transparent text-xs leading-relaxed text-foreground placeholder:text-muted-foreground/75 focus:outline-none disabled:cursor-not-allowed disabled:opacity-70"
