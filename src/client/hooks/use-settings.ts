@@ -44,6 +44,17 @@ function mergeClientSettings(base: StudioSettings, patch: StudioSettingsPatch): 
               .map(item => item.trim().toLowerCase())
               .filter(Boolean)
           : base.agent.disabledProviders,
+      enabledSkillIds:
+        patch.agent?.enabledSkillIds !== undefined && Array.isArray(patch.agent.enabledSkillIds)
+          ? [
+              ...new Set(
+                patch.agent.enabledSkillIds
+                  .filter((item): item is string => typeof item === "string")
+                  .map(item => item.trim())
+                  .filter(Boolean)
+              ),
+            ]
+          : base.agent.enabledSkillIds,
     },
   }
 }

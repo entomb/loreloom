@@ -26,12 +26,15 @@ import type {
   HistoryListResponse,
   HistoryRestoreRequest,
   HistoryRestoreResponse,
+  InstallSkillRequest,
+  InstallSkillResponse,
   MoveEntryRequest,
   MoveEntryResponse,
   OpenWorkspaceRequest,
   ProposalListResponse,
   ReconcileArticleRequest,
   RejectProposalResponse,
+  RemoveSkillResponse,
   ReorderDraftRequest,
   ReorderDraftResponse,
   ResetChatRequest,
@@ -41,6 +44,9 @@ import type {
   SendChatResponse,
   ServerMode,
   SettingsResponse,
+  SkillContentResponse,
+  SkillsListResponse,
+  SkillsSearchResponse,
   UpdateArticleBlueprintRequest,
   UpdateArticleContextRequest,
   UpdateSettingsRequest,
@@ -58,6 +64,7 @@ import { HostGuard } from "./host-guard.js"
 import { LoreloomMcpServer } from "./loreloom-mcp-server.js"
 import { ProposalStore } from "./proposal-store.js"
 import { SettingsService } from "./settings-service.js"
+import { SkillsService } from "./skills-service.js"
 import { SseHub } from "./sse-hub.js"
 import { FileConflictError, WorkspaceError, WorkspaceService } from "./workspace-service.js"
 
@@ -76,6 +83,7 @@ export interface CreateAppOptions {
   historyService?: HistoryService
   proposalStore?: ProposalStore
   settingsService?: SettingsService
+  skillsService?: SkillsService
   mcpServer?: LoreloomMcpServer
   agentService?: AgentService
   getMcpEndpoint?: () => McpEndpointInfo | null
@@ -89,6 +97,7 @@ export interface LoreloomAppInstance {
   historyService: HistoryService
   proposalStore: ProposalStore
   settingsService: SettingsService
+  skillsService: SkillsService
   mcpServer: LoreloomMcpServer
   agentService: AgentService
   setBoundPort: (port: number) => void
@@ -105,6 +114,7 @@ export interface RunningServer {
   historyService: HistoryService
   proposalStore: ProposalStore
   settingsService: SettingsService
+  skillsService: SkillsService
   mcpServer: LoreloomMcpServer
   agentService: AgentService
   host: string
@@ -244,12 +254,20 @@ export function createApp(options: CreateAppOptions = {}): LoreloomAppInstance {
       sseHub,
     })
   const settingsService = options.settingsService ?? new SettingsService({ workspaceService, sseHub })
+  const skillsService =
+    options.skillsService ??
+    new SkillsService({
+      workspaceService,
+      settingsService,
+      sseHub,
+    })
   const mcpServer =
     options.mcpServer ??
     new LoreloomMcpServer({
       workspaceService,
       articleStore,
       proposalStore,
+      skillsService,
       sseHub,
     })
 
@@ -273,6 +291,7 @@ export function createApp(options: CreateAppOptions = {}): LoreloomAppInstance {
       articleStore,
       proposalStore,
       settingsService,
+      skillsService,
       sseHub,
       getMcpEndpoint: resolveMcpEndpoint,
     })
@@ -522,6 +541,51 @@ export function createApp(options: CreateAppOptions = {}): LoreloomAppInstance {
     })
   )
 
+  app.get(
+    "/api/skills",
+    asyncRoute<SkillsListResponse>(async (_req, res) => {
+      const response = await skillsService.listSkills()
+      res.status(200).json(response)
+    })
+  )
+
+  app.get(
+    "/api/skills/search",
+    asyncRoute<SkillsSearchResponse>(async (req, res) => {
+      const query = readQueryString(req.query.q) ?? ""
+      const response = await skillsService.searchRemoteSkills(query)
+      res.status(200).json(response)
+    })
+  )
+
+  app.post(
+    "/api/skills/install",
+    asyncRoute<InstallSkillResponse>(async (req, res) => {
+      const body = (req.body ?? {}) as Partial<InstallSkillRequest>
+      const enable = typeof body.enable === "boolean" ? body.enable : true
+      const response = await skillsService.installRemoteSkill(body.packageRef ?? "", enable)
+      res.status(201).json(response)
+    })
+  )
+
+  app.get(
+    "/api/skills/:id/content",
+    asyncRoute<SkillContentResponse>(async (req, res) => {
+      const skillId = Array.isArray(req.params.id) ? (req.params.id[0] ?? "") : (req.params.id ?? "")
+      const response = await skillsService.readSkill(skillId)
+      res.status(200).json(response)
+    })
+  )
+
+  app.delete(
+    "/api/skills/:id",
+    asyncRoute<RemoveSkillResponse>(async (req, res) => {
+      const skillId = Array.isArray(req.params.id) ? (req.params.id[0] ?? "") : (req.params.id ?? "")
+      const response = await skillsService.removeSkill(skillId)
+      res.status(200).json(response)
+    })
+  )
+
   app.all("/api/mcp", mcpServer.createExpressHandler())
 
   app.get(
@@ -670,6 +734,7 @@ export function createApp(options: CreateAppOptions = {}): LoreloomAppInstance {
     historyService,
     proposalStore,
     settingsService,
+    skillsService,
     mcpServer,
     agentService,
     setBoundPort,
@@ -694,6 +759,7 @@ export async function startServer(
     historyService,
     proposalStore,
     settingsService,
+    skillsService,
     mcpServer,
     agentService,
     setBoundPort,
@@ -759,6 +825,7 @@ export async function startServer(
     historyService,
     proposalStore,
     settingsService,
+    skillsService,
     mcpServer,
     agentService,
     host: requestedHost,

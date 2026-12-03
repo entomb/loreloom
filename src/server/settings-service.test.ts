@@ -272,6 +272,7 @@ describe("SettingsService & Slice 10 Settings/Agent integration", () => {
       defaultModel: null,
       pinnedModels: [],
       disabledProviders: [],
+      enabledSkillIds: [],
       customSystemInstructions: "",
       opencodeBinaryOverride: "",
       opencodeUrlOverride: "",
@@ -479,6 +480,65 @@ describe("SettingsService & Slice 10 Settings/Agent integration", () => {
     // Resetting clears disabledProviders back to [].
     const reset = await fixture.settingsService.resetSettings("all")
     expect(reset.settings.agent.disabledProviders).toEqual([])
+  })
+
+  it("validates, deduplicates, caps, persists, and resets agent.enabledSkillIds", async () => {
+    const fixture = await createSettingsFixture({ openWorkspace: false })
+    cleanups.push(fixture.cleanup)
+
+    await expect(
+      fixture.settingsService.updateSettings({
+        agent: { enabledSkillIds: "loreloom:writing" as unknown as string[] },
+      })
+    ).rejects.toThrow(WorkspaceError)
+
+    await expect(
+      fixture.settingsService.updateSettings({
+        agent: { enabledSkillIds: ["loreloom:writing", "   "] },
+      })
+    ).rejects.toThrow(WorkspaceError)
+
+    await expect(
+      fixture.settingsService.updateSettings({
+        agent: { enabledSkillIds: ["loreloom:bad\0skill"] },
+      })
+    ).rejects.toThrow(WorkspaceError)
+
+    const updated = await fixture.settingsService.updateSettings({
+      agent: {
+        enabledSkillIds: [
+          "  loreloom:anti-ai-slop-writing ",
+          "local:no-ai-slop",
+          "loreloom:anti-ai-slop-writing",
+          "workspace:house-style",
+        ],
+      },
+    })
+    expect(updated.settings.agent.enabledSkillIds).toEqual([
+      "loreloom:anti-ai-slop-writing",
+      "local:no-ai-slop",
+      "workspace:house-style",
+    ])
+
+    const reloadedService = new SettingsService({
+      workspaceService: fixture.workspaceService,
+      globalSettingsPath: fixture.globalSettingsPath,
+    })
+    const reloaded = await reloadedService.getSettings()
+    expect(reloaded.settings.agent.enabledSkillIds).toEqual([
+      "loreloom:anti-ai-slop-writing",
+      "local:no-ai-slop",
+      "workspace:house-style",
+    ])
+
+    const manySkills = Array.from({ length: 120 }, (_, idx) => `local:skill-${idx}`)
+    const capped = await fixture.settingsService.updateSettings({
+      agent: { enabledSkillIds: manySkills },
+    })
+    expect(capped.settings.agent.enabledSkillIds).toHaveLength(100)
+
+    const reset = await fixture.settingsService.resetSettings("all")
+    expect(reset.settings.agent.enabledSkillIds).toEqual([])
   })
 
   it("injects customSystemInstructions into AgentService prompts and re-probes OpenCode on reconnect()", async () => {
@@ -699,7 +759,7 @@ describe("SettingsService & Slice 10 Settings/Agent integration", () => {
     expect(reconnectRes.status).toBe(200)
     const reconnectPayload = (await reconnectRes.json()) as AgentStatusResponse
     expect(reconnectPayload.state).toBe("ready")
-    expect(reconnectPayload.mcpToolCount).toBe(5)
+    expect(reconnectPayload.mcpToolCount).toBe(LORELOOM_MCP_TOOL_COUNT)
     expect(reconnectPayload.providers).toHaveLength(2)
     expect(factoryCalls).toHaveLength(1)
 

@@ -2,6 +2,7 @@ import { useMemo, useState } from "react"
 import type { ReactNode } from "react"
 import {
   AlertCircle,
+  BookOpen,
   Check,
   ChevronRight,
   Keyboard,
@@ -30,14 +31,16 @@ import type {
   StudioSettingsPatch,
   UiDensity,
 } from "@shared/domain-types"
+import { SkillsSettingsSection } from "@/components/skills-settings-section"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog"
+import type { SkillsController } from "@/hooks/use-skills"
 import type { ThemeDefinition } from "@/lib/themes"
 import { THEME_DEFINITIONS } from "@/lib/themes"
 import { cn } from "@/lib/utils"
 
-export type SettingsSection = "appearance" | "editor" | "ai" | "shortcuts"
+export type SettingsSection = "appearance" | "editor" | "ai" | "skills" | "shortcuts"
 
 export interface SettingsModalProps {
   open: boolean
@@ -52,6 +55,7 @@ export interface SettingsModalProps {
   agentStatus: AgentStatusResponse | null
   isLoadingAgentStatus: boolean
   isReconnectingAgent: boolean
+  skillsController: SkillsController
   onUpdateSettings: (patch: StudioSettingsPatch) => Promise<unknown>
   onResetSettings: () => Promise<unknown>
   onReconnectAgent: () => Promise<AgentStatusResponse>
@@ -187,6 +191,12 @@ const NAV_ITEMS: ReadonlyArray<{
     label: "AI & Providers",
     subtitle: "Providers, default model & OpenCode runtime",
     icon: Sparkles,
+  },
+  {
+    id: "skills",
+    label: "Skills",
+    subtitle: "Writing skills, local discovery & skills.sh",
+    icon: BookOpen,
   },
   {
     id: "shortcuts",
@@ -487,6 +497,7 @@ function SettingsModalBody({
   agentStatus,
   isLoadingAgentStatus,
   isReconnectingAgent,
+  skillsController,
   onUpdateSettings,
   onResetSettings,
   onReconnectAgent,
@@ -626,6 +637,16 @@ function SettingsModalBody({
     void onUpdateSettings({ agent: { pinnedModels: nextPinned } })
   }
 
+  const handleToggleSkill = (skillId: string, enabled: boolean): void => {
+    const existing = settings.agent.enabledSkillIds
+    const nextEnabled = enabled
+      ? existing.includes(skillId)
+        ? existing
+        : [...existing, skillId]
+      : existing.filter(id => id !== skillId)
+    void onUpdateSettings({ agent: { enabledSkillIds: nextEnabled } })
+  }
+
   const handleSaveInstructions = async (): Promise<void> => {
     await onUpdateSettings({
       agent: { customSystemInstructions: instructionsDraft.trim() },
@@ -690,7 +711,7 @@ function SettingsModalBody({
             : "Error"
 
   const formattedRuntimeVersion = formatRuntimeVersion(agentStatus?.runtimeVersion)
-  const mcpToolCount = agentStatus?.mcpToolCount ?? 5
+  const mcpToolCount = agentStatus?.mcpToolCount ?? 6
   const mcpStatusLabel = isLoadingAgentStatus ? "checking" : (agentStatus?.mcpStatus ?? "unavailable")
   const advancedSummary = `MCP · ${mcpToolCount} tools · ${mcpStatusLabel}`
   const instructionsSummary = settings.agent.customSystemInstructions.trim().length > 0 ? "Active" : "Not set"
@@ -735,7 +756,12 @@ function SettingsModalBody({
                     />
                   ) : null}
                   <Icon className={cn("size-3.5 shrink-0", isActive && "text-accent-warm")} />
-                  <span className="truncate">{item.label}</span>
+                  <span className="min-w-0 flex-1 truncate">{item.label}</span>
+                  {item.id === "skills" && settings.agent.enabledSkillIds.length > 0 ? (
+                    <span className="shrink-0 font-mono text-[10px] text-muted-foreground">
+                      {settings.agent.enabledSkillIds.length}
+                    </span>
+                  ) : null}
                 </button>
               )
             })}
@@ -1491,6 +1517,15 @@ function SettingsModalBody({
                 </SettingsDisclosure>
               </section>
             </div>
+          ) : null}
+
+          {section === "skills" ? (
+            <SkillsSettingsSection
+              skillsController={skillsController}
+              enabledSkillIds={settings.agent.enabledSkillIds}
+              isSavingSettings={isSaving}
+              onToggleSkill={handleToggleSkill}
+            />
           ) : null}
 
           {section === "shortcuts" ? (

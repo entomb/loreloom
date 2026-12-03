@@ -20,12 +20,15 @@ import type {
   HistoryListResponse,
   HistoryRestoreRequest,
   HistoryRestoreResponse,
+  InstallSkillRequest,
+  InstallSkillResponse,
   MoveEntryRequest,
   MoveEntryResponse,
   OpenWorkspaceRequest,
   ProposalListResponse,
   ReconcileArticleRequest,
   RejectProposalResponse,
+  RemoveSkillResponse,
   ReorderDraftRequest,
   ReorderDraftResponse,
   ResetChatRequest,
@@ -34,6 +37,9 @@ import type {
   SendChatRequest,
   SendChatResponse,
   SettingsResponse,
+  SkillContentResponse,
+  SkillsListResponse,
+  SkillsSearchResponse,
   SseAgentDeltaPayload,
   SseAgentMessagePayload,
   SseAgentStatusPayload,
@@ -45,6 +51,7 @@ import type {
   SseProposalCreatedPayload,
   SseProposalUpdatedPayload,
   SseSettingsUpdatedPayload,
+  SseSkillsUpdatedPayload,
   SseWorkspaceChangedPayload,
   UpdateArticleBlueprintRequest,
   UpdateArticleContextRequest,
@@ -79,6 +86,7 @@ export interface EventSubscriptionHandlers {
   onArticleUpdated?: (payload: SseArticleUpdatedPayload) => void
   onHistoryUpdated?: (payload: SseHistoryUpdatedPayload) => void
   onSettingsUpdated?: (payload: SseSettingsUpdatedPayload) => void
+  onSkillsUpdated?: (payload: SseSkillsUpdatedPayload) => void
   onAgentDelta?: (payload: SseAgentDeltaPayload) => void
   onAgentTool?: (payload: SseAgentToolPayload) => void
   onAgentStatus?: (payload: SseAgentStatusPayload) => void
@@ -310,6 +318,45 @@ export class LoreloomApiClient {
     })
   }
 
+  /** Lists Loreloom-managed, workspace, and auto-discovered local skills via GET /api/skills. */
+  async listSkills(signal?: AbortSignal): Promise<SkillsListResponse> {
+    return this.requestJson<SkillsListResponse>("/api/skills", {
+      method: "GET",
+      signal,
+    })
+  }
+
+  /** Searches the skills.sh catalog via GET /api/skills/search?q=... */
+  async searchRemoteSkills(query: string, signal?: AbortSignal): Promise<SkillsSearchResponse> {
+    return this.requestJson<SkillsSearchResponse>(`/api/skills/search?q=${encodeURIComponent(query)}`, {
+      method: "GET",
+      signal,
+    })
+  }
+
+  /** Installs a skills.sh package into Loreloom's managed skills directory via POST /api/skills/install. */
+  async installSkill(request: InstallSkillRequest): Promise<InstallSkillResponse> {
+    return this.requestJson<InstallSkillResponse>("/api/skills/install", {
+      method: "POST",
+      body: JSON.stringify(request),
+    })
+  }
+
+  /** Removes a Loreloom-managed skill via DELETE /api/skills/:id. */
+  async removeSkill(skillId: string): Promise<RemoveSkillResponse> {
+    return this.requestJson<RemoveSkillResponse>(`/api/skills/${encodeURIComponent(skillId)}`, {
+      method: "DELETE",
+    })
+  }
+
+  /** Reads a discovered skill's SKILL.md content for preview via GET /api/skills/:id/content. */
+  async readSkillContent(skillId: string, signal?: AbortSignal): Promise<SkillContentResponse> {
+    return this.requestJson<SkillContentResponse>(`/api/skills/${encodeURIComponent(skillId)}/content`, {
+      method: "GET",
+      signal,
+    })
+  }
+
   /** Fetches OpenCode runtime availability, available models, and active turn summary via GET /api/agent/status. */
   async getAgentStatus(options: { refresh?: boolean } = {}, signal?: AbortSignal): Promise<AgentStatusResponse> {
     const query = options.refresh ? "?refresh=1" : ""
@@ -448,6 +495,15 @@ export class LoreloomApiClient {
       }
     }
 
+    const handleSkillsUpdated = (event: MessageEvent<string>): void => {
+      try {
+        const payload = JSON.parse(event.data) as SseSkillsUpdatedPayload
+        handlers.onSkillsUpdated?.(payload)
+      } catch (error) {
+        console.warn("Malformed SSE skills:updated payload:", error)
+      }
+    }
+
     const handleAgentDelta = (event: MessageEvent<string>): void => {
       try {
         const payload = JSON.parse(event.data) as SseAgentDeltaPayload
@@ -512,6 +568,7 @@ export class LoreloomApiClient {
     source.addEventListener("article:updated", handleArticleUpdated)
     source.addEventListener("history:updated", handleHistoryUpdated)
     source.addEventListener("settings:updated", handleSettingsUpdated)
+    source.addEventListener("skills:updated", handleSkillsUpdated)
     source.addEventListener("agent:delta", handleAgentDelta)
     source.addEventListener("agent:tool", handleAgentTool)
     source.addEventListener("agent:status", handleAgentStatus)
@@ -527,6 +584,7 @@ export class LoreloomApiClient {
       source.removeEventListener("article:updated", handleArticleUpdated)
       source.removeEventListener("history:updated", handleHistoryUpdated)
       source.removeEventListener("settings:updated", handleSettingsUpdated)
+      source.removeEventListener("skills:updated", handleSkillsUpdated)
       source.removeEventListener("agent:delta", handleAgentDelta)
       source.removeEventListener("agent:tool", handleAgentTool)
       source.removeEventListener("agent:status", handleAgentStatus)

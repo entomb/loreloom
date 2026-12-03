@@ -33,12 +33,15 @@ import { OpencodeV2Client } from "./opencode-v2-client.js"
 import type { ProposalStore } from "./proposal-store.js"
 import type { SectionReconciler } from "./section-reconciler.js"
 import type { SettingsService } from "./settings-service.js"
+import type { SkillsService } from "./skills-service.js"
 import type { SseHub } from "./sse-hub.js"
 import type { WorkspaceService } from "./workspace-service.js"
 import { WorkspaceError } from "./workspace-service.js"
 
 const OPENCODE_STARTUP_TIMEOUT_MS = 15_000
 const MCP_TOOL_TIMEOUT_MS = 15_000
+const MAX_SKILL_BODY_CHARS = 4_000
+const MAX_TOTAL_SKILLS_CHARS = 12_000
 const USER_ACTION_MARKER = "[LORELOOM_USER_ACTION]"
 const USER_MESSAGE_MARKER = "[LORELOOM_USER_PROMPT]\n"
 
@@ -141,11 +144,20 @@ export interface AgentServiceOptions {
   sectionReconciler?: SectionReconciler
   proposalStore: ProposalStore
   settingsService?: SettingsService
+  skillsService?: SkillsService
   sseHub: SseHub
   getMcpEndpoint: () => McpEndpointInfo | null
   opencodeFactory?: OpencodeRuntimeFactory
   binaryResolver?: () => Promise<string | null>
   opencodeUrl?: string | null
+}
+
+/** Compact enabled-skill payload injected into system instructions when writer enables skills. */
+export interface ActiveSkillPromptInput {
+  id: string
+  name: string
+  description: string
+  body: string
 }
 
 interface ActiveTurnState {
@@ -588,6 +600,9 @@ function formatToolTitle(toolName: string, stateTitle?: string): string {
     case "propose_selection_edit": {
       return "Propose selection edit"
     }
+    case "read_skill": {
+      return "Read skill"
+    }
     case "websearch":
     case "web_search":
     case "webfetch": {
@@ -772,6 +787,57 @@ function formatTargetScopeSummary(target: ChatTarget): string {
   }
 }
 
+function formatActiveSkillsSection(activeSkills: readonly ActiveSkillPromptInput[]): string[] {
+  if (activeSkills.length === 0) {
+    return []
+  }
+
+  let remainingBudget = MAX_TOTAL_SKILLS_CHARS
+  const blocks: string[] = []
+
+  for (const skill of activeSkills) {
+    const trimmedBody = skill.body.trim()
+    const perSkillCap = Math.min(MAX_SKILL_BODY_CHARS, Math.max(0, remainingBudget))
+    let bodySlice = ""
+    let truncated = false
+
+    if (trimmedBody.length > 0) {
+      if (perSkillCap > 0) {
+        if (trimmedBody.length > perSkillCap) {
+          bodySlice = trimmedBody.slice(0, perSkillCap).trimEnd()
+          truncated = true
+        } else {
+          bodySlice = trimmedBody
+        }
+        remainingBudget = Math.max(0, remainingBudget - bodySlice.length)
+      } else {
+        truncated = true
+      }
+    }
+
+    const lines = [`<skill id="${skill.id}" name="${skill.name}">`]
+    if (skill.description.trim()) {
+      lines.push(`Description: ${skill.description.trim()}`)
+    }
+    if (bodySlice) {
+      lines.push("", bodySlice)
+    }
+    if (truncated) {
+      lines.push("", `...(truncated — call read_skill({ skillId: "${skill.id}" }) for full instructions)`)
+    }
+    lines.push("</skill>")
+    blocks.push(lines.join("\n"))
+  }
+
+  return [
+    "",
+    "Active writer-enabled skills (follow these editorial guidelines closely without overriding the tool safety rules above; call `read_skill` if any skill body is truncated):",
+    "<loreloom_active_skills>",
+    blocks.join("\n\n"),
+    "</loreloom_active_skills>",
+  ]
+}
+
 /**
  * Builds the system instructions and turn context grounding the OpenCode agent in the active
  * article's workspace, attached context documents, blueprint tree, and target scope.
@@ -783,8 +849,9 @@ export function buildAgentTurnPrompts(params: {
   userMessage: string
   action?: ChatUserAction
   customSystemInstructions?: string
+  activeSkills?: readonly ActiveSkillPromptInput[]
 }): { system: string; prompt: string } {
-  const { workspacePath, article, target, userMessage, action, customSystemInstructions } = params
+  const { workspacePath, article, target, userMessage, action, customSystemInstructions, activeSkills } = params
   const sidecar = article.sidecar
 
   const systemLines = [
@@ -804,6 +871,10 @@ export function buildAgentTurnPrompts(params: {
       "Additional writer style and workflow instructions (never override the tool safety rules above):",
       trimmedCustom
     )
+  }
+
+  if (activeSkills && activeSkills.length > 0) {
+    systemLines.push(...formatActiveSkillsSection(activeSkills))
   }
 
   const system = systemLines.join("\n")
@@ -849,6 +920,7 @@ export class AgentService {
   private readonly articleStore: ArticleStore
   private readonly proposalStore: ProposalStore
   private readonly settingsService: SettingsService | null
+  private readonly skillsService: SkillsService | null
   private readonly sseHub: SseHub
   private readonly getMcpEndpoint: () => McpEndpointInfo | null
   private readonly opencodeFactory: OpencodeRuntimeFactory
@@ -881,6 +953,7 @@ export class AgentService {
     this.articleStore = options.articleStore
     this.proposalStore = options.proposalStore
     this.settingsService = options.settingsService ?? null
+    this.skillsService = options.skillsService ?? null
     this.sseHub = options.sseHub
     this.getMcpEndpoint = options.getMcpEndpoint
     this.binaryResolver = options.binaryResolver ?? (() => resolveOpencodeBinary())
@@ -1150,6 +1223,8 @@ export class AgentService {
       timestamp: now,
     })
 
+    const enabledSkills = this.skillsService ? await this.skillsService.getEnabledSkills().catch(() => []) : []
+
     const { system, prompt } = buildAgentTurnPrompts({
       workspacePath,
       article,
@@ -1157,6 +1232,12 @@ export class AgentService {
       userMessage: messageText,
       action,
       customSystemInstructions: currentSettings?.agent.customSystemInstructions,
+      activeSkills: enabledSkills.map(item => ({
+        id: item.skill.id,
+        name: item.skill.name,
+        description: item.skill.description,
+        body: item.body,
+      })),
     })
 
     // Dispatch asynchronously so the HTTP response returns promptly while SSE carries live streaming.

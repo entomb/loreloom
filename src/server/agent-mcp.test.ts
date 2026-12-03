@@ -15,13 +15,20 @@ import type {
   SseEventName,
 } from "../shared/api-contracts.js"
 import type { OpencodeClientLike, OpencodeRuntimeFactory } from "./agent-service.js"
-import { AgentService, formatAgentErrorMessage, resolveOpencodeBinary, selectDefaultModel } from "./agent-service.js"
+import {
+  AgentService,
+  buildAgentTurnPrompts,
+  formatAgentErrorMessage,
+  resolveOpencodeBinary,
+  selectDefaultModel,
+} from "./agent-service.js"
 import { ArticleStore } from "./article-store.js"
 import { createApp } from "./index.js"
 import { LoreloomMcpServer } from "./loreloom-mcp-server.js"
 import { OpencodeV2Client } from "./opencode-v2-client.js"
 import { ProposalStore } from "./proposal-store.js"
 import { SettingsService } from "./settings-service.js"
+import { SkillsService } from "./skills-service.js"
 import { SseHub } from "./sse-hub.js"
 import { WorkspaceService } from "./workspace-service.js"
 
@@ -350,6 +357,7 @@ describe("LoreloomMcpServer tools and Streamable HTTP auth", () => {
       "get_section",
       "propose_section_edit",
       "propose_selection_edit",
+      "read_skill",
       "update_blueprint",
     ])
 
@@ -2166,5 +2174,211 @@ describe("formatAgentErrorMessage, resolveOpencodeBinary, and OpencodeV2Client",
     })
     const reenabledStatus = await agentService.getStatus()
     expect(reenabledStatus.defaultModel).toEqual({ providerID: "opencode-go", modelID: "glm-5.3-flash" })
+  })
+
+  it("injects zero skill text when none enabled, injects enabled skills cleanly, and restricts MCP read_skill to enabled skills", async () => {
+    const fixture = await createWorkspaceFixture()
+    cleanups.push(fixture.cleanup)
+
+    const tempSkillsRoot = path.join(fixture.rootDir, ".loreloom", "test-skills-root")
+    const managedSkillsDir = path.join(tempSkillsRoot, "managed")
+    const localSkillsDir = path.join(tempSkillsRoot, "local")
+    await fs.mkdir(path.join(managedSkillsDir, "anti-ai"), { recursive: true })
+    await fs.mkdir(path.join(localSkillsDir, "disabled-local"), { recursive: true })
+
+    await fs.writeFile(
+      path.join(managedSkillsDir, "anti-ai", "SKILL.md"),
+      [
+        "---",
+        "name: Anti-AI Prose",
+        "description: Eliminate hollow AI tropes.",
+        "---",
+        "",
+        "Never use 'delve', 'tapestry', or 'in conclusion'. Prefer concrete verbs.",
+      ].join("\n"),
+      "utf8"
+    )
+    await fs.writeFile(
+      path.join(localSkillsDir, "disabled-local", "SKILL.md"),
+      [
+        "---",
+        "name: Disabled Local Skill",
+        "description: Must never leak while disabled.",
+        "---",
+        "",
+        "SECRET_LOCAL_SKILL_INSTRUCTION_SHOULD_NOT_APPEAR",
+      ].join("\n"),
+      "utf8"
+    )
+
+    const settingsService = new SettingsService({
+      workspaceService: fixture.workspaceService,
+      sseHub: fixture.sseHub,
+      globalSettingsPath: path.join(tempSkillsRoot, "settings.json"),
+    })
+    const skillsService = new SkillsService({
+      workspaceService: fixture.workspaceService,
+      settingsService,
+      sseHub: fixture.sseHub,
+      managedSkillsDir,
+      localSkillRoots: [{ dir: localSkillsDir, label: "Local (~/.agents)" }],
+    })
+
+    // 1. Verify MCP `read_skill` rejects disabled skills and allows enabled skills.
+    const mcpWithSkills = new LoreloomMcpServer({
+      workspaceService: fixture.workspaceService,
+      articleStore: fixture.articleStore,
+      proposalStore: fixture.proposalStore,
+      skillsService,
+      sseHub: fixture.sseHub,
+    })
+    const mcp = mcpWithSkills.createMcpServer()
+    const mcpClient = new Client({ name: "vitest-mcp-skills", version: "0.1.0" })
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
+    await mcp.connect(serverTransport)
+    await mcpClient.connect(clientTransport)
+    cleanups.push(async () => {
+      await mcpClient.close()
+      await mcp.close()
+      await mcpWithSkills.close()
+    })
+
+    const disabledRead = await mcpClient.callTool({
+      name: "read_skill",
+      arguments: { skillId: "local:disabled-local" },
+    })
+    expect(disabledRead).toMatchObject({ isError: true })
+
+    // 2. Verify AgentService injects ZERO skill text when 0 skills are enabled.
+    const capturedSystems: Array<string | undefined> = []
+    const eventQueue = new MockEventQueue<Event>()
+    const mockClient: OpencodeClientLike = {
+      config: {
+        providers: async () => ({
+          data: { providers: createMockProviders(), default: { "opencode-go": "glm-5.3-flash" } },
+        }),
+      },
+      session: {
+        create: async () => ({ data: { id: "ses_skills_test" } }),
+        messages: async () => ({ data: [] }),
+        prompt: async req => {
+          capturedSystems.push(req.body?.system)
+          return {
+            data: {
+              info: {
+                id: `msg_a_${capturedSystems.length}`,
+                sessionID: req.path.id,
+                role: "assistant",
+                time: { created: Date.now(), completed: Date.now() },
+                parentID: "",
+                modelID: "glm-5.3-flash",
+                providerID: "opencode-go",
+                mode: "build",
+                path: { cwd: "", root: "" },
+                cost: 0,
+                tokens: { input: 10, output: 10, reasoning: 0, cache: { read: 0, write: 0 } },
+              },
+              parts: [
+                {
+                  id: `prt_${capturedSystems.length}`,
+                  sessionID: req.path.id,
+                  messageID: `msg_a_${capturedSystems.length}`,
+                  type: "text",
+                  text: "Done.",
+                },
+              ],
+            },
+          }
+        },
+        abort: async () => ({ data: true }),
+      },
+      event: {
+        subscribe: async options => ({
+          stream: eventQueue.stream(options?.signal),
+        }),
+      },
+    }
+
+    const agentService = new AgentService({
+      workspaceService: fixture.workspaceService,
+      articleStore: fixture.articleStore,
+      proposalStore: fixture.proposalStore,
+      settingsService,
+      skillsService,
+      sseHub: fixture.sseHub,
+      getMcpEndpoint: () => ({ url: "http://127.0.0.1:3141/api/mcp", token: "tok" }),
+      binaryResolver: async () => "/usr/local/bin/opencode",
+      opencodeUrl: null,
+      opencodeFactory: async () => ({
+        client: mockClient,
+        serverUrl: "http://127.0.0.1:49997",
+        close: () => {
+          eventQueue.close()
+        },
+      }),
+    })
+    cleanups.push(() => agentService.close())
+
+    await agentService.sendMessage({
+      path: "posts/launch.md",
+      message: "Tighten the opening.",
+    })
+    await waitForCondition(() => capturedSystems.length === 1)
+    expect(capturedSystems[0]).not.toContain("<loreloom_active_skills>")
+    expect(capturedSystems[0]).not.toContain("Anti-AI Prose")
+    expect(capturedSystems[0]).not.toContain("SECRET_LOCAL_SKILL_INSTRUCTION_SHOULD_NOT_APPEAR")
+
+    // 3. Enable ONLY `loreloom:anti-ai` -> AgentService injects it, MCP `read_skill` allows it, disabled local skill stays excluded.
+    await settingsService.updateSettings({
+      agent: { enabledSkillIds: ["loreloom:anti-ai"] },
+    })
+
+    const enabledRead = await mcpClient.callTool({
+      name: "read_skill",
+      arguments: { skillId: "loreloom:anti-ai" },
+    })
+    expect(Boolean(enabledRead.isError)).toBe(false)
+    const enabledReadJson = JSON.parse((enabledRead.content as Array<{ text: string }>)[0]!.text) as {
+      id: string
+      name: string
+      content: string
+    }
+    expect(enabledReadJson.id).toBe("loreloom:anti-ai")
+    expect(enabledReadJson.content).toContain("Never use 'delve'")
+
+    const stillDisabledRead = await mcpClient.callTool({
+      name: "read_skill",
+      arguments: { skillId: "local:disabled-local" },
+    })
+    expect(stillDisabledRead).toMatchObject({ isError: true })
+
+    await agentService.sendMessage({
+      path: "posts/launch.md",
+      message: "Polish the second section.",
+    })
+    await waitForCondition(() => capturedSystems.length === 2)
+    expect(capturedSystems[1]).toContain("<loreloom_active_skills>")
+    expect(capturedSystems[1]).toContain('id="loreloom:anti-ai"')
+    expect(capturedSystems[1]).toContain("Never use 'delve'")
+    expect(capturedSystems[1]).not.toContain("SECRET_LOCAL_SKILL_INSTRUCTION_SHOULD_NOT_APPEAR")
+
+    // 4. Long enabled skill body is safely capped and points to `read_skill`.
+    const article = await fixture.articleStore.getSidecar("posts/launch.md")
+    const longBuilt = buildAgentTurnPrompts({
+      workspacePath: fixture.rootDir,
+      article,
+      target: { kind: "article" },
+      userMessage: "Polish.",
+      activeSkills: [
+        {
+          id: "loreloom:long-style-guide",
+          name: "Long Style Guide",
+          description: "Comprehensive publication guide.",
+          body: "Rule line. ".repeat(600),
+        },
+      ],
+    })
+    expect(longBuilt.system).toContain("<loreloom_active_skills>")
+    expect(longBuilt.system).toContain('read_skill({ skillId: "loreloom:long-style-guide" })')
   })
 })

@@ -1,6 +1,7 @@
 import { useMemo } from "react"
 import { Command } from "cmdk"
 import {
+  BookOpen,
   Check,
   Clock,
   Code2,
@@ -715,6 +716,17 @@ export function CommandPalette({
                     <span className="flex items-center gap-2">
                       <Sparkles className="size-3.5 text-accent-warm" />
                       <span>AI &amp; OpenCode Provider Settings</span>
+                    </span>
+                  </Command.Item>
+
+                  <Command.Item
+                    value="agent writing skills skills.sh local discover install settings"
+                    onSelect={() => runAndClose(() => onOpenSettings("skills"))}
+                    className={ITEM_CLASS}
+                  >
+                    <span className="flex items-center gap-2">
+                      <BookOpen className="size-3.5 text-accent-warm" />
+                      <span>Agent Writing Skills (skills.sh)</span>
                     </span>
                   </Command.Item>
 

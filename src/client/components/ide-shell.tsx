@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
+  BookOpen,
   Check,
   ChevronDown,
   Command as CommandIcon,
@@ -61,6 +62,7 @@ import { useDesktopBackend } from "@/hooks/use-desktop-backend"
 import { useHistory } from "@/hooks/use-history"
 import { useServerStatus } from "@/hooks/use-server-status"
 import { useSettings } from "@/hooks/use-settings"
+import { useSkills } from "@/hooks/use-skills"
 import { useWorkspace } from "@/hooks/use-workspace"
 import { formatBrowserRuntimeHostLabel } from "@/lib/desktop-bridge"
 import { copyArticleHtml, copyCleanMarkdown, copyTextToClipboard, downloadMarkdownFile } from "@/lib/export-article"
@@ -179,6 +181,10 @@ export function IdeShell() {
     resetSettings: resetStudioSettings,
     clearError: handleClearSettingsError,
   } = settingsController
+  const skillsController = useSkills({
+    workspacePath: workspaceController.workspace?.path ?? null,
+    enabledSkillIds: settings.agent.enabledSkillIds,
+  })
   const activeThemeDef = getThemeDefinition(settings.theme)
   const articleController = useArticle(workspaceController.activeFilePath)
   const {
@@ -425,6 +431,7 @@ export function IdeShell() {
     onArticleUpdated: handleArticleUpdated,
     onHistoryUpdated: handleHistoryUpdated,
     onSettingsUpdated: settingsController.handleSettingsUpdated,
+    onSkillsUpdated: skillsController.handleSkillsUpdated,
     onAgentDelta: handleAgentDelta,
     onAgentTool: handleAgentTool,
     onAgentStatus: handleAgentStatus,
@@ -1675,6 +1682,25 @@ export function IdeShell() {
                 </button>
               </Tooltip>
 
+              {settings.agent.enabledSkillIds.length > 0 ? (
+                <Tooltip
+                  content={`${settings.agent.enabledSkillIds.length} active writing ${settings.agent.enabledSkillIds.length === 1 ? "skill" : "skills"} — open Settings → Skills`}
+                  side="top"
+                >
+                  <button
+                    type="button"
+                    onClick={() => handleOpenSettings("skills")}
+                    className="hidden items-center gap-1 rounded px-1.5 py-0.5 transition-colors hover:bg-surface-hover hover:text-foreground md:inline-flex"
+                  >
+                    <BookOpen className="size-2.5 text-accent-warm" />
+                    <span>
+                      {settings.agent.enabledSkillIds.length}{" "}
+                      {settings.agent.enabledSkillIds.length === 1 ? "skill" : "skills"}
+                    </span>
+                  </button>
+                </Tooltip>
+              ) : null}
+
               <span className="hidden text-border-strong md:inline">|</span>
 
               <ThemeQuickPicker
@@ -1829,6 +1855,7 @@ export function IdeShell() {
           agentStatus={agentChatController.agentStatus}
           isLoadingAgentStatus={agentChatController.isLoadingStatus}
           isReconnectingAgent={agentChatController.isReconnecting}
+          skillsController={skillsController}
           onUpdateSettings={handleUpdateSettings}
           onResetSettings={handleResetSettings}
           onReconnectAgent={handleReconnectAgent}

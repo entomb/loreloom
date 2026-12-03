@@ -205,6 +205,7 @@ export const DEFAULT_STUDIO_SETTINGS: StudioSettings = {
     defaultModel: null,
     pinnedModels: [],
     disabledProviders: [],
+    enabledSkillIds: [],
     customSystemInstructions: "",
     opencodeBinaryOverride: "",
     opencodeUrlOverride: "",

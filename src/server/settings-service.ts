@@ -32,6 +32,7 @@ const MAX_FONT_SIZE = 20
 const MAX_CUSTOM_INSTRUCTIONS_LENGTH = 10_000
 const MAX_PINNED_MODELS = 50
 const MAX_DISABLED_PROVIDERS = 100
+const MAX_ENABLED_SKILL_IDS = 100
 
 const VALID_THEMES = new Set<ThemeId>([
   "obsidian",
@@ -80,6 +81,7 @@ export function createDefaultStudioSettings(): StudioSettings {
       defaultModel: null,
       pinnedModels: [],
       disabledProviders: [],
+      enabledSkillIds: [],
       customSystemInstructions: "",
       opencodeBinaryOverride: "",
       opencodeUrlOverride: "",
@@ -173,6 +175,41 @@ function normalizeDisabledProviders(raw: unknown, strict: boolean): string[] | u
       seen.add(normalized)
       deduped.push(normalized)
       if (deduped.length >= MAX_DISABLED_PROVIDERS) {
+        break
+      }
+    }
+  }
+  return deduped
+}
+
+function normalizeEnabledSkillIds(raw: unknown, strict: boolean): string[] | undefined {
+  if (!Array.isArray(raw)) {
+    if (strict) {
+      throw new WorkspaceError("Invalid agent.enabledSkillIds: expected an array.", 400)
+    }
+    return undefined
+  }
+
+  const deduped: string[] = []
+  const seen = new Set<string>()
+  for (const item of raw) {
+    if (typeof item !== "string" || item.includes("\0")) {
+      if (strict) {
+        throw new WorkspaceError("Invalid agent.enabledSkillIds[]: expected a non-empty string.", 400)
+      }
+      continue
+    }
+    const normalized = item.trim()
+    if (!normalized) {
+      if (strict) {
+        throw new WorkspaceError("Invalid agent.enabledSkillIds[]: expected a non-empty string.", 400)
+      }
+      continue
+    }
+    if (!seen.has(normalized)) {
+      seen.add(normalized)
+      deduped.push(normalized)
+      if (deduped.length >= MAX_ENABLED_SKILL_IDS) {
         break
       }
     }
@@ -351,6 +388,13 @@ function validateAgentPatch(raw: unknown, strict: boolean): AgentSettingsPatch {
     }
   }
 
+  if (raw.enabledSkillIds !== undefined) {
+    const normalized = normalizeEnabledSkillIds(raw.enabledSkillIds, strict)
+    if (normalized !== undefined) {
+      result.enabledSkillIds = normalized
+    }
+  }
+
   if (raw.customSystemInstructions !== undefined) {
     if (typeof raw.customSystemInstructions === "string") {
       result.customSystemInstructions = raw.customSystemInstructions.trim().slice(0, MAX_CUSTOM_INSTRUCTIONS_LENGTH)
@@ -428,6 +472,7 @@ function mergeStudioSettings(base: StudioSettings, ...patches: StudioSettingsPat
       defaultModel: base.agent.defaultModel ? { ...base.agent.defaultModel } : null,
       pinnedModels: base.agent.pinnedModels.map(item => ({ ...item })),
       disabledProviders: [...base.agent.disabledProviders],
+      enabledSkillIds: [...base.agent.enabledSkillIds],
     },
   }
 
@@ -455,6 +500,8 @@ function mergeStudioSettings(base: StudioSettings, ...patches: StudioSettingsPat
           patch.agent?.disabledProviders !== undefined
             ? [...patch.agent.disabledProviders]
             : merged.agent.disabledProviders,
+        enabledSkillIds:
+          patch.agent?.enabledSkillIds !== undefined ? [...patch.agent.enabledSkillIds] : merged.agent.enabledSkillIds,
       },
     }
   }

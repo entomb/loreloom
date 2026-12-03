@@ -7,6 +7,7 @@ import type { BlueprintNode } from "../shared/domain-types.js"
 import type { ArticleStore } from "./article-store.js"
 import type { ProposalStore } from "./proposal-store.js"
 import { orderBlueprintNodesPreOrder, SectionReconciler } from "./section-reconciler.js"
+import type { SkillsService } from "./skills-service.js"
 import type { SseHub } from "./sse-hub.js"
 import type { WorkspaceService } from "./workspace-service.js"
 
@@ -15,13 +16,14 @@ const MCP_SERVER_VERSION = "0.1.0"
 const ATX_HEADING_LINE_RE = /^ {0,3}#{1,6}[ \t]+(.+?)(?:[ \t]+#+[ \t]*)?$/
 
 /** Number of Loreloom MCP tools registered on every server instance. */
-export const LORELOOM_MCP_TOOL_COUNT = 5
+export const LORELOOM_MCP_TOOL_COUNT = 6
 
 export interface LoreloomMcpServerOptions {
   workspaceService: WorkspaceService
   articleStore: ArticleStore
   sectionReconciler?: SectionReconciler
   proposalStore: ProposalStore
+  skillsService?: SkillsService
   sseHub?: SseHub
   authToken?: string
 }
@@ -297,7 +299,7 @@ function applyBlueprintOperations(
 }
 
 /**
- * Local Model Context Protocol server exposing Loreloom's 5 blueprint and edit-proposal tools
+ * Local Model Context Protocol server exposing Loreloom's 6 blueprint, edit-proposal, and skill tools
  * to OpenCode over loopback Streamable HTTP protected by an ephemeral Bearer token.
  * Keeps user workspaces 100% free of `.opencode/` config files and routes every prose edit
  * through `ProposalStore` rather than silently overwriting `.md` files.
@@ -307,6 +309,7 @@ export class LoreloomMcpServer {
   private readonly articleStore: ArticleStore
   private readonly sectionReconciler: SectionReconciler
   private readonly proposalStore: ProposalStore
+  private readonly skillsService: SkillsService | null
   private readonly sseHub: SseHub | null
   private readonly authToken: string
   private readonly activeTransports = new Set<StreamableHTTPServerTransport>()
@@ -316,6 +319,7 @@ export class LoreloomMcpServer {
     this.articleStore = options.articleStore
     this.sectionReconciler = options.sectionReconciler ?? new SectionReconciler()
     this.proposalStore = options.proposalStore
+    this.skillsService = options.skillsService ?? null
     this.sseHub = options.sseHub ?? null
     this.authToken = options.authToken ?? crypto.randomBytes(32).toString("hex")
   }
@@ -461,6 +465,26 @@ export class LoreloomMcpServer {
       async args => {
         try {
           const result = await this.handleProposeSelectionEdit(args)
+          return formatToolJson(result)
+        } catch (error) {
+          return formatToolError(getErrorMessage(error))
+        }
+      }
+    )
+
+    server.registerTool(
+      "read_skill",
+      {
+        title: "Read Active Skill",
+        description:
+          "Returns the full SKILL.md instructions for a currently enabled Loreloom writing skill. Only skills enabled in Settings -> Skills can be read.",
+        inputSchema: {
+          skillId: z.string().min(1).describe("Enabled skill ID listed in <loreloom_active_skills>."),
+        },
+      },
+      async ({ skillId }) => {
+        try {
+          const result = await this.handleReadSkill(skillId)
           return formatToolJson(result)
         } catch (error) {
           return formatToolError(getErrorMessage(error))
@@ -758,6 +782,20 @@ export class LoreloomMcpServer {
       matchCount,
       rationale: proposal.rationale,
       summary: `Created pending selection proposal ${proposal.id} (${matchCount} match${matchCount === 1 ? "" : "es"} in ${article.sidecar.filePath}). Awaiting writer review — disk file was not modified.`,
+    }
+  }
+
+  private async handleReadSkill(skillId: string) {
+    if (!this.skillsService) {
+      throw new Error("Skills service is not configured on this Loreloom server.")
+    }
+    const { skill, content } = await this.skillsService.readEnabledSkill(skillId)
+    return {
+      id: skill.id,
+      name: skill.name,
+      description: skill.description,
+      source: skill.source,
+      content,
     }
   }
 }

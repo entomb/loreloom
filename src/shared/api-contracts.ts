@@ -7,10 +7,12 @@ import type {
   ChatTarget,
   ChatToolActivity,
   ChatUserAction,
+  DiscoveredSkill,
   EditProposal,
   HistoryEntry,
   ParsedMarkdownSection,
   RecentWorkspace,
+  RemoteSkillResult,
   SectionGutterItem,
   StudioSettings,
   StudioSettingsPatch,
@@ -465,6 +467,53 @@ export interface SseSettingsUpdatedPayload {
   timestamp: string
 }
 
+/** Response returned by GET /api/skills listing discovered and installed skills. */
+export interface SkillsListResponse {
+  skills: DiscoveredSkill[]
+  enabledSkillIds: string[]
+  managedSkillsDir: string
+  updatedAt: string
+}
+
+/** Response returned by GET /api/skills/search?q=... querying skills.sh. */
+export interface SkillsSearchResponse {
+  query: string
+  results: RemoteSkillResult[]
+}
+
+/** Request payload for POST /api/skills/install. */
+export interface InstallSkillRequest {
+  packageRef: string
+  enable?: boolean
+}
+
+/** Response returned by POST /api/skills/install after installing a remote skill. */
+export interface InstallSkillResponse {
+  skill: DiscoveredSkill
+  skills: DiscoveredSkill[]
+  enabledSkillIds: string[]
+}
+
+/** Response returned by DELETE /api/skills/:id after removing a Loreloom-managed skill. */
+export interface RemoveSkillResponse {
+  removedId: string
+  skills: DiscoveredSkill[]
+  enabledSkillIds: string[]
+}
+
+/** Response returned by GET /api/skills/:id/content for inspecting SKILL.md instructions. */
+export interface SkillContentResponse {
+  skill: DiscoveredSkill
+  content: string
+}
+
+/** Notification emitted over GET /api/events when managed skills are installed or removed. */
+export interface SseSkillsUpdatedPayload {
+  skills: DiscoveredSkill[]
+  enabledSkillIds: string[]
+  timestamp: string
+}
+
 export type SseEventMap = {
   connected: SseConnectedPayload
   heartbeat: SseHeartbeatPayload
@@ -472,6 +521,7 @@ export type SseEventMap = {
   "article:updated": SseArticleUpdatedPayload
   "history:updated": SseHistoryUpdatedPayload
   "settings:updated": SseSettingsUpdatedPayload
+  "skills:updated": SseSkillsUpdatedPayload
   "agent:delta": SseAgentDeltaPayload
   "agent:tool": SseAgentToolPayload
   "agent:status": SseAgentStatusPayload

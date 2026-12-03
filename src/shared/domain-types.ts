@@ -230,9 +230,39 @@ export interface AgentSettings {
   defaultModel: AgentModelRef | null
   pinnedModels: AgentModelRef[]
   disabledProviders: string[]
+  enabledSkillIds: string[]
   customSystemInstructions: string
   opencodeBinaryOverride: string
   opencodeUrlOverride: string
+}
+
+/** Origin classification for a discovered or installed agent skill. */
+export type SkillSource = "loreloom" | "workspace" | "local"
+
+/** Local, workspace, or Loreloom-installed agent skill discovered from SKILL.md. */
+export interface DiscoveredSkill {
+  id: string
+  name: string
+  description: string
+  source: SkillSource
+  sourceLabel: string
+  filePath: string
+  directoryPath: string
+  packageRef?: string
+  removable: boolean
+  enabled: boolean
+}
+
+/** Remote skill entry returned when searching the skills.sh directory. */
+export interface RemoteSkillResult {
+  id: string
+  name: string
+  packageRef: string
+  owner: string
+  repo: string
+  description: string
+  installs: number | null
+  url: string
 }
 
 /** Partial update payload for patching AgentSettings fields. */
