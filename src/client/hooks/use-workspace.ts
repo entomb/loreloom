@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import type { SseWorkspaceChangedPayload, WorkspaceFileResponse, WorkspaceStateResponse } from "@shared/api-contracts"
 import type { RecentWorkspace, WorkspaceInfo, WorkspaceTreeNode } from "@shared/domain-types"
+import type { WriteFileApiOptions } from "@/lib/api"
 import { loreloomApi } from "@/lib/api"
 
 const LAST_WORKSPACE_STORAGE_KEY = "loreloom:last-workspace"
@@ -64,6 +65,8 @@ export interface WorkspaceController {
   openWorkspace: (dirPath: string) => Promise<void>
   refreshWorkspace: () => Promise<void>
   selectFile: (filePath: string) => Promise<void>
+  saveFile: (filePath: string, content: string, options?: WriteFileApiOptions) => Promise<WorkspaceFileResponse>
+  acceptDiskFile: (file: WorkspaceFileResponse) => void
   createFile: (filePath: string, content?: string) => Promise<void>
   createFolder: (folderPath: string) => Promise<void>
   renameEntry: (oldPath: string, newName: string) => Promise<void>
@@ -261,6 +264,26 @@ export function useWorkspace(): WorkspaceController {
     [loadFile]
   )
 
+  const saveFile = useCallback(
+    async (filePath: string, content: string, options?: WriteFileApiOptions): Promise<WorkspaceFileResponse> => {
+      const saved = await loreloomApi.writeFile(filePath, content, options)
+      if (activeFilePathRef.current === saved.path) {
+        activeFileHashRef.current = saved.hash
+        setActiveFile(saved)
+      }
+      return saved
+    },
+    []
+  )
+
+  const acceptDiskFile = useCallback((file: WorkspaceFileResponse): void => {
+    if (activeFilePathRef.current === file.path) {
+      activeFileHashRef.current = file.hash
+      setActiveFile(file)
+      setLastSyncedAt(new Date().toISOString())
+    }
+  }, [])
+
   const createFile = useCallback(
     async (filePath: string, content = ""): Promise<void> => {
       const normalized = filePath.trim().replace(/^\/+/, "")
@@ -409,6 +432,8 @@ export function useWorkspace(): WorkspaceController {
     openWorkspace,
     refreshWorkspace,
     selectFile,
+    saveFile,
+    acceptDiskFile,
     createFile,
     createFolder,
     renameEntry,

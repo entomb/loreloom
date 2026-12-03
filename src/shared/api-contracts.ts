@@ -1,4 +1,4 @@
-import type { RecentWorkspace, WorkspaceInfo, WorkspaceTreeNode } from "./domain-types.js"
+import type { ArticleSidecar, RecentWorkspace, WorkspaceInfo, WorkspaceTreeNode } from "./domain-types.js"
 
 export type ServerMode = "development" | "production"
 
@@ -57,6 +57,44 @@ export interface WorkspaceFileResponse {
 export interface WriteFileRequest {
   path: string
   content: string
+  /** Optional SHA-256 hash of the previously loaded version to guard against overwriting external edits. */
+  expectedHash?: string
+}
+
+/** Error response returned with HTTP 409 when PUT /api/workspace/file detects an external disk edit. */
+export interface FileConflictResponse extends ApiErrorResponse {
+  code: "FILE_CONFLICT"
+  latestFile: WorkspaceFileResponse
+}
+
+/** Resolution details for a single attached context path (folder or Markdown file). */
+export interface ContextPathResolution {
+  /** Workspace-relative POSIX path as stored in sidecar.contextPaths. */
+  path: string
+  /** Whether the path currently resolves to a folder, a Markdown file, or a missing entry on disk. */
+  kind: "folder" | "file" | "missing"
+  /** Resolved workspace-relative Markdown file paths contributed by this entry. */
+  resolvedFiles: string[]
+  /** Number of Markdown files resolved from this entry. */
+  fileCount: number
+}
+
+/** Response returned by GET /api/article and PUT /api/article/context. */
+export interface ArticleSidecarResponse {
+  sidecar: ArticleSidecar
+  /** False when returning an unsaved virtual default (not yet written to .loreloom/articles/). */
+  persisted: boolean
+  /** Deduplicated sorted workspace-relative POSIX paths of all resolved Markdown context files. */
+  resolvedContextFiles: string[]
+  /** Per-entry breakdown for showing folder/file counts and missing-path warnings in the UI. */
+  contextResolutions: ContextPathResolution[]
+}
+
+/** Request payload for PUT /api/article/context. */
+export interface UpdateArticleContextRequest {
+  path: string
+  contextPaths: string[]
+  thesis?: string
 }
 
 /** Request payload for POST /api/workspace/files. */
@@ -120,10 +158,18 @@ export interface SseWorkspaceChangedPayload {
   timestamp: string
 }
 
+/** Notification emitted over GET /api/events when an article sidecar is persisted or remapped. */
+export interface SseArticleUpdatedPayload {
+  articleId: string
+  filePath: string
+  updatedAt: string
+}
+
 export type SseEventMap = {
   connected: SseConnectedPayload
   heartbeat: SseHeartbeatPayload
   "workspace:changed": SseWorkspaceChangedPayload
+  "article:updated": SseArticleUpdatedPayload
 }
 
 export type SseEventName = keyof SseEventMap

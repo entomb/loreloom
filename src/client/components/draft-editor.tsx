@@ -1,0 +1,823 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import type { FormEvent } from "react"
+import { Placeholder } from "@tiptap/extension-placeholder"
+import { Markdown } from "@tiptap/markdown"
+import { EditorContent, useEditor, useEditorState } from "@tiptap/react"
+import { StarterKit } from "@tiptap/starter-kit"
+import {
+  AlertTriangle,
+  Bold,
+  Check,
+  Code,
+  Code2,
+  FileCode2,
+  Heading1,
+  Heading2,
+  Heading3,
+  Heading4,
+  Italic,
+  Link2,
+  List,
+  ListOrdered,
+  Loader2,
+  Minus,
+  PenLine,
+  Quote,
+  Redo2,
+  RefreshCw,
+  Save,
+  Undo2,
+  Unlink,
+  X,
+} from "lucide-react"
+import type { WorkspaceFileResponse } from "@shared/api-contracts"
+import { Button } from "@/components/ui/button"
+import { Tooltip } from "@/components/ui/tooltip"
+import type { WriteFileApiOptions } from "@/lib/api"
+import { FileConflictApiError } from "@/lib/api"
+import { cn } from "@/lib/utils"
+
+type EditorMode = "rich" | "source"
+
+const AUTOSAVE_DEBOUNCE_MS = 1200
+
+export interface DraftEditorProps {
+  file: WorkspaceFileResponse
+  onSaveFile: (filePath: string, content: string, options?: WriteFileApiOptions) => Promise<WorkspaceFileResponse>
+  onAcceptDiskFile: (file: WorkspaceFileResponse) => void
+  onDraftContentChange?: (content: string) => void
+}
+
+function formatSerializedMarkdown(markdown: string): string {
+  if (markdown.length === 0) {
+    return ""
+  }
+  return markdown.endsWith("\n") ? markdown : `${markdown}\n`
+}
+
+/**
+ * TipTap v3 OSS Markdown editor with Rich/Source toggle, compact formatting toolbar,
+ * debounced autosave + Cmd/Ctrl+S, and non-destructive external edit conflict resolution.
+ */
+export function DraftEditor({ file, onSaveFile, onAcceptDiskFile, onDraftContentChange }: DraftEditorProps) {
+  const [mode, setMode] = useState<EditorMode>("rich")
+  const [draftContent, setDraftContent] = useState(file.content)
+  const [baseContent, setBaseContent] = useState(file.content)
+  const [baseHash, setBaseHash] = useState(file.hash)
+  const [isSaving, setIsSaving] = useState(false)
+  const [saveError, setSaveError] = useState<string | null>(null)
+  const [conflictFile, setConflictFile] = useState<WorkspaceFileResponse | null>(null)
+  const [linkBarOpen, setLinkBarOpen] = useState(false)
+  const [linkUrlInput, setLinkUrlInput] = useState("")
+
+  const filePathRef = useRef(file.path)
+  const draftContentRef = useRef(draftContent)
+  const baseContentRef = useRef(baseContent)
+  const baseHashRef = useRef(baseHash)
+  const isSavingRef = useRef(isSaving)
+  const conflictFileRef = useRef(conflictFile)
+  const isSyncingFromExternalRef = useRef(false)
+  const autosaveTimerRef = useRef<number | null>(null)
+  const linkInputRef = useRef<HTMLInputElement | null>(null)
+  const onDraftContentChangeRef = useRef(onDraftContentChange)
+  const onSaveFileRef = useRef(onSaveFile)
+
+  const isDirty = draftContent !== baseContent
+
+  useEffect(() => {
+    draftContentRef.current = draftContent
+    baseContentRef.current = baseContent
+    baseHashRef.current = baseHash
+    isSavingRef.current = isSaving
+    conflictFileRef.current = conflictFile
+    onDraftContentChangeRef.current = onDraftContentChange
+    onSaveFileRef.current = onSaveFile
+  }, [baseContent, baseHash, conflictFile, draftContent, isSaving, onDraftContentChange, onSaveFile])
+
+  const extensions = useMemo(
+    () => [
+      StarterKit.configure({
+        heading: { levels: [1, 2, 3, 4] },
+        link: {
+          openOnClick: false,
+          autolink: true,
+          HTMLAttributes: {
+            rel: "noopener noreferrer",
+            target: "_blank",
+          },
+        },
+        // Standard Markdown has no native underline token; keep serialization clean without HTML <u>.
+        underline: false,
+      }),
+      Placeholder.configure({
+        placeholder: "Start writing in plain Markdown...",
+      }),
+      Markdown.configure({
+        indentation: { style: "space", size: 2 },
+      }),
+    ],
+    []
+  )
+
+  const editor = useEditor({
+    extensions,
+    content: file.content,
+    contentType: "markdown",
+    editorProps: {
+      attributes: {
+        class: "tiptap focus:outline-none",
+        spellcheck: "true",
+      },
+    },
+    onUpdate: ({ editor: currentEditor }) => {
+      if (isSyncingFromExternalRef.current) {
+        return
+      }
+      const serialized = formatSerializedMarkdown(currentEditor.getMarkdown())
+      draftContentRef.current = serialized
+      setDraftContent(serialized)
+      setSaveError(null)
+      onDraftContentChangeRef.current?.(serialized)
+    },
+  })
+
+  const toolbarState = useEditorState({
+    editor,
+    selector: snapshot => {
+      const current = snapshot.editor
+      return {
+        h1: current.isActive("heading", { level: 1 }),
+        h2: current.isActive("heading", { level: 2 }),
+        h3: current.isActive("heading", { level: 3 }),
+        h4: current.isActive("heading", { level: 4 }),
+        bold: current.isActive("bold"),
+        italic: current.isActive("italic"),
+        code: current.isActive("code"),
+        link: current.isActive("link"),
+        bulletList: current.isActive("bulletList"),
+        orderedList: current.isActive("orderedList"),
+        blockquote: current.isActive("blockquote"),
+        codeBlock: current.isActive("codeBlock"),
+        canUndo: current.can().undo(),
+        canRedo: current.can().redo(),
+      }
+    },
+  })
+
+  const clearAutosaveTimer = useCallback(() => {
+    if (autosaveTimerRef.current !== null) {
+      window.clearTimeout(autosaveTimerRef.current)
+      autosaveTimerRef.current = null
+    }
+  }, [])
+
+  const syncEditorMarkdown = useCallback(
+    (markdown: string) => {
+      isSyncingFromExternalRef.current = true
+      try {
+        editor.commands.setContent(markdown, { contentType: "markdown", emitUpdate: false })
+      } finally {
+        isSyncingFromExternalRef.current = false
+      }
+    },
+    [editor]
+  )
+
+  // Synchronize buffer when switching files or receiving external disk reloads via SSE.
+  useEffect(() => {
+    const switchedFile = file.path !== filePathRef.current
+    if (switchedFile) {
+      clearAutosaveTimer()
+      // Best-effort flush of dirty edits for the outgoing file using its optimistic hash.
+      if (
+        draftContentRef.current !== baseContentRef.current &&
+        conflictFileRef.current === null &&
+        !isSavingRef.current
+      ) {
+        void onSaveFileRef
+          .current(filePathRef.current, draftContentRef.current, { expectedHash: baseHashRef.current })
+          .catch(() => {})
+      }
+      filePathRef.current = file.path
+      draftContentRef.current = file.content
+      baseContentRef.current = file.content
+      baseHashRef.current = file.hash
+      conflictFileRef.current = null
+
+      setDraftContent(file.content)
+      setBaseContent(file.content)
+      setBaseHash(file.hash)
+      setConflictFile(null)
+      setSaveError(null)
+      setLinkBarOpen(false)
+      syncEditorMarkdown(file.content)
+      onDraftContentChangeRef.current?.(file.content)
+      return
+    }
+
+    if (file.hash === baseHashRef.current) {
+      return
+    }
+
+    const currentlyDirty = draftContentRef.current !== baseContentRef.current
+    if (currentlyDirty) {
+      // Never clobber unsaved edits; pause autosave and let the writer resolve explicitly.
+      clearAutosaveTimer()
+      conflictFileRef.current = file
+      setConflictFile(file)
+      return
+    }
+
+    draftContentRef.current = file.content
+    baseContentRef.current = file.content
+    baseHashRef.current = file.hash
+    conflictFileRef.current = null
+
+    setDraftContent(file.content)
+    setBaseContent(file.content)
+    setBaseHash(file.hash)
+    setConflictFile(null)
+    setSaveError(null)
+    syncEditorMarkdown(file.content)
+    onDraftContentChangeRef.current?.(file.content)
+  }, [clearAutosaveTimer, file, syncEditorMarkdown])
+
+  const performSave = useCallback(
+    async (options: { force?: boolean } = {}): Promise<void> => {
+      clearAutosaveTimer()
+      if (isSavingRef.current) {
+        return
+      }
+
+      const pathToSave = filePathRef.current
+      const contentToSave = draftContentRef.current
+      const currentlyDirty = contentToSave !== baseContentRef.current
+
+      if (!currentlyDirty && !options.force) {
+        return
+      }
+      if (conflictFileRef.current && !options.force) {
+        return
+      }
+
+      isSavingRef.current = true
+      setIsSaving(true)
+      setSaveError(null)
+
+      try {
+        const expectedHash = options.force ? undefined : baseHashRef.current
+        const saved = await onSaveFile(
+          pathToSave,
+          contentToSave,
+          expectedHash !== undefined ? { expectedHash } : undefined
+        )
+
+        if (filePathRef.current !== pathToSave) {
+          return
+        }
+
+        baseContentRef.current = saved.content
+        baseHashRef.current = saved.hash
+        conflictFileRef.current = null
+        setBaseContent(saved.content)
+        setBaseHash(saved.hash)
+        setConflictFile(null)
+      } catch (error) {
+        if (filePathRef.current !== pathToSave) {
+          return
+        }
+
+        if (error instanceof FileConflictApiError) {
+          conflictFileRef.current = error.latestFile
+          setConflictFile(error.latestFile)
+        } else {
+          setSaveError(error instanceof Error ? error.message : "Failed to save Markdown file")
+        }
+      } finally {
+        isSavingRef.current = false
+        setIsSaving(false)
+      }
+    },
+    [clearAutosaveTimer, onSaveFile]
+  )
+
+  // Debounced autosave while dirty and conflict-free; resets timer whenever draftContent changes.
+  useEffect(() => {
+    clearAutosaveTimer()
+    if (draftContent === baseContent || conflictFile !== null || isSaving) {
+      return
+    }
+
+    autosaveTimerRef.current = window.setTimeout(() => {
+      autosaveTimerRef.current = null
+      void performSave()
+    }, AUTOSAVE_DEBOUNCE_MS)
+
+    return clearAutosaveTimer
+  }, [baseContent, clearAutosaveTimer, conflictFile, draftContent, isSaving, performSave])
+
+  // Best-effort flush of unsaved conflict-free edits if the editor unmounts (e.g. switching to Blueprint tab).
+  useEffect(
+    () => () => {
+      clearAutosaveTimer()
+      if (
+        draftContentRef.current !== baseContentRef.current &&
+        conflictFileRef.current === null &&
+        !isSavingRef.current
+      ) {
+        void onSaveFileRef
+          .current(filePathRef.current, draftContentRef.current, { expectedHash: baseHashRef.current })
+          .catch(() => {})
+      }
+    },
+    [clearAutosaveTimer]
+  )
+
+  // Manual Cmd/Ctrl+S save shortcut.
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent): void => {
+      if ((event.metaKey || event.ctrlKey) && !event.altKey && event.key.toLowerCase() === "s") {
+        event.preventDefault()
+        void performSave()
+      }
+    }
+
+    window.addEventListener("keydown", handleKeyDown)
+    return () => {
+      window.removeEventListener("keydown", handleKeyDown)
+    }
+  }, [performSave])
+
+  useEffect(() => {
+    if (linkBarOpen) {
+      linkInputRef.current?.focus()
+      linkInputRef.current?.select()
+    }
+  }, [linkBarOpen])
+
+  const handleModeSwitch = (nextMode: EditorMode): void => {
+    if (nextMode === mode) {
+      return
+    }
+    if (nextMode === "rich") {
+      syncEditorMarkdown(draftContentRef.current)
+    }
+    setLinkBarOpen(false)
+    setMode(nextMode)
+  }
+
+  const handleSourceChange = (nextContent: string): void => {
+    draftContentRef.current = nextContent
+    setDraftContent(nextContent)
+    setSaveError(null)
+    onDraftContentChangeRef.current?.(nextContent)
+  }
+
+  const handleReloadFromDisk = (): void => {
+    if (!conflictFile) {
+      return
+    }
+    clearAutosaveTimer()
+    const latest = conflictFile
+    draftContentRef.current = latest.content
+    baseContentRef.current = latest.content
+    baseHashRef.current = latest.hash
+    conflictFileRef.current = null
+
+    setDraftContent(latest.content)
+    setBaseContent(latest.content)
+    setBaseHash(latest.hash)
+    setConflictFile(null)
+    setSaveError(null)
+    syncEditorMarkdown(latest.content)
+    onAcceptDiskFile(latest)
+    onDraftContentChangeRef.current?.(latest.content)
+  }
+
+  const handleOverwriteDisk = (): void => {
+    void performSave({ force: true })
+  }
+
+  const handleOpenLinkBar = (): void => {
+    const existingHref = (editor.getAttributes("link").href as string | undefined) ?? ""
+    setLinkUrlInput(existingHref)
+    setLinkBarOpen(open => !open)
+  }
+
+  const handleApplyLink = (event: FormEvent): void => {
+    event.preventDefault()
+    const trimmed = linkUrlInput.trim()
+    if (!trimmed) {
+      editor.chain().focus().extendMarkRange("link").unsetLink().run()
+      setLinkBarOpen(false)
+      return
+    }
+    const normalizedUrl =
+      /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed) || trimmed.startsWith("/") || trimmed.startsWith("#")
+        ? trimmed
+        : `https://${trimmed}`
+    editor.chain().focus().extendMarkRange("link").setLink({ href: normalizedUrl }).run()
+    setLinkBarOpen(false)
+  }
+
+  const handleRemoveLink = (): void => {
+    editor.chain().focus().extendMarkRange("link").unsetLink().run()
+    setLinkBarOpen(false)
+  }
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+      {/* Compact Formatting & Mode Toolbar */}
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border/80 bg-panel/40 px-3 py-1.5">
+        <div className="flex flex-wrap items-center gap-1">
+          {/* Rich / Source Segmented Toggle */}
+          <div
+            role="group"
+            aria-label="Editor mode"
+            className="mr-1 flex items-center gap-0.5 rounded-md border border-border bg-panel p-0.5"
+          >
+            <button
+              type="button"
+              onClick={() => handleModeSwitch("rich")}
+              aria-pressed={mode === "rich"}
+              className={cn(
+                "inline-flex items-center gap-1 rounded-sm px-2 py-0.5 text-[11px] font-medium transition-colors",
+                mode === "rich" ? "bg-surface text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground"
+              )}
+            >
+              <PenLine className="size-3" />
+              <span>Rich</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => handleModeSwitch("source")}
+              aria-pressed={mode === "source"}
+              className={cn(
+                "inline-flex items-center gap-1 rounded-sm px-2 py-0.5 text-[11px] font-medium transition-colors",
+                mode === "source"
+                  ? "bg-surface text-foreground shadow-xs"
+                  : "text-muted-foreground hover:text-foreground"
+              )}
+            >
+              <Code2 className="size-3" />
+              <span>Source</span>
+            </button>
+          </div>
+
+          {mode === "rich" ? (
+            <>
+              <div className="mx-0.5 h-4 w-px bg-border" />
+
+              <Tooltip content="Heading 1" side="bottom">
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label="Heading 1"
+                  aria-pressed={toolbarState.h1}
+                  onClick={() => editor.chain().focus().toggleHeading({ level: 1 }).run()}
+                  className={cn(toolbarState.h1 && "bg-surface-hover text-foreground")}
+                >
+                  <Heading1 className="size-3.5" />
+                </Button>
+              </Tooltip>
+
+              <Tooltip content="Heading 2" side="bottom">
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label="Heading 2"
+                  aria-pressed={toolbarState.h2}
+                  onClick={() => editor.chain().focus().toggleHeading({ level: 2 }).run()}
+                  className={cn(toolbarState.h2 && "bg-surface-hover text-foreground")}
+                >
+                  <Heading2 className="size-3.5" />
+                </Button>
+              </Tooltip>
+
+              <Tooltip content="Heading 3" side="bottom">
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label="Heading 3"
+                  aria-pressed={toolbarState.h3}
+                  onClick={() => editor.chain().focus().toggleHeading({ level: 3 }).run()}
+                  className={cn(toolbarState.h3 && "bg-surface-hover text-foreground")}
+                >
+                  <Heading3 className="size-3.5" />
+                </Button>
+              </Tooltip>
+
+              <Tooltip content="Heading 4" side="bottom">
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label="Heading 4"
+                  aria-pressed={toolbarState.h4}
+                  onClick={() => editor.chain().focus().toggleHeading({ level: 4 }).run()}
+                  className={cn(toolbarState.h4 && "bg-surface-hover text-foreground")}
+                >
+                  <Heading4 className="size-3.5" />
+                </Button>
+              </Tooltip>
+
+              <div className="mx-0.5 h-4 w-px bg-border" />
+
+              <Tooltip content="Bold (⌘B)" side="bottom">
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label="Bold"
+                  aria-pressed={toolbarState.bold}
+                  onClick={() => editor.chain().focus().toggleBold().run()}
+                  className={cn(toolbarState.bold && "bg-surface-hover text-foreground")}
+                >
+                  <Bold className="size-3.5" />
+                </Button>
+              </Tooltip>
+
+              <Tooltip content="Italic (⌘I)" side="bottom">
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label="Italic"
+                  aria-pressed={toolbarState.italic}
+                  onClick={() => editor.chain().focus().toggleItalic().run()}
+                  className={cn(toolbarState.italic && "bg-surface-hover text-foreground")}
+                >
+                  <Italic className="size-3.5" />
+                </Button>
+              </Tooltip>
+
+              <Tooltip content="Inline Code (⌘E)" side="bottom">
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label="Inline code"
+                  aria-pressed={toolbarState.code}
+                  onClick={() => editor.chain().focus().toggleCode().run()}
+                  className={cn(toolbarState.code && "bg-surface-hover text-foreground")}
+                >
+                  <Code className="size-3.5" />
+                </Button>
+              </Tooltip>
+
+              <Tooltip content="Insert / Edit Link" side="bottom">
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label="Insert or edit link"
+                  aria-pressed={toolbarState.link || linkBarOpen}
+                  onClick={handleOpenLinkBar}
+                  className={cn((toolbarState.link || linkBarOpen) && "bg-surface-hover text-foreground")}
+                >
+                  <Link2 className="size-3.5" />
+                </Button>
+              </Tooltip>
+
+              <div className="mx-0.5 h-4 w-px bg-border" />
+
+              <Tooltip content="Bullet List" side="bottom">
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label="Bullet list"
+                  aria-pressed={toolbarState.bulletList}
+                  onClick={() => editor.chain().focus().toggleBulletList().run()}
+                  className={cn(toolbarState.bulletList && "bg-surface-hover text-foreground")}
+                >
+                  <List className="size-3.5" />
+                </Button>
+              </Tooltip>
+
+              <Tooltip content="Numbered List" side="bottom">
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label="Ordered list"
+                  aria-pressed={toolbarState.orderedList}
+                  onClick={() => editor.chain().focus().toggleOrderedList().run()}
+                  className={cn(toolbarState.orderedList && "bg-surface-hover text-foreground")}
+                >
+                  <ListOrdered className="size-3.5" />
+                </Button>
+              </Tooltip>
+
+              <Tooltip content="Blockquote" side="bottom">
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label="Blockquote"
+                  aria-pressed={toolbarState.blockquote}
+                  onClick={() => editor.chain().focus().toggleBlockquote().run()}
+                  className={cn(toolbarState.blockquote && "bg-surface-hover text-foreground")}
+                >
+                  <Quote className="size-3.5" />
+                </Button>
+              </Tooltip>
+
+              <Tooltip content="Code Block" side="bottom">
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label="Code block"
+                  aria-pressed={toolbarState.codeBlock}
+                  onClick={() => editor.chain().focus().toggleCodeBlock().run()}
+                  className={cn(toolbarState.codeBlock && "bg-surface-hover text-foreground")}
+                >
+                  <FileCode2 className="size-3.5" />
+                </Button>
+              </Tooltip>
+
+              <Tooltip content="Horizontal Rule" side="bottom">
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label="Horizontal rule"
+                  onClick={() => editor.chain().focus().setHorizontalRule().run()}
+                >
+                  <Minus className="size-3.5" />
+                </Button>
+              </Tooltip>
+
+              <div className="mx-0.5 h-4 w-px bg-border" />
+
+              <Tooltip content="Undo (⌘Z)" side="bottom">
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label="Undo"
+                  disabled={!toolbarState.canUndo}
+                  onClick={() => editor.chain().focus().undo().run()}
+                >
+                  <Undo2 className="size-3.5" />
+                </Button>
+              </Tooltip>
+
+              <Tooltip content="Redo (⇧⌘Z)" side="bottom">
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label="Redo"
+                  disabled={!toolbarState.canRedo}
+                  onClick={() => editor.chain().focus().redo().run()}
+                >
+                  <Redo2 className="size-3.5" />
+                </Button>
+              </Tooltip>
+            </>
+          ) : (
+            <span className="ml-1 font-mono text-[10px] text-muted-foreground">Plain Markdown source</span>
+          )}
+        </div>
+
+        {/* Save Status & Manual Save Control */}
+        <div className="flex shrink-0 items-center gap-2">
+          {conflictFile ? (
+            <span className="inline-flex items-center gap-1 font-mono text-[10px] font-medium text-status-warn">
+              <AlertTriangle className="size-3" />
+              <span>Conflict</span>
+            </span>
+          ) : isSaving ? (
+            <span className="inline-flex items-center gap-1 font-mono text-[10px] text-muted-foreground">
+              <Loader2 className="size-3 animate-spin" />
+              <span>Saving...</span>
+            </span>
+          ) : isDirty ? (
+            <>
+              <span className="inline-flex items-center gap-1.5 font-mono text-[10px] text-status-warn">
+                <span className="size-1.5 rounded-full bg-status-warn" />
+                <span>Unsaved</span>
+              </span>
+              <Tooltip content="Save to disk (⌘S)" side="bottom">
+                <Button variant="secondary" size="xs" onClick={() => void performSave()}>
+                  <Save className="size-3" />
+                  <span>Save</span>
+                </Button>
+              </Tooltip>
+            </>
+          ) : (
+            <span className="inline-flex items-center gap-1 font-mono text-[10px] text-status-ok">
+              <Check className="size-3" />
+              <span>Saved</span>
+            </span>
+          )}
+        </div>
+      </div>
+
+      {/* Inline Link Input Strip */}
+      {mode === "rich" && linkBarOpen ? (
+        <form
+          onSubmit={handleApplyLink}
+          className="flex shrink-0 items-center gap-2 border-b border-border bg-surface/90 px-3 py-1.5"
+        >
+          <Link2 className="size-3.5 shrink-0 text-muted-foreground" />
+          <input
+            ref={linkInputRef}
+            type="text"
+            value={linkUrlInput}
+            onChange={event => setLinkUrlInput(event.target.value)}
+            onKeyDown={event => {
+              if (event.key === "Escape") {
+                setLinkBarOpen(false)
+                editor.commands.focus()
+              }
+            }}
+            placeholder="https://example.com"
+            aria-label="Link URL"
+            className="h-6 min-w-0 flex-1 rounded border border-border bg-background px-2 font-mono text-xs text-foreground outline-none focus:border-ring"
+          />
+          <Button type="submit" variant="default" size="xs">
+            Apply
+          </Button>
+          {toolbarState.link ? (
+            <Button type="button" variant="ghost" size="xs" onClick={handleRemoveLink}>
+              <Unlink className="size-3" />
+              <span>Unlink</span>
+            </Button>
+          ) : null}
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            aria-label="Close link editor"
+            onClick={() => setLinkBarOpen(false)}
+          >
+            <X className="size-3" />
+          </Button>
+        </form>
+      ) : null}
+
+      {/* Non-Destructive External Edit Conflict Banner */}
+      {conflictFile ? (
+        <div
+          role="alert"
+          className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-status-warn/40 bg-accent-warm-soft px-4 py-2 text-xs text-foreground"
+        >
+          <div className="flex min-w-0 items-center gap-2">
+            <AlertTriangle className="size-4 shrink-0 text-status-warn" />
+            <span className="leading-snug">
+              <strong className="font-medium">External changes detected</strong> on{" "}
+              <code className="rounded bg-background/70 px-1 py-0.5 font-mono text-[11px]">{file.path}</code>. Autosave
+              is paused so your unsaved edits stay safe.
+            </span>
+          </div>
+          <div className="flex shrink-0 items-center gap-1.5">
+            <Button variant="secondary" size="xs" onClick={handleReloadFromDisk}>
+              <RefreshCw className="size-3" />
+              <span>Reload from disk</span>
+            </Button>
+            <Button variant="accent" size="xs" disabled={isSaving} onClick={handleOverwriteDisk}>
+              <Save className="size-3" />
+              <span>Overwrite disk</span>
+            </Button>
+          </div>
+        </div>
+      ) : null}
+
+      {/* Save Error Banner */}
+      {saveError ? (
+        <div
+          role="alert"
+          className="flex shrink-0 items-center justify-between gap-2 border-b border-destructive/30 bg-destructive/10 px-4 py-1.5 text-xs text-destructive"
+        >
+          <span className="truncate">{saveError}</span>
+          <div className="flex shrink-0 items-center gap-1.5">
+            <Button variant="outline" size="xs" onClick={() => void performSave()}>
+              Retry
+            </Button>
+            <button
+              type="button"
+              aria-label="Dismiss save error"
+              onClick={() => setSaveError(null)}
+              className="rounded p-0.5 hover:bg-destructive/15"
+            >
+              <X className="size-3" />
+            </button>
+          </div>
+        </div>
+      ) : null}
+
+      {/* Editor Surface */}
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        {mode === "source" ? (
+          <div className="mx-auto flex h-full w-full max-w-4xl flex-col px-6 py-5">
+            <textarea
+              value={draftContent}
+              onChange={event => handleSourceChange(event.target.value)}
+              spellCheck={false}
+              autoCapitalize="off"
+              autoCorrect="off"
+              aria-label={`Markdown source for ${file.path}`}
+              placeholder="# Start writing in Markdown..."
+              className="min-h-[60vh] w-full flex-1 resize-none rounded-md border border-border bg-surface/65 p-4 font-mono text-[13px] leading-relaxed text-foreground outline-none transition-colors focus:border-border-strong"
+            />
+          </div>
+        ) : (
+          <div className="loreloom-editor mx-auto w-full max-w-[72ch] px-8 py-9">
+            <EditorContent editor={editor} />
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}

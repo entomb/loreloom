@@ -27,6 +27,13 @@ export default defineConfig({
           ) {
             return "ui-vendor"
           }
+          if (
+            id.includes("node_modules/@tiptap") ||
+            id.includes("node_modules/prosemirror-") ||
+            id.includes("node_modules/marked")
+          ) {
+            return "editor-vendor"
+          }
           return undefined
         },
       },

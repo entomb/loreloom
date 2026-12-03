@@ -39,6 +39,40 @@ export class WorkspaceError extends Error {
   }
 }
 
+/** Conflict error raised when an optimistic save fails because the file changed on disk. */
+export class FileConflictError extends WorkspaceError {
+  readonly latestFile: WorkspaceFileResponse
+
+  constructor(message: string, latestFile: WorkspaceFileResponse) {
+    super(message, 409)
+    this.name = "FileConflictError"
+    this.latestFile = latestFile
+  }
+}
+
+export interface WriteFileOptions {
+  /** Expected SHA-256 hash of the file currently on disk before writing. */
+  expectedHash?: string
+}
+
+export interface WorkspaceEntryMoveEvent {
+  from: string
+  to: string
+  isDirectory: boolean
+}
+
+export interface WorkspaceEntryDeleteEvent {
+  path: string
+  isDirectory: boolean
+}
+
+export type WorkspaceEntryKindOnDisk = "folder" | "file" | "missing"
+
+export interface WorkspaceEntryStat {
+  kind: WorkspaceEntryKindOnDisk
+  posixPath: string
+}
+
 export interface WorkspaceServiceOptions {
   sseHub?: SseHub
   recentsPath?: string
@@ -110,6 +144,8 @@ export class WorkspaceService {
   private watcher: FSWatcher | null = null
   private debounceTimer: NodeJS.Timeout | null = null
   private readonly pendingChanges = new Map<string, WorkspaceChangeEventType>()
+  private readonly entryMovedListeners = new Set<(event: WorkspaceEntryMoveEvent) => Promise<void> | void>()
+  private readonly entryDeletedListeners = new Set<(event: WorkspaceEntryDeleteEvent) => Promise<void> | void>()
 
   constructor(options: WorkspaceServiceOptions = {}) {
     this.sseHub = options.sseHub ?? null
@@ -383,12 +419,194 @@ export class WorkspaceService {
     }
   }
 
-  /** Atomically writes a Markdown file inside the active workspace. */
-  async writeFile(relPath: string, content: string): Promise<WorkspaceFileResponse> {
+  /** Registers a listener invoked after a file or folder is renamed/moved inside the workspace. */
+  onEntryMoved(listener: (event: WorkspaceEntryMoveEvent) => Promise<void> | void): () => void {
+    this.entryMovedListeners.add(listener)
+    return () => {
+      this.entryMovedListeners.delete(listener)
+    }
+  }
+
+  /** Registers a listener invoked after a file or folder is moved to `.loreloom/.trash/`. */
+  onEntryDeleted(listener: (event: WorkspaceEntryDeleteEvent) => Promise<void> | void): () => void {
+    this.entryDeletedListeners.add(listener)
+    return () => {
+      this.entryDeletedListeners.delete(listener)
+    }
+  }
+
+  /** Resolves a safe workspace-relative path and returns its normalized POSIX form. */
+  async normalizeRelativePath(relPath: string): Promise<string> {
+    const target = await this.resolveSafePath(relPath)
+    return this.toWorkspaceRelativePosix(target)
+  }
+
+  /** Inspects a safe workspace-relative path to determine whether it is a folder, Markdown file, or missing. */
+  async statEntry(relPath: string): Promise<WorkspaceEntryStat> {
+    const target = await this.resolveSafePath(relPath)
+    const posixPath = this.toWorkspaceRelativePosix(target)
+
+    let stats: Stats | null = null
+    try {
+      stats = await fs.stat(target)
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+        return { kind: "missing", posixPath }
+      }
+      throw error
+    }
+
+    if (stats.isDirectory()) {
+      return { kind: "folder", posixPath }
+    }
+    if (stats.isFile()) {
+      if (!isMarkdownFile(posixPath)) {
+        throw new WorkspaceError(`Only Markdown (.md) files or folders can be referenced: ${posixPath}`, 400)
+      }
+      return { kind: "file", posixPath }
+    }
+    return { kind: "missing", posixPath }
+  }
+
+  /** Recursively collects visible workspace-relative `.md` POSIX paths under a folder safely. */
+  async listMarkdownFilesUnder(relFolderPath: string): Promise<string[]> {
+    const { realRoot } = this.requireActiveRoot()
+    const target = await this.resolveSafePath(relFolderPath)
+    const canonicalDir = await fs.realpath(target)
+    this.assertInsideRealRoot(canonicalDir, realRoot)
+
+    const stats = await fs.stat(canonicalDir)
+    if (!stats.isDirectory()) {
+      throw new WorkspaceError(`Path is not a folder: ${relFolderPath}`, 400)
+    }
+
+    const folderPosix = this.toWorkspaceRelativePosix(target)
+    const visitedRealDirs = new Set<string>([realRoot, canonicalDir])
+    const nodes = await this.walkDirectory({
+      dirPath: canonicalDir,
+      parentPosix: folderPosix,
+      realRoot,
+      visitedRealDirs,
+    })
+
+    const collected: string[] = []
+    const flatten = (entries: WorkspaceTreeNode[]): void => {
+      for (const entry of entries) {
+        if (entry.kind === "file") {
+          collected.push(entry.path)
+        } else if (entry.children) {
+          flatten(entry.children)
+        }
+      }
+    }
+    flatten(nodes)
+    return collected
+  }
+
+  /** Reads `.loreloom/workspace.json`, returning a fresh default object if not yet initialized. */
+  async readWorkspaceConfig(): Promise<WorkspaceConfigFile> {
+    const raw = await this.readInternalFile(WORKSPACE_CONFIG_REL)
+    if (raw === null) {
+      const now = new Date().toISOString()
+      return {
+        version: 1,
+        createdAt: now,
+        updatedAt: now,
+        articles: {},
+      }
+    }
+
+    try {
+      const parsed = JSON.parse(raw) as Partial<WorkspaceConfigFile>
+      const now = new Date().toISOString()
+      return {
+        version: 1,
+        createdAt: typeof parsed.createdAt === "string" ? parsed.createdAt : now,
+        updatedAt: typeof parsed.updatedAt === "string" ? parsed.updatedAt : now,
+        articles:
+          parsed.articles && typeof parsed.articles === "object" && !Array.isArray(parsed.articles)
+            ? { ...parsed.articles }
+            : {},
+      }
+    } catch {
+      throw new WorkspaceError("Workspace metadata file (.loreloom/workspace.json) is corrupted.", 500)
+    }
+  }
+
+  /** Atomically persists `.loreloom/workspace.json` inside the active workspace. */
+  async writeWorkspaceConfig(config: WorkspaceConfigFile): Promise<void> {
+    await this.atomicWrite(WORKSPACE_CONFIG_REL, `${JSON.stringify(config, null, 2)}\n`, {
+      allowInternal: true,
+    })
+  }
+
+  /** Reads a UTF-8 file under `.loreloom/`, returning null when the file does not exist. */
+  async readInternalFile(relPath: string): Promise<string | null> {
+    const target = await this.resolveSafePath(relPath, { allowInternal: true })
+    try {
+      return await fs.readFile(target, "utf8")
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+        return null
+      }
+      throw error
+    }
+  }
+
+  /** Removes a file under `.loreloom/` if it exists. */
+  async deleteInternalFile(relPath: string): Promise<void> {
+    const target = await this.resolveSafePath(relPath, { allowInternal: true })
+    await fs.rm(target, { force: true })
+  }
+
+  /** Lists entry names inside a directory under `.loreloom/`, returning an empty list if absent. */
+  async listInternalDir(relPath: string): Promise<string[]> {
+    const target = await this.resolveSafePath(relPath, { allowInternal: true })
+    try {
+      return await fs.readdir(target)
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+        return []
+      }
+      throw error
+    }
+  }
+
+  /** Atomically writes a Markdown file inside the active workspace, with optional optimistic hash checking. */
+  async writeFile(relPath: string, content: string, options: WriteFileOptions = {}): Promise<WorkspaceFileResponse> {
     if (typeof content !== "string") {
       throw new WorkspaceError("File content must be a string.", 400)
     }
     this.assertMarkdownExtension(relPath)
+
+    if (options.expectedHash !== undefined) {
+      const target = await this.resolveSafePath(relPath)
+      let currentContent = ""
+      let currentStats: Stats | null = null
+      try {
+        ;[currentContent, currentStats] = await Promise.all([fs.readFile(target, "utf8"), fs.stat(target)])
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+          throw new WorkspaceError(`File not found on disk: ${relPath}`, 404)
+        }
+        throw error
+      }
+
+      if (!currentStats.isFile()) {
+        throw new WorkspaceError(`Path is not a file: ${relPath}`, 400)
+      }
+
+      const currentHash = hashContent(currentContent)
+      if (currentHash !== options.expectedHash) {
+        throw new FileConflictError("File was modified externally since it was last loaded.", {
+          path: this.toWorkspaceRelativePosix(target),
+          content: currentContent,
+          mtimeMs: currentStats.mtimeMs,
+          hash: currentHash,
+        })
+      }
+    }
+
     const target = await this.atomicWrite(relPath, content)
     const stats = await fs.stat(target)
 
@@ -465,9 +683,14 @@ export class WorkspaceService {
       throw new WorkspaceError(`Destination already exists: ${toPosix}`, 409)
     }
 
+    const isDirectory = sourceStats.isDirectory()
     await fs.mkdir(path.dirname(toTarget), { recursive: true })
     await fs.rename(fromTarget, toTarget)
-    await this.remapArticleIndexOnMove(fromPosix, toPosix, sourceStats.isDirectory())
+    await this.remapArticleIndexOnMove(fromPosix, toPosix, isDirectory)
+
+    for (const listener of this.entryMovedListeners) {
+      await listener({ from: fromPosix, to: toPosix, isDirectory })
+    }
 
     return { from: fromPosix, to: toPosix }
   }
@@ -480,12 +703,17 @@ export class WorkspaceService {
       throw new WorkspaceError(`Entry not found: ${relPath}`, 404)
     }
 
+    const isDirectory = sourceStats.isDirectory()
     const sourcePosix = this.toWorkspaceRelativePosix(sourceTarget)
     const trashRel = `${TRASH_DIR_REL}/${Date.now()}-${crypto.randomUUID().slice(0, 8)}-${path.basename(sourceTarget)}`
     const trashTarget = await this.resolveSafePath(trashRel, { allowInternal: true })
 
     await fs.mkdir(path.dirname(trashTarget), { recursive: true })
     await fs.rename(sourceTarget, trashTarget)
+
+    for (const listener of this.entryDeletedListeners) {
+      await listener({ path: sourcePosix, isDirectory })
+    }
 
     return {
       path: sourcePosix,

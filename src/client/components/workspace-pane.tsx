@@ -1,14 +1,13 @@
-import { useMemo, useState } from "react"
-import type { ReactNode } from "react"
-import { Code2, Eye, FileText, GitBranch, Layers, Loader2, RefreshCw, Sparkles } from "lucide-react"
+import { useCallback, useMemo, useState } from "react"
+import { FileText, GitBranch, Layers, Loader2, RefreshCw, Sparkles } from "lucide-react"
 import type { WorkspaceFileResponse } from "@shared/api-contracts"
+import { DraftEditor } from "@/components/draft-editor"
 import { Badge } from "@/components/ui/badge"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import type { WriteFileApiOptions } from "@/lib/api"
 import { cn } from "@/lib/utils"
 
 export type WorkspaceTab = "blueprint" | "draft"
-
-type DraftRenderMode = "preview" | "source"
 
 export interface WorkspacePaneProps {
   activeTab: WorkspaceTab
@@ -16,6 +15,8 @@ export interface WorkspacePaneProps {
   activeFile: WorkspaceFileResponse | null
   isLoadingFile: boolean
   lastSyncedAt: string | null
+  onSaveFile: (filePath: string, content: string, options?: WriteFileApiOptions) => Promise<WorkspaceFileResponse>
+  onAcceptDiskFile: (file: WorkspaceFileResponse) => void
 }
 
 interface OutlinePreviewItem {
@@ -58,149 +59,6 @@ const STATUS_BADGE_VARIANT: Record<OutlinePreviewItem["status"], "warm" | "defau
   empty: "muted",
 }
 
-interface MarkdownBlock {
-  type: "heading" | "paragraph" | "code" | "blockquote" | "list" | "hr"
-  level?: number
-  ordered?: boolean
-  language?: string
-  lines: string[]
-}
-
-function parseMarkdownBlocks(markdown: string): MarkdownBlock[] {
-  const lines = markdown.replaceAll("\r\n", "\n").split("\n")
-  const blocks: MarkdownBlock[] = []
-  let index = 0
-
-  while (index < lines.length) {
-    const rawLine = lines[index] ?? ""
-    const trimmed = rawLine.trim()
-
-    if (trimmed === "") {
-      index += 1
-      continue
-    }
-
-    if (trimmed.startsWith("```")) {
-      const language = trimmed.slice(3).trim()
-      const codeLines: string[] = []
-      index += 1
-      while (index < lines.length && !(lines[index] ?? "").trim().startsWith("```")) {
-        codeLines.push(lines[index] ?? "")
-        index += 1
-      }
-      if (index < lines.length) {
-        index += 1
-      }
-      blocks.push({ type: "code", language, lines: codeLines })
-      continue
-    }
-
-    if (/^([-*_])\1{2,}$/.test(trimmed)) {
-      blocks.push({ type: "hr", lines: [] })
-      index += 1
-      continue
-    }
-
-    const headingMatch = /^(#{1,6})\s+(.*)$/.exec(trimmed)
-    if (headingMatch) {
-      blocks.push({
-        type: "heading",
-        level: headingMatch[1]?.length ?? 1,
-        lines: [headingMatch[2] ?? ""],
-      })
-      index += 1
-      continue
-    }
-
-    if (trimmed.startsWith(">")) {
-      const quoteLines: string[] = []
-      while (index < lines.length && (lines[index] ?? "").trim().startsWith(">")) {
-        quoteLines.push((lines[index] ?? "").trim().replace(/^>\s?/, ""))
-        index += 1
-      }
-      blocks.push({ type: "blockquote", lines: quoteLines })
-      continue
-    }
-
-    if (/^[-*+]\s+/.test(trimmed) || /^\d+\.\s+/.test(trimmed)) {
-      const ordered = /^\d+\.\s+/.test(trimmed)
-      const listLines: string[] = []
-      const itemRegex = ordered ? /^\d+\.\s+(.*)$/ : /^[-*+]\s+(.*)$/
-      while (index < lines.length) {
-        const match = itemRegex.exec((lines[index] ?? "").trim())
-        if (!match) {
-          break
-        }
-        listLines.push(match[1] ?? "")
-        index += 1
-      }
-      blocks.push({ type: "list", ordered, lines: listLines })
-      continue
-    }
-
-    const paragraphLines: string[] = []
-    while (index < lines.length) {
-      const candidate = (lines[index] ?? "").trim()
-      if (
-        candidate === "" ||
-        candidate.startsWith("```") ||
-        candidate.startsWith(">") ||
-        /^#{1,6}\s+/.test(candidate) ||
-        /^[-*+]\s+/.test(candidate) ||
-        /^\d+\.\s+/.test(candidate) ||
-        /^([-*_])\1{2,}$/.test(candidate)
-      ) {
-        break
-      }
-      paragraphLines.push(lines[index] ?? "")
-      index += 1
-    }
-    blocks.push({ type: "paragraph", lines: paragraphLines })
-  }
-
-  return blocks
-}
-
-function renderInlineMarkdown(text: string): ReactNode[] {
-  const tokenRegex = /(`[^`]+`|\*\*[^*]+\*\*|\*[^*]+\*)/g
-  const nodes: ReactNode[] = []
-  let lastIndex = 0
-  let match: RegExpExecArray | null = tokenRegex.exec(text)
-
-  while (match !== null) {
-    if (match.index > lastIndex) {
-      nodes.push(text.slice(lastIndex, match.index))
-    }
-    const token = match[0]
-    if (token.startsWith("`")) {
-      nodes.push(
-        <code key={match.index} className="rounded bg-muted px-1.5 py-0.5 font-mono text-[0.85em] text-foreground">
-          {token.slice(1, -1)}
-        </code>
-      )
-    } else if (token.startsWith("**")) {
-      nodes.push(
-        <strong key={match.index} className="font-semibold text-foreground">
-          {token.slice(2, -2)}
-        </strong>
-      )
-    } else if (token.startsWith("*")) {
-      nodes.push(
-        <em key={match.index} className="italic">
-          {token.slice(1, -1)}
-        </em>
-      )
-    }
-    lastIndex = match.index + token.length
-    match = tokenRegex.exec(text)
-  }
-
-  if (lastIndex < text.length) {
-    nodes.push(text.slice(lastIndex))
-  }
-  return nodes
-}
-
 function extractHeadingsForOutline(markdown: string): OutlinePreviewItem[] {
   const items: OutlinePreviewItem[] = []
   const lines = markdown.replaceAll("\r\n", "\n").split("\n")
@@ -241,19 +99,38 @@ function countWords(text: string): number {
 }
 
 /** Center IDE pane switching between Blueprint Tree and Draft Markdown views. */
-export function WorkspacePane({ activeTab, onTabChange, activeFile, isLoadingFile, lastSyncedAt }: WorkspacePaneProps) {
-  const [renderMode, setRenderMode] = useState<DraftRenderMode>("preview")
+export function WorkspacePane({
+  activeTab,
+  onTabChange,
+  activeFile,
+  isLoadingFile,
+  lastSyncedAt,
+  onSaveFile,
+  onAcceptDiskFile,
+}: WorkspacePaneProps) {
+  const [draftOverride, setDraftOverride] = useState<{ path: string; content: string } | null>(null)
 
-  const blocks = useMemo(() => (activeFile ? parseMarkdownBlocks(activeFile.content) : []), [activeFile])
+  const activeFilePath = activeFile?.path ?? null
+  const handleDraftContentChange = useCallback(
+    (content: string): void => {
+      if (!activeFilePath) {
+        return
+      }
+      setDraftOverride({ path: activeFilePath, content })
+    },
+    [activeFilePath]
+  )
+
+  const effectiveContent = activeFile
+    ? draftOverride?.path === activeFile.path
+      ? draftOverride.content
+      : activeFile.content
+    : ""
   const extractedHeadings = useMemo(
-    () => (activeFile ? extractHeadingsForOutline(activeFile.content) : []),
-    [activeFile]
+    () => (activeFile ? extractHeadingsForOutline(effectiveContent) : []),
+    [activeFile, effectiveContent]
   )
-  const wordCount = useMemo(() => (activeFile ? countWords(activeFile.content) : 0), [activeFile])
-  const sourceLines = useMemo(
-    () => (activeFile ? activeFile.content.replaceAll("\r\n", "\n").split("\n") : []),
-    [activeFile]
-  )
+  const wordCount = useMemo(() => (activeFile ? countWords(effectiveContent) : 0), [activeFile, effectiveContent])
 
   return (
     <main className="flex h-full min-w-0 flex-col bg-background text-foreground">
@@ -382,166 +259,18 @@ export function WorkspacePane({ activeTab, onTabChange, activeFile, isLoadingFil
               <span>Loading Markdown file...</span>
             </div>
           ) : activeFile ? (
-            <>
-              <div className="flex h-8 shrink-0 items-center justify-between border-b border-border/70 bg-background px-4">
-                <div className="flex items-center gap-1 rounded-md border border-border bg-panel/70 p-0.5">
-                  <button
-                    type="button"
-                    onClick={() => setRenderMode("preview")}
-                    className={cn(
-                      "inline-flex items-center gap-1 rounded-sm px-2 py-0.5 text-[11px] font-medium transition-colors",
-                      renderMode === "preview"
-                        ? "bg-surface text-foreground shadow-xs"
-                        : "text-muted-foreground hover:text-foreground"
-                    )}
-                  >
-                    <Eye className="size-3" />
-                    <span>Preview</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setRenderMode("source")}
-                    className={cn(
-                      "inline-flex items-center gap-1 rounded-sm px-2 py-0.5 text-[11px] font-medium transition-colors",
-                      renderMode === "source"
-                        ? "bg-surface text-foreground shadow-xs"
-                        : "text-muted-foreground hover:text-foreground"
-                    )}
-                  >
-                    <Code2 className="size-3" />
-                    <span>Source</span>
-                  </button>
-                </div>
-
-                <span className="font-mono text-[10px] text-muted-foreground">
-                  TipTap editor & autosave arrive in Slice 03
-                </span>
-              </div>
-
-              <div className="min-h-0 flex-1 overflow-y-auto">
-                {activeFile.content.trim().length === 0 ? (
-                  <div className="mx-auto flex w-full max-w-[68ch] flex-col gap-3 px-8 py-14 text-center">
-                    <p className="font-serif text-xl text-foreground">Empty Markdown document</p>
-                    <p className="text-xs text-muted-foreground">
-                      Edit <code className="rounded bg-muted px-1 py-0.5 font-mono">{activeFile.path}</code> in any
-                      external editor to see live filesystem reload over SSE.
-                    </p>
-                  </div>
-                ) : renderMode === "source" ? (
-                  <div className="mx-auto w-full max-w-4xl px-6 py-6 font-mono text-xs leading-relaxed">
-                    <div className="overflow-x-auto rounded-md border border-border bg-surface/60 py-3">
-                      {sourceLines.map((line, idx) => (
-                        <div key={idx} className="flex px-4 hover:bg-surface-hover/40">
-                          <span className="mr-4 w-8 shrink-0 text-right text-[11px] text-muted-foreground/60 select-none">
-                            {idx + 1}
-                          </span>
-                          <span className="whitespace-pre-wrap break-words text-foreground">
-                            {line.length > 0 ? line : " "}
-                          </span>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                ) : (
-                  <article className="mx-auto flex w-full max-w-[68ch] flex-col gap-4 px-8 py-10">
-                    {blocks.map((block, idx) => {
-                      if (block.type === "heading") {
-                        const text = renderInlineMarkdown(block.lines[0] ?? "")
-                        if (block.level === 1) {
-                          return (
-                            <h1
-                              key={idx}
-                              className="font-serif text-3xl font-medium leading-tight tracking-tight text-foreground"
-                            >
-                              {text}
-                            </h1>
-                          )
-                        }
-                        if (block.level === 2) {
-                          return (
-                            <h2
-                              key={idx}
-                              className="mt-4 border-b border-border/60 pb-1.5 font-serif text-2xl font-medium tracking-tight text-foreground"
-                            >
-                              {text}
-                            </h2>
-                          )
-                        }
-                        if (block.level === 3) {
-                          return (
-                            <h3 key={idx} className="mt-2 font-serif text-xl font-medium text-foreground">
-                              {text}
-                            </h3>
-                          )
-                        }
-                        return (
-                          <h4 key={idx} className="mt-1 text-base font-semibold text-foreground">
-                            {text}
-                          </h4>
-                        )
-                      }
-
-                      if (block.type === "blockquote") {
-                        return (
-                          <blockquote
-                            key={idx}
-                            className="border-l-2 border-accent-warm/70 pl-4 font-serif text-base italic leading-relaxed text-muted-foreground"
-                          >
-                            {block.lines.map((line, lineIdx) => (
-                              <p key={lineIdx}>{renderInlineMarkdown(line)}</p>
-                            ))}
-                          </blockquote>
-                        )
-                      }
-
-                      if (block.type === "code") {
-                        return (
-                          <pre
-                            key={idx}
-                            className="overflow-x-auto rounded-md border border-border bg-surface px-4 py-3 font-mono text-xs leading-relaxed text-foreground"
-                          >
-                            <code>{block.lines.join("\n")}</code>
-                          </pre>
-                        )
-                      }
-
-                      if (block.type === "list") {
-                        const ListTag = block.ordered ? "ol" : "ul"
-                        return (
-                          <ListTag
-                            key={idx}
-                            className={cn(
-                              "space-y-1.5 pl-6 font-serif text-[17px] leading-relaxed text-foreground/90",
-                              block.ordered ? "list-decimal" : "list-disc"
-                            )}
-                          >
-                            {block.lines.map((itemLine, itemIdx) => (
-                              <li key={itemIdx}>{renderInlineMarkdown(itemLine)}</li>
-                            ))}
-                          </ListTag>
-                        )
-                      }
-
-                      if (block.type === "hr") {
-                        return <hr key={idx} className="my-2 border-border" />
-                      }
-
-                      return (
-                        <p key={idx} className="font-serif text-[17px] leading-[1.75] text-foreground/90">
-                          {renderInlineMarkdown(block.lines.join(" "))}
-                        </p>
-                      )
-                    })}
-                  </article>
-                )}
-              </div>
-            </>
+            <DraftEditor
+              file={activeFile}
+              onSaveFile={onSaveFile}
+              onAcceptDiskFile={onAcceptDiskFile}
+              onDraftContentChange={handleDraftContentChange}
+            />
           ) : (
             <div className="overflow-y-auto">
               <div className="mx-auto flex w-full max-w-[68ch] flex-col gap-5 px-8 py-12">
                 <div className="flex items-center gap-2">
                   <Badge variant="muted">Draft View</Badge>
-                  <span className="font-mono text-[11px] text-muted-foreground">Select a Markdown file to view</span>
+                  <span className="font-mono text-[11px] text-muted-foreground">Select a Markdown file to edit</span>
                 </div>
 
                 <h1 className="font-serif text-4xl font-medium leading-tight tracking-tight text-foreground">

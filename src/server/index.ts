@@ -6,23 +6,27 @@ import express from "express"
 import type { Express, NextFunction, Request, Response } from "express"
 import type {
   ApiErrorResponse,
+  ArticleSidecarResponse,
   CreateFileRequest,
   CreateFolderRequest,
   CreateFolderResponse,
   DeleteEntryResponse,
   DirectoryBrowseResponse,
+  FileConflictResponse,
   HealthResponse,
   MoveEntryRequest,
   MoveEntryResponse,
   OpenWorkspaceRequest,
   ServerMode,
+  UpdateArticleContextRequest,
   WorkspaceFileResponse,
   WorkspaceStateResponse,
   WriteFileRequest,
 } from "../shared/api-contracts.js"
+import { ArticleStore } from "./article-store.js"
 import { HostGuard } from "./host-guard.js"
 import { SseHub } from "./sse-hub.js"
-import { WorkspaceError, WorkspaceService } from "./workspace-service.js"
+import { FileConflictError, WorkspaceError, WorkspaceService } from "./workspace-service.js"
 
 const APP_VERSION = "0.1.0"
 const LOOPBACK_HOST = "127.0.0.1"
@@ -35,12 +39,14 @@ export interface CreateAppOptions {
   hostGuard?: HostGuard
   sseHub?: SseHub
   workspaceService?: WorkspaceService
+  articleStore?: ArticleStore
 }
 
 export interface LoreloomAppInstance {
   app: Express
   sseHub: SseHub
   workspaceService: WorkspaceService
+  articleStore: ArticleStore
   mode: ServerMode
   clientDistDir: string
 }
@@ -50,6 +56,7 @@ export interface RunningServer {
   app: Express
   sseHub: SseHub
   workspaceService: WorkspaceService
+  articleStore: ArticleStore
   host: string
   port: number
   close: () => Promise<void>
@@ -97,6 +104,7 @@ export function createApp(options: CreateAppOptions = {}): LoreloomAppInstance {
   const hostGuard = options.hostGuard ?? new HostGuard()
   const sseHub = options.sseHub ?? new SseHub({ heartbeatIntervalMs: options.heartbeatIntervalMs })
   const workspaceService = options.workspaceService ?? new WorkspaceService({ sseHub })
+  const articleStore = options.articleStore ?? new ArticleStore({ workspaceService, sseHub })
   const startedAtMs = Date.now()
 
   const app = express()
@@ -158,7 +166,8 @@ export function createApp(options: CreateAppOptions = {}): LoreloomAppInstance {
     "/api/workspace/file",
     asyncRoute<WorkspaceFileResponse>(async (req, res) => {
       const body = (req.body ?? {}) as Partial<WriteFileRequest>
-      const file = await workspaceService.writeFile(body.path ?? "", body.content as string)
+      const expectedHash = typeof body.expectedHash === "string" ? body.expectedHash : undefined
+      const file = await workspaceService.writeFile(body.path ?? "", body.content as string, { expectedHash })
       res.status(200).json(file)
     })
   )
@@ -199,32 +208,61 @@ export function createApp(options: CreateAppOptions = {}): LoreloomAppInstance {
     })
   )
 
+  app.get(
+    "/api/article",
+    asyncRoute<ArticleSidecarResponse>(async (req, res) => {
+      const articlePath = readQueryString(req.query.path) ?? ""
+      const response = await articleStore.getSidecar(articlePath)
+      res.status(200).json(response)
+    })
+  )
+
+  app.put(
+    "/api/article/context",
+    asyncRoute<ArticleSidecarResponse>(async (req, res) => {
+      const body = (req.body ?? {}) as Partial<UpdateArticleContextRequest>
+      const response = await articleStore.updateContext(body.path ?? "", body.contextPaths as string[], body.thesis)
+      res.status(200).json(response)
+    })
+  )
+
   // Any unmatched /api path must return JSON 404 rather than falling through to SPA HTML.
   app.use("/api", (_req: Request, res: Response<ApiErrorResponse>) => {
     res.status(404).json({ error: "API route not found" })
   })
 
   // Express requires 4-parameter signatures to recognize error-handling middleware.
-  // oxlint-disable-next-line eslint/max-params
-  app.use("/api", (error: unknown, _req: Request, res: Response<ApiErrorResponse>, _next: NextFunction) => {
-    if (error instanceof WorkspaceError) {
-      res.status(error.statusCode).json({ error: error.message })
-      return
+  app.use(
+    "/api",
+    // oxlint-disable-next-line eslint/max-params
+    (error: unknown, _req: Request, res: Response<ApiErrorResponse | FileConflictResponse>, _next: NextFunction) => {
+      if (error instanceof FileConflictError) {
+        res.status(409).json({
+          error: error.message,
+          code: "FILE_CONFLICT",
+          latestFile: error.latestFile,
+        })
+        return
+      }
+      if (error instanceof WorkspaceError) {
+        res.status(error.statusCode).json({ error: error.message })
+        return
+      }
+      if (
+        typeof error === "object" &&
+        error !== null &&
+        "status" in error &&
+        (error as { status?: number }).status === 400
+      ) {
+        res.status(400).json({ error: "Invalid request payload" })
+        return
+      }
+      const message = error instanceof Error ? error.message : "Internal server error"
+      res.status(500).json({ error: message })
     }
-    if (
-      typeof error === "object" &&
-      error !== null &&
-      "status" in error &&
-      (error as { status?: number }).status === 400
-    ) {
-      res.status(400).json({ error: "Invalid request payload" })
-      return
-    }
-    const message = error instanceof Error ? error.message : "Internal server error"
-    res.status(500).json({ error: message })
-  })
+  )
 
-  return { app, sseHub, workspaceService, mode, clientDistDir }
+  return { app, sseHub, workspaceService, articleStore, mode, clientDistDir }
 }
 
 /**
@@ -233,7 +271,7 @@ export function createApp(options: CreateAppOptions = {}): LoreloomAppInstance {
  */
 export async function startServer(options: CreateAppOptions & { port?: number } = {}): Promise<RunningServer> {
   const instance = createApp(options)
-  const { app, sseHub, workspaceService, mode, clientDistDir } = instance
+  const { app, sseHub, workspaceService, articleStore, mode, clientDistDir } = instance
   const requestedPort = options.port ?? parsePortEnv(process.env.PORT)
 
   let closeVite: (() => Promise<void>) | null = null
@@ -263,6 +301,7 @@ export async function startServer(options: CreateAppOptions & { port?: number } 
   const boundPort = typeof address === "object" && address ? address.port : requestedPort
 
   const close = async (): Promise<void> => {
+    articleStore.dispose()
     await workspaceService.close()
     sseHub.closeAll()
     if (closeVite) {
@@ -284,6 +323,7 @@ export async function startServer(options: CreateAppOptions & { port?: number } 
     app,
     sseHub,
     workspaceService,
+    articleStore,
     host: LOOPBACK_HOST,
     port: boundPort,
     close,

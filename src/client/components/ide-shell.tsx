@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react"
 import { ChevronDown, Command as CommandIcon, FolderOpen, Moon, PanelLeft, PanelRight, Sun } from "lucide-react"
 import { Group, Panel, Separator, useGroupRef, usePanelRef } from "react-resizable-panels"
+import type { SseWorkspaceChangedPayload } from "@shared/api-contracts"
 import { ChatPane } from "@/components/chat-pane"
 import { CommandPalette } from "@/components/command-palette"
 import { ExplorerPane } from "@/components/explorer-pane"
@@ -9,6 +10,7 @@ import type { WorkspaceTab } from "@/components/workspace-pane"
 import { WorkspacePickerModal } from "@/components/workspace-picker-modal"
 import { Button } from "@/components/ui/button"
 import { Tooltip, TooltipProvider } from "@/components/ui/tooltip"
+import { useArticle } from "@/hooks/use-article"
 import { useServerStatus } from "@/hooks/use-server-status"
 import { useTheme } from "@/hooks/use-theme"
 import { useWorkspace } from "@/hooks/use-workspace"
@@ -24,8 +26,36 @@ const DEFAULT_LAYOUT = {
 export function IdeShell() {
   const { theme, toggleTheme } = useTheme()
   const workspaceController = useWorkspace()
+  const articleController = useArticle(workspaceController.activeFilePath)
+  const {
+    handleWorkspaceChanged: handleWorkspaceSseChanged,
+    clearError: handleClearError,
+    openWorkspace: handleOpenWorkspace,
+    createFolder: handleCreateFolder,
+    renameEntry: handleRenameEntry,
+    moveEntry: handleMoveEntry,
+    deleteEntry: handleDeleteEntry,
+    saveFile: handleSaveFile,
+    acceptDiskFile: handleAcceptDiskFile,
+  } = workspaceController
+  const {
+    clearError: handleClearArticleError,
+    updateContextPaths: handleUpdateContextPaths,
+    refreshArticle: handleRefreshArticle,
+    handleArticleUpdated,
+  } = articleController
+
+  const handleWorkspaceChanged = useCallback(
+    (payload: SseWorkspaceChangedPayload): void => {
+      handleWorkspaceSseChanged(payload)
+      void handleRefreshArticle()
+    },
+    [handleRefreshArticle, handleWorkspaceSseChanged]
+  )
+
   const { connection, health } = useServerStatus({
-    onWorkspaceChanged: workspaceController.handleWorkspaceChanged,
+    onWorkspaceChanged: handleWorkspaceChanged,
+    onArticleUpdated: handleArticleUpdated,
   })
 
   const [activeTab, setActiveTab] = useState<WorkspaceTab>("draft")
@@ -66,15 +96,6 @@ export function IdeShell() {
     groupRef.current?.setLayout(DEFAULT_LAYOUT)
   }, [groupRef])
 
-  const {
-    clearError: handleClearError,
-    openWorkspace: handleOpenWorkspace,
-    createFolder: handleCreateFolder,
-    renameEntry: handleRenameEntry,
-    moveEntry: handleMoveEntry,
-    deleteEntry: handleDeleteEntry,
-  } = workspaceController
-
   const handleSelectFile = useCallback(
     async (filePath: string): Promise<void> => {
       setActiveTab("draft")
@@ -111,6 +132,16 @@ export function IdeShell() {
       }
 
       if (key === "b") {
+        // Let editable surfaces (like TipTap's Cmd+B bold shortcut) handle Cmd/Ctrl+B first.
+        const target = event.target as HTMLElement | null
+        const isEditableTarget =
+          event.defaultPrevented ||
+          Boolean(target?.isContentEditable) ||
+          target?.tagName === "TEXTAREA" ||
+          target?.tagName === "INPUT"
+        if (isEditableTarget) {
+          return
+        }
         event.preventDefault()
         toggleExplorer()
         return
@@ -245,7 +276,13 @@ export function IdeShell() {
                 activeFilePath={workspaceController.activeFilePath}
                 isLoadingWorkspace={workspaceController.isLoadingWorkspace}
                 error={workspaceController.error}
+                article={articleController.article}
+                isLoadingArticle={articleController.isLoading}
+                isSavingArticle={articleController.isSaving}
+                articleError={articleController.error}
                 onClearError={handleClearError}
+                onClearArticleError={handleClearArticleError}
+                onUpdateContextPaths={handleUpdateContextPaths}
                 onCollapse={toggleExplorer}
                 onOpenWorkspacePicker={() => setPickerOpen(true)}
                 onOpenRecentWorkspace={handleOpenWorkspace}
@@ -267,6 +304,8 @@ export function IdeShell() {
                 activeFile={workspaceController.activeFile}
                 isLoadingFile={workspaceController.isLoadingFile}
                 lastSyncedAt={workspaceController.lastSyncedAt}
+                onSaveFile={handleSaveFile}
+                onAcceptDiskFile={handleAcceptDiskFile}
               />
             </Panel>
 

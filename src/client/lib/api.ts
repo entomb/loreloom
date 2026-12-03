@@ -1,26 +1,46 @@
 import type {
   ApiErrorResponse,
+  ArticleSidecarResponse,
   CreateFileRequest,
   CreateFolderRequest,
   CreateFolderResponse,
   DeleteEntryResponse,
   DirectoryBrowseResponse,
+  FileConflictResponse,
   HealthResponse,
   MoveEntryRequest,
   MoveEntryResponse,
   OpenWorkspaceRequest,
+  SseArticleUpdatedPayload,
   SseConnectedPayload,
   SseHeartbeatPayload,
   SseWorkspaceChangedPayload,
+  UpdateArticleContextRequest,
   WorkspaceFileResponse,
   WorkspaceStateResponse,
   WriteFileRequest,
 } from "@shared/api-contracts"
 
+/** Structured API error raised when PUT /api/workspace/file returns 409 due to external disk edits. */
+export class FileConflictApiError extends Error {
+  readonly latestFile: WorkspaceFileResponse
+
+  constructor(message: string, latestFile: WorkspaceFileResponse) {
+    super(message)
+    this.name = "FileConflictApiError"
+    this.latestFile = latestFile
+  }
+}
+
+export interface WriteFileApiOptions {
+  expectedHash?: string
+}
+
 export interface EventSubscriptionHandlers {
   onConnected?: (payload: SseConnectedPayload) => void
   onHeartbeat?: (payload: SseHeartbeatPayload) => void
   onWorkspaceChanged?: (payload: SseWorkspaceChangedPayload) => void
+  onArticleUpdated?: (payload: SseArticleUpdatedPayload) => void
   onError?: (error: Event) => void
 }
 
@@ -69,12 +89,36 @@ export class LoreloomApiClient {
     })
   }
 
-  /** Atomically writes a Markdown file via PUT /api/workspace/file. */
-  async writeFile(filePath: string, content: string): Promise<WorkspaceFileResponse> {
-    const body: WriteFileRequest = { path: filePath, content }
+  /** Atomically writes a Markdown file via PUT /api/workspace/file with optional optimistic hash checking. */
+  async writeFile(
+    filePath: string,
+    content: string,
+    options: WriteFileApiOptions = {}
+  ): Promise<WorkspaceFileResponse> {
+    const body: WriteFileRequest = {
+      path: filePath,
+      content,
+      ...(options.expectedHash !== undefined ? { expectedHash: options.expectedHash } : {}),
+    }
     return this.requestJson<WorkspaceFileResponse>("/api/workspace/file", {
       method: "PUT",
       body: JSON.stringify(body),
+    })
+  }
+
+  /** Fetches the article sidecar (lazily without writing) and resolved context files via GET /api/article. */
+  async getArticle(filePath: string, signal?: AbortSignal): Promise<ArticleSidecarResponse> {
+    return this.requestJson<ArticleSidecarResponse>(`/api/article?path=${encodeURIComponent(filePath)}`, {
+      method: "GET",
+      signal,
+    })
+  }
+
+  /** Lazily persists attached context paths (and optional thesis) via PUT /api/article/context. */
+  async updateArticleContext(request: UpdateArticleContextRequest): Promise<ArticleSidecarResponse> {
+    return this.requestJson<ArticleSidecarResponse>("/api/article/context", {
+      method: "PUT",
+      body: JSON.stringify(request),
     })
   }
 
@@ -143,6 +187,15 @@ export class LoreloomApiClient {
       }
     }
 
+    const handleArticleUpdated = (event: MessageEvent<string>): void => {
+      try {
+        const payload = JSON.parse(event.data) as SseArticleUpdatedPayload
+        handlers.onArticleUpdated?.(payload)
+      } catch (error) {
+        console.warn("Malformed SSE article:updated payload:", error)
+      }
+    }
+
     const handleError = (error: Event): void => {
       handlers.onError?.(error)
     }
@@ -150,12 +203,14 @@ export class LoreloomApiClient {
     source.addEventListener("connected", handleConnected)
     source.addEventListener("heartbeat", handleHeartbeat)
     source.addEventListener("workspace:changed", handleWorkspaceChanged)
+    source.addEventListener("article:updated", handleArticleUpdated)
     source.addEventListener("error", handleError)
 
     return () => {
       source.removeEventListener("connected", handleConnected)
       source.removeEventListener("heartbeat", handleHeartbeat)
       source.removeEventListener("workspace:changed", handleWorkspaceChanged)
+      source.removeEventListener("article:updated", handleArticleUpdated)
       source.removeEventListener("error", handleError)
       source.close()
     }
@@ -178,7 +233,16 @@ export class LoreloomApiClient {
     })
 
     if (!response.ok) {
-      const errorBody = (await response.json().catch(() => null)) as ApiErrorResponse | null
+      const errorBody = (await response.json().catch(() => null)) as ApiErrorResponse | FileConflictResponse | null
+      if (
+        response.status === 409 &&
+        errorBody !== null &&
+        "code" in errorBody &&
+        errorBody.code === "FILE_CONFLICT" &&
+        errorBody.latestFile
+      ) {
+        throw new FileConflictApiError(errorBody.error, errorBody.latestFile)
+      }
       throw new Error(errorBody?.error ?? `Request failed (${response.status})`)
     }
 

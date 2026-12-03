@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from "react"
-import type { HealthResponse, SseWorkspaceChangedPayload } from "@shared/api-contracts"
+import type { HealthResponse, SseArticleUpdatedPayload, SseWorkspaceChangedPayload } from "@shared/api-contracts"
 import { loreloomApi } from "@/lib/api"
 
 export type ConnectionState = "connecting" | "connected" | "reconnecting"
 
 export interface UseServerStatusOptions {
   onWorkspaceChanged?: (payload: SseWorkspaceChangedPayload) => void
+  onArticleUpdated?: (payload: SseArticleUpdatedPayload) => void
 }
 
 export interface ServerStatus {
@@ -21,10 +22,12 @@ export function useServerStatus(options: UseServerStatusOptions = {}): ServerSta
   const [lastEventAt, setLastEventAt] = useState<string | null>(null)
 
   const onWorkspaceChangedRef = useRef(options.onWorkspaceChanged)
+  const onArticleUpdatedRef = useRef(options.onArticleUpdated)
 
   useEffect(() => {
     onWorkspaceChangedRef.current = options.onWorkspaceChanged
-  }, [options.onWorkspaceChanged])
+    onArticleUpdatedRef.current = options.onArticleUpdated
+  }, [options.onArticleUpdated, options.onWorkspaceChanged])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -53,6 +56,11 @@ export function useServerStatus(options: UseServerStatusOptions = {}): ServerSta
         setConnection("connected")
         setLastEventAt(payload.timestamp)
         onWorkspaceChangedRef.current?.(payload)
+      },
+      onArticleUpdated: payload => {
+        setConnection("connected")
+        setLastEventAt(payload.updatedAt)
+        onArticleUpdatedRef.current?.(payload)
       },
       onError: () => {
         setConnection("reconnecting")

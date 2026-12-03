@@ -1,7 +1,6 @@
 import { useState } from "react"
 import {
   AlertCircle,
-  BookMarked,
   ChevronsDownUp,
   Clock,
   FilePlus,
@@ -11,10 +10,10 @@ import {
   PanelLeftClose,
   X,
 } from "lucide-react"
+import type { ArticleSidecarResponse } from "@shared/api-contracts"
 import type { RecentWorkspace, WorkspaceInfo, WorkspaceTreeNode } from "@shared/domain-types"
-import { Badge } from "@/components/ui/badge"
+import { ContextPanel } from "@/components/context-panel"
 import { Button } from "@/components/ui/button"
-import { Separator } from "@/components/ui/separator"
 import { Tooltip } from "@/components/ui/tooltip"
 import { WorkspaceTree } from "@/components/workspace-tree"
 import type { PendingCreateRequest } from "@/components/workspace-tree"
@@ -26,7 +25,13 @@ export interface ExplorerPaneProps {
   activeFilePath: string | null
   isLoadingWorkspace: boolean
   error: string | null
+  article: ArticleSidecarResponse | null
+  isLoadingArticle: boolean
+  isSavingArticle: boolean
+  articleError: string | null
   onClearError: () => void
+  onClearArticleError: () => void
+  onUpdateContextPaths: (contextPaths: string[]) => Promise<void>
   onCollapse: () => void
   onOpenWorkspacePicker: () => void
   onOpenRecentWorkspace: (dirPath: string) => Promise<void>
@@ -46,7 +51,13 @@ export function ExplorerPane({
   activeFilePath,
   isLoadingWorkspace,
   error,
+  article,
+  isLoadingArticle,
+  isSavingArticle,
+  articleError,
   onClearError,
+  onClearArticleError,
+  onUpdateContextPaths,
   onCollapse,
   onOpenWorkspacePicker,
   onOpenRecentWorkspace,
@@ -220,22 +231,17 @@ export function ExplorerPane({
           </div>
         )}
 
-        {/* Attached Context Panel Placeholder (Slice 03) */}
-        <div className="shrink-0 px-3 pb-3 pt-2">
-          <Separator className="mb-2.5" />
-          <div className="mb-1.5 flex items-center justify-between">
-            <span className="flex items-center gap-1.5 text-[11px] font-semibold tracking-[0.08em] text-muted-foreground uppercase">
-              <BookMarked className="size-3 text-muted-foreground" />
-              Attached Context
-            </span>
-            <Badge variant="outline" className="font-mono text-[10px]">
-              0
-            </Badge>
-          </div>
-          <p className="text-[11px] leading-relaxed text-muted-foreground">
-            Brand voice, product notes, and ICP docs attached to the active article will list here.
-          </p>
-        </div>
+        {/* Attached Context Panel */}
+        <ContextPanel
+          activeFilePath={workspace ? activeFilePath : null}
+          tree={tree}
+          article={article}
+          isLoading={isLoadingArticle}
+          isSaving={isSavingArticle}
+          error={articleError}
+          onClearError={onClearArticleError}
+          onUpdateContextPaths={onUpdateContextPaths}
+        />
       </div>
     </aside>
   )

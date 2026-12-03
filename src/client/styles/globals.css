@@ -135,6 +135,155 @@
   outline: none;
 }
 
+/* TipTap Markdown editor typography */
+.loreloom-editor .tiptap {
+  min-height: 60vh;
+  font-family: var(--font-serif);
+  font-size: 17px;
+  line-height: 1.75;
+  color: var(--foreground);
+  caret-color: var(--accent-warm);
+}
+
+.loreloom-editor .tiptap > * + * {
+  margin-top: 0.9em;
+}
+
+.loreloom-editor .tiptap h1 {
+  font-family: var(--font-serif);
+  font-size: 2rem;
+  font-weight: 500;
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+  color: var(--foreground);
+  margin-top: 0.4em;
+}
+
+.loreloom-editor .tiptap h2 {
+  font-family: var(--font-serif);
+  font-size: 1.5rem;
+  font-weight: 500;
+  line-height: 1.28;
+  letter-spacing: -0.015em;
+  color: var(--foreground);
+  margin-top: 1.5em;
+  padding-bottom: 0.3em;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+}
+
+.loreloom-editor .tiptap h3 {
+  font-family: var(--font-serif);
+  font-size: 1.25rem;
+  font-weight: 500;
+  line-height: 1.35;
+  color: var(--foreground);
+  margin-top: 1.25em;
+}
+
+.loreloom-editor .tiptap h4 {
+  font-family: var(--font-sans);
+  font-size: 0.95rem;
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--foreground);
+  margin-top: 1.1em;
+}
+
+.loreloom-editor .tiptap p {
+  margin: 0;
+}
+
+.loreloom-editor .tiptap p.is-editor-empty:first-child::before {
+  content: attr(data-placeholder);
+  float: left;
+  height: 0;
+  pointer-events: none;
+  color: var(--muted-foreground);
+  opacity: 0.7;
+}
+
+.loreloom-editor .tiptap strong {
+  font-weight: 600;
+  color: var(--foreground);
+}
+
+.loreloom-editor .tiptap em {
+  font-style: italic;
+}
+
+.loreloom-editor .tiptap a {
+  color: var(--accent-warm);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.loreloom-editor .tiptap a:hover {
+  opacity: 0.85;
+}
+
+.loreloom-editor .tiptap ul,
+.loreloom-editor .tiptap ol {
+  padding-left: 1.5rem;
+}
+
+.loreloom-editor .tiptap ul {
+  list-style-type: disc;
+}
+
+.loreloom-editor .tiptap ol {
+  list-style-type: decimal;
+}
+
+.loreloom-editor .tiptap li + li {
+  margin-top: 0.35em;
+}
+
+.loreloom-editor .tiptap li > p {
+  margin: 0;
+}
+
+.loreloom-editor .tiptap blockquote {
+  border-left: 2px solid color-mix(in srgb, var(--accent-warm) 75%, transparent);
+  padding-left: 1rem;
+  font-style: italic;
+  color: var(--muted-foreground);
+}
+
+.loreloom-editor .tiptap code {
+  border-radius: 4px;
+  background-color: var(--muted);
+  padding: 0.12em 0.38em;
+  font-family: var(--font-mono);
+  font-size: 0.82em;
+  color: var(--foreground);
+}
+
+.loreloom-editor .tiptap pre {
+  overflow-x: auto;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background-color: var(--surface);
+  padding: 0.85rem 1rem;
+  font-family: var(--font-mono);
+  font-size: 0.8rem;
+  line-height: 1.6;
+  color: var(--foreground);
+}
+
+.loreloom-editor .tiptap pre code {
+  background: transparent;
+  padding: 0;
+  font-size: inherit;
+  color: inherit;
+}
+
+.loreloom-editor .tiptap hr {
+  border: none;
+  border-top: 1px solid var(--border);
+  margin: 1.5rem 0;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
