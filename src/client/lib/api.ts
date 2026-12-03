@@ -44,6 +44,7 @@ import type {
   UpdateArticleBlueprintRequest,
   UpdateArticleContextRequest,
   WorkspaceFileResponse,
+  WorkspaceSearchResponse,
   WorkspaceStateResponse,
   WriteFileRequest,
 } from "@shared/api-contracts"
@@ -119,6 +120,25 @@ export class LoreloomApiClient {
   /** Reads a workspace Markdown file via GET /api/workspace/file. */
   async readFile(filePath: string, signal?: AbortSignal): Promise<WorkspaceFileResponse> {
     return this.requestJson<WorkspaceFileResponse>(`/api/workspace/file?path=${encodeURIComponent(filePath)}`, {
+      method: "GET",
+      signal,
+    })
+  }
+
+  /** Performs literal full-text search across workspace Markdown files via GET /api/workspace/search. */
+  async searchWorkspace(
+    query: string,
+    options: { caseSensitive?: boolean; maxResults?: number } = {},
+    signal?: AbortSignal
+  ): Promise<WorkspaceSearchResponse> {
+    const params = new URLSearchParams({
+      q: query,
+      caseSensitive: options.caseSensitive ? "true" : "false",
+    })
+    if (options.maxResults !== undefined) {
+      params.set("maxResults", String(options.maxResults))
+    }
+    return this.requestJson<WorkspaceSearchResponse>(`/api/workspace/search?${params.toString()}`, {
       method: "GET",
       signal,
     })

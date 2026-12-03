@@ -1,18 +1,44 @@
-import { useCallback, useEffect, useRef, useState } from "react"
-import { ChevronDown, Command as CommandIcon, FolderOpen, Moon, PanelLeft, PanelRight, Sun } from "lucide-react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import {
+  Check,
+  ChevronDown,
+  Command as CommandIcon,
+  FolderOpen,
+  History,
+  Maximize2,
+  Minimize2,
+  Moon,
+  PanelLeft,
+  PanelRight,
+  Sparkles,
+  Sun,
+} from "lucide-react"
 import { Group, Panel, Separator, useGroupRef, usePanelRef } from "react-resizable-panels"
-import type { AcceptProposalResponse, HistoryRestoreResponse, SseWorkspaceChangedPayload } from "@shared/api-contracts"
+import type {
+  AcceptProposalResponse,
+  HistoryRestoreResponse,
+  SseProposalCreatedPayload,
+  SseProposalUpdatedPayload,
+  SseWorkspaceChangedPayload,
+} from "@shared/api-contracts"
 import type { BlueprintNode, ChatTarget, EditProposal } from "@shared/domain-types"
+import { ActivityRail } from "@/components/activity-rail"
+import type { SidebarView } from "@/components/activity-rail"
 import type { BlueprintGenerationNode } from "@/components/blueprint-tree"
 import { ChatPane } from "@/components/chat-pane"
 import type { ComposerPrefillRequest } from "@/components/chat-pane"
 import { CommandPalette } from "@/components/command-palette"
+import type { PaletteMode } from "@/components/command-palette"
+import type { DraftJumpTarget } from "@/components/draft-editor"
 import { ExplorerPane } from "@/components/explorer-pane"
 import { HistoryDrawer } from "@/components/history-drawer"
+import { SearchPane } from "@/components/search-pane"
+import type { SearchMatchSelection } from "@/components/search-pane"
 import { WorkspacePane } from "@/components/workspace-pane"
 import type { WorkspaceTab } from "@/components/workspace-pane"
 import { WorkspacePickerModal } from "@/components/workspace-picker-modal"
 import { Button } from "@/components/ui/button"
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog"
 import { Tooltip, TooltipProvider } from "@/components/ui/tooltip"
 import { useAgentChat } from "@/hooks/use-agent-chat"
 import { useArticle } from "@/hooks/use-article"
@@ -20,12 +46,38 @@ import { useHistory } from "@/hooks/use-history"
 import { useServerStatus } from "@/hooks/use-server-status"
 import { useTheme } from "@/hooks/use-theme"
 import { useWorkspace } from "@/hooks/use-workspace"
+import { copyArticleHtml, copyCleanMarkdown, copyTextToClipboard, downloadMarkdownFile } from "@/lib/export-article"
 import { cn } from "@/lib/utils"
 
 const DEFAULT_LAYOUT = {
   explorer: 20,
   workspace: 55,
   chat: 25,
+}
+
+const READING_WPM = 200
+const TOAST_DURATION_MS = 2600
+
+type PendingTabCloseAction = { kind: "single"; path: string } | { kind: "others"; keepPath: string } | { kind: "all" }
+
+function countWords(text: string): number {
+  const trimmed = text.trim()
+  if (!trimmed) {
+    return 0
+  }
+  return trimmed.split(/\s+/).length
+}
+
+function estimateReadingMinutes(wordCount: number): number {
+  if (wordCount <= 0) {
+    return 0
+  }
+  return Math.max(1, Math.round(wordCount / READING_WPM))
+}
+
+function getBasename(filePath: string): string {
+  const slashIndex = filePath.lastIndexOf("/")
+  return slashIndex === -1 ? filePath : filePath.slice(slashIndex + 1)
 }
 
 function buildGenerateSectionPrompt(node: BlueprintNode, headingLevel: number): string {
@@ -90,7 +142,10 @@ function buildSmoothTransitionsPrompt(orderedNodes: readonly BlueprintGeneration
   ].join("\n\n")
 }
 
-/** Top-level 3-pane IDE studio frame with workspace picker, file explorer, theme switcher, and shortcuts. */
+/**
+ * Top-level IDE studio frame with 44px Activity Rail, multi-file tabs, workspace search,
+ * Zen Focus Mode, article export actions, interactive status bar, and keyboard shortcuts.
+ */
 export function IdeShell() {
   const { theme, toggleTheme } = useTheme()
   const workspaceController = useWorkspace()
@@ -105,6 +160,9 @@ export function IdeShell() {
     deleteEntry: handleDeleteEntry,
     saveFile: handleSaveFile,
     acceptDiskFile: handleAcceptDiskFile,
+    closeTab: closeWorkspaceTab,
+    closeOtherTabs: closeOtherWorkspaceTabs,
+    closeAllTabs: closeAllWorkspaceTabs,
   } = workspaceController
   const {
     clearError: handleClearArticleError,
@@ -117,12 +175,24 @@ export function IdeShell() {
     handleArticleUpdated,
   } = articleController
 
+  const skipFlushForPathRef = useRef<string | null>(null)
+
   const handleSaveFileAndRefresh = useCallback(
     async (
       filePath: string,
       content: string,
       options?: Parameters<typeof handleSaveFile>[2]
     ): ReturnType<typeof handleSaveFile> => {
+      // Suppress DraftEditor's best-effort unmount/switch flush when the writer explicitly chose Discard Changes.
+      if (skipFlushForPathRef.current === filePath) {
+        skipFlushForPathRef.current = null
+        return {
+          path: filePath,
+          content,
+          mtimeMs: Date.now(),
+          hash: options?.expectedHash ?? "",
+        }
+      }
       const saved = await handleSaveFile(filePath, content, options)
       void handleRefreshArticle()
       return saved
@@ -139,9 +209,14 @@ export function IdeShell() {
   )
 
   const [activeTab, setActiveTab] = useState<WorkspaceTab>("draft")
+  const [sidebarView, setSidebarView] = useState<SidebarView>("explorer")
+  const [searchFocusNonce, setSearchFocusNonce] = useState(0)
+  const [externalJumpTarget, setExternalJumpTarget] = useState<DraftJumpTarget | null>(null)
   const [paletteOpen, setPaletteOpen] = useState(false)
+  const [paletteMode, setPaletteMode] = useState<PaletteMode>("commands")
   const [pickerOpen, setPickerOpen] = useState(false)
   const [historyOpen, setHistoryOpen] = useState(false)
+  const [isZenMode, setIsZenMode] = useState(false)
   const [forceSyncNonce, setForceSyncNonce] = useState(0)
   const [draftBuffer, setDraftBuffer] = useState<{ path: string; content: string } | null>(null)
   const [isExplorerCollapsed, setIsExplorerCollapsed] = useState(false)
@@ -150,7 +225,40 @@ export function IdeShell() {
   const [selectedProposalId, setSelectedProposalId] = useState<string | null>(null)
   const [composerFocusNonce, setComposerFocusNonce] = useState(0)
   const [composerPrefill, setComposerPrefill] = useState<ComposerPrefillRequest | null>(null)
+  const [pendingCloseAction, setPendingCloseAction] = useState<PendingTabCloseAction | null>(null)
+  const [isSavingBeforeClose, setIsSavingBeforeClose] = useState(false)
+  const [toastMessage, setToastMessage] = useState<string | null>(null)
+  const [proposalTrackerByPath, setProposalTrackerByPath] = useState<
+    Record<string, Record<string, EditProposal["status"]>>
+  >({})
+
   const prefillNonceRef = useRef(0)
+  const jumpNonceRef = useRef(0)
+  const toastTimerRef = useRef<number | null>(null)
+  const preZenLayoutRef = useRef<{ explorerCollapsed: boolean; chatCollapsed: boolean }>({
+    explorerCollapsed: false,
+    chatCollapsed: false,
+  })
+
+  const showToast = useCallback((message: string): void => {
+    setToastMessage(message)
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current)
+    }
+    toastTimerRef.current = window.setTimeout(() => {
+      toastTimerRef.current = null
+      setToastMessage(null)
+    }, TOAST_DURATION_MS)
+  }, [])
+
+  useEffect(
+    () => () => {
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current)
+      }
+    },
+    []
+  )
 
   const handleHistoryRestored = useCallback(
     (response: HistoryRestoreResponse): void => {
@@ -210,9 +318,59 @@ export function IdeShell() {
     handleAgentTool,
     handleAgentStatus,
     handleAgentMessage,
-    handleProposalCreated,
-    handleProposalUpdated,
+    handleProposalCreated: handleAgentProposalCreated,
+    handleProposalUpdated: handleAgentProposalUpdated,
   } = agentChatController
+
+  const handleSseProposalCreated = useCallback(
+    (payload: SseProposalCreatedPayload): void => {
+      handleAgentProposalCreated(payload)
+      setProposalTrackerByPath(prev => ({
+        ...prev,
+        [payload.filePath]: {
+          ...prev[payload.filePath],
+          [payload.proposal.id]: payload.proposal.status,
+        },
+      }))
+    },
+    [handleAgentProposalCreated]
+  )
+
+  const handleSseProposalUpdated = useCallback(
+    (payload: SseProposalUpdatedPayload): void => {
+      handleAgentProposalUpdated(payload)
+      setProposalTrackerByPath(prev => ({
+        ...prev,
+        [payload.filePath]: {
+          ...prev[payload.filePath],
+          [payload.proposal.id]: payload.proposal.status,
+        },
+      }))
+    },
+    [handleAgentProposalUpdated]
+  )
+
+  // Overlay active file's authoritative proposal list onto SSE-tracked counts for background tabs.
+  const pendingProposalsByPath = useMemo(() => {
+    const counts: Record<string, number> = {}
+    for (const [filePath, statuses] of Object.entries(proposalTrackerByPath)) {
+      const pendingCount = Object.values(statuses).filter(status => status === "pending").length
+      if (pendingCount > 0) {
+        counts[filePath] = pendingCount
+      }
+    }
+
+    const activePath = workspaceController.activeFilePath
+    if (activePath) {
+      const activePendingCount = agentChatController.proposals.filter(item => item.status === "pending").length
+      if (activePendingCount > 0) {
+        counts[activePath] = activePendingCount
+      } else {
+        delete counts[activePath]
+      }
+    }
+    return counts
+  }, [agentChatController.proposals, proposalTrackerByPath, workspaceController.activeFilePath])
 
   const { connection, health } = useServerStatus({
     onWorkspaceChanged: handleWorkspaceChanged,
@@ -222,14 +380,26 @@ export function IdeShell() {
     onAgentTool: handleAgentTool,
     onAgentStatus: handleAgentStatus,
     onAgentMessage: handleAgentMessage,
-    onProposalCreated: handleProposalCreated,
-    onProposalUpdated: handleProposalUpdated,
+    onProposalCreated: handleSseProposalCreated,
+    onProposalUpdated: handleSseProposalUpdated,
   })
 
   const activeFile = workspaceController.activeFile
   const isDraftDirty = Boolean(
     activeFile && draftBuffer?.path === activeFile.path && draftBuffer.content !== activeFile.content
   )
+  const dirtyFilePath = isDraftDirty && activeFile ? activeFile.path : null
+
+  const effectiveDraftContent = activeFile
+    ? draftBuffer?.path === activeFile.path
+      ? draftBuffer.content
+      : activeFile.content
+    : ""
+  const wordCount = useMemo(
+    () => (activeFile ? countWords(effectiveDraftContent) : 0),
+    [activeFile, effectiveDraftContent]
+  )
+  const readingMinutes = useMemo(() => estimateReadingMinutes(wordCount), [wordCount])
 
   const handleDraftContentReport = useCallback((path: string, content: string): void => {
     setDraftBuffer({ path, content })
@@ -289,16 +459,243 @@ export function IdeShell() {
   }, [chatPanelRef])
 
   const ensureChatOpen = useCallback(() => {
+    if (isZenMode) {
+      setIsZenMode(false)
+    }
     const panel = chatPanelRef.current
     if (panel?.isCollapsed()) {
       panel.expand()
     }
-  }, [chatPanelRef])
+  }, [chatPanelRef, isZenMode])
 
   const focusChatComposer = useCallback(() => {
     ensureChatOpen()
     setComposerFocusNonce(nonce => nonce + 1)
   }, [ensureChatOpen])
+
+  const handleSelectSidebarView = useCallback(
+    (view: SidebarView): void => {
+      const panel = explorerPanelRef.current
+      if (!isExplorerCollapsed && sidebarView === view) {
+        panel?.collapse()
+        return
+      }
+      setSidebarView(view)
+      if (panel?.isCollapsed()) {
+        panel.expand()
+      }
+      if (view === "search") {
+        setSearchFocusNonce(nonce => nonce + 1)
+      }
+    },
+    [explorerPanelRef, isExplorerCollapsed, sidebarView]
+  )
+
+  const handleOpenSearch = useCallback((): void => {
+    if (isZenMode) {
+      setIsZenMode(false)
+    }
+    setSidebarView("search")
+    const panel = explorerPanelRef.current
+    if (panel?.isCollapsed()) {
+      panel.expand()
+    }
+    setSearchFocusNonce(nonce => nonce + 1)
+  }, [explorerPanelRef, isZenMode])
+
+  const handleToggleZenMode = useCallback((): void => {
+    if (!isZenMode) {
+      preZenLayoutRef.current = {
+        explorerCollapsed: explorerPanelRef.current?.isCollapsed() ?? isExplorerCollapsed,
+        chatCollapsed: chatPanelRef.current?.isCollapsed() ?? isChatCollapsed,
+      }
+      setIsZenMode(true)
+      explorerPanelRef.current?.collapse()
+      chatPanelRef.current?.collapse()
+      return
+    }
+
+    setIsZenMode(false)
+    if (!preZenLayoutRef.current.explorerCollapsed) {
+      explorerPanelRef.current?.expand()
+    }
+    if (!preZenLayoutRef.current.chatCollapsed) {
+      chatPanelRef.current?.expand()
+    }
+  }, [chatPanelRef, explorerPanelRef, isChatCollapsed, isExplorerCollapsed, isZenMode])
+
+  const handleOpenSettings = useCallback((): void => {
+    showToast("Settings & Theme Studio — coming in the next update")
+  }, [showToast])
+
+  const openCommandPalette = useCallback((mode: PaletteMode): void => {
+    setPaletteMode(mode)
+    setPaletteOpen(true)
+  }, [])
+
+  const executeTabClose = useCallback(
+    async (action: PendingTabCloseAction): Promise<void> => {
+      if (action.kind === "single") {
+        await closeWorkspaceTab(action.path)
+        return
+      }
+      if (action.kind === "others") {
+        await closeOtherWorkspaceTabs(action.keepPath)
+        return
+      }
+      closeAllWorkspaceTabs()
+    },
+    [closeAllWorkspaceTabs, closeOtherWorkspaceTabs, closeWorkspaceTab]
+  )
+
+  const requestTabClose = useCallback(
+    (action: PendingTabCloseAction): void => {
+      const affectsDirtyActive =
+        isDraftDirty &&
+        activeFile !== null &&
+        ((action.kind === "single" && action.path === activeFile.path) ||
+          (action.kind === "others" && action.keepPath !== activeFile.path) ||
+          action.kind === "all")
+
+      if (affectsDirtyActive) {
+        setPendingCloseAction(action)
+        return
+      }
+
+      void executeTabClose(action)
+    },
+    [activeFile, executeTabClose, isDraftDirty]
+  )
+
+  const handleCloseTab = useCallback(
+    (filePath: string): void => {
+      requestTabClose({ kind: "single", path: filePath })
+    },
+    [requestTabClose]
+  )
+
+  const handleCloseOtherTabs = useCallback(
+    (keepPath: string): void => {
+      requestTabClose({ kind: "others", keepPath })
+    },
+    [requestTabClose]
+  )
+
+  const handleCloseAllTabs = useCallback((): void => {
+    requestTabClose({ kind: "all" })
+  }, [requestTabClose])
+
+  const handleConfirmSaveAndClose = useCallback(async (): Promise<void> => {
+    if (!pendingCloseAction || !activeFile) {
+      setPendingCloseAction(null)
+      return
+    }
+    setIsSavingBeforeClose(true)
+    try {
+      if (draftBuffer?.path === activeFile.path && draftBuffer.content !== activeFile.content) {
+        await handleSaveFileAndRefresh(activeFile.path, draftBuffer.content, { expectedHash: activeFile.hash })
+      }
+      const action = pendingCloseAction
+      setPendingCloseAction(null)
+      await executeTabClose(action)
+    } catch (saveError) {
+      showToast(
+        saveError instanceof Error ? `Save failed: ${saveError.message}` : "Failed to save edits before closing"
+      )
+    } finally {
+      setIsSavingBeforeClose(false)
+    }
+  }, [activeFile, draftBuffer, executeTabClose, handleSaveFileAndRefresh, pendingCloseAction, showToast])
+
+  const handleConfirmDiscardAndClose = useCallback((): void => {
+    if (!pendingCloseAction) {
+      return
+    }
+    const action = pendingCloseAction
+    if (activeFile) {
+      skipFlushForPathRef.current = activeFile.path
+    }
+    setPendingCloseAction(null)
+    setDraftBuffer(null)
+    void executeTabClose(action)
+  }, [activeFile, executeTabClose, pendingCloseAction])
+
+  const handleCopyRelativePath = useCallback(
+    (filePath: string): void => {
+      void copyTextToClipboard(filePath)
+        .then(() => showToast(`Copied path: ${filePath}`))
+        .catch(() => showToast("Unable to copy path to clipboard"))
+    },
+    [showToast]
+  )
+
+  const handleAttachContextPath = useCallback(
+    (filePath: string): void => {
+      if (!articleController.article || !workspaceController.activeFilePath) {
+        return
+      }
+      if (filePath === workspaceController.activeFilePath) {
+        return
+      }
+      const existing = articleController.article.sidecar.contextPaths
+      if (existing.includes(filePath)) {
+        showToast(`${getBasename(filePath)} is already attached as context`)
+        return
+      }
+      void handleUpdateContextPaths([...existing, filePath])
+        .then(() => showToast(`Attached ${getBasename(filePath)} as context`))
+        .catch(() => showToast("Failed to attach context file"))
+    },
+    [articleController.article, handleUpdateContextPaths, showToast, workspaceController.activeFilePath]
+  )
+
+  const handleExportMarkdown = useCallback((): void => {
+    if (!activeFile) {
+      return
+    }
+    void copyCleanMarkdown(effectiveDraftContent)
+      .then(() => showToast("Copied clean Markdown to clipboard"))
+      .catch(() => showToast("Failed to copy Markdown"))
+  }, [activeFile, effectiveDraftContent, showToast])
+
+  const handleExportHtml = useCallback((): void => {
+    if (!activeFile) {
+      return
+    }
+    void copyArticleHtml(effectiveDraftContent)
+      .then(() => showToast("Copied rendered HTML to clipboard"))
+      .catch(() => showToast("Failed to render or copy HTML"))
+  }, [activeFile, effectiveDraftContent, showToast])
+
+  const handleDownloadMarkdown = useCallback((): void => {
+    if (!activeFile) {
+      return
+    }
+    const fileName = downloadMarkdownFile(activeFile.path, effectiveDraftContent)
+    showToast(`Downloaded ${fileName}`)
+  }, [activeFile, effectiveDraftContent, showToast])
+
+  const handleSelectSearchMatch = useCallback(
+    async (selection: SearchMatchSelection): Promise<void> => {
+      await workspaceController.selectFile(selection.filePath)
+      if (activeTab === "blueprint") {
+        setActiveTab("draft")
+      }
+      jumpNonceRef.current += 1
+      setExternalJumpTarget({
+        nodeId: "",
+        title: selection.lineText,
+        sectionIndex: null,
+        startLine: selection.line,
+        filePath: selection.filePath,
+        column: selection.column,
+        matchLength: selection.matchLength,
+        searchText: selection.matchText,
+        nonce: Date.now() * 1000 + (jumpNonceRef.current % 1000),
+      })
+    },
+    [activeTab, workspaceController]
+  )
 
   const handleTargetNodeInChat = useCallback(
     (node: BlueprintNode): void => {
@@ -446,12 +843,16 @@ export function IdeShell() {
   )
 
   const resetLayout = useCallback(() => {
+    setIsZenMode(false)
     groupRef.current?.setLayout(DEFAULT_LAYOUT)
   }, [groupRef])
 
   const handleSelectFile = useCallback(
     async (filePath: string): Promise<void> => {
-      setActiveTab("draft")
+      if (skipFlushForPathRef.current === filePath) {
+        skipFlushForPathRef.current = null
+      }
+      setActiveTab(current => (current === "blueprint" ? "draft" : current))
       await workspaceController.selectFile(filePath)
     },
     [workspaceController]
@@ -472,19 +873,57 @@ export function IdeShell() {
       }
 
       const key = event.key.toLowerCase()
-      if (key === "k") {
+      if (key === "k" && !event.shiftKey) {
         event.preventDefault()
-        setPaletteOpen(open => !open)
+        if (paletteOpen && paletteMode === "commands") {
+          setPaletteOpen(false)
+        } else {
+          openCommandPalette("commands")
+        }
         return
       }
 
-      if (key === "o") {
+      if (key === "p" && !event.shiftKey) {
+        event.preventDefault()
+        if (paletteOpen && paletteMode === "files") {
+          setPaletteOpen(false)
+        } else {
+          openCommandPalette("files")
+        }
+        return
+      }
+
+      if (key === "f" && event.shiftKey) {
+        event.preventDefault()
+        handleOpenSearch()
+        return
+      }
+
+      if (key === "z" && event.shiftKey) {
+        event.preventDefault()
+        handleToggleZenMode()
+        return
+      }
+
+      if (key === "," && !event.shiftKey) {
+        event.preventDefault()
+        handleOpenSettings()
+        return
+      }
+
+      if (key === "w" && !event.shiftKey && workspaceController.activeFilePath) {
+        event.preventDefault()
+        handleCloseTab(workspaceController.activeFilePath)
+        return
+      }
+
+      if (key === "o" && !event.shiftKey) {
         event.preventDefault()
         setPickerOpen(true)
         return
       }
 
-      if (key === "b") {
+      if (key === "b" && !event.shiftKey) {
         // Let editable surfaces (like TipTap's Cmd+B bold shortcut) handle Cmd/Ctrl+B first.
         const target = event.target as HTMLElement | null
         const isEditableTarget =
@@ -500,13 +939,13 @@ export function IdeShell() {
         return
       }
 
-      if (key === "j") {
+      if (key === "j" && !event.shiftKey) {
         event.preventDefault()
         toggleChat()
         return
       }
 
-      if (key === "h" && workspaceController.activeFilePath) {
+      if (key === "h" && !event.shiftKey && workspaceController.activeFilePath) {
         event.preventDefault()
         toggleHistory()
       }
@@ -516,270 +955,519 @@ export function IdeShell() {
     return () => {
       window.removeEventListener("keydown", handleKeyDown)
     }
-  }, [toggleChat, toggleExplorer, toggleHistory, workspaceController.activeFilePath])
+  }, [
+    handleCloseTab,
+    handleOpenSearch,
+    handleOpenSettings,
+    handleToggleZenMode,
+    openCommandPalette,
+    paletteMode,
+    paletteOpen,
+    toggleChat,
+    toggleExplorer,
+    toggleHistory,
+    workspaceController.activeFilePath,
+  ])
 
   const connectionDotClass =
     connection === "connected" ? "bg-status-ok" : connection === "connecting" ? "bg-status-warn" : "bg-status-error"
 
   const connectionLabel =
-    connection === "connected"
-      ? "Local studio connected"
-      : connection === "connecting"
-        ? "Connecting..."
-        : "Reconnecting..."
+    connection === "connected" ? "Connected" : connection === "connecting" ? "Connecting..." : "Reconnecting..."
+
+  const activeModelOption = useMemo(() => {
+    const selected = agentChatController.selectedModel
+    if (!selected || !agentChatController.agentStatus) {
+      return null
+    }
+    return (
+      agentChatController.agentStatus.models.find(
+        item => item.providerID === selected.providerID && item.modelID === selected.modelID
+      ) ?? null
+    )
+  }, [agentChatController.agentStatus, agentChatController.selectedModel])
+
+  const modelStatusDotClass =
+    agentChatController.agentStatus?.state === "ready"
+      ? "bg-status-ok"
+      : agentChatController.agentStatus?.state === "starting"
+        ? "bg-status-warn"
+        : "bg-muted-foreground/50"
+
+  const modelStatusLabel =
+    activeModelOption?.name ??
+    agentChatController.selectedModel?.modelID ??
+    (agentChatController.agentStatus?.state === "ready" ? "Select model" : "Agent offline")
 
   return (
     <TooltipProvider delay={300}>
-      <div className="flex h-screen w-screen flex-col overflow-hidden bg-background text-foreground">
-        {/* Top IDE Titlebar */}
-        <header className="flex h-10 shrink-0 items-center justify-between border-b border-border bg-panel px-3 select-none">
-          <div className="flex min-w-0 items-center gap-2">
-            <div className="flex items-center gap-2">
-              <span
-                aria-hidden="true"
-                className="flex size-5 items-center justify-center rounded-[5px] border border-accent-warm/40 bg-accent-warm-soft font-serif text-xs font-semibold text-accent-warm"
-              >
-                L
-              </span>
-              <span className="text-xs font-semibold tracking-tight text-foreground">Loreloom</span>
-            </div>
-            <span className="text-border-strong">/</span>
-
-            <Tooltip
-              content={
-                workspaceController.workspace
-                  ? `${workspaceController.workspace.path} (Click to switch)`
-                  : "Open a local workspace folder (⌘O)"
-              }
-            >
-              <button
-                type="button"
-                onClick={() => setPickerOpen(true)}
-                className="flex max-w-52 items-center gap-1.5 rounded-md border border-transparent px-1.5 py-1 font-mono text-[11px] text-muted-foreground transition-colors hover:border-border hover:bg-surface-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-              >
-                <FolderOpen className="size-3 shrink-0 text-accent-warm" />
-                <span className="truncate">
-                  {workspaceController.workspace ? workspaceController.workspace.name : "Open workspace..."}
+      <div className="relative flex h-screen w-screen flex-col overflow-hidden bg-background text-foreground">
+        {/* Top IDE Titlebar (hidden in Zen Focus Mode for distraction-free drafting) */}
+        {!isZenMode ? (
+          <header className="flex h-10 shrink-0 items-center justify-between border-b border-border bg-panel px-3 select-none">
+            <div className="flex min-w-0 items-center gap-2">
+              <div className="flex items-center gap-2">
+                <span
+                  aria-hidden="true"
+                  className="flex size-5 items-center justify-center rounded-[5px] border border-accent-warm/40 bg-accent-warm-soft font-serif text-xs font-semibold text-accent-warm"
+                >
+                  L
                 </span>
-                <ChevronDown className="size-3 shrink-0 opacity-70" />
-              </button>
-            </Tooltip>
-          </div>
+                <span className="text-xs font-semibold tracking-tight text-foreground">Loreloom</span>
+              </div>
+              <span className="text-border-strong">/</span>
 
-          <button
-            type="button"
-            onClick={() => setPaletteOpen(true)}
-            className="hidden h-7 w-72 items-center justify-between rounded-md border border-border bg-background/70 px-2.5 text-xs text-muted-foreground transition-colors hover:border-border-strong hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring md:flex"
-          >
-            <span className="flex items-center gap-1.5">
-              <CommandIcon className="size-3" />
-              <span>Command palette...</span>
-            </span>
-            <kbd className="rounded border border-border bg-muted px-1 py-0.5 font-mono text-[10px]">⌘K</kbd>
-          </button>
-
-          <div className="flex items-center gap-1">
-            <Tooltip content={isExplorerCollapsed ? "Show Explorer (⌘B)" : "Hide Explorer (⌘B)"}>
-              <Button
-                variant="ghost"
-                size="icon"
-                aria-label="Toggle Explorer sidebar"
-                aria-pressed={!isExplorerCollapsed}
-                onClick={toggleExplorer}
-                className={cn(!isExplorerCollapsed && "bg-surface-hover/70 text-foreground")}
+              <Tooltip
+                content={
+                  workspaceController.workspace
+                    ? `${workspaceController.workspace.path} (Click to switch)`
+                    : "Open a local workspace folder (⌘O)"
+                }
               >
-                <PanelLeft className="size-3.5" />
-              </Button>
-            </Tooltip>
+                <button
+                  type="button"
+                  onClick={() => setPickerOpen(true)}
+                  className="flex max-w-52 items-center gap-1.5 rounded-md border border-transparent px-1.5 py-1 font-mono text-[11px] text-muted-foreground transition-colors hover:border-border hover:bg-surface-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                >
+                  <FolderOpen className="size-3 shrink-0 text-accent-warm" />
+                  <span className="truncate">
+                    {workspaceController.workspace ? workspaceController.workspace.name : "Open workspace..."}
+                  </span>
+                  <ChevronDown className="size-3 shrink-0 opacity-70" />
+                </button>
+              </Tooltip>
+            </div>
 
-            <Tooltip content={isChatCollapsed ? "Show Chat (⌘J)" : "Hide Chat (⌘J)"}>
-              <Button
-                variant="ghost"
-                size="icon"
-                aria-label="Toggle Chat panel"
-                aria-pressed={!isChatCollapsed}
-                onClick={toggleChat}
-                className={cn(!isChatCollapsed && "bg-surface-hover/70 text-foreground")}
-              >
-                <PanelRight className="size-3.5" />
-              </Button>
-            </Tooltip>
-
-            <Tooltip content={theme === "dark" ? "Switch to Light Theme" : "Switch to Dark Theme"}>
-              <Button variant="ghost" size="icon" aria-label="Toggle color theme" onClick={toggleTheme}>
-                {theme === "dark" ? <Sun className="size-3.5" /> : <Moon className="size-3.5" />}
-              </Button>
-            </Tooltip>
-          </div>
-        </header>
-
-        {/* Main 3-Pane Resizable IDE Workspace */}
-        <div className="min-h-0 flex-1 overflow-hidden">
-          <Group id="loreloom-ide-group" orientation="horizontal" groupRef={groupRef} className="h-full w-full">
-            <Panel
-              id="explorer"
-              panelRef={explorerPanelRef}
-              defaultSize="20%"
-              minSize="14%"
-              maxSize="34%"
-              collapsible
-              collapsedSize="0%"
-              onResize={size => {
-                setIsExplorerCollapsed(size.asPercentage <= 0.1)
-              }}
-            >
-              <ExplorerPane
-                workspace={workspaceController.workspace}
-                tree={workspaceController.tree}
-                recents={workspaceController.recents}
-                activeFilePath={workspaceController.activeFilePath}
-                isLoadingWorkspace={workspaceController.isLoadingWorkspace}
-                error={workspaceController.error}
-                article={articleController.article}
-                isLoadingArticle={articleController.isLoading}
-                isSavingArticle={articleController.isSaving}
-                articleError={articleController.error}
-                onClearError={handleClearError}
-                onClearArticleError={handleClearArticleError}
-                onUpdateContextPaths={handleUpdateContextPaths}
-                onCollapse={toggleExplorer}
-                onOpenWorkspacePicker={() => setPickerOpen(true)}
-                onOpenRecentWorkspace={handleOpenWorkspace}
-                onSelectFile={handleSelectFile}
-                onCreateFile={handleCreateFile}
-                onCreateFolder={handleCreateFolder}
-                onRenameEntry={handleRenameEntry}
-                onMoveEntry={handleMoveEntry}
-                onDeleteEntry={handleDeleteEntry}
-              />
-            </Panel>
-
-            <Separator className="ide-resize-handle" aria-label="Resize Explorer sidebar" />
-
-            <Panel id="workspace" defaultSize="55%" minSize="35%">
-              <WorkspacePane
-                activeTab={activeTab}
-                onTabChange={setActiveTab}
-                activeFile={workspaceController.activeFile}
-                isLoadingFile={workspaceController.isLoadingFile}
-                lastSyncedAt={workspaceController.lastSyncedAt}
-                article={articleController.article}
-                isLoadingArticle={articleController.isLoading}
-                isSavingArticle={articleController.isSaving}
-                isReorderingDraft={articleController.isReordering}
-                isReconcilingArticle={articleController.isReconciling}
-                articleError={articleController.error}
-                proposals={agentChatController.proposals}
-                selectedProposalId={selectedProposalId}
-                diffReviewOpen={diffReviewOpen}
-                processingProposalId={agentChatController.processingProposalId}
-                proposalError={agentChatController.proposalError}
-                isAgentReady={agentChatController.agentStatus?.state === "ready"}
-                isAgentBusy={agentChatController.isBusy || agentChatController.isSending}
-                onClearArticleError={handleClearArticleError}
-                onUpdateBlueprint={handleUpdateBlueprint}
-                onReorderDraft={handleReorderDraft}
-                onReconcileArticle={handleReconcileArticle}
-                onSaveFile={handleSaveFileAndRefresh}
-                onAcceptDiskFile={handleAcceptDiskFile}
-                onDiffReviewOpenChange={setDiffReviewOpen}
-                onSelectProposal={setSelectedProposalId}
-                onAcceptProposal={handleAcceptProposal}
-                onRejectProposal={handleRejectProposal}
-                onReviseProposal={handleReviseProposal}
-                onClearProposalError={handleClearProposalError}
-                onTargetNodeInChat={handleTargetNodeInChat}
-                onGenerateSection={handleGenerateSection}
-                onGenerateBranch={handleGenerateBranch}
-                onGenerateAll={handleGenerateAll}
-                onSmoothTransitions={handleSmoothTransitions}
-                onReviewProposal={handleReviewProposal}
-                onTargetSelection={handleTargetSelection}
-                isHistoryOpen={historyOpen}
-                forceSyncNonce={forceSyncNonce}
-                onToggleHistory={toggleHistory}
-                onDraftContentReport={handleDraftContentReport}
-              />
-            </Panel>
-
-            <Separator className="ide-resize-handle" aria-label="Resize Chat panel" />
-
-            <Panel
-              id="chat"
-              panelRef={chatPanelRef}
-              defaultSize="25%"
-              minSize="18%"
-              maxSize="42%"
-              collapsible
-              collapsedSize="0%"
-              onResize={size => {
-                setIsChatCollapsed(size.asPercentage <= 0.1)
-              }}
-            >
-              <ChatPane
-                activeFilePath={workspaceController.activeFilePath}
-                article={articleController.article}
-                agentStatus={agentChatController.agentStatus}
-                isLoadingStatus={agentChatController.isLoadingStatus}
-                selectedModel={agentChatController.selectedModel}
-                messages={agentChatController.messages}
-                proposals={agentChatController.proposals}
-                isLoadingChat={agentChatController.isLoadingChat}
-                isBusy={agentChatController.isBusy}
-                isSending={agentChatController.isSending}
-                isCancelling={agentChatController.isCancelling}
-                processingProposalId={agentChatController.processingProposalId}
-                error={agentChatController.error}
-                target={agentChatController.target}
-                composerFocusNonce={composerFocusNonce}
-                composerPrefill={composerPrefill}
-                onSelectModel={handleSelectAgentModel}
-                onResetTarget={handleResetChatTarget}
-                onRefreshStatus={handleRefreshAgentStatus}
-                onSendMessage={handleSendAgentMessage}
-                onCancelTurn={handleCancelAgentTurn}
-                onReviewProposal={handleReviewProposal}
-                onAcceptProposal={handleAcceptProposal}
-                onRejectProposal={handleRejectProposal}
-                onClearError={handleClearAgentError}
-                onCollapse={toggleChat}
-              />
-            </Panel>
-          </Group>
-        </div>
-
-        {/* Bottom Status Bar */}
-        <footer className="flex h-6 shrink-0 items-center justify-between border-t border-border bg-panel px-3 font-mono text-[10px] text-muted-foreground select-none">
-          <div className="flex min-w-0 items-center gap-3">
-            <span className="flex shrink-0 items-center gap-1.5">
-              <span className={cn("size-1.5 rounded-full", connectionDotClass)} />
-              <span>{connectionLabel}</span>
-            </span>
-            <span className="hidden text-border-strong sm:inline">|</span>
-            <span className="hidden shrink-0 sm:inline">127.0.0.1</span>
-            {health ? <span className="hidden shrink-0 sm:inline">v{health.version}</span> : null}
-            {workspaceController.workspace ? (
-              <>
-                <span className="hidden text-border-strong lg:inline">|</span>
-                <span className="hidden truncate lg:inline">{workspaceController.workspace.path}</span>
-              </>
-            ) : null}
-          </div>
-
-          <div className="flex shrink-0 items-center gap-3">
-            <span className="capitalize">{activeTab}</span>
-            <span className="text-border-strong">|</span>
-            <span className="capitalize">{theme}</span>
-            <span className="hidden text-border-strong sm:inline">|</span>
             <button
               type="button"
-              onClick={() => setPaletteOpen(true)}
-              className="hidden transition-colors hover:text-foreground sm:inline"
+              onClick={() => openCommandPalette("files")}
+              className="hidden h-7 w-72 items-center justify-between rounded-md border border-border bg-background/70 px-2.5 text-xs text-muted-foreground transition-colors hover:border-border-strong hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring md:flex"
             >
-              ⌘K Palette
+              <span className="flex items-center gap-1.5">
+                <CommandIcon className="size-3" />
+                <span>Go to file or command...</span>
+              </span>
+              <span className="flex items-center gap-1">
+                <kbd className="rounded border border-border bg-muted px-1 py-0.5 font-mono text-[10px]">⌘P</kbd>
+                <kbd className="rounded border border-border bg-muted px-1 py-0.5 font-mono text-[10px]">⌘K</kbd>
+              </span>
             </button>
+
+            <div className="flex items-center gap-1">
+              <Tooltip content={isExplorerCollapsed ? "Show Left Sidebar (⌘B)" : "Hide Left Sidebar (⌘B)"}>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  aria-label="Toggle Left sidebar"
+                  aria-pressed={!isExplorerCollapsed}
+                  onClick={toggleExplorer}
+                  className={cn(!isExplorerCollapsed && "bg-surface-hover/70 text-foreground")}
+                >
+                  <PanelLeft className="size-3.5" />
+                </Button>
+              </Tooltip>
+
+              <Tooltip content={isChatCollapsed ? "Show Chat (⌘J)" : "Hide Chat (⌘J)"}>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  aria-label="Toggle Chat panel"
+                  aria-pressed={!isChatCollapsed}
+                  onClick={toggleChat}
+                  className={cn(!isChatCollapsed && "bg-surface-hover/70 text-foreground")}
+                >
+                  <PanelRight className="size-3.5" />
+                </Button>
+              </Tooltip>
+
+              <Tooltip content="Zen Focus Mode (⇧⌘Z)">
+                <Button variant="ghost" size="icon" aria-label="Enter Zen Focus Mode" onClick={handleToggleZenMode}>
+                  <Maximize2 className="size-3.5" />
+                </Button>
+              </Tooltip>
+
+              <Tooltip content={theme === "dark" ? "Switch to Light Theme" : "Switch to Dark Theme"}>
+                <Button variant="ghost" size="icon" aria-label="Toggle color theme" onClick={toggleTheme}>
+                  {theme === "dark" ? <Sun className="size-3.5" /> : <Moon className="size-3.5" />}
+                </Button>
+              </Tooltip>
+            </div>
+          </header>
+        ) : null}
+
+        {/* Main IDE Area: Activity Rail + 3-Pane Resizable Workspace */}
+        <div className="flex min-h-0 flex-1 overflow-hidden">
+          {!isZenMode ? (
+            <ActivityRail
+              sidebarView={sidebarView}
+              isSidebarCollapsed={isExplorerCollapsed}
+              isHistoryOpen={historyOpen}
+              hasActiveFile={Boolean(workspaceController.activeFilePath)}
+              isZenMode={isZenMode}
+              theme={theme}
+              onSelectSidebarView={handleSelectSidebarView}
+              onToggleHistory={toggleHistory}
+              onToggleZenMode={handleToggleZenMode}
+              onToggleTheme={toggleTheme}
+              onOpenSettings={handleOpenSettings}
+            />
+          ) : null}
+
+          <div className="min-h-0 min-w-0 flex-1 overflow-hidden">
+            <Group id="loreloom-ide-group" orientation="horizontal" groupRef={groupRef} className="h-full w-full">
+              <Panel
+                id="explorer"
+                panelRef={explorerPanelRef}
+                defaultSize="20%"
+                minSize="14%"
+                maxSize="34%"
+                collapsible
+                collapsedSize="0%"
+                onResize={size => {
+                  setIsExplorerCollapsed(size.asPercentage <= 0.1)
+                }}
+              >
+                {sidebarView === "search" ? (
+                  <SearchPane
+                    key={workspaceController.workspace?.path ?? "no-workspace"}
+                    workspace={workspaceController.workspace}
+                    workspaceVersion={workspaceController.workspaceVersion}
+                    focusNonce={searchFocusNonce}
+                    onCollapse={toggleExplorer}
+                    onOpenWorkspacePicker={() => setPickerOpen(true)}
+                    onSelectMatch={handleSelectSearchMatch}
+                  />
+                ) : (
+                  <ExplorerPane
+                    workspace={workspaceController.workspace}
+                    tree={workspaceController.tree}
+                    recents={workspaceController.recents}
+                    activeFilePath={workspaceController.activeFilePath}
+                    isLoadingWorkspace={workspaceController.isLoadingWorkspace}
+                    error={workspaceController.error}
+                    article={articleController.article}
+                    isLoadingArticle={articleController.isLoading}
+                    isSavingArticle={articleController.isSaving}
+                    articleError={articleController.error}
+                    onClearError={handleClearError}
+                    onClearArticleError={handleClearArticleError}
+                    onUpdateContextPaths={handleUpdateContextPaths}
+                    onCollapse={toggleExplorer}
+                    onOpenWorkspacePicker={() => setPickerOpen(true)}
+                    onOpenRecentWorkspace={handleOpenWorkspace}
+                    onSelectFile={handleSelectFile}
+                    onCreateFile={handleCreateFile}
+                    onCreateFolder={handleCreateFolder}
+                    onRenameEntry={handleRenameEntry}
+                    onMoveEntry={handleMoveEntry}
+                    onDeleteEntry={handleDeleteEntry}
+                  />
+                )}
+              </Panel>
+
+              <Separator
+                className={cn("ide-resize-handle", isZenMode && "pointer-events-none opacity-0")}
+                aria-label="Resize Left sidebar"
+              />
+
+              <Panel id="workspace" defaultSize="55%" minSize="35%">
+                <WorkspacePane
+                  activeTab={activeTab}
+                  onTabChange={setActiveTab}
+                  openTabs={workspaceController.openTabs}
+                  dirtyFilePath={dirtyFilePath}
+                  pendingProposalsByPath={pendingProposalsByPath}
+                  activeFile={workspaceController.activeFile}
+                  isLoadingFile={workspaceController.isLoadingFile}
+                  lastSyncedAt={workspaceController.lastSyncedAt}
+                  article={articleController.article}
+                  isLoadingArticle={articleController.isLoading}
+                  isSavingArticle={articleController.isSaving}
+                  isReorderingDraft={articleController.isReordering}
+                  isReconcilingArticle={articleController.isReconciling}
+                  articleError={articleController.error}
+                  proposals={agentChatController.proposals}
+                  selectedProposalId={selectedProposalId}
+                  diffReviewOpen={diffReviewOpen}
+                  processingProposalId={agentChatController.processingProposalId}
+                  proposalError={agentChatController.proposalError}
+                  isAgentReady={agentChatController.agentStatus?.state === "ready"}
+                  isAgentBusy={agentChatController.isBusy || agentChatController.isSending}
+                  externalJumpTarget={externalJumpTarget}
+                  onSelectTab={filePath => void handleSelectFile(filePath)}
+                  onCloseTab={handleCloseTab}
+                  onCloseOtherTabs={handleCloseOtherTabs}
+                  onCloseAllTabs={handleCloseAllTabs}
+                  onCopyRelativePath={handleCopyRelativePath}
+                  onAttachContextPath={handleAttachContextPath}
+                  onExportMarkdown={handleExportMarkdown}
+                  onExportHtml={handleExportHtml}
+                  onDownloadMarkdown={handleDownloadMarkdown}
+                  onClearArticleError={handleClearArticleError}
+                  onUpdateBlueprint={handleUpdateBlueprint}
+                  onReorderDraft={handleReorderDraft}
+                  onReconcileArticle={handleReconcileArticle}
+                  onSaveFile={handleSaveFileAndRefresh}
+                  onAcceptDiskFile={handleAcceptDiskFile}
+                  onDiffReviewOpenChange={setDiffReviewOpen}
+                  onSelectProposal={setSelectedProposalId}
+                  onAcceptProposal={handleAcceptProposal}
+                  onRejectProposal={handleRejectProposal}
+                  onReviseProposal={handleReviseProposal}
+                  onClearProposalError={handleClearProposalError}
+                  onTargetNodeInChat={handleTargetNodeInChat}
+                  onGenerateSection={handleGenerateSection}
+                  onGenerateBranch={handleGenerateBranch}
+                  onGenerateAll={handleGenerateAll}
+                  onSmoothTransitions={handleSmoothTransitions}
+                  onReviewProposal={handleReviewProposal}
+                  onTargetSelection={handleTargetSelection}
+                  isHistoryOpen={historyOpen}
+                  forceSyncNonce={forceSyncNonce}
+                  onToggleHistory={toggleHistory}
+                  onDraftContentReport={handleDraftContentReport}
+                />
+              </Panel>
+
+              <Separator
+                className={cn("ide-resize-handle", isZenMode && "pointer-events-none opacity-0")}
+                aria-label="Resize Chat panel"
+              />
+
+              <Panel
+                id="chat"
+                panelRef={chatPanelRef}
+                defaultSize="25%"
+                minSize="18%"
+                maxSize="42%"
+                collapsible
+                collapsedSize="0%"
+                onResize={size => {
+                  setIsChatCollapsed(size.asPercentage <= 0.1)
+                }}
+              >
+                <ChatPane
+                  activeFilePath={workspaceController.activeFilePath}
+                  article={articleController.article}
+                  agentStatus={agentChatController.agentStatus}
+                  isLoadingStatus={agentChatController.isLoadingStatus}
+                  selectedModel={agentChatController.selectedModel}
+                  messages={agentChatController.messages}
+                  proposals={agentChatController.proposals}
+                  isLoadingChat={agentChatController.isLoadingChat}
+                  isBusy={agentChatController.isBusy}
+                  isSending={agentChatController.isSending}
+                  isCancelling={agentChatController.isCancelling}
+                  processingProposalId={agentChatController.processingProposalId}
+                  error={agentChatController.error}
+                  target={agentChatController.target}
+                  composerFocusNonce={composerFocusNonce}
+                  composerPrefill={composerPrefill}
+                  onSelectModel={handleSelectAgentModel}
+                  onResetTarget={handleResetChatTarget}
+                  onRefreshStatus={handleRefreshAgentStatus}
+                  onSendMessage={handleSendAgentMessage}
+                  onCancelTurn={handleCancelAgentTurn}
+                  onReviewProposal={handleReviewProposal}
+                  onAcceptProposal={handleAcceptProposal}
+                  onRejectProposal={handleRejectProposal}
+                  onClearError={handleClearAgentError}
+                  onCollapse={toggleChat}
+                />
+              </Panel>
+            </Group>
           </div>
-        </footer>
+        </div>
+
+        {/* Floating Zen Focus Mode Exit Pill */}
+        {isZenMode ? (
+          <button
+            type="button"
+            onClick={handleToggleZenMode}
+            className="fixed right-4 bottom-4 z-40 inline-flex items-center gap-2 rounded-full border border-border-strong bg-surface/92 px-3 py-1.5 text-xs font-medium text-muted-foreground shadow-lg backdrop-blur-md transition-colors hover:border-accent-warm/50 hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+          >
+            <Minimize2 className="size-3.5 text-accent-warm" />
+            <span>Exit Focus</span>
+            <span className="text-border-strong">·</span>
+            <kbd className="font-mono text-[10px] text-muted-foreground">⇧⌘Z</kbd>
+          </button>
+        ) : null}
+
+        {/* Transient Editorial Toast Notification */}
+        {toastMessage ? (
+          <div
+            role="status"
+            aria-live="polite"
+            className={cn(
+              "fixed left-1/2 z-50 flex -translate-x-1/2 items-center gap-2 rounded-full border border-border-strong bg-surface/95 px-3.5 py-1.5 text-xs font-medium text-foreground shadow-lg backdrop-blur-md",
+              isZenMode ? "bottom-5" : "bottom-9"
+            )}
+          >
+            <Check className="size-3.5 text-accent-warm" />
+            <span>{toastMessage}</span>
+          </div>
+        ) : null}
+
+        {/* Interactive Bottom Status Bar */}
+        {!isZenMode ? (
+          <footer className="flex h-7 shrink-0 items-center justify-between gap-2 border-t border-border bg-panel px-2.5 font-mono text-[10px] text-muted-foreground select-none">
+            {/* Left Group: Connection, Workspace & Git History */}
+            <div className="flex min-w-0 items-center gap-2">
+              <Tooltip content={`Local studio · 127.0.0.1${health ? ` · v${health.version}` : ""}`} side="top">
+                <span className="flex shrink-0 items-center gap-1.5 px-1">
+                  <span className={cn("size-1.5 rounded-full", connectionDotClass)} />
+                  <span>{connectionLabel}</span>
+                </span>
+              </Tooltip>
+
+              {workspaceController.workspace ? (
+                <>
+                  <span className="text-border-strong">|</span>
+                  <Tooltip content={workspaceController.workspace.path} side="top">
+                    <button
+                      type="button"
+                      onClick={() => setPickerOpen(true)}
+                      className="flex max-w-44 items-center gap-1 rounded px-1.5 py-0.5 transition-colors hover:bg-surface-hover hover:text-foreground"
+                    >
+                      <FolderOpen className="size-2.5 shrink-0 text-accent-warm" />
+                      <span className="truncate">{workspaceController.workspace.name}</span>
+                    </button>
+                  </Tooltip>
+                </>
+              ) : null}
+
+              {activeFile ? (
+                <>
+                  <span className="hidden text-border-strong md:inline">|</span>
+                  <Tooltip content="Toggle isolated Git History (⌘H)" side="top">
+                    <button
+                      type="button"
+                      onClick={toggleHistory}
+                      className={cn(
+                        "hidden items-center gap-1 rounded px-1.5 py-0.5 transition-colors hover:bg-surface-hover hover:text-foreground md:inline-flex",
+                        historyOpen && "bg-surface-hover text-foreground"
+                      )}
+                    >
+                      <History className="size-2.5 text-accent-warm" />
+                      <span className="capitalize">{activeTab}</span>
+                      <span className="text-border-strong">·</span>
+                      <span>
+                        {historyController.entries.length > 0
+                          ? `${historyController.entries.length} ${historyController.entries.length === 1 ? "rev" : "revs"}`
+                          : "Git"}
+                      </span>
+                    </button>
+                  </Tooltip>
+                </>
+              ) : null}
+            </div>
+
+            {/* Right Group: Reading Time, Model Pill, Theme Pill, Focus Pill, Command Palette */}
+            <div className="flex shrink-0 items-center gap-1.5">
+              {activeFile ? (
+                <>
+                  <span className="hidden px-1 text-foreground/85 sm:inline">
+                    {wordCount} {wordCount === 1 ? "word" : "words"} · {readingMinutes} min read
+                  </span>
+                  <span className="hidden text-border-strong sm:inline">|</span>
+                </>
+              ) : null}
+
+              <Tooltip content="Focus AI Writing Assistant (⌘J)" side="top">
+                <button
+                  type="button"
+                  onClick={focusChatComposer}
+                  className="inline-flex max-w-44 items-center gap-1.5 rounded px-1.5 py-0.5 transition-colors hover:bg-surface-hover hover:text-foreground"
+                >
+                  <span className={cn("size-1.5 shrink-0 rounded-full", modelStatusDotClass)} />
+                  <Sparkles className="size-2.5 shrink-0 text-accent-warm" />
+                  <span className="truncate">{modelStatusLabel}</span>
+                </button>
+              </Tooltip>
+
+              <span className="hidden text-border-strong md:inline">|</span>
+
+              <Tooltip content={theme === "dark" ? "Switch to Light Theme" : "Switch to Dark Theme"} side="top">
+                <button
+                  type="button"
+                  onClick={toggleTheme}
+                  className="hidden items-center gap-1 rounded px-1.5 py-0.5 capitalize transition-colors hover:bg-surface-hover hover:text-foreground md:inline-flex"
+                >
+                  {theme === "dark" ? <Moon className="size-2.5" /> : <Sun className="size-2.5 text-accent-warm" />}
+                  <span>{theme}</span>
+                </button>
+              </Tooltip>
+
+              <Tooltip content="Enter Zen Focus Mode (⇧⌘Z)" side="top">
+                <button
+                  type="button"
+                  onClick={handleToggleZenMode}
+                  className="hidden items-center gap-1 rounded px-1.5 py-0.5 transition-colors hover:bg-surface-hover hover:text-foreground sm:inline-flex"
+                >
+                  <Maximize2 className="size-2.5" />
+                  <span>Focus</span>
+                </button>
+              </Tooltip>
+
+              <span className="hidden text-border-strong sm:inline">|</span>
+
+              <button
+                type="button"
+                onClick={() => openCommandPalette("commands")}
+                className="hidden rounded px-1.5 py-0.5 transition-colors hover:bg-surface-hover hover:text-foreground sm:inline"
+              >
+                ⌘K Palette
+              </button>
+            </div>
+          </footer>
+        ) : null}
+
+        {/* Unsaved Dirty Edits Tab Close Guard Dialog */}
+        <Dialog
+          open={pendingCloseAction !== null}
+          onOpenChange={open => {
+            if (!open && !isSavingBeforeClose) {
+              setPendingCloseAction(null)
+            }
+          }}
+        >
+          <DialogContent className="max-w-md p-5" aria-label="Unsaved changes confirmation">
+            <DialogTitle className="text-sm font-semibold text-foreground">Save changes before closing?</DialogTitle>
+            <DialogDescription className="mt-1.5 text-xs leading-relaxed text-muted-foreground">
+              <span className="font-mono text-foreground">
+                {activeFile ? getBasename(activeFile.path) : "This file"}
+              </span>{" "}
+              has unsaved edits that haven&apos;t finished syncing to disk.
+            </DialogDescription>
+
+            <div className="mt-5 flex items-center justify-end gap-2">
+              <Button
+                variant="ghost"
+                size="sm"
+                disabled={isSavingBeforeClose}
+                onClick={() => setPendingCloseAction(null)}
+              >
+                Cancel
+              </Button>
+              <Button
+                variant="destructive"
+                size="sm"
+                disabled={isSavingBeforeClose}
+                onClick={handleConfirmDiscardAndClose}
+              >
+                Discard Changes
+              </Button>
+              <Button
+                variant="default"
+                size="sm"
+                disabled={isSavingBeforeClose}
+                onClick={() => void handleConfirmSaveAndClose()}
+              >
+                {isSavingBeforeClose ? "Saving..." : "Save & Close"}
+              </Button>
+            </div>
+          </DialogContent>
+        </Dialog>
 
         <WorkspacePickerModal
           open={pickerOpen}
@@ -791,19 +1479,36 @@ export function IdeShell() {
 
         <CommandPalette
           open={paletteOpen}
+          mode={paletteMode}
           onOpenChange={setPaletteOpen}
+          onModeChange={setPaletteMode}
           theme={theme}
           isExplorerCollapsed={isExplorerCollapsed}
           isChatCollapsed={isChatCollapsed}
           isHistoryOpen={historyOpen}
+          isZenMode={isZenMode}
           hasActiveFile={Boolean(workspaceController.activeFilePath)}
+          activeFilePath={workspaceController.activeFilePath}
+          openTabs={workspaceController.openTabs}
+          recentFilePaths={workspaceController.recentFilePaths}
           activeTab={activeTab}
           tree={workspaceController.tree}
           recents={workspaceController.recents}
           onSelectTab={setActiveTab}
           onToggleExplorer={toggleExplorer}
+          onOpenSearch={handleOpenSearch}
           onToggleChat={toggleChat}
           onToggleHistory={toggleHistory}
+          onToggleZenMode={handleToggleZenMode}
+          onCloseActiveTab={() => {
+            if (workspaceController.activeFilePath) {
+              handleCloseTab(workspaceController.activeFilePath)
+            }
+          }}
+          onExportMarkdown={handleExportMarkdown}
+          onExportHtml={handleExportHtml}
+          onDownloadMarkdown={handleDownloadMarkdown}
+          onOpenSettings={handleOpenSettings}
           onResetLayout={resetLayout}
           onToggleTheme={toggleTheme}
           onOpenWorkspacePicker={() => setPickerOpen(true)}

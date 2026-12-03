@@ -182,6 +182,36 @@ export interface DeleteEntryResponse {
   trashedPath: string
 }
 
+/** Single literal text match within a workspace Markdown file. */
+export interface WorkspaceSearchMatch {
+  /** 1-based line number within the file. */
+  line: number
+  /** 1-based character column where the match starts inside `lineText`. */
+  column: number
+  /** Full text of the matching line (without trailing line endings). */
+  lineText: string
+  /** Character length of the matched substring. */
+  matchLength: number
+}
+
+/** Grouped full-text search matches for a single workspace Markdown file. */
+export interface WorkspaceSearchFileResult {
+  /** Workspace-relative POSIX path, e.g. "posts/launch.md". */
+  path: string
+  /** File basename, e.g. "launch.md". */
+  name: string
+  matches: WorkspaceSearchMatch[]
+}
+
+/** Response returned by GET /api/workspace/search. */
+export interface WorkspaceSearchResponse {
+  query: string
+  caseSensitive: boolean
+  files: WorkspaceSearchFileResult[]
+  totalMatches: number
+  truncated: boolean
+}
+
 /** Filesystem change kind emitted inside workspace:changed SSE frames. */
 export type WorkspaceChangeEventType = "add" | "change" | "unlink" | "addDir" | "unlinkDir"
 

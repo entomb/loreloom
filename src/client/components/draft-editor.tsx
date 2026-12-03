@@ -60,6 +60,14 @@ export interface DraftJumpTarget {
   title: string
   sectionIndex: number | null
   startLine: number | null
+  /** Optional target file path so cross-file search jumps execute only after the target file mounts. */
+  filePath?: string
+  /** Optional 1-based column for search match highlighting in Source mode. */
+  column?: number
+  /** Optional matched substring length for search match highlighting. */
+  matchLength?: number
+  /** Optional literal matched text for Rich mode text-node scrolling. */
+  searchText?: string
   nonce: number
 }
 
@@ -576,8 +584,10 @@ export function DraftEditor({
   }
 
   const focusHeadingInEditor = useCallback(
-    (target: { nodeId: string; title: string; sectionIndex: number | null; startLine: number | null }): void => {
-      setActiveGutterNodeId(target.nodeId)
+    (target: Omit<DraftJumpTarget, "nonce">): void => {
+      if (target.nodeId) {
+        setActiveGutterNodeId(target.nodeId)
+      }
 
       if (mode === "source") {
         const textarea = sourceTextareaRef.current
@@ -591,10 +601,73 @@ export function DraftEditor({
           offset += (lines[idx]?.length ?? 0) + 1
         }
         const lineLength = lines[clampedLine - 1]?.length ?? 0
+        const { column, matchLength } = target
+        const selStart =
+          typeof column === "number" && column >= 1 && typeof matchLength === "number" && matchLength > 0
+            ? offset + Math.min(lineLength, column - 1)
+            : offset
+        const selEnd =
+          typeof column === "number" && column >= 1 && typeof matchLength === "number" && matchLength > 0
+            ? Math.min(offset + lineLength, selStart + matchLength)
+            : offset + lineLength
         textarea.focus()
-        textarea.setSelectionRange(offset, offset + lineLength)
+        textarea.setSelectionRange(selStart, selEnd)
         const lineRatio = lines.length > 1 ? (clampedLine - 1) / lines.length : 0
         textarea.scrollTop = Math.max(0, lineRatio * textarea.scrollHeight - textarea.clientHeight * 0.25)
+        return
+      }
+
+      // Rich mode search-match jump: locate matching text node and scroll smoothly into view.
+      const searchText = target.searchText
+      if (searchText) {
+        const needleLower = searchText.toLowerCase()
+        const lineHint = target.title
+          .replace(/^#+\s*/, "")
+          .trim()
+          .toLowerCase()
+        const candidates: Array<{ from: number; to: number; exact: boolean }> = []
+
+        editor.state.doc.descendants((node, pos) => {
+          if (!node.isTextblock) {
+            return true
+          }
+          const blockText = node.textContent
+          const matchIdx = blockText.toLowerCase().indexOf(needleLower)
+          if (matchIdx === -1) {
+            return false
+          }
+
+          // Map character offset inside the textblock to exact ProseMirror position.
+          let charCursor = 0
+          let rangeFrom = pos + 1
+          let rangeTo = pos + 1
+          node.descendants((child, childRelPos) => {
+            if (!child.isText || !child.text) {
+              return true
+            }
+            const childEnd = charCursor + child.text.length
+            if (matchIdx >= charCursor && matchIdx < childEnd) {
+              rangeFrom = pos + 1 + childRelPos + (matchIdx - charCursor)
+              rangeTo = Math.min(pos + 1 + childRelPos + child.text.length, rangeFrom + searchText.length)
+              return false
+            }
+            charCursor = childEnd
+            return true
+          })
+
+          const isExactLine =
+            lineHint.length > 0 && blockText.toLowerCase().includes(lineHint.slice(0, Math.min(32, lineHint.length)))
+          candidates.push({ from: rangeFrom, to: rangeTo, exact: isExactLine })
+          return false
+        })
+
+        const chosen = candidates.find(item => item.exact) ?? candidates[0] ?? null
+        if (chosen) {
+          editor.chain().focus().setTextSelection({ from: chosen.from, to: chosen.to }).run()
+          const resolvedDom = editor.view.domAtPos(chosen.from).node
+          const scrollEl = resolvedDom instanceof HTMLElement ? resolvedDom : (resolvedDom.parentElement ?? null)
+          scrollEl?.scrollIntoView({ behavior: "smooth", block: "center" })
+        }
         return
       }
 
@@ -641,18 +714,27 @@ export function DraftEditor({
     [editor, mode]
   )
 
+  const lastHandledJumpNonceRef = useRef<number>(0)
+
   useEffect(() => {
     if (!jumpTarget) {
       return
     }
-    // Defer slightly so editor content finishes mounting after a tab switch from Blueprint -> Draft.
+    if (jumpTarget.filePath && jumpTarget.filePath !== file.path) {
+      return
+    }
+    if (lastHandledJumpNonceRef.current === jumpTarget.nonce) {
+      return
+    }
+    lastHandledJumpNonceRef.current = jumpTarget.nonce
+    // Defer slightly so editor content finishes mounting after a tab or file switch.
     const frame = window.requestAnimationFrame(() => {
       focusHeadingInEditor(jumpTarget)
     })
     return () => {
       window.cancelAnimationFrame(frame)
     }
-  }, [focusHeadingInEditor, jumpTarget])
+  }, [file.path, focusHeadingInEditor, jumpTarget])
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">

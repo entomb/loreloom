@@ -15,6 +15,9 @@ import type {
   WorkspaceChangeEventType,
   WorkspaceChangeItem,
   WorkspaceFileResponse,
+  WorkspaceSearchFileResult,
+  WorkspaceSearchMatch,
+  WorkspaceSearchResponse,
   WorkspaceStateResponse,
 } from "../shared/api-contracts.js"
 import type { RecentWorkspace, WorkspaceConfigFile, WorkspaceInfo, WorkspaceTreeNode } from "../shared/domain-types.js"
@@ -22,6 +25,8 @@ import type { SseHub } from "./sse-hub.js"
 
 const IGNORED_DIRECTORY_NAMES = new Set([".loreloom", ".git", "node_modules"])
 const MAX_RECENT_WORKSPACES = 10
+const DEFAULT_SEARCH_MAX_RESULTS = 200
+const MAX_SEARCH_RESULTS_LIMIT = 1000
 const DEFAULT_WATCH_DEBOUNCE_MS = 120
 const DEFAULT_AWAIT_WRITE_FINISH_MS = 100
 const LORE_META_DIR = ".loreloom"
@@ -53,6 +58,13 @@ export class FileConflictError extends WorkspaceError {
 export interface WriteFileOptions {
   /** Expected SHA-256 hash of the file currently on disk before writing. */
   expectedHash?: string
+}
+
+export interface WorkspaceSearchOptions {
+  /** Match query case-sensitively when true (defaults to false). */
+  caseSensitive?: boolean
+  /** Maximum total match entries returned across all files (defaults to 200). */
+  maxResults?: number
 }
 
 export interface WorkspaceEntryMoveEvent {
@@ -402,6 +414,124 @@ export class WorkspaceService {
       realRoot: this.realRoot,
       visitedRealDirs,
     })
+  }
+
+  /**
+   * Performs literal full-text search across all visible `.md` files in the active workspace,
+   * ignoring hidden/reserved directories and capping total matches safely.
+   */
+  async searchWorkspace(query: string, options: WorkspaceSearchOptions = {}): Promise<WorkspaceSearchResponse> {
+    this.requireActiveRoot()
+
+    if (typeof query !== "string") {
+      throw new WorkspaceError("Search query must be a string.", 400)
+    }
+
+    const caseSensitive = Boolean(options.caseSensitive)
+    const rawMax = options.maxResults
+    const maxResults =
+      typeof rawMax === "number" && Number.isFinite(rawMax)
+        ? Math.max(1, Math.min(MAX_SEARCH_RESULTS_LIMIT, Math.floor(rawMax)))
+        : DEFAULT_SEARCH_MAX_RESULTS
+
+    if (query.trim().length === 0) {
+      return {
+        query,
+        caseSensitive,
+        files: [],
+        totalMatches: 0,
+        truncated: false,
+      }
+    }
+
+    const tree = await this.listTree()
+    const markdownFiles: Array<{ path: string; name: string }> = []
+    const collectFiles = (nodes: WorkspaceTreeNode[]): void => {
+      for (const node of nodes) {
+        if (node.kind === "file") {
+          markdownFiles.push({ path: node.path, name: node.name })
+        } else if (node.children) {
+          collectFiles(node.children)
+        }
+      }
+    }
+    collectFiles(tree)
+
+    // Literal substring search avoids regex injection on user input such as `.*+?(`.
+    const needle = caseSensitive ? query : query.toLowerCase()
+    const files: WorkspaceSearchFileResult[] = []
+    let totalMatches = 0
+    let truncated = false
+
+    for (const fileEntry of markdownFiles) {
+      let target = ""
+      try {
+        target = await this.resolveSafePath(fileEntry.path)
+      } catch {
+        continue
+      }
+
+      let content = ""
+      try {
+        content = await fs.readFile(target, "utf8")
+      } catch {
+        continue
+      }
+
+      const lines = content.split(/\r?\n/)
+      const matches: WorkspaceSearchMatch[] = []
+
+      for (let lineIdx = 0; lineIdx < lines.length; lineIdx += 1) {
+        const lineText = lines[lineIdx] ?? ""
+        const haystack = caseSensitive ? lineText : lineText.toLowerCase()
+        let searchFrom = 0
+
+        while (searchFrom <= haystack.length - needle.length) {
+          const matchIndex = haystack.indexOf(needle, searchFrom)
+          if (matchIndex === -1) {
+            break
+          }
+
+          if (totalMatches >= maxResults) {
+            truncated = true
+            break
+          }
+
+          matches.push({
+            line: lineIdx + 1,
+            column: matchIndex + 1,
+            lineText,
+            matchLength: query.length,
+          })
+          totalMatches += 1
+          searchFrom = matchIndex + needle.length
+        }
+
+        if (truncated) {
+          break
+        }
+      }
+
+      if (matches.length > 0) {
+        files.push({
+          path: fileEntry.path,
+          name: fileEntry.name,
+          matches,
+        })
+      }
+
+      if (truncated) {
+        break
+      }
+    }
+
+    return {
+      query,
+      caseSensitive,
+      files,
+      totalMatches,
+      truncated,
+    }
   }
 
   /** Reads a Markdown file and returns its UTF-8 content, mtimeMs, and SHA-256 hash. */

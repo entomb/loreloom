@@ -1,5 +1,19 @@
 import { useCallback, useMemo, useRef, useState } from "react"
-import { Columns2, FileDiff, FileText, GitBranch, History, Loader2, RefreshCw, Sparkles } from "lucide-react"
+import {
+  ChevronDown,
+  Code2,
+  Columns2,
+  Copy,
+  Download,
+  FileDiff,
+  FileText,
+  GitBranch,
+  History,
+  Loader2,
+  RefreshCw,
+  Share,
+  Sparkles,
+} from "lucide-react"
 import { Group, Panel, Separator } from "react-resizable-panels"
 import type { ArticleSidecarResponse, ReorderDraftResponse, WorkspaceFileResponse } from "@shared/api-contracts"
 import type { BlueprintNode, EditProposal, SectionGutterItem } from "@shared/domain-types"
@@ -7,9 +21,11 @@ import { BlueprintTree } from "@/components/blueprint-tree"
 import type { BlueprintGenerationNode } from "@/components/blueprint-tree"
 import { DraftEditor } from "@/components/draft-editor"
 import type { DraftJumpTarget } from "@/components/draft-editor"
+import { EditorTabs } from "@/components/editor-tabs"
 import { ProposalDiffReview } from "@/components/proposal-diff-review"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from "@/components/ui/menu"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Tooltip } from "@/components/ui/tooltip"
 import type { ReconcileArticleClientOptions } from "@/hooks/use-article"
@@ -21,6 +37,9 @@ export type WorkspaceTab = "blueprint" | "draft" | "split"
 export interface WorkspacePaneProps {
   activeTab: WorkspaceTab
   onTabChange: (tab: WorkspaceTab) => void
+  openTabs: string[]
+  dirtyFilePath: string | null
+  pendingProposalsByPath: Record<string, number>
   activeFile: WorkspaceFileResponse | null
   isLoadingFile: boolean
   lastSyncedAt: string | null
@@ -37,6 +56,16 @@ export interface WorkspacePaneProps {
   proposalError: string | null
   isAgentReady: boolean
   isAgentBusy: boolean
+  externalJumpTarget?: DraftJumpTarget | null
+  onSelectTab: (filePath: string) => void
+  onCloseTab: (filePath: string) => void
+  onCloseOtherTabs: (keepPath: string) => void
+  onCloseAllTabs: () => void
+  onCopyRelativePath: (filePath: string) => void
+  onAttachContextPath?: (filePath: string) => void
+  onExportMarkdown: () => void
+  onExportHtml: () => void
+  onDownloadMarkdown: () => void
   onClearArticleError: () => void
   onUpdateBlueprint: (nodes: BlueprintNode[], thesis?: string) => Promise<ArticleSidecarResponse | null>
   onReorderDraft: (expectedHash?: string) => Promise<ReorderDraftResponse | null>
@@ -70,10 +99,13 @@ function countWords(text: string): number {
   return trimmed.split(/\s+/).length
 }
 
-/** Center IDE pane switching smoothly between Blueprint Tree, Split, and Draft Markdown views. */
+/** Center IDE pane housing multi-file tabs, Blueprint/Split/Draft switcher, Export menu, and diff review. */
 export function WorkspacePane({
   activeTab,
   onTabChange,
+  openTabs,
+  dirtyFilePath,
+  pendingProposalsByPath,
   activeFile,
   isLoadingFile,
   lastSyncedAt,
@@ -90,6 +122,16 @@ export function WorkspacePane({
   proposalError,
   isAgentReady,
   isAgentBusy,
+  externalJumpTarget = null,
+  onSelectTab,
+  onCloseTab,
+  onCloseOtherTabs,
+  onCloseAllTabs,
+  onCopyRelativePath,
+  onAttachContextPath,
+  onExportMarkdown,
+  onExportHtml,
+  onDownloadMarkdown,
   onClearArticleError,
   onUpdateBlueprint,
   onReorderDraft,
@@ -115,7 +157,7 @@ export function WorkspacePane({
   onDraftContentReport,
 }: WorkspacePaneProps) {
   const [draftOverride, setDraftOverride] = useState<{ path: string; content: string } | null>(null)
-  const [jumpTarget, setJumpTarget] = useState<DraftJumpTarget | null>(null)
+  const [localJumpTarget, setLocalJumpTarget] = useState<DraftJumpTarget | null>(null)
   const [focusedNodeId, setFocusedNodeId] = useState<string | null>(null)
   const jumpNonceRef = useRef(0)
 
@@ -134,18 +176,19 @@ export function WorkspacePane({
   const handleJumpToDraftSection = useCallback(
     (item: SectionGutterItem): void => {
       jumpNonceRef.current += 1
-      setJumpTarget({
+      setLocalJumpTarget({
         nodeId: item.nodeId,
         title: item.title,
         sectionIndex: item.sectionIndex,
         startLine: item.startLine,
-        nonce: jumpNonceRef.current,
+        ...(activeFilePath ? { filePath: activeFilePath } : {}),
+        nonce: Date.now() * 1000 + (jumpNonceRef.current % 1000),
       })
       if (activeTab === "blueprint") {
         onTabChange("draft")
       }
     },
-    [activeTab, onTabChange]
+    [activeFilePath, activeTab, onTabChange]
   )
 
   const handleJumpToBlueprintNode = useCallback(
@@ -157,6 +200,17 @@ export function WorkspacePane({
     },
     [activeTab, onTabChange]
   )
+
+  // Resolve the most recent jump target between local Blueprint clicks and external Search clicks.
+  const activeJumpTarget = useMemo(() => {
+    if (!localJumpTarget) {
+      return externalJumpTarget
+    }
+    if (!externalJumpTarget) {
+      return localJumpTarget
+    }
+    return externalJumpTarget.nonce >= localJumpTarget.nonce ? externalJumpTarget : localJumpTarget
+  }, [externalJumpTarget, localJumpTarget])
 
   const effectiveContent = activeFile
     ? draftOverride?.path === activeFile.path
@@ -179,8 +233,11 @@ export function WorkspacePane({
               Structure the argument before expanding prose
             </h1>
             <p className="max-w-xl text-sm leading-relaxed text-muted-foreground">
-              Select a Markdown article from the Explorer to inspect or edit its Blueprint Tree. Outlines persist lazily
-              under{" "}
+              Select a Markdown article from the Explorer or press{" "}
+              <kbd className="rounded border border-border bg-muted px-1 py-0.5 font-mono text-[11px] text-foreground">
+                ⌘P
+              </kbd>{" "}
+              to inspect or edit its Blueprint Tree. Outlines persist lazily under{" "}
               <code className="rounded bg-muted px-1 py-0.5 font-mono text-xs text-foreground">
                 .loreloom/articles/
               </code>{" "}
@@ -253,7 +310,11 @@ export function WorkspacePane({
             </h1>
 
             <p className="font-serif text-lg leading-relaxed text-muted-foreground">
-              Select an article from the Explorer once a workspace is open. Loreloom keeps your{" "}
+              Select an article from the Explorer or open one quickly with{" "}
+              <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground">
+                ⌘P
+              </kbd>
+              . Loreloom keeps your{" "}
               <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground">.md</code> files
               readable in any editor while linking headings directly to your Blueprint Tree.
             </p>
@@ -279,7 +340,7 @@ export function WorkspacePane({
       <DraftEditor
         file={activeFile}
         sectionGutter={article?.sectionGutter ?? []}
-        jumpTarget={jumpTarget}
+        jumpTarget={activeJumpTarget}
         defaultGutterOpen={activeTab !== "split"}
         forceSyncNonce={forceSyncNonce}
         onJumpToBlueprintNode={handleJumpToBlueprintNode}
@@ -293,6 +354,21 @@ export function WorkspacePane({
 
   return (
     <main className="flex h-full min-w-0 flex-col bg-background text-foreground">
+      {/* Multi-File Editor Tab Bar */}
+      <EditorTabs
+        openTabs={openTabs}
+        activeFilePath={activeFilePath}
+        dirtyFilePath={dirtyFilePath}
+        pendingProposalsByPath={pendingProposalsByPath}
+        attachedContextPaths={article?.sidecar.contextPaths ?? []}
+        onSelectTab={onSelectTab}
+        onCloseTab={onCloseTab}
+        onCloseOtherTabs={onCloseOtherTabs}
+        onCloseAllTabs={onCloseAllTabs}
+        onCopyRelativePath={onCopyRelativePath}
+        onAttachAsContext={onAttachContextPath}
+      />
+
       <Tabs
         value={activeTab}
         onValueChange={value => {
@@ -300,7 +376,7 @@ export function WorkspacePane({
             onTabChange(value)
           }
         }}
-        className="flex h-full min-h-0 flex-col"
+        className="flex min-h-0 flex-1 flex-col"
       >
         <div className="flex h-9 shrink-0 items-center justify-between gap-3 border-b border-border bg-panel/60 px-3">
           <div className="flex min-w-0 items-center gap-3">
@@ -327,7 +403,7 @@ export function WorkspacePane({
             </span>
           </div>
 
-          <div className="flex shrink-0 items-center gap-2">
+          <div className="flex shrink-0 items-center gap-1.5">
             {activeFile && pendingProposals.length > 0 ? (
               <Tooltip
                 content={diffReviewOpen ? "Collapse Pending Diff Review" : "Open Pending Diff Review"}
@@ -355,7 +431,7 @@ export function WorkspacePane({
             ) : null}
 
             {activeFile && lastSyncedAt ? (
-              <span className="hidden items-center gap-1 font-mono text-[10px] text-status-ok md:inline-flex">
+              <span className="hidden items-center gap-1 font-mono text-[10px] text-status-ok lg:inline-flex">
                 <RefreshCw className="size-2.5" />
                 <span>Synced</span>
               </span>
@@ -363,9 +439,45 @@ export function WorkspacePane({
 
             {activeFile ? (
               <>
-                <Badge variant="muted" className="font-mono text-[10px]">
+                <Badge variant="muted" className="hidden font-mono text-[10px] xl:inline-flex">
                   {wordCount} {wordCount === 1 ? "word" : "words"}
                 </Badge>
+
+                <Menu>
+                  <Tooltip content="Export Article (Markdown, HTML, Download)" side="bottom">
+                    <MenuTrigger
+                      aria-label="Export article"
+                      className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-xs font-medium text-muted-foreground transition-colors outline-none hover:bg-surface-hover hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring"
+                    >
+                      <Share className="size-3.5" />
+                      <span className="hidden sm:inline">Export</span>
+                      <ChevronDown className="size-3 opacity-70" />
+                    </MenuTrigger>
+                  </Tooltip>
+
+                  <MenuContent align="end" className="w-48">
+                    <MenuItem onClick={onExportMarkdown}>
+                      <span className="flex items-center gap-2">
+                        <Copy className="size-3.5 text-muted-foreground" />
+                        <span>Copy Clean Markdown</span>
+                      </span>
+                    </MenuItem>
+                    <MenuItem onClick={onExportHtml}>
+                      <span className="flex items-center gap-2">
+                        <Code2 className="size-3.5 text-muted-foreground" />
+                        <span>Copy HTML</span>
+                      </span>
+                    </MenuItem>
+                    <MenuSeparator />
+                    <MenuItem onClick={onDownloadMarkdown}>
+                      <span className="flex items-center gap-2">
+                        <Download className="size-3.5 text-accent-warm" />
+                        <span>Download .md</span>
+                      </span>
+                    </MenuItem>
+                  </MenuContent>
+                </Menu>
+
                 <Tooltip content="Article History (⌘H)">
                   <Button
                     variant="ghost"

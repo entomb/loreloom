@@ -1,0 +1,414 @@
+import { useMemo, useState } from "react"
+import { ChevronDown, Copy, FileDiff, FileText, MoreHorizontal, Paperclip, X } from "lucide-react"
+import {
+  Menu,
+  MenuContent,
+  MenuGroup,
+  MenuGroupLabel,
+  MenuItem,
+  MenuSeparator,
+  MenuTrigger,
+} from "@/components/ui/menu"
+import { Tooltip } from "@/components/ui/tooltip"
+import { cn } from "@/lib/utils"
+
+export interface EditorTabsProps {
+  openTabs: string[]
+  activeFilePath: string | null
+  dirtyFilePath: string | null
+  pendingProposalsByPath: Record<string, number>
+  attachedContextPaths: string[]
+  onSelectTab: (filePath: string) => void
+  onCloseTab: (filePath: string) => void
+  onCloseOtherTabs: (keepPath: string) => void
+  onCloseAllTabs: () => void
+  onCopyRelativePath: (filePath: string) => void
+  onAttachAsContext?: (filePath: string) => void
+}
+
+function getBasename(filePath: string): string {
+  const slashIndex = filePath.lastIndexOf("/")
+  return slashIndex === -1 ? filePath : filePath.slice(slashIndex + 1)
+}
+
+function getParentLabel(filePath: string, collidingPaths: readonly string[]): string {
+  const segments = filePath.split("/")
+  if (segments.length <= 1) {
+    return ""
+  }
+  // Pick the shortest trailing directory suffix that uniquely disambiguates duplicate basenames.
+  const parentSegments = segments.slice(0, -1)
+  for (let depth = 1; depth <= parentSegments.length; depth += 1) {
+    const candidate = parentSegments.slice(-depth).join("/")
+    const isUnique = collidingPaths.every(other => {
+      if (other === filePath) {
+        return true
+      }
+      const otherParents = other.split("/").slice(0, -1)
+      return otherParents.slice(-depth).join("/") !== candidate
+    })
+    if (isUnique) {
+      return candidate
+    }
+  }
+  return parentSegments.join("/")
+}
+
+/**
+ * Horizontal IDE multi-file tab strip with basename disambiguation, dirty indicator,
+ * pending-diff badges, middle-click close, and tab overflow/context actions.
+ */
+export function EditorTabs({
+  openTabs,
+  activeFilePath,
+  dirtyFilePath,
+  pendingProposalsByPath,
+  attachedContextPaths,
+  onSelectTab,
+  onCloseTab,
+  onCloseOtherTabs,
+  onCloseAllTabs,
+  onCopyRelativePath,
+  onAttachAsContext,
+}: EditorTabsProps) {
+  const [contextMenuState, setContextMenuState] = useState<{ path: string; x: number; y: number } | null>(null)
+
+  const disambiguators = useMemo(() => {
+    const byBasename = new Map<string, string[]>()
+    for (const tabPath of openTabs) {
+      const base = getBasename(tabPath)
+      const list = byBasename.get(base)
+      if (list) {
+        list.push(tabPath)
+      } else {
+        byBasename.set(base, [tabPath])
+      }
+    }
+
+    const result = new Map<string, string>()
+    for (const group of byBasename.values()) {
+      if (group.length < 2) {
+        continue
+      }
+      for (const tabPath of group) {
+        result.set(tabPath, getParentLabel(tabPath, group))
+      }
+    }
+    return result
+  }, [openTabs])
+
+  if (openTabs.length === 0) {
+    return null
+  }
+
+  const contextMenuPath = contextMenuState?.path ?? null
+  const canAttachContextFor = (tabPath: string): boolean =>
+    Boolean(onAttachAsContext && activeFilePath && tabPath !== activeFilePath)
+  const isAlreadyAttached = (tabPath: string): boolean => attachedContextPaths.includes(tabPath)
+
+  return (
+    <div className="relative flex h-9 shrink-0 items-stretch border-b border-border bg-panel select-none">
+      {/* Scrollable Tab Strip */}
+      <div
+        role="tablist"
+        aria-label="Open Markdown files"
+        className="flex min-w-0 flex-1 items-stretch overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+      >
+        {openTabs.map(tabPath => {
+          const isActive = tabPath === activeFilePath
+          const isDirty = tabPath === dirtyFilePath
+          const pendingCount = pendingProposalsByPath[tabPath] ?? 0
+          const fileName = getBasename(tabPath)
+          const parentHint = disambiguators.get(tabPath) ?? ""
+
+          return (
+            <div
+              key={tabPath}
+              role="tab"
+              aria-selected={isActive}
+              tabIndex={isActive ? 0 : -1}
+              title={tabPath}
+              onClick={() => onSelectTab(tabPath)}
+              onKeyDown={event => {
+                if (event.key === "Enter" || event.key === " ") {
+                  event.preventDefault()
+                  onSelectTab(tabPath)
+                }
+              }}
+              onMouseDown={event => {
+                // Prevent middle-click autoscroll icon so middle-click closes tabs cleanly.
+                if (event.button === 1) {
+                  event.preventDefault()
+                }
+              }}
+              onAuxClick={event => {
+                if (event.button === 1) {
+                  event.preventDefault()
+                  onCloseTab(tabPath)
+                }
+              }}
+              onContextMenu={event => {
+                event.preventDefault()
+                setContextMenuState({ path: tabPath, x: event.clientX, y: event.clientY })
+              }}
+              className={cn(
+                "group relative flex max-w-56 shrink-0 cursor-pointer items-center gap-1.5 border-r border-border px-2.5 text-xs transition-colors outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
+                isActive
+                  ? "bg-background text-foreground"
+                  : "bg-panel text-muted-foreground hover:bg-surface-hover/65 hover:text-foreground"
+              )}
+            >
+              {isActive ? (
+                <span aria-hidden="true" className="absolute inset-x-0 top-0 h-[2px] bg-accent-warm" />
+              ) : null}
+
+              <FileText
+                className={cn("size-3.5 shrink-0", isActive ? "text-accent-warm" : "text-muted-foreground/75")}
+              />
+
+              <span className="truncate font-medium">{fileName}</span>
+
+              {parentHint ? (
+                <span className="max-w-20 truncate font-mono text-[10px] text-muted-foreground/75">{parentHint}</span>
+              ) : null}
+
+              {pendingCount > 0 ? (
+                <Tooltip content={`${pendingCount} pending AI ${pendingCount === 1 ? "diff" : "diffs"}`} side="bottom">
+                  <span className="inline-flex items-center gap-0.5 rounded bg-accent-warm-soft px-1 py-0.5 font-mono text-[9px] font-medium text-accent-warm">
+                    <FileDiff className="size-2.5" />
+                    <span>{pendingCount}</span>
+                  </span>
+                </Tooltip>
+              ) : null}
+
+              <button
+                type="button"
+                aria-label={`Close ${fileName}`}
+                onClick={event => {
+                  event.stopPropagation()
+                  onCloseTab(tabPath)
+                }}
+                className={cn(
+                  "ml-0.5 flex size-4 shrink-0 items-center justify-center rounded-sm transition-colors hover:bg-surface-hover hover:text-foreground",
+                  isDirty
+                    ? "text-accent-warm"
+                    : isActive
+                      ? "text-muted-foreground opacity-80 hover:opacity-100"
+                      : "text-muted-foreground opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
+                )}
+              >
+                {isDirty ? (
+                  <>
+                    <span
+                      aria-label="Unsaved changes"
+                      className="size-1.5 rounded-full bg-accent-warm group-hover:hidden"
+                    />
+                    <X className="hidden size-3 group-hover:block" />
+                  </>
+                ) : (
+                  <X className="size-3" />
+                )}
+              </button>
+            </div>
+          )
+        })}
+      </div>
+
+      {/* Right-Edge Overflow Switcher & Tab Actions Menu */}
+      <div className="flex shrink-0 items-center border-l border-border bg-panel px-1">
+        <Menu>
+          <Tooltip content="Open Tabs & Tab Actions" side="bottom">
+            <MenuTrigger
+              aria-label="Tab actions and open tabs"
+              className="flex h-7 items-center gap-1 rounded-sm px-1.5 text-[11px] text-muted-foreground transition-colors outline-none hover:bg-surface-hover hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring"
+            >
+              {openTabs.length > 1 ? (
+                <>
+                  <span className="font-mono text-[10px] tabular-nums">{openTabs.length}</span>
+                  <ChevronDown className="size-3" />
+                </>
+              ) : (
+                <MoreHorizontal className="size-3.5" />
+              )}
+            </MenuTrigger>
+          </Tooltip>
+
+          <MenuContent align="end" className="w-60">
+            {openTabs.length > 1 ? (
+              <>
+                <MenuGroup>
+                  <MenuGroupLabel>Open Tabs ({openTabs.length})</MenuGroupLabel>
+                  {openTabs.map(tabPath => {
+                    const isActive = tabPath === activeFilePath
+                    const isDirty = tabPath === dirtyFilePath
+                    return (
+                      <MenuItem key={tabPath} onClick={() => onSelectTab(tabPath)}>
+                        <span className="flex min-w-0 items-center gap-1.5">
+                          <FileText
+                            className={cn("size-3 shrink-0", isActive ? "text-accent-warm" : "text-muted-foreground")}
+                          />
+                          <span className={cn("truncate", isActive && "font-medium")}>{getBasename(tabPath)}</span>
+                          {isDirty ? <span className="size-1.5 shrink-0 rounded-full bg-accent-warm" /> : null}
+                        </span>
+                        <span className="max-w-20 truncate font-mono text-[10px] text-muted-foreground">
+                          {tabPath.includes("/") ? tabPath.slice(0, tabPath.lastIndexOf("/")) : ""}
+                        </span>
+                      </MenuItem>
+                    )
+                  })}
+                </MenuGroup>
+                <MenuSeparator />
+              </>
+            ) : null}
+
+            {activeFilePath ? (
+              <>
+                <MenuItem onClick={() => onCopyRelativePath(activeFilePath)}>
+                  <span className="flex items-center gap-2">
+                    <Copy className="size-3.5 text-muted-foreground" />
+                    <span>Copy Relative Path</span>
+                  </span>
+                </MenuItem>
+                <MenuItem disabled={openTabs.length <= 1} onClick={() => onCloseOtherTabs(activeFilePath)}>
+                  <span>Close Others</span>
+                </MenuItem>
+              </>
+            ) : null}
+
+            {openTabs.some(tab => canAttachContextFor(tab)) ? (
+              <>
+                <MenuSeparator />
+                <MenuGroup>
+                  <MenuGroupLabel>Attach Tab as Context</MenuGroupLabel>
+                  {openTabs
+                    .filter(tab => canAttachContextFor(tab))
+                    .map(tabPath => {
+                      const attached = isAlreadyAttached(tabPath)
+                      return (
+                        <MenuItem
+                          key={`attach-${tabPath}`}
+                          disabled={attached}
+                          onClick={() => onAttachAsContext?.(tabPath)}
+                        >
+                          <span className="flex min-w-0 items-center gap-1.5">
+                            <Paperclip className="size-3 shrink-0 text-accent-warm" />
+                            <span className="truncate">{getBasename(tabPath)}</span>
+                          </span>
+                          <span className="font-mono text-[10px] text-muted-foreground">
+                            {attached ? "Attached" : "Attach"}
+                          </span>
+                        </MenuItem>
+                      )
+                    })}
+                </MenuGroup>
+              </>
+            ) : null}
+
+            <MenuSeparator />
+            <MenuItem onClick={onCloseAllTabs} className="text-destructive">
+              <span>Close All Tabs</span>
+            </MenuItem>
+          </MenuContent>
+        </Menu>
+      </div>
+
+      {/* Right-Click Context Menu for Any Individual Tab */}
+      {contextMenuState && contextMenuPath ? (
+        <>
+          <div
+            aria-hidden="true"
+            className="fixed inset-0 z-40"
+            onClick={() => setContextMenuState(null)}
+            onContextMenu={event => {
+              event.preventDefault()
+              setContextMenuState(null)
+            }}
+          />
+          <div
+            role="menu"
+            aria-label={`Actions for ${getBasename(contextMenuPath)}`}
+            style={{
+              left: `${Math.min(contextMenuState.x, window.innerWidth - 220)}px`,
+              top: `${Math.min(contextMenuState.y, window.innerHeight - 220)}px`,
+            }}
+            className="fixed z-50 w-52 overflow-hidden rounded-md border border-border-strong bg-surface p-1 text-foreground shadow-xl"
+          >
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setContextMenuState(null)
+                onCloseTab(contextMenuPath)
+              }}
+              className="flex w-full items-center justify-between rounded-sm px-2 py-1.5 text-left text-xs hover:bg-surface-hover"
+            >
+              <span>Close</span>
+              <kbd className="font-mono text-[10px] text-muted-foreground">⌘W</kbd>
+            </button>
+
+            <button
+              type="button"
+              role="menuitem"
+              disabled={openTabs.length <= 1}
+              onClick={() => {
+                setContextMenuState(null)
+                onCloseOtherTabs(contextMenuPath)
+              }}
+              className="flex w-full items-center rounded-sm px-2 py-1.5 text-left text-xs hover:bg-surface-hover disabled:pointer-events-none disabled:opacity-45"
+            >
+              Close Others
+            </button>
+
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setContextMenuState(null)
+                onCloseAllTabs()
+              }}
+              className="flex w-full items-center rounded-sm px-2 py-1.5 text-left text-xs hover:bg-surface-hover"
+            >
+              Close All
+            </button>
+
+            <div className="my-1 h-px bg-border" />
+
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setContextMenuState(null)
+                onCopyRelativePath(contextMenuPath)
+              }}
+              className="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-xs hover:bg-surface-hover"
+            >
+              <Copy className="size-3.5 text-muted-foreground" />
+              <span>Copy Relative Path</span>
+            </button>
+
+            {canAttachContextFor(contextMenuPath) ? (
+              <button
+                type="button"
+                role="menuitem"
+                disabled={isAlreadyAttached(contextMenuPath)}
+                onClick={() => {
+                  setContextMenuState(null)
+                  onAttachAsContext?.(contextMenuPath)
+                }}
+                className="flex w-full items-center justify-between gap-2 rounded-sm px-2 py-1.5 text-left text-xs hover:bg-surface-hover disabled:pointer-events-none disabled:opacity-45"
+              >
+                <span className="flex items-center gap-2">
+                  <Paperclip className="size-3.5 text-accent-warm" />
+                  <span>Attach as Context</span>
+                </span>
+                {isAlreadyAttached(contextMenuPath) ? (
+                  <span className="font-mono text-[10px] text-muted-foreground">Added</span>
+                ) : null}
+              </button>
+            ) : null}
+          </div>
+        </>
+      ) : null}
+    </div>
+  )
+}

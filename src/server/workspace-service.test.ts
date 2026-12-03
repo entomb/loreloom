@@ -8,6 +8,7 @@ import type {
   DirectoryBrowseResponse,
   SseWorkspaceChangedPayload,
   WorkspaceFileResponse,
+  WorkspaceSearchResponse,
   WorkspaceStateResponse,
 } from "../shared/api-contracts.js"
 import type { WorkspaceConfigFile } from "../shared/domain-types.js"
@@ -424,5 +425,174 @@ describe("WorkspaceService filesystem and API operations", () => {
     })
     expect(moveRes.status).toBe(200)
     expect(await moveRes.json()).toEqual({ from: "articles/second.md", to: "renamed.md" })
+  })
+
+  it("searches Markdown files literally (regex-safe), respects case sensitivity, ignores hidden dirs, and caps results", async () => {
+    const workspaceDir = await makeTempDir("loreloom-search-")
+    const outsideDir = await makeTempDir("loreloom-search-outside-")
+    const configDir = await makeTempDir("loreloom-search-cfg-")
+
+    await fs.mkdir(path.join(workspaceDir, "posts"), { recursive: true })
+    await fs.mkdir(path.join(workspaceDir, ".git"), { recursive: true })
+    await fs.mkdir(path.join(workspaceDir, ".hidden"), { recursive: true })
+    await fs.mkdir(path.join(workspaceDir, "node_modules/pkg"), { recursive: true })
+
+    await fs.writeFile(
+      path.join(workspaceDir, "posts/regex.md"),
+      "# Patterns\nUse literal .*+?( here and .*+?( again.\nLoreLoom studio and loreloom editor.\n",
+      "utf8"
+    )
+    await fs.writeFile(path.join(workspaceDir, "notes.md"), "loreloom notes\nLOREloom uppercase\n", "utf8")
+    await fs.writeFile(path.join(workspaceDir, "ignore.txt"), "loreloom .*+?( in non-md file\n", "utf8")
+    await fs.writeFile(path.join(workspaceDir, ".git/ignored.md"), "loreloom .*+?(\n", "utf8")
+    await fs.writeFile(path.join(workspaceDir, ".hidden/secret.md"), "loreloom .*+?(\n", "utf8")
+    await fs.writeFile(path.join(workspaceDir, "node_modules/pkg/doc.md"), "loreloom .*+?(\n", "utf8")
+
+    const outsideSecret = path.join(outsideDir, "outside.md")
+    await fs.writeFile(outsideSecret, "loreloom .*+?(\n", "utf8")
+    await fs.symlink(outsideSecret, path.join(workspaceDir, "escaped.md"))
+
+    const service = createTrackedService({ recentsPath: path.join(configDir, "recents.json") })
+    await service.openWorkspace(workspaceDir)
+
+    // Write a .md file inside .loreloom after open to verify internal metadata is never searched.
+    await fs.writeFile(path.join(workspaceDir, ".loreloom", "internal.md"), "loreloom .*+?(\n", "utf8")
+
+    // Empty / whitespace query returns empty without error.
+    const emptyRes = await service.searchWorkspace("   ")
+    expect(emptyRes).toEqual({
+      query: "   ",
+      caseSensitive: false,
+      files: [],
+      totalMatches: 0,
+      truncated: false,
+    })
+
+    // Regex metacharacters must match strictly literally with exact 1-based line and column offsets.
+    const literalRes = await service.searchWorkspace(".*+?(")
+    expect(literalRes.truncated).toBe(false)
+    expect(literalRes.totalMatches).toBe(2)
+    expect(literalRes.files).toEqual([
+      {
+        path: "posts/regex.md",
+        name: "regex.md",
+        matches: [
+          {
+            line: 2,
+            column: 13,
+            lineText: "Use literal .*+?( here and .*+?( again.",
+            matchLength: 5,
+          },
+          {
+            line: 2,
+            column: 28,
+            lineText: "Use literal .*+?( here and .*+?( again.",
+            matchLength: 5,
+          },
+        ],
+      },
+    ])
+
+    // Case-insensitive search finds all 4 occurrences across visible .md files only.
+    const insensitiveRes = await service.searchWorkspace("LoreLoom")
+    expect(insensitiveRes.caseSensitive).toBe(false)
+    expect(insensitiveRes.totalMatches).toBe(4)
+    expect(insensitiveRes.truncated).toBe(false)
+    expect(insensitiveRes.files.map(file => file.path)).toEqual(["posts/regex.md", "notes.md"])
+
+    // Case-sensitive search narrows strictly to exact casing.
+    const sensitiveRes = await service.searchWorkspace("LoreLoom", { caseSensitive: true })
+    expect(sensitiveRes).toMatchObject({ caseSensitive: true, totalMatches: 1 })
+    expect(sensitiveRes.files).toEqual([
+      {
+        path: "posts/regex.md",
+        name: "regex.md",
+        matches: [
+          {
+            line: 3,
+            column: 1,
+            lineText: "LoreLoom studio and loreloom editor.",
+            matchLength: 8,
+          },
+        ],
+      },
+    ])
+
+    // Enforcing maxResults caps total matches and sets truncated=true when additional matches exist.
+    const cappedRes = await service.searchWorkspace("loreloom", { maxResults: 3 })
+    expect(cappedRes).toMatchObject({ totalMatches: 3, truncated: true })
+    expect(cappedRes.files.reduce((sum, file) => sum + file.matches.length, 0)).toBe(3)
+
+    // Exact match count equal to maxResults does not report false truncation.
+    const exactCapRes = await service.searchWorkspace("loreloom", { maxResults: 4 })
+    expect(exactCapRes.totalMatches).toBe(4)
+    expect(exactCapRes.truncated).toBe(false)
+  })
+
+  it("exposes GET /api/workspace/search over Express with query and caseSensitive support", async () => {
+    const workspaceDir = await makeTempDir("loreloom-http-search-")
+    const configDir = await makeTempDir("loreloom-http-search-cfg-")
+    const sseHub = new SseHub({ heartbeatIntervalMs: 0 })
+    const workspaceService = createTrackedService({
+      sseHub,
+      recentsPath: path.join(configDir, "recents.json"),
+    })
+
+    await fs.writeFile(path.join(workspaceDir, "draft.md"), "# Heading\nAlpha beta (a+b)\nALPHA gamma\n", "utf8")
+
+    const { app } = createApp({ mode: "production", sseHub, workspaceService })
+    const server = http.createServer(app)
+    await new Promise<void>((resolve, reject) => {
+      server.once("error", reject)
+      server.listen(0, "127.0.0.1", () => {
+        server.off("error", reject)
+        resolve()
+      })
+    })
+    openServers.push(async () => {
+      sseHub.closeAll()
+      await new Promise<void>((resolve, reject) => server.close(err => (err ? reject(err) : resolve())))
+    })
+
+    const { port } = server.address() as AddressInfo
+    const baseUrl = `http://127.0.0.1:${port}`
+
+    // Searching before opening a workspace returns 400.
+    const noWsRes = await fetch(`${baseUrl}/api/workspace/search?q=alpha`)
+    expect(noWsRes.status).toBe(400)
+
+    await fetch(`${baseUrl}/api/workspace/open`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ path: workspaceDir }),
+    })
+
+    const insensitiveRes = await fetch(`${baseUrl}/api/workspace/search?q=${encodeURIComponent("alpha")}`)
+    expect(insensitiveRes.status).toBe(200)
+    const insensitiveBody = (await insensitiveRes.json()) as WorkspaceSearchResponse
+    expect(insensitiveBody.totalMatches).toBe(2)
+    expect(insensitiveBody.caseSensitive).toBe(false)
+    expect(insensitiveBody.files[0]?.path).toBe("draft.md")
+
+    const sensitiveRes = await fetch(
+      `${baseUrl}/api/workspace/search?q=${encodeURIComponent("ALPHA")}&caseSensitive=true`
+    )
+    expect(sensitiveRes.status).toBe(200)
+    const sensitiveBody = (await sensitiveRes.json()) as WorkspaceSearchResponse
+    expect(sensitiveBody).toMatchObject({ totalMatches: 1, caseSensitive: true })
+    expect(sensitiveBody.files[0]?.matches).toEqual([
+      {
+        line: 3,
+        column: 1,
+        lineText: "ALPHA gamma",
+        matchLength: 5,
+      },
+    ])
+
+    const literalRes = await fetch(`${baseUrl}/api/workspace/search?q=${encodeURIComponent("(a+b)")}`)
+    expect(literalRes.status).toBe(200)
+    const literalBody = (await literalRes.json()) as WorkspaceSearchResponse
+    expect(literalBody.totalMatches).toBe(1)
+    expect(literalBody.files[0]?.matches[0]).toMatchObject({ line: 2, column: 12, matchLength: 5 })
   })
 })

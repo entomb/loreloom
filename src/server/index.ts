@@ -40,6 +40,7 @@ import type {
   UpdateArticleBlueprintRequest,
   UpdateArticleContextRequest,
   WorkspaceFileResponse,
+  WorkspaceSearchResponse,
   WorkspaceStateResponse,
   WriteFileRequest,
 } from "../shared/api-contracts.js"
@@ -240,6 +241,22 @@ export function createApp(options: CreateAppOptions = {}): LoreloomAppInstance {
       const filePath = readQueryString(req.query.path) ?? ""
       const file = await workspaceService.readFile(filePath)
       res.status(200).json(file)
+    })
+  )
+
+  app.get(
+    "/api/workspace/search",
+    asyncRoute<WorkspaceSearchResponse>(async (req, res) => {
+      const query = readQueryString(req.query.q) ?? ""
+      const rawCaseSensitive = readQueryString(req.query.caseSensitive)
+      const caseSensitive = rawCaseSensitive === "true" || rawCaseSensitive === "1"
+      const rawMaxResults = readQueryString(req.query.maxResults)
+      const parsedMaxResults = rawMaxResults !== undefined && rawMaxResults !== "" ? Number(rawMaxResults) : undefined
+      const result = await workspaceService.searchWorkspace(query, {
+        caseSensitive,
+        ...(parsedMaxResults !== undefined ? { maxResults: parsedMaxResults } : {}),
+      })
+      res.status(200).json(result)
     })
   )
 
