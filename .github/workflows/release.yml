@@ -8,8 +8,9 @@ on:
     inputs:
       version:
         type: string
-        required: true
-        description: "Semver release version (e.g. 0.2.0 or v0.2.0)"
+        required: false
+        default: ""
+        description: "Semver version (e.g. v0.3.0). Leave empty to auto-bump +1 minor from the latest v* tag."
       prerelease:
         type: boolean
         required: false
@@ -43,7 +44,28 @@ jobs:
           set -euo pipefail
 
           if [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" ]]; then
-            RAW_VERSION="${INPUT_VERSION}"
+            TRIMMED_INPUT="$(printf '%s' "${INPUT_VERSION}" | tr -d '[:space:]')"
+            if [[ -n "${TRIMMED_INPUT}" ]]; then
+              RAW_VERSION="${TRIMMED_INPUT}"
+            else
+              LATEST_TAG="$(git tag -l 'v*' --sort=-v:refname | sed -n '1p')"
+              if [[ -n "${LATEST_TAG}" ]]; then
+                BASE_VERSION="${LATEST_TAG}"
+              else
+                BASE_VERSION="$(node -p "require('./package.json').version")"
+              fi
+              CORE_VERSION="${BASE_VERSION#v}"
+              CORE_VERSION="${CORE_VERSION%%-*}"
+              CORE_VERSION="${CORE_VERSION%%+*}"
+              if [[ ! "${CORE_VERSION}" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
+                echo "::error::Cannot auto-bump minor version from '${BASE_VERSION}'."
+                exit 1
+              fi
+              MAJOR="${BASH_REMATCH[1]}"
+              MINOR="${BASH_REMATCH[2]}"
+              RAW_VERSION="v${MAJOR}.$((MINOR + 1)).0"
+              echo "Auto-bumped release version from '${BASE_VERSION}' to '${RAW_VERSION}'."
+            fi
           else
             RAW_VERSION="${GITHUB_REF_NAME}"
           fi
@@ -95,12 +117,12 @@ jobs:
           fi
 
           BASE_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}"
-          MAC_DMG="Loreloom-${VERSION}-mac-arm64.dmg"
-          WIN_SETUP="Loreloom-${VERSION}-win-x64-setup.exe"
-          WIN_PORTABLE="Loreloom-${VERSION}-win-x64-portable.exe"
-          LINUX_DEB_AMD64="Loreloom-${VERSION}-linux-amd64.deb"
-          LINUX_DEB_ARM64="Loreloom-${VERSION}-linux-arm64.deb"
-          LINUX_APPIMAGE="Loreloom-${VERSION}-linux-x86_64.AppImage"
+          MAC_DMG="Loreloom-v${VERSION}-mac-arm64.dmg"
+          WIN_SETUP="Loreloom-v${VERSION}-win-x64-setup.exe"
+          WIN_PORTABLE="Loreloom-v${VERSION}-win-x64-portable.exe"
+          LINUX_DEB_AMD64="Loreloom-v${VERSION}-linux-amd64.deb"
+          LINUX_DEB_ARM64="Loreloom-v${VERSION}-linux-arm64.deb"
+          LINUX_APPIMAGE="Loreloom-v${VERSION}-linux-x86_64.AppImage"
 
           {
             printf '## Downloads\n\n'
@@ -141,20 +163,20 @@ jobs:
             platform: win
             dist_cmd: npm run dist:win
             artifact_paths: |
-              release/Loreloom-*-win-x64-setup.exe
-              release/Loreloom-*-win-x64-portable.exe
+              release/Loreloom-v*-win-x64-setup.exe
+              release/Loreloom-v*-win-x64-portable.exe
           - os: macos-latest
             platform: mac
             dist_cmd: npm run dist:mac
             artifact_paths: |
-              release/Loreloom-*-mac-arm64.dmg
+              release/Loreloom-v*-mac-arm64.dmg
           - os: ubuntu-latest
             platform: linux
             dist_cmd: npm run dist:linux
             artifact_paths: |
-              release/Loreloom-*-linux-x86_64.AppImage
-              release/Loreloom-*-linux-amd64.deb
-              release/Loreloom-*-linux-arm64.deb
+              release/Loreloom-v*-linux-x86_64.AppImage
+              release/Loreloom-v*-linux-amd64.deb
+              release/Loreloom-v*-linux-arm64.deb
 
     steps:
       - name: Preserve LF line endings on Windows
@@ -230,12 +252,12 @@ jobs:
         run: |
           set -euo pipefail
           EXPECTED=(
-            "Loreloom-${RELEASE_VERSION}-mac-arm64.dmg"
-            "Loreloom-${RELEASE_VERSION}-win-x64-setup.exe"
-            "Loreloom-${RELEASE_VERSION}-win-x64-portable.exe"
-            "Loreloom-${RELEASE_VERSION}-linux-amd64.deb"
-            "Loreloom-${RELEASE_VERSION}-linux-arm64.deb"
-            "Loreloom-${RELEASE_VERSION}-linux-x86_64.AppImage"
+            "Loreloom-v${RELEASE_VERSION}-mac-arm64.dmg"
+            "Loreloom-v${RELEASE_VERSION}-win-x64-setup.exe"
+            "Loreloom-v${RELEASE_VERSION}-win-x64-portable.exe"
+            "Loreloom-v${RELEASE_VERSION}-linux-amd64.deb"
+            "Loreloom-v${RELEASE_VERSION}-linux-arm64.deb"
+            "Loreloom-v${RELEASE_VERSION}-linux-x86_64.AppImage"
           )
           for asset in "${EXPECTED[@]}"; do
             if [[ ! -f "release-artifacts/${asset}" ]]; then

@@ -29,7 +29,7 @@ win:
       arch:
         - x64
 nsis:
-  artifactName: Loreloom-${version}-win-${arch}-setup.${ext}
+  artifactName: Loreloom-v${version}-win-${arch}-setup.${ext}
   differentialPackage: false
   oneClick: false
   allowToChangeInstallationDirectory: true
@@ -37,7 +37,7 @@ nsis:
   createStartMenuShortcut: true
   shortcutName: Loreloom
 portable:
-  artifactName: Loreloom-${version}-win-${arch}-portable.${ext}
+  artifactName: Loreloom-v${version}-win-${arch}-portable.${ext}
 mac:
   icon: build/icon.png
   category: public.app-category.productivity
@@ -46,7 +46,7 @@ mac:
       arch:
         - arm64
 dmg:
-  artifactName: Loreloom-${version}-mac-${arch}.${ext}
+  artifactName: Loreloom-v${version}-mac-${arch}.${ext}
   writeUpdateInfo: false
 linux:
   icon: build/icon.png
@@ -61,6 +61,6 @@ linux:
         - x64
         - arm64
 appImage:
-  artifactName: Loreloom-${version}-linux-${arch}.${ext}
+  artifactName: Loreloom-v${version}-linux-${arch}.${ext}
 deb:
-  artifactName: Loreloom-${version}-linux-${arch}.${ext}
+  artifactName: Loreloom-v${version}-linux-${arch}.${ext}
