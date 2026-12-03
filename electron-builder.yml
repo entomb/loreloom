@@ -1,5 +1,6 @@
 appId: com.loreloom.studio
 productName: Loreloom
+publish: null
 directories:
   buildResources: build
   output: release

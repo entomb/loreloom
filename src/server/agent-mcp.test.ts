@@ -1584,30 +1584,52 @@ describe("formatAgentErrorMessage, resolveOpencodeBinary, and OpencodeV2Client",
     cleanups.push(() => fs.rm(tempDir, { recursive: true, force: true }))
 
     const dirPrimary = path.join(tempDir, "primary")
-    const dirLegacyOnly = path.join(tempDir, "legacy")
+    const emptyHome = path.join(tempDir, "empty-home")
+    const homeWithBoth = path.join(tempDir, "home-both")
+    const homeLegacyOnly = path.join(tempDir, "home-legacy")
+    const homeBothOpencodeBin = path.join(homeWithBoth, ".opencode", "bin")
+    const homeBothLocalBin = path.join(homeWithBoth, ".local", "bin")
+    const homeLegacyLocalBin = path.join(homeLegacyOnly, ".local", "bin")
+
     await fs.mkdir(dirPrimary, { recursive: true })
-    await fs.mkdir(dirLegacyOnly, { recursive: true })
+    await fs.mkdir(emptyHome, { recursive: true })
+    await fs.mkdir(homeBothOpencodeBin, { recursive: true })
+    await fs.mkdir(homeBothLocalBin, { recursive: true })
+    await fs.mkdir(homeLegacyLocalBin, { recursive: true })
 
     const primaryBin = path.join(dirPrimary, "opencode")
     const siblingLegacyBin = path.join(dirPrimary, "opencode-v1")
-    const legacyOnlyBin = path.join(dirLegacyOnly, "opencode-v1")
+    const homeLegacyEarlierBin = path.join(homeBothOpencodeBin, "opencode-v1")
+    const homePrimaryLaterBin = path.join(homeBothLocalBin, "opencode")
+    const legacyOnlyBin = path.join(homeLegacyLocalBin, "opencode-v1")
 
     await fs.writeFile(primaryBin, "#!/bin/sh\necho 'opencode v2.4.2'\n", { mode: 0o755 })
     await fs.writeFile(siblingLegacyBin, "#!/bin/sh\necho '1.18.33'\n", { mode: 0o755 })
+    await fs.writeFile(homeLegacyEarlierBin, "#!/bin/sh\necho '1.18.33'\n", { mode: 0o755 })
+    await fs.writeFile(homePrimaryLaterBin, "#!/bin/sh\necho 'opencode v2.4.2'\n", { mode: 0o755 })
     await fs.writeFile(legacyOnlyBin, "#!/bin/sh\necho '1.18.33'\n", { mode: 0o755 })
 
-    const resolvedPrimary = await resolveOpencodeBinary({ PATH: dirPrimary })
+    const resolvedPrimary = await resolveOpencodeBinary({ PATH: dirPrimary }, { homeDir: emptyHome })
     expect(resolvedPrimary).toBe(primaryBin)
 
-    const resolvedExplicit = await resolveOpencodeBinary({ PATH: dirPrimary, OPENCODE_BIN: siblingLegacyBin })
+    const resolvedExplicit = await resolveOpencodeBinary(
+      { PATH: dirPrimary, OPENCODE_BIN: siblingLegacyBin },
+      { homeDir: emptyHome }
+    )
     expect(resolvedExplicit).toBe(siblingLegacyBin)
 
-    const resolvedFallback = await resolveOpencodeBinary({ PATH: dirLegacyOnly })
     /*
-     * When primary opencode is absent from PATH, resolveOpencodeBinary may still find ~/.opencode/bin/opencode;
-     * verify explicit OPENCODE_BIN and PATH precedence deterministically.
+     * Exercise POSIX opencode-v1 fallback via homeDir rather than PATH so Windows drive-letter
+     * colons in os.tmpdir() are never split by the POSIX ':' PATH delimiter.
      */
-    expect(resolvedFallback).not.toBeNull()
+    const resolvedPrimaryOverEarlierLegacy = await resolveOpencodeBinary(
+      { PATH: "" },
+      { platform: "linux", homeDir: homeWithBoth }
+    )
+    expect(resolvedPrimaryOverEarlierLegacy).toBe(homePrimaryLaterBin)
+
+    const resolvedFallback = await resolveOpencodeBinary({ PATH: "" }, { platform: "linux", homeDir: homeLegacyOnly })
+    expect(resolvedFallback).toBe(legacyOnlyBin)
   })
 
   it("resolves opencode.exe and opencode.cmd across Windows user directories and OPENCODE_BIN", async () => {
