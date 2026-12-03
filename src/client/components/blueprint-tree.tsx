@@ -1660,8 +1660,9 @@ export function BlueprintTree({
                           ? "border-accent-warm bg-accent-warm-soft/55 ring-2 ring-accent-warm/50 shadow-sm"
                           : isActiveChatTarget
                             ? "elevation-active border-accent-warm bg-accent-warm/[0.06] ring-1 ring-accent-warm/35"
-                            : "elevation-card border-border/55 hover:border-border-strong",
-                        hasPendingDiff && "border-l-2 border-l-status-warn",
+                            : hasPendingDiff
+                              ? "elevation-card border-status-warn/55 bg-status-warn/[0.03] ring-1 ring-status-warn/20"
+                              : "elevation-card border-border/55 hover:border-border-strong",
                         isTransientJump && !isActiveChatTarget && !isDropInside && "ring-1 ring-accent-warm/50",
                         isBeingDragged && "scale-[0.99] opacity-40"
                       )}

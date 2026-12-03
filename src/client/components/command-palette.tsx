@@ -65,7 +65,6 @@ export interface CommandPaletteProps {
   onExportHtml: () => void
   onDownloadMarkdown: () => void
   onOpenSettings: (section?: SettingsSection) => void
-  onOpenAbout: () => void
   onCheckForUpdates: () => void
   onResetLayout: () => void
   onSelectTheme: (themeId: ThemeId) => void
@@ -138,7 +137,6 @@ export function CommandPalette({
   onExportHtml,
   onDownloadMarkdown,
   onOpenSettings,
-  onOpenAbout,
   onCheckForUpdates,
   onResetLayout,
   onSelectTheme,
@@ -767,7 +765,7 @@ export function CommandPalette({
 
                   <Command.Item
                     value="about loreloom version license github releases"
-                    onSelect={() => runAndClose(onOpenAbout)}
+                    onSelect={() => runAndClose(() => onOpenSettings("about"))}
                     className={ITEM_CLASS}
                   >
                     <span className="flex items-center gap-2">

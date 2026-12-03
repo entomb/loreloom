@@ -34,7 +34,6 @@ import type {
   EditProposal,
   ThemeId,
 } from "@shared/domain-types"
-import { AboutModal } from "@/components/about-modal"
 import { ActivityRail } from "@/components/activity-rail"
 import type { SidebarView } from "@/components/activity-rail"
 import { BackendSwitcher } from "@/components/backend-switcher"
@@ -66,7 +65,8 @@ import { useSettings } from "@/hooks/use-settings"
 import { useSkills } from "@/hooks/use-skills"
 import { useUpdateCheck } from "@/hooks/use-update-check"
 import { useWorkspace } from "@/hooks/use-workspace"
-import { formatBrowserRuntimeHostLabel, getDesktopBridge } from "@/lib/desktop-bridge"
+import { formatBrowserRuntimeHostLabel, formatRuntimeHostLabel, getDesktopBridge } from "@/lib/desktop-bridge"
+import { clearDiffReviewSplitLayout } from "@/lib/diff-review-layout"
 import { copyArticleHtml, copyCleanMarkdown, copyTextToClipboard, downloadMarkdownFile } from "@/lib/export-article"
 import { getThemeDefinition } from "@/lib/themes"
 import { cn } from "@/lib/utils"
@@ -266,10 +266,10 @@ export function IdeShell() {
   const [paletteMode, setPaletteMode] = useState<PaletteMode>("commands")
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [settingsSection, setSettingsSection] = useState<SettingsSection>("appearance")
-  const [aboutOpen, setAboutOpen] = useState(false)
   const [pickerOpen, setPickerOpen] = useState(false)
   const [historyOpen, setHistoryOpen] = useState(false)
   const [isZenMode, setIsZenMode] = useState(false)
+  const [layoutResetNonce, setLayoutResetNonce] = useState(0)
   const [forceSyncNonce, setForceSyncNonce] = useState(0)
   const [draftBuffer, setDraftBuffer] = useState<{ path: string; content: string } | null>(null)
   const [isExplorerCollapsed, setIsExplorerCollapsed] = useState(false)
@@ -1036,6 +1036,8 @@ export function IdeShell() {
 
   const resetLayout = useCallback(() => {
     setIsZenMode(false)
+    clearDiffReviewSplitLayout()
+    setLayoutResetNonce(nonce => nonce + 1)
     groupRef.current?.setLayout(DEFAULT_LAYOUT)
   }, [groupRef])
 
@@ -1222,6 +1224,7 @@ export function IdeShell() {
   const latestVersionTag = updateController.updateInfo?.latest
     ? `v${updateController.updateInfo.latest.version.trim().replace(/^v/i, "")}`
     : null
+  const runtimeHostLabel = formatRuntimeHostLabel(desktopBackend.isElectron, desktopBackend.backendState, health)
 
   return (
     <TooltipProvider delay={300}>
@@ -1474,6 +1477,7 @@ export function IdeShell() {
                   autosaveDelayMs={settings.editor.autosaveDelayMs}
                   showSourceLineNumbers={settings.editor.showSourceLineNumbers}
                   defaultDiffLayout={settings.editor.defaultDiffLayout}
+                  resetLayoutNonce={layoutResetNonce}
                   onToggleHistory={toggleHistory}
                   onDraftContentReport={handleDraftContentReport}
                 />
@@ -1758,7 +1762,7 @@ export function IdeShell() {
                 <button
                   type="button"
                   aria-label="About Loreloom"
-                  onClick={() => setAboutOpen(true)}
+                  onClick={() => handleOpenSettings("about")}
                   className="group inline-flex size-5 shrink-0 items-center justify-center rounded transition-colors hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
                 >
                   <img
@@ -1861,7 +1865,6 @@ export function IdeShell() {
           onExportHtml={handleExportHtml}
           onDownloadMarkdown={handleDownloadMarkdown}
           onOpenSettings={handleOpenSettings}
-          onOpenAbout={() => setAboutOpen(true)}
           onCheckForUpdates={handleCheckForUpdates}
           onResetLayout={resetLayout}
           onSelectTheme={handleSelectTheme}
@@ -1887,22 +1890,12 @@ export function IdeShell() {
           skillsController={skillsController}
           updateController={updateController}
           appVersion={health?.version ?? null}
+          isElectron={desktopBackend.isElectron}
+          runtimeHostLabel={runtimeHostLabel}
           onUpdateSettings={handleUpdateSettings}
           onResetSettings={handleResetSettings}
           onReconnectAgent={handleReconnectAgent}
           onClearError={handleClearSettingsError}
-        />
-
-        <AboutModal
-          open={aboutOpen}
-          onOpenChange={setAboutOpen}
-          currentVersion={updateController.updateInfo?.currentVersion ?? health?.version ?? null}
-          latestVersion={updateController.updateInfo?.latest?.version ?? null}
-          hasAvailableUpdate={updateController.hasAvailableUpdate}
-          isElectron={desktopBackend.isElectron}
-          backendState={desktopBackend.backendState}
-          health={health}
-          onOpenUpdates={() => handleOpenSettings("updates")}
         />
 
         <HistoryDrawer

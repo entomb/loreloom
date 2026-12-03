@@ -3,8 +3,10 @@ import type { ReactNode } from "react"
 import {
   AlertCircle,
   BookOpen,
+  Bug,
   Check,
   ChevronRight,
+  Code2,
   Download,
   ExternalLink,
   Info,
@@ -17,9 +19,11 @@ import {
   Plus,
   RefreshCw,
   RotateCcw,
+  Scale,
   Search,
   SlidersHorizontal,
   Sparkles,
+  Tag,
   X,
 } from "lucide-react"
 import type { AgentStatusResponse } from "@shared/api-contracts"
@@ -63,6 +67,8 @@ export interface SettingsModalProps {
   skillsController: SkillsController
   updateController: UpdateCheckController
   appVersion: string | null
+  isElectron?: boolean
+  runtimeHostLabel?: string | null
   onUpdateSettings: (patch: StudioSettingsPatch) => Promise<unknown>
   onResetSettings: () => Promise<unknown>
   onReconnectAgent: () => Promise<AgentStatusResponse>
@@ -220,10 +226,37 @@ const NAV_ITEMS: ReadonlyArray<{
   {
     id: "about",
     label: "About",
-    subtitle: "Credits, license, and links",
+    subtitle: "Version, runtime, and project links",
     icon: Info,
   },
 ]
+
+const ABOUT_LINKS = [
+  {
+    label: "GitHub Repository",
+    detail: "github.com/entomb/loreloom",
+    href: "https://github.com/entomb/loreloom",
+    icon: Code2,
+  },
+  {
+    label: "Releases",
+    detail: "github.com/entomb/loreloom/releases",
+    href: "https://github.com/entomb/loreloom/releases",
+    icon: Tag,
+  },
+  {
+    label: "Report an Issue",
+    detail: "github.com/entomb/loreloom/issues",
+    href: "https://github.com/entomb/loreloom/issues",
+    icon: Bug,
+  },
+  {
+    label: "MIT License",
+    detail: "github.com/entomb/loreloom/blob/main/LICENSE",
+    href: "https://github.com/entomb/loreloom/blob/main/LICENSE",
+    icon: Scale,
+  },
+] as const
 
 const FONT_OPTIONS: ReadonlyArray<{
   id: EditorFontFamily
@@ -307,6 +340,11 @@ function formatRuntimeVersion(version: string | null | undefined): string | null
     return null
   }
   return /^v/i.test(trimmed) ? trimmed : `v${trimmed}`
+}
+
+function formatVersionTag(version: string | null | undefined): string {
+  const cleaned = version?.trim().replace(/^v/i, "") ?? ""
+  return cleaned ? `v${cleaned}` : "v0.1.0"
 }
 
 function SwitchControl({
@@ -576,6 +614,8 @@ function SettingsModalBody({
   skillsController,
   updateController,
   appVersion,
+  isElectron = false,
+  runtimeHostLabel = null,
   onUpdateSettings,
   onResetSettings,
   onReconnectAgent,
@@ -811,6 +851,11 @@ function SettingsModalBody({
             : "Error"
 
   const formattedRuntimeVersion = formatRuntimeVersion(agentStatus?.runtimeVersion)
+  const runningVersionTag = formatVersionTag(updateController.updateInfo?.currentVersion ?? appVersion)
+  const latestVersionTag = updateController.updateInfo?.latest?.version
+    ? formatVersionTag(updateController.updateInfo.latest.version)
+    : null
+  const runtimeModeLabel = isElectron ? "Desktop" : "Web"
   const mcpToolCount = agentStatus?.mcpToolCount ?? 6
   const mcpStatusLabel = isLoadingAgentStatus ? "checking" : (agentStatus?.mcpStatus ?? "unavailable")
   const advancedSummary = `MCP · ${mcpToolCount} tools · ${mcpStatusLabel}`
@@ -1769,87 +1814,99 @@ function SettingsModalBody({
 
           {section === "about" ? (
             <div className="space-y-5">
-              <div className="flex items-center gap-4 rounded-lg border border-border bg-panel/60 p-4">
-                <img src="/logo.png" alt="Loreloom" className="size-14 shrink-0 rounded-full" />
-                <div className="min-w-0 space-y-1">
-                  <div className="flex items-center gap-2">
-                    <h3 className="text-sm font-semibold text-foreground">Loreloom</h3>
-                    <Badge variant="outline" className="font-mono text-[10px]">
-                      {appVersion ? `v${appVersion.replace(/^v/i, "")}` : "v0.1.0"}
-                    </Badge>
+              {/* Brand, version badge, update shortcut, and Check for updates action */}
+              <div className="flex flex-wrap items-start justify-between gap-4 rounded-lg border border-border bg-panel/45 p-4">
+                <div className="flex min-w-0 items-start gap-3.5">
+                  <img
+                    src="/logo.png"
+                    alt="Loreloom"
+                    className="size-12 shrink-0 rounded-full border border-border/70"
+                  />
+                  <div className="min-w-0 space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h3 className="text-sm font-semibold tracking-tight text-foreground">Loreloom</h3>
+                      <Badge variant="outline" className="font-mono text-[10px]">
+                        {runningVersionTag}
+                      </Badge>
+                      {updateController.hasAvailableUpdate && latestVersionTag ? (
+                        <button
+                          type="button"
+                          onClick={() => setSection("updates")}
+                          className="inline-flex items-center gap-1 rounded border border-accent-warm/35 bg-accent-warm-soft px-1.5 py-0.5 font-mono text-[10px] font-medium text-accent-warm transition-colors hover:border-accent-warm/60 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                        >
+                          <Download className="size-2.5 shrink-0" />
+                          <span>{latestVersionTag} available</span>
+                        </button>
+                      ) : null}
+                    </div>
+                    <p className="text-xs leading-relaxed text-foreground-subtle/75">
+                      Local-first AI writing studio for plain Markdown folders.
+                    </p>
                   </div>
-                  <p className="text-xs text-muted-foreground">
-                    Local-first AI writing studio for plain Markdown folders.
-                  </p>
                 </div>
+
+                <Button variant="outline" size="xs" onClick={() => setSection("updates")} className="shrink-0">
+                  <Download className="size-3" />
+                  <span>Check for updates</span>
+                </Button>
               </div>
 
-              <section className="overflow-hidden rounded-lg border border-border bg-panel/50">
-                <div className="border-b border-border/70 bg-muted/40 px-3.5 py-1.5 text-[10px] font-semibold uppercase tracking-[0.06em] text-muted-foreground">
-                  Links
-                </div>
-                <div className="divide-y divide-border/50">
-                  {[
-                    {
-                      label: "GitHub Repository",
-                      detail: "github.com/entomb/loreloom",
-                      href: "https://github.com/entomb/loreloom",
-                    },
-                    {
-                      label: "Report an Issue",
-                      detail: "github.com/entomb/loreloom/issues",
-                      href: "https://github.com/entomb/loreloom/issues",
-                    },
-                    {
-                      label: "Releases & Downloads",
-                      detail: "github.com/entomb/loreloom/releases",
-                      href: "https://github.com/entomb/loreloom/releases",
-                    },
-                  ].map(link => (
-                    <a
-                      key={link.href}
-                      href={link.href}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="flex items-center justify-between gap-3 px-3.5 py-2.5 text-xs transition-colors hover:bg-surface-hover/60"
-                    >
-                      <div className="min-w-0">
-                        <div className="font-medium text-foreground">{link.label}</div>
-                        <div className="truncate font-mono text-[10px] text-foreground-subtle/75">{link.detail}</div>
-                      </div>
-                      <ExternalLink className="size-3.5 shrink-0 text-muted-foreground" />
-                    </a>
-                  ))}
+              {/* Runtime Summary */}
+              <section className="space-y-1.5">
+                <h3 className="font-mono text-[10px] font-semibold uppercase tracking-[0.08em] text-muted-foreground">
+                  Runtime
+                </h3>
+                <div className="divide-y divide-border/60 rounded-md border border-border bg-panel/45 text-xs">
+                  <div className="flex items-center justify-between gap-3 px-3.5 py-2">
+                    <span className="text-muted-foreground">Version</span>
+                    <span className="font-mono text-foreground">{runningVersionTag}</span>
+                  </div>
+                  <div className="flex items-center justify-between gap-3 px-3.5 py-2">
+                    <span className="text-muted-foreground">Mode</span>
+                    <span className="font-medium text-foreground">{runtimeModeLabel}</span>
+                  </div>
+                  {runtimeHostLabel ? (
+                    <div className="flex items-center justify-between gap-3 px-3.5 py-2">
+                      <span className="text-muted-foreground">Host</span>
+                      <span className="font-mono text-foreground">{runtimeHostLabel}</span>
+                    </div>
+                  ) : null}
+                  <div className="flex items-center justify-between gap-3 px-3.5 py-2">
+                    <span className="text-muted-foreground">License</span>
+                    <span className="font-mono text-foreground">MIT</span>
+                  </div>
                 </div>
               </section>
 
-              <section className="overflow-hidden rounded-lg border border-border bg-panel/50">
-                <div className="border-b border-border/70 bg-muted/40 px-3.5 py-1.5 text-[10px] font-semibold uppercase tracking-[0.06em] text-muted-foreground">
-                  Credits & License
-                </div>
-                <div className="divide-y divide-border/50 text-xs">
-                  <div className="flex items-center justify-between gap-3 px-3.5 py-2.5">
-                    <span className="text-muted-foreground">Author</span>
-                    <span className="font-medium text-foreground">Jonathan Tavares</span>
-                  </div>
-                  <div className="flex items-center justify-between gap-3 px-3.5 py-2.5">
-                    <span className="text-muted-foreground">License</span>
-                    <a
-                      href="https://github.com/entomb/loreloom/blob/main/LICENSE"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 font-medium text-foreground hover:text-accent-warm"
-                    >
-                      <span>MIT License</span>
-                      <ExternalLink className="size-3 text-muted-foreground" />
-                    </a>
-                  </div>
-                  <div className="px-3.5 py-2.5">
-                    <div className="text-muted-foreground">Built with</div>
-                    <p className="mt-1 text-[11px] leading-relaxed text-foreground-subtle/80">
-                      React, TipTap, OpenCode, Model Context Protocol, Base UI, Lucide, Shiki, and Electron.
-                    </p>
-                  </div>
+              {/* External Links */}
+              <section className="space-y-1.5">
+                <h3 className="font-mono text-[10px] font-semibold uppercase tracking-[0.08em] text-muted-foreground">
+                  Links
+                </h3>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  {ABOUT_LINKS.map(link => {
+                    const Icon = link.icon
+                    return (
+                      <a
+                        key={link.href}
+                        href={link.href}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="group flex items-center justify-between gap-2.5 rounded-md border border-border bg-panel/45 px-3.5 py-2.5 text-xs transition-colors hover:border-border-strong hover:bg-surface-hover/60 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                      >
+                        <span className="flex min-w-0 items-center gap-2.5">
+                          <Icon className="size-3.5 shrink-0 text-muted-foreground transition-colors group-hover:text-accent-warm" />
+                          <span className="min-w-0">
+                            <span className="block truncate font-medium text-foreground">{link.label}</span>
+                            <span className="block truncate font-mono text-[10px] text-foreground-subtle/65">
+                              {link.detail}
+                            </span>
+                          </span>
+                        </span>
+                        <ExternalLink className="size-3.5 shrink-0 text-foreground-subtle/60 transition-colors group-hover:text-foreground-subtle" />
+                      </a>
+                    )
+                  })}
                 </div>
               </section>
             </div>

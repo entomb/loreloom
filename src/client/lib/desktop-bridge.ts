@@ -58,6 +58,24 @@ export function formatBrowserRuntimeHostLabel(health: HealthResponse | null): st
   return health.wslDistro ? `WSL · ${health.wslDistro}` : "WSL"
 }
 
+/** Formats the runtime host/platform summary shown in Settings → About. */
+export function formatRuntimeHostLabel(
+  isElectron: boolean,
+  backendState: BackendState | null,
+  health: HealthResponse | null
+): string | null {
+  if (isElectron && backendState) {
+    return formatBackendTargetLabel(backendState.target, backendState.platform)
+  }
+  if (!health) {
+    return null
+  }
+  if (health.isWsl) {
+    return health.wslDistro ? `WSL (${health.wslDistro})` : "WSL"
+  }
+  return health.platform ? formatPlatformName(health.platform) : null
+}
+
 /** Returns true when two backend targets refer to the same runtime host. */
 export function isSameBackendTarget(a: BackendTarget, b: BackendTarget): boolean {
   if (a.kind !== b.kind) {

@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   ChevronDown,
   Code2,
@@ -13,7 +13,8 @@ import {
   RefreshCw,
   Share,
 } from "lucide-react"
-import { Group, Panel, Separator } from "react-resizable-panels"
+import { Group, Panel, Separator, useGroupRef } from "react-resizable-panels"
+import type { Layout, LayoutChangedMeta } from "react-resizable-panels"
 import type { ArticleSidecarResponse, ReorderDraftResponse, WorkspaceFileResponse } from "@shared/api-contracts"
 import type {
   AutosaveDelayMs,
@@ -36,6 +37,20 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Tooltip } from "@/components/ui/tooltip"
 import type { ReconcileArticleClientOptions } from "@/hooks/use-article"
 import type { WriteFileApiOptions } from "@/lib/api"
+import {
+  CENTER_DIFF_REVIEW_PANEL_ID,
+  CENTER_EDITOR_PANEL_ID,
+  DEFAULT_DIFF_EDITOR_PERCENT,
+  DEFAULT_DIFF_REVIEW_PERCENT,
+  DEFAULT_DIFF_REVIEW_SPLIT_LAYOUT,
+  MAX_DIFF_REVIEW_PERCENT,
+  MIN_DIFF_EDITOR_PERCENT,
+  MIN_DIFF_REVIEW_PERCENT,
+  clearDiffReviewSplitLayout,
+  loadDiffReviewSplitLayout,
+  saveDiffReviewSplitLayout,
+} from "@/lib/diff-review-layout"
+import type { DiffReviewSplitLayout } from "@/lib/diff-review-layout"
 import { cn } from "@/lib/utils"
 
 export type WorkspaceTab = "blueprint" | "draft" | "split"
@@ -101,6 +116,7 @@ export interface WorkspacePaneProps {
   autosaveDelayMs?: AutosaveDelayMs
   showSourceLineNumbers?: boolean
   defaultDiffLayout?: DefaultDiffLayout
+  resetLayoutNonce?: number
   onToggleHistory: () => void
   onDraftContentReport?: (path: string, content: string) => void
 }
@@ -166,12 +182,38 @@ export function WorkspacePane({
   autosaveDelayMs = 1200,
   showSourceLineNumbers = true,
   defaultDiffLayout = "unified",
+  resetLayoutNonce = 0,
   onToggleHistory,
   onDraftContentReport,
 }: WorkspacePaneProps) {
   const [localJumpTarget, setLocalJumpTarget] = useState<DraftJumpTarget | null>(null)
   const [focusedNodeId, setFocusedNodeId] = useState<string | null>(null)
+  const [diffSplitLayout, setDiffSplitLayout] = useState<DiffReviewSplitLayout>(() => loadDiffReviewSplitLayout())
+  const diffSplitGroupRef = useGroupRef()
+  const lastResetNonceRef = useRef(resetLayoutNonce)
   const jumpNonceRef = useRef(0)
+
+  useEffect(() => {
+    if (resetLayoutNonce === lastResetNonceRef.current) {
+      return
+    }
+    lastResetNonceRef.current = resetLayoutNonce
+    clearDiffReviewSplitLayout()
+    const defaults = { ...DEFAULT_DIFF_REVIEW_SPLIT_LAYOUT }
+    setDiffSplitLayout(defaults)
+    diffSplitGroupRef.current?.setLayout(defaults)
+  }, [diffSplitGroupRef, resetLayoutNonce])
+
+  const handleDiffSplitLayoutChanged = useCallback((layout: Layout, meta: LayoutChangedMeta): void => {
+    // Only persist direct pointer/keyboard drags so initial mounts or constraint passes do not overwrite saved sizes.
+    if (!meta.isUserInteraction) {
+      return
+    }
+    const normalized = saveDiffReviewSplitLayout(meta.requestedLayout ?? layout)
+    if (normalized) {
+      setDiffSplitLayout(normalized)
+    }
+  }, [])
 
   const activeFilePath = activeFile?.path ?? null
   const handleDraftContentChange = useCallback(
@@ -502,12 +544,28 @@ export function WorkspacePane({
         {/* Center Content Surface + Bottom Pending Diff Review Split */}
         {hasPendingProposals && diffReviewOpen ? (
           <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-            <Group id="loreloom-center-diff-split" orientation="vertical" className="h-full min-h-0 w-full">
-              <Panel id="center-editor" defaultSize="58%" minSize="25%">
+            <Group
+              id="loreloom-center-diff-split"
+              orientation="vertical"
+              groupRef={diffSplitGroupRef}
+              defaultLayout={diffSplitLayout}
+              onLayoutChanged={handleDiffSplitLayoutChanged}
+              className="h-full min-h-0 w-full"
+            >
+              <Panel
+                id={CENTER_EDITOR_PANEL_ID}
+                defaultSize={`${DEFAULT_DIFF_EDITOR_PERCENT}%`}
+                minSize={`${MIN_DIFF_EDITOR_PERCENT}%`}
+              >
                 <div className="flex h-full min-h-0 flex-col overflow-hidden">{renderCenterSurface()}</div>
               </Panel>
               <Separator className="ide-resize-handle-horizontal" aria-label="Resize editor and diff review split" />
-              <Panel id="center-diff-review" defaultSize="42%" minSize="20%" maxSize="75%">
+              <Panel
+                id={CENTER_DIFF_REVIEW_PANEL_ID}
+                defaultSize={`${DEFAULT_DIFF_REVIEW_PERCENT}%`}
+                minSize={`${MIN_DIFF_REVIEW_PERCENT}%`}
+                maxSize={`${MAX_DIFF_REVIEW_PERCENT}%`}
+              >
                 <div className="flex h-full min-h-0 flex-col overflow-hidden">{renderDiffReview()}</div>
               </Panel>
             </Group>
