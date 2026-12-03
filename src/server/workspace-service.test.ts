@@ -108,6 +108,50 @@ describe("WorkspaceService filesystem and API operations", () => {
     await expect(service.resolveSafePath(".")).rejects.toThrow(WorkspaceError)
   })
 
+  it("enforces strict .loreloom/ containment when allowInternal is true and writes .loreloom/.gitignore without touching root .gitignore", async () => {
+    const workspaceDir = await makeTempDir("loreloom-internal-containment-")
+    const configDir = await makeTempDir("loreloom-config-")
+
+    const rootGitignorePath = path.join(workspaceDir, ".gitignore")
+    const originalRootGitignore = "dist/\n*.log\n"
+    await fs.writeFile(rootGitignorePath, originalRootGitignore, "utf8")
+    await fs.mkdir(path.join(workspaceDir, ".git"), { recursive: true })
+    await fs.writeFile(path.join(workspaceDir, ".git", "config"), "[core]\n\trepositoryformatversion = 0\n", "utf8")
+    await fs.writeFile(path.join(workspaceDir, "package.json"), '{"name":"user-project"}\n', "utf8")
+
+    const service = createTrackedService({ recentsPath: path.join(configDir, "recents.json") })
+    await service.openWorkspace(workspaceDir)
+
+    // `.loreloom/.gitignore` must be created containing `*`, while root `.gitignore` stays untouched.
+    const metaGitignore = await fs.readFile(path.join(workspaceDir, ".loreloom", ".gitignore"), "utf8")
+    expect(metaGitignore.trim()).toBe("*")
+    expect(await fs.readFile(rootGitignorePath, "utf8")).toBe(originalRootGitignore)
+
+    // Internal operations must never escape `.loreloom/` to `.git/`, `.env`, or workspace root files.
+    await expect(service.resolveSafePath(".git/config", { allowInternal: true })).rejects.toMatchObject({
+      statusCode: 403,
+    })
+    await expect(service.resolveSafePath(".env", { allowInternal: true })).rejects.toMatchObject({
+      statusCode: 403,
+    })
+    await expect(service.resolveSafePath(".loreloom/../package.json", { allowInternal: true })).rejects.toMatchObject({
+      statusCode: 403,
+    })
+    await expect(service.resolveSafePath("package.json", { allowInternal: true })).rejects.toMatchObject({
+      statusCode: 403,
+    })
+
+    // Symlink inside `.loreloom/` pointing to another workspace file outside `.loreloom/` must also be rejected.
+    await fs.symlink(path.join(workspaceDir, "package.json"), path.join(workspaceDir, ".loreloom", "escaped.json"))
+    await expect(service.resolveSafePath(".loreloom/escaped.json", { allowInternal: true })).rejects.toMatchObject({
+      statusCode: 403,
+    })
+
+    // Legitimate `.loreloom/` paths resolve cleanly.
+    const safeConfig = await service.resolveSafePath(".loreloom/workspace.json", { allowInternal: true })
+    expect(safeConfig).toBe(path.join(path.resolve(workspaceDir), ".loreloom", "workspace.json"))
+  })
+
   it("rejects real symlink escapes for both existing files and non-existent nested targets", async () => {
     const workspaceDir = await makeTempDir("loreloom-symlink-ws-")
     const outsideDir = await makeTempDir("loreloom-symlink-outside-")

@@ -101,7 +101,7 @@ function getDefaultLocalSkillRoots(): SkillRootSpec[] {
 
 function isStrictlyWithin(candidatePath: string, rootPath: string): boolean {
   const relative = path.relative(rootPath, candidatePath)
-  return relative.length > 0 && !relative.startsWith("..") && !path.isAbsolute(relative)
+  return relative.length > 0 && relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative)
 }
 
 function normalizeSlug(raw: string): string {
@@ -743,7 +743,9 @@ export class SkillsService {
       throw new WorkspaceError(`Skill not found: ${normalizedId}`, 404)
     }
 
-    const content = await readBoundedUtf8(match.filePath)
+    const targetFilePath =
+      match.source === "workspace" ? await this.verifyWorkspaceSkillFilePath(match.filePath) : match.filePath
+    const content = await readBoundedUtf8(targetFilePath)
     return {
       skill: match,
       content,
@@ -785,7 +787,9 @@ export class SkillsService {
     const results: EnabledSkillContent[] = []
     for (const skill of selectedSkills) {
       try {
-        const content = await readBoundedUtf8(skill.filePath)
+        const targetFilePath =
+          skill.source === "workspace" ? await this.verifyWorkspaceSkillFilePath(skill.filePath) : skill.filePath
+        const content = await readBoundedUtf8(targetFilePath)
         const parsed = parseSkillMarkdown(content, skill.name)
         results.push({
           skill,
@@ -995,6 +999,12 @@ export class SkillsService {
       return []
     }
 
+    const workspaceRealRoot = root.source === "workspace" ? this.workspaceService.getRealRoot() : null
+    if (root.source === "workspace" && (!workspaceRealRoot || !isStrictlyWithin(realRootDir, workspaceRealRoot))) {
+      // Skip workspace skill roots symlinked outside the active workspace root.
+      return []
+    }
+
     let entries: Array<{ name: string }> = []
     try {
       entries = await fs.readdir(realRootDir, { withFileTypes: true })
@@ -1013,8 +1023,11 @@ export class SkillsService {
       const candidateDir = path.join(realRootDir, entry.name)
       try {
         const realDir = await fs.realpath(candidateDir)
-        // Skip symlinks or entries that escape this skill root.
+        // Skip symlinks or entries that escape this skill root or the workspace root.
         if (!isStrictlyWithin(realDir, realRootDir)) {
+          continue
+        }
+        if (workspaceRealRoot && !isStrictlyWithin(realDir, workspaceRealRoot)) {
           continue
         }
 
@@ -1026,6 +1039,9 @@ export class SkillsService {
         const skillFilePath = path.join(realDir, SKILL_FILENAME)
         const realSkillFilePath = await fs.realpath(skillFilePath)
         if (!isStrictlyWithin(realSkillFilePath, realDir)) {
+          continue
+        }
+        if (workspaceRealRoot && !isStrictlyWithin(realSkillFilePath, workspaceRealRoot)) {
           continue
         }
 
@@ -1066,6 +1082,25 @@ export class SkillsService {
     }
 
     return found
+  }
+
+  private async verifyWorkspaceSkillFilePath(filePath: string): Promise<string> {
+    const workspaceRealRoot = this.workspaceService.getRealRoot()
+    if (!workspaceRealRoot) {
+      throw new WorkspaceError("No workspace is currently open.", 400)
+    }
+
+    let realFilePath = ""
+    try {
+      realFilePath = await fs.realpath(filePath)
+    } catch {
+      throw new WorkspaceError("Workspace skill file not found.", 404)
+    }
+
+    if (!isStrictlyWithin(realFilePath, workspaceRealRoot)) {
+      throw new WorkspaceError("Workspace skill path escapes the active workspace.", 403)
+    }
+    return realFilePath
   }
 
   private broadcastSkillsUpdated(listed: SkillsListResponse): void {

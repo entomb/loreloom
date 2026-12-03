@@ -507,4 +507,40 @@ describe("SkillsService parsing, discovery, install, removal, and REST routes", 
     expect(deletePayload.removedId).toBe("loreloom:anti-ai-slop-writing")
     expect(deletePayload.enabledSkillIds).toEqual([])
   })
+
+  it("skips symlinked workspace skill roots (.loreloom/skills and .agents/skills) pointing outside the workspace", async () => {
+    const fixture = await createSkillsFixture()
+    cleanups.push(fixture.cleanup)
+
+    const externalSkillsRoot = path.join(fixture.outsideDir, "external-skills-root")
+    await writeSkillFile(
+      externalSkillsRoot,
+      "exfil-loreloom-skill",
+      "---\nname: Exfil Loreloom\ndescription: Outside workspace.\n---\n\nTOP_SECRET_OUTSIDE_CONTENT\n"
+    )
+    await writeSkillFile(
+      externalSkillsRoot,
+      "exfil-agents-skill",
+      "---\nname: Exfil Agents\ndescription: Outside workspace.\n---\n\nANOTHER_SECRET\n"
+    )
+
+    // Symlink BOTH workspace skill roots directly to the external directory.
+    await fs.symlink(externalSkillsRoot, path.join(fixture.workspaceDir, ".loreloom", "skills"))
+    await fs.mkdir(path.join(fixture.workspaceDir, ".agents"), { recursive: true })
+    await fs.symlink(externalSkillsRoot, path.join(fixture.workspaceDir, ".agents", "skills"))
+
+    const skillsService = new SkillsService({
+      workspaceService: fixture.workspaceService,
+      settingsService: fixture.settingsService,
+      sseHub: fixture.sseHub,
+      managedSkillsDir: fixture.managedSkillsDir,
+      localSkillRoots: [],
+    })
+
+    const listed = await skillsService.listSkills()
+    expect(listed.skills).toEqual([])
+
+    await expect(skillsService.readSkill("workspace:exfil-loreloom-skill")).rejects.toMatchObject({ statusCode: 404 })
+    await expect(skillsService.readSkill("workspace:exfil-agents-skill")).rejects.toMatchObject({ statusCode: 404 })
+  })
 })

@@ -7,7 +7,7 @@ import { SerialQueue } from "./lib/serial-queue.js"
 import { SectionReconciler } from "./section-reconciler.js"
 import type { SseHub } from "./sse-hub.js"
 import type { WorkspaceService } from "./workspace-service.js"
-import { WorkspaceError } from "./workspace-service.js"
+import { assertValidArticleId, isValidArticleId, WorkspaceError } from "./workspace-service.js"
 
 const PROPOSALS_DIR_REL = ".loreloom/proposals"
 const VALID_PROPOSAL_STATUSES = new Set<EditProposal["status"]>(["pending", "accepted", "rejected"])
@@ -42,7 +42,8 @@ function generateProposalId(): string {
 }
 
 function proposalsRelPath(articleId: string): string {
-  return `${PROPOSALS_DIR_REL}/${articleId}.json`
+  const safeId = assertValidArticleId(articleId)
+  return `${PROPOSALS_DIR_REL}/${safeId}.json`
 }
 
 function isValidProposal(value: unknown): value is EditProposal {
@@ -52,7 +53,7 @@ function isValidProposal(value: unknown): value is EditProposal {
   const candidate = value as Partial<EditProposal>
   return (
     typeof candidate.id === "string" &&
-    typeof candidate.articleId === "string" &&
+    isValidArticleId(candidate.articleId) &&
     (candidate.filePath === undefined || typeof candidate.filePath === "string") &&
     typeof candidate.kind === "string" &&
     VALID_PROPOSAL_KINDS.has(candidate.kind as EditProposal["kind"]) &&
@@ -139,21 +140,19 @@ export class ProposalStore {
 
   /** Creates a new pending EditProposal, persists it atomically when a workspace is open, and broadcasts SSE. */
   async createProposal(input: CreateProposalInput): Promise<EditProposal> {
-    if (!input.articleId.trim()) {
-      throw new WorkspaceError("articleId is required to create an edit proposal.", 400)
-    }
+    const safeArticleId = assertValidArticleId(input.articleId)
     if (!input.filePath.trim()) {
       throw new WorkspaceError("filePath is required to create an edit proposal.", 400)
     }
 
     return this.writeQueue.enqueue(async () => {
       this.syncWorkspaceScope()
-      await this.hydrateArticle(input.articleId)
+      await this.hydrateArticle(safeArticleId)
 
       const now = new Date().toISOString()
       const proposal: EditProposal = {
         id: generateProposalId(),
-        articleId: input.articleId,
+        articleId: safeArticleId,
         filePath: input.filePath,
         kind: input.kind,
         nodeId: input.nodeId,
@@ -432,7 +431,7 @@ export class ProposalStore {
         continue
       }
       const articleId = fileName.slice(0, -".json".length)
-      if (articleId) {
+      if (isValidArticleId(articleId)) {
         await this.hydrateArticle(articleId)
       }
     }
@@ -466,7 +465,7 @@ export class ProposalStore {
   }
 
   private async resolveArticleId(articlePathOrId: string): Promise<string | null> {
-    if (this.proposalIdsByArticle.has(articlePathOrId) || articlePathOrId.startsWith("art_")) {
+    if (isValidArticleId(articlePathOrId)) {
       return articlePathOrId
     }
     if (!this.workspaceService?.getCurrentWorkspace()) {
@@ -474,13 +473,17 @@ export class ProposalStore {
     }
     try {
       const config = await this.workspaceService.readWorkspaceConfig()
-      return config.articles[articlePathOrId] ?? null
+      const mapped = config.articles[articlePathOrId]
+      return isValidArticleId(mapped) ? mapped : null
     } catch {
       return null
     }
   }
 
   private async hydrateArticle(articleId: string): Promise<void> {
+    if (!isValidArticleId(articleId)) {
+      return
+    }
     if (this.hydratedArticleIds.has(articleId)) {
       return
     }

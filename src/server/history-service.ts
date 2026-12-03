@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process"
+import crypto from "node:crypto"
 import { promises as fs } from "node:fs"
 import path from "node:path"
 import { promisify } from "node:util"
@@ -12,6 +13,7 @@ import type {
 } from "../shared/api-contracts.js"
 import type { HistoryEntry } from "../shared/domain-types.js"
 import type { ArticleStore } from "./article-store.js"
+import { atomicWriteJsonFile, atomicWriteTextFile, resolveUserConfigPath } from "./lib/atomic-fs.js"
 import { SerialQueue } from "./lib/serial-queue.js"
 import type { SseHub } from "./sse-hub.js"
 import type { WorkspaceService } from "./workspace-service.js"
@@ -19,11 +21,17 @@ import { WorkspaceError } from "./workspace-service.js"
 
 const execFileAsync = promisify(execFile)
 
-const HISTORY_GIT_DIR_REL = path.join(".loreloom", "history.git")
+const LORE_META_DIR = ".loreloom"
+const HISTORY_GIT_DIR_REL = path.join(LORE_META_DIR, "history.git")
+const HISTORY_OWNER_FILENAME = "loreloom-owner-id"
+const HISTORY_OWNERS_FILENAME = "history-owners.json"
+const UNTRUSTED_HISTORY_PREFIX = "history.git.untrusted-"
 const GIT_MAX_BUFFER_BYTES = 16 * 1024 * 1024
+const DEFAULT_GIT_TIMEOUT_MS = 15_000
 const DEFAULT_HISTORY_LIMIT = 50
 const MAX_HISTORY_LIMIT = 200
 const VALID_SHA_PATTERN = /^[0-9a-f]{7,40}$/i
+const SAFE_OWNER_ID_RE = /^[0-9a-f]{32}$/
 
 const EXCLUDE_RULES = [".loreloom/", ".git/", "node_modules/", "*.tmp"]
 const EXCLUDE_CONTENT = `${EXCLUDE_RULES.join("\n")}\n`
@@ -48,16 +56,71 @@ export interface HistoryServiceOptions {
   workspaceService: WorkspaceService
   articleStore: ArticleStore
   sseHub?: SseHub
+  /** Injectable user-global history ownership registry path (defaults to `~/.config/loreloom/history-owners.json`). */
+  historyOwnersPath?: string
+  /** Injectable timeout in milliseconds for git subprocesses (defaults to `15_000`). */
+  gitTimeoutMs?: number
+  /** Injectable git executable path for deterministic tests (defaults to `"git"`). */
+  gitBinary?: string
 }
 
 interface ExecGitError extends Error {
   code?: number | string
+  killed?: boolean
+  signal?: NodeJS.Signals | null
   stderr?: string
   stdout?: string
 }
 
+interface HistoryOwnersFile {
+  version: 1
+  owners: Record<string, string>
+}
+
+type HistoryRepoTrustState = "missing" | "trusted" | "untrusted"
+
 function getNullConfigPath(): string {
   return process.platform === "win32" ? "NUL" : "/dev/null"
+}
+
+function getDisabledHooksPath(): string {
+  // Placing a child segment beneath `/dev/null` (or `NUL`) guarantees the hooks path can never exist.
+  return path.join(getNullConfigPath(), "loreloom-no-hooks")
+}
+
+function getHardenedGitArgs(): string[] {
+  return [
+    "-c",
+    `core.hooksPath=${getDisabledHooksPath()}`,
+    "-c",
+    "core.fsmonitor=false",
+    "-c",
+    "core.sshCommand=false",
+    "-c",
+    "core.pager=cat",
+    "-c",
+    "protocol.file.allow=never",
+  ]
+}
+
+function timingSafeStringEqual(a: string, b: string): boolean {
+  const bufA = Buffer.from(a, "utf8")
+  const bufB = Buffer.from(b, "utf8")
+  if (bufA.length !== bufB.length) {
+    return false
+  }
+  return crypto.timingSafeEqual(bufA, bufB)
+}
+
+function isGitTimeoutError(error: unknown): boolean {
+  if (!error || typeof error !== "object") {
+    return false
+  }
+  const gitError = error as ExecGitError
+  return (
+    gitError.killed === true &&
+    (gitError.signal === "SIGKILL" || gitError.signal === "SIGTERM" || gitError.code === "ETIMEDOUT")
+  )
 }
 
 function buildSanitizedEnv(overrides: Record<string, string>): NodeJS.ProcessEnv {
@@ -69,6 +132,7 @@ function buildSanitizedEnv(overrides: Record<string, string>): NodeJS.ProcessEnv
     ...env,
     GIT_CONFIG_NOSYSTEM: "1",
     GIT_CONFIG_GLOBAL: getNullConfigPath(),
+    GIT_TERMINAL_PROMPT: "0",
     ...overrides,
   }
 }
@@ -142,12 +206,24 @@ export class HistoryService {
   private readonly workspaceService: WorkspaceService
   private readonly articleStore: ArticleStore
   private readonly sseHub: SseHub | null
+  private readonly historyOwnersPath: string
+  private readonly hasExplicitOwnersPath: boolean
+  private readonly gitTimeoutMs: number
+  private readonly gitBinary: string
+  private readonly inMemoryOwners = new Map<string, string>()
   private readonly writeQueue = new SerialQueue()
 
   constructor(options: HistoryServiceOptions) {
     this.workspaceService = options.workspaceService
     this.articleStore = options.articleStore
     this.sseHub = options.sseHub ?? null
+    this.hasExplicitOwnersPath = options.historyOwnersPath !== undefined
+    this.historyOwnersPath = options.historyOwnersPath ?? resolveUserConfigPath(HISTORY_OWNERS_FILENAME)
+    this.gitTimeoutMs =
+      typeof options.gitTimeoutMs === "number" && Number.isFinite(options.gitTimeoutMs) && options.gitTimeoutMs > 0
+        ? Math.floor(options.gitTimeoutMs)
+        : DEFAULT_GIT_TIMEOUT_MS
+    this.gitBinary = options.gitBinary ?? "git"
   }
 
   /** Lazily and idempotently initializes `.loreloom/history.git` with strict exclude rules. */
@@ -173,10 +249,10 @@ export class HistoryService {
   async listHistory(relPath: string, limit = DEFAULT_HISTORY_LIMIT): Promise<HistoryListResponse> {
     const posixPath = await this.validateArticlePath(relPath)
     const realRoot = this.requireRealRoot()
-    const gitDir = this.getHistoryGitDir(realRoot)
 
-    const isInitialized = await this.fileExists(path.join(gitDir, "HEAD"))
-    if (!isInitialized) {
+    // Never run git on a missing or untrusted history repository during read paths.
+    const trustState = await this.inspectHistoryRepo(realRoot)
+    if (trustState !== "trusted") {
       return { path: posixPath, entries: [] }
     }
 
@@ -187,7 +263,17 @@ export class HistoryService {
 
     const clampedLimit = clampHistoryLimit(limit)
     const output = await this.execGit(
-      ["log", "--follow", "-n", String(clampedLimit), "--format=%H%x1f%h%x1f%s%x1f%aI%x1f%an%x1e", "--", posixPath],
+      [
+        "log",
+        "--no-textconv",
+        "--no-ext-diff",
+        "--follow",
+        "-n",
+        String(clampedLimit),
+        "--format=%H%x1f%h%x1f%s%x1f%aI%x1f%an%x1e",
+        "--",
+        posixPath,
+      ],
       realRoot
     )
 
@@ -210,6 +296,10 @@ export class HistoryService {
     const cleanSha = validateSha(sha)
     const compareTarget = validateDiffAgainst(against)
     const realRoot = this.requireRealRoot()
+
+    if ((await this.inspectHistoryRepo(realRoot)) !== "trusted") {
+      throw new WorkspaceError(`Revision not found: ${cleanSha}`, 404)
+    }
 
     const { fullSha, shortSha } = await this.resolveCommitSha(realRoot, cleanSha)
     const revisionContent = await this.readBlobAtRevision({ realRoot, fullSha, posixPath, shortSha })
@@ -271,6 +361,10 @@ export class HistoryService {
 
     return this.writeQueue.enqueue(async () => {
       const realRoot = this.requireRealRoot()
+      if ((await this.inspectHistoryRepo(realRoot)) !== "trusted") {
+        throw new WorkspaceError(`Revision not found: ${cleanSha}`, 404)
+      }
+
       const { fullSha, shortSha } = await this.resolveCommitSha(realRoot, cleanSha)
       const historicalContent = await this.readBlobAtRevision({ realRoot, fullSha, posixPath, shortSha })
 
@@ -289,17 +383,33 @@ export class HistoryService {
 
   private async ensureInitializedLocked(): Promise<string> {
     const realRoot = this.requireRealRoot()
+    const metaDir = path.join(realRoot, LORE_META_DIR)
     const gitDir = this.getHistoryGitDir(realRoot)
-    const headFile = path.join(gitDir, "HEAD")
 
-    if (!(await this.fileExists(headFile))) {
-      await fs.mkdir(path.dirname(gitDir), { recursive: true })
-      await this.execInitGit(["init", "--bare", gitDir], realRoot)
-      await this.execGit(["config", "core.bare", "false"], realRoot)
-      await this.execGit(["config", "core.worktree", realRoot], realRoot)
-      await this.execGit(["config", "commit.gpgsign", "false"], realRoot)
+    const trustState = await this.inspectHistoryRepo(realRoot)
+    if (trustState === "trusted") {
+      await this.ensureExcludeFile(gitDir)
+      return realRoot
     }
 
+    await this.assertMetaDirContained(realRoot, metaDir)
+
+    if (trustState === "untrusted") {
+      await this.quarantineUntrustedHistoryRepo(gitDir)
+    }
+
+    await fs.mkdir(metaDir, { recursive: true })
+    await this.assertMetaDirContained(realRoot, metaDir)
+
+    await this.execInitGit(["init", "--bare", gitDir], realRoot)
+
+    const ownerId = crypto.randomBytes(16).toString("hex")
+    await atomicWriteTextFile(path.join(gitDir, HISTORY_OWNER_FILENAME), `${ownerId}\n`)
+    await this.recordHistoryOwner(realRoot, ownerId)
+
+    await this.execGit(["config", "core.bare", "false"], realRoot)
+    await this.execGit(["config", "core.worktree", realRoot], realRoot)
+    await this.execGit(["config", "commit.gpgsign", "false"], realRoot)
     await this.ensureExcludeFile(gitDir)
     return realRoot
   }
@@ -338,9 +448,12 @@ export class HistoryService {
     }
 
     const commitMessage = sanitizeCommitMessage(message, posixPath)
-    await this.execGit(["commit", "-m", commitMessage, "--", posixPath], realRoot)
+    await this.execGit(["commit", "--no-verify", "-m", commitMessage, "--", posixPath], realRoot)
 
-    const logOutput = await this.execGit(["log", "-1", "--format=%H%x1f%h%x1f%s%x1f%aI%x1f%an%x1e", "HEAD"], realRoot)
+    const logOutput = await this.execGit(
+      ["log", "--no-textconv", "--no-ext-diff", "-1", "--format=%H%x1f%h%x1f%s%x1f%aI%x1f%an%x1e", "HEAD"],
+      realRoot
+    )
     const entry = parseHistoryLog(logOutput)[0] ?? null
 
     if (entry) {
@@ -423,7 +536,7 @@ export class HistoryService {
 
   private async hasStagedChangesForFile(realRoot: string, posixPath: string): Promise<boolean> {
     try {
-      await this.execGit(["diff", "--cached", "--quiet", "--", posixPath], realRoot)
+      await this.execGit(["diff", "--no-textconv", "--no-ext-diff", "--cached", "--quiet", "--", posixPath], realRoot)
       return false
     } catch (error) {
       const gitError = error as ExecGitError
@@ -463,21 +576,181 @@ export class HistoryService {
     }
   }
 
-  private async execInitGit(args: string[], realRoot: string): Promise<string> {
-    const fullArgs = ["-c", "init.defaultBranch=main", ...args]
-    const { stdout } = await execFileAsync("git", fullArgs, {
-      cwd: realRoot,
-      env: buildSanitizedEnv({}),
-      maxBuffer: GIT_MAX_BUFFER_BYTES,
-      encoding: "utf8",
-      windowsHide: true,
+  private async assertMetaDirContained(realRoot: string, metaDir: string): Promise<void> {
+    const metaStat = await fs.lstat(metaDir).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") {
+        return null
+      }
+      throw error
     })
-    return stdout
+    if (!metaStat) {
+      return
+    }
+    if (metaStat.isSymbolicLink() || !metaStat.isDirectory()) {
+      throw new WorkspaceError("Refusing to use symlinked or non-directory .loreloom metadata path.", 403)
+    }
+    const realMetaDir = await fs.realpath(metaDir)
+    if (realMetaDir !== path.join(realRoot, LORE_META_DIR)) {
+      throw new WorkspaceError("Refusing to initialize history outside workspace .loreloom directory.", 403)
+    }
+  }
+
+  /**
+   * Verifies that `<workspace>/.loreloom/history.git` is a real directory owned by Loreloom
+   * according to the user-global ownership registry (never trusting markers inside the workspace).
+   */
+  private async inspectHistoryRepo(realRoot: string): Promise<HistoryRepoTrustState> {
+    const metaDir = path.join(realRoot, LORE_META_DIR)
+    const metaStat = await fs.lstat(metaDir).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") {
+        return null
+      }
+      return "invalid" as const
+    })
+    if (metaStat === null) {
+      return "missing"
+    }
+    if (metaStat === "invalid" || metaStat.isSymbolicLink() || !metaStat.isDirectory()) {
+      return "untrusted"
+    }
+    const realMetaDir = await fs.realpath(metaDir).catch(() => null)
+    if (realMetaDir !== path.join(realRoot, LORE_META_DIR)) {
+      return "untrusted"
+    }
+
+    const gitDir = this.getHistoryGitDir(realRoot)
+    const gitDirStat = await fs.lstat(gitDir).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") {
+        return null
+      }
+      return "invalid" as const
+    })
+    if (gitDirStat === null) {
+      return "missing"
+    }
+    if (gitDirStat === "invalid" || gitDirStat.isSymbolicLink() || !gitDirStat.isDirectory()) {
+      return "untrusted"
+    }
+
+    const headStat = await fs.lstat(path.join(gitDir, "HEAD")).catch(() => null)
+    if (!headStat || headStat.isSymbolicLink() || !headStat.isFile()) {
+      return "untrusted"
+    }
+
+    const ownerFilePath = path.join(gitDir, HISTORY_OWNER_FILENAME)
+    const ownerStat = await fs.lstat(ownerFilePath).catch(() => null)
+    if (!ownerStat || ownerStat.isSymbolicLink() || !ownerStat.isFile()) {
+      return "untrusted"
+    }
+
+    const diskOwnerId = await fs
+      .readFile(ownerFilePath, "utf8")
+      .then(raw => raw.trim())
+      .catch(() => "")
+    if (!SAFE_OWNER_ID_RE.test(diskOwnerId)) {
+      return "untrusted"
+    }
+
+    const expectedOwnerId = await this.lookupHistoryOwner(realRoot)
+    if (!expectedOwnerId || !timingSafeStringEqual(diskOwnerId, expectedOwnerId)) {
+      return "untrusted"
+    }
+
+    return "trusted"
+  }
+
+  private async quarantineUntrustedHistoryRepo(gitDir: string): Promise<string> {
+    const parentDir = path.dirname(gitDir)
+    let targetPath = path.join(parentDir, `${UNTRUSTED_HISTORY_PREFIX}${Date.now()}`)
+    const exists = await fs
+      .lstat(targetPath)
+      .then(() => true)
+      .catch(() => false)
+    if (exists) {
+      targetPath = `${targetPath}-${crypto.randomBytes(4).toString("hex")}`
+    }
+    await fs.rename(gitDir, targetPath)
+    return targetPath
+  }
+
+  private async readHistoryOwnersFile(): Promise<HistoryOwnersFile> {
+    try {
+      const raw = await fs.readFile(this.historyOwnersPath, "utf8")
+      const parsed = JSON.parse(raw) as Partial<HistoryOwnersFile>
+      const owners: Record<string, string> = {}
+      if (parsed && typeof parsed === "object" && parsed.owners && typeof parsed.owners === "object") {
+        for (const [workspaceRoot, ownerId] of Object.entries(parsed.owners)) {
+          if (typeof ownerId === "string" && SAFE_OWNER_ID_RE.test(ownerId)) {
+            owners[workspaceRoot] = ownerId
+          }
+        }
+      }
+      return { version: 1, owners }
+    } catch {
+      return { version: 1, owners: {} }
+    }
+  }
+
+  private async lookupHistoryOwner(realRoot: string): Promise<string | null> {
+    const file = await this.readHistoryOwnersFile()
+    const fromDisk = file.owners[realRoot]
+    if (fromDisk && SAFE_OWNER_ID_RE.test(fromDisk)) {
+      return fromDisk
+    }
+    return this.inMemoryOwners.get(realRoot) ?? null
+  }
+
+  private async recordHistoryOwner(realRoot: string, ownerId: string): Promise<void> {
+    this.inMemoryOwners.set(realRoot, ownerId)
+    const file = await this.readHistoryOwnersFile()
+    file.owners[realRoot] = ownerId
+    try {
+      await atomicWriteJsonFile(this.historyOwnersPath, file)
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code
+      if (
+        !this.hasExplicitOwnersPath &&
+        (code === "EACCES" || code === "EPERM" || code === "EROFS" || code === "ENOENT")
+      ) {
+        console.warn(
+          "Unable to persist user-global history ownership registry; keeping ownership in memory:",
+          error instanceof Error ? error.message : String(error)
+        )
+        return
+      }
+      throw error
+    }
+  }
+
+  private async execInitGit(args: string[], realRoot: string): Promise<string> {
+    const fullArgs = [...getHardenedGitArgs(), "-c", "init.defaultBranch=main", ...args]
+    try {
+      const { stdout } = await execFileAsync(this.gitBinary, fullArgs, {
+        cwd: realRoot,
+        env: buildSanitizedEnv({}),
+        maxBuffer: GIT_MAX_BUFFER_BYTES,
+        encoding: "utf8",
+        timeout: this.gitTimeoutMs,
+        killSignal: "SIGKILL",
+        windowsHide: true,
+      })
+      return stdout
+    } catch (error) {
+      if (isGitTimeoutError(error)) {
+        throw new WorkspaceError(`Git history operation timed out after ${this.gitTimeoutMs}ms.`, 504)
+      }
+      throw error
+    }
   }
 
   private async execGit(args: string[], realRoot: string): Promise<string> {
+    if ((await this.inspectHistoryRepo(realRoot)) !== "trusted") {
+      throw new WorkspaceError("Refusing to invoke git on an untrusted history repository.", 403)
+    }
+
     const gitDir = this.getHistoryGitDir(realRoot)
     const fullArgs = [
+      ...getHardenedGitArgs(),
       "-c",
       `user.name=${GIT_USER_NAME}`,
       "-c",
@@ -490,16 +763,25 @@ export class HistoryService {
       "core.quotepath=false",
       ...args,
     ]
-    const { stdout } = await execFileAsync("git", fullArgs, {
-      cwd: realRoot,
-      env: buildSanitizedEnv({
-        GIT_DIR: gitDir,
-        GIT_WORK_TREE: realRoot,
-      }),
-      maxBuffer: GIT_MAX_BUFFER_BYTES,
-      encoding: "utf8",
-      windowsHide: true,
-    })
-    return stdout
+    try {
+      const { stdout } = await execFileAsync(this.gitBinary, fullArgs, {
+        cwd: realRoot,
+        env: buildSanitizedEnv({
+          GIT_DIR: gitDir,
+          GIT_WORK_TREE: realRoot,
+        }),
+        maxBuffer: GIT_MAX_BUFFER_BYTES,
+        encoding: "utf8",
+        timeout: this.gitTimeoutMs,
+        killSignal: "SIGKILL",
+        windowsHide: true,
+      })
+      return stdout
+    } catch (error) {
+      if (isGitTimeoutError(error)) {
+        throw new WorkspaceError(`Git history operation timed out after ${this.gitTimeoutMs}ms.`, 504)
+      }
+      throw error
+    }
   }
 }

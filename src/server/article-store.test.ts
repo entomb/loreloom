@@ -8,8 +8,9 @@ import type { ArticleSidecarResponse, FileConflictResponse, WorkspaceFileRespons
 import type { ArticleSidecar, WorkspaceConfigFile } from "../shared/domain-types.js"
 import { ArticleStore } from "./article-store.js"
 import { createApp } from "./index.js"
+import { ProposalStore } from "./proposal-store.js"
 import { SseHub } from "./sse-hub.js"
-import { FileConflictError, WorkspaceError, WorkspaceService } from "./workspace-service.js"
+import { FileConflictError, SAFE_ARTICLE_ID_RE, WorkspaceError, WorkspaceService } from "./workspace-service.js"
 
 describe("ArticleStore sidecar persistence, context resolution, and optimistic concurrency", () => {
   const tempDirs: string[] = []
@@ -394,5 +395,70 @@ describe("ArticleStore sidecar persistence, context resolution, and optimistic c
     const getAfter = (await getAfterRes.json()) as ArticleSidecarResponse
     expect(getAfter).toMatchObject({ persisted: true })
     expect(getAfter.sidecar.articleId).toBe(putCtx.sidecar.articleId)
+  })
+
+  it("drops crafted traversal articleId values in workspace.json so opening, updating, or deleting cannot touch package.json", async () => {
+    const { workspaceDir, workspaceService, articleStore, sseHub } = await setupWorkspace()
+    const packageJsonPath = path.join(workspaceDir, "package.json")
+    const originalPackageJson = '{"name":"victim-app","version":"1.0.0"}\n'
+    await fs.writeFile(packageJsonPath, originalPackageJson, "utf8")
+    await workspaceService.createFile("note.md", "# Note\n\n## Intro\n\nBody text.\n")
+
+    // Pre-seed `.loreloom/workspace.json` with a traversal articleId targeting `package.json`.
+    const poisonedConfig: WorkspaceConfigFile = {
+      version: 1,
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+      articles: {
+        "note.md": "../../package",
+      },
+    }
+    await fs.writeFile(
+      path.join(workspaceDir, ".loreloom", "workspace.json"),
+      `${JSON.stringify(poisonedConfig, null, 2)}\n`,
+      "utf8"
+    )
+
+    // 1. Opening `note.md` must ignore the crafted ID and never read or parse `package.json`.
+    const opened = await articleStore.getSidecar("note.md")
+    expect(opened.persisted).toBe(false)
+    expect(opened.sidecar.articleId).toBe("")
+    expect(await fs.readFile(packageJsonPath, "utf8")).toBe(originalPackageJson)
+
+    // 2. Updating `note.md` must allocate a fresh valid `art_<12hex>` ID inside `.loreloom/articles/` and leave `package.json` untouched.
+    const updated = await articleStore.updateContext("note.md", [], "Safe thesis")
+    expect(updated).toMatchObject({ persisted: true })
+    expect(updated.sidecar.articleId).toMatch(SAFE_ARTICLE_ID_RE)
+    expect(await fs.readFile(packageJsonPath, "utf8")).toBe(originalPackageJson)
+
+    // 3. Re-poison workspace.json before deleting `note.md`: deletion must NOT delete `package.json`.
+    await fs.writeFile(
+      path.join(workspaceDir, ".loreloom", "workspace.json"),
+      `${JSON.stringify(poisonedConfig, null, 2)}\n`,
+      "utf8"
+    )
+    await workspaceService.deleteEntry("note.md")
+    expect(await fs.readFile(packageJsonPath, "utf8")).toBe(originalPackageJson)
+
+    // 4. ProposalStore must also reject crafted traversal articleIds directly.
+    const proposalStore = new ProposalStore({ workspaceService, articleStore, sseHub })
+    await expect(
+      proposalStore.createProposal({
+        articleId: "../../package",
+        filePath: "note.md",
+        kind: "selection",
+        nodeId: null,
+        originalText: "Body",
+        proposedText: "Edited",
+        rationale: "Attempt escape",
+      })
+    ).rejects.toMatchObject({ statusCode: 400 })
+    expect(await fs.readFile(packageJsonPath, "utf8")).toBe(originalPackageJson)
+
+    const listedBad = await proposalStore.listProposals("art_../../package")
+    expect(listedBad).toEqual([])
+    expect(await fs.readFile(packageJsonPath, "utf8")).toBe(originalPackageJson)
+
+    sseHub.closeAll()
   })
 })

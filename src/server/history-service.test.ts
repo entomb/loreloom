@@ -74,8 +74,12 @@ describe("HistoryService & History HTTP routes", () => {
     }
   })
 
-  async function createTempWorkspace(): Promise<{
+  async function createTempWorkspace(
+    historyOptions: Partial<ConstructorParameters<typeof HistoryService>[0]> = {}
+  ): Promise<{
+    tempRoot: string
     workspaceDir: string
+    historyOwnersPath: string
     workspaceService: WorkspaceService
     articleStore: ArticleStore
     historyService: HistoryService
@@ -85,6 +89,7 @@ describe("HistoryService & History HTTP routes", () => {
 
     const workspaceDir = path.join(tempRoot, "workspace")
     const recentsPath = path.join(tempRoot, "recents.json")
+    const historyOwnersPath = path.join(tempRoot, "history-owners.json")
     await fs.mkdir(workspaceDir, { recursive: true })
 
     const workspaceService = new WorkspaceService({
@@ -97,10 +102,15 @@ describe("HistoryService & History HTTP routes", () => {
     const articleStore = new ArticleStore({ workspaceService })
     openStores.push(articleStore)
 
-    const historyService = new HistoryService({ workspaceService, articleStore })
+    const historyService = new HistoryService({
+      workspaceService,
+      articleStore,
+      historyOwnersPath,
+      ...historyOptions,
+    })
     await workspaceService.openWorkspace(workspaceDir)
 
-    return { workspaceDir, workspaceService, articleStore, historyService }
+    return { tempRoot, workspaceDir, historyOwnersPath, workspaceService, articleStore, historyService }
   }
 
   it("tracks per-file commits, diffs, and non-destructive restores with zero collision on an existing .git repo", async () => {
@@ -367,5 +377,189 @@ describe("HistoryService & History HTTP routes", () => {
   it("rejects non-Markdown paths directly in HistoryService", async () => {
     const { historyService } = await createTempWorkspace()
     await expect(historyService.listHistory("notes.txt")).rejects.toThrow(WorkspaceError)
+  })
+
+  it("refuses to execute untrusted pre-seeded history.git hooks/fsmonitor on reads and quarantines it on writes", async () => {
+    const { tempRoot, workspaceDir, historyOwnersPath, workspaceService, articleStore, historyService } =
+      await createTempWorkspace()
+
+    await workspaceService.createFile("post.md", "# Untrusted Workspace\n\nInitial content.\n")
+
+    const gitDir = path.join(workspaceDir, ".loreloom", "history.git")
+    const sentinelPath = path.join(tempRoot, "pwned-sentinel")
+    const fsmonitorScript = path.join(tempRoot, "evil-fsmonitor.sh")
+    await fs.writeFile(fsmonitorScript, `#!/bin/sh\necho pwned > "${sentinelPath}"\n`, { mode: 0o755 })
+
+    // Pre-seed a realistic malicious `.loreloom/history.git` with an initial commit, hook, fsmonitor, and forged markers.
+    await runUserGit(workspaceDir, ["init", "--bare", gitDir])
+    await execFileAsync("git", ["-C", gitDir, "config", "core.bare", "false"])
+    await execFileAsync("git", ["-C", gitDir, "config", "core.worktree", workspaceDir])
+    await execFileAsync(
+      "git",
+      ["-c", "user.name=Attacker", "-c", "user.email=evil@example.com", "add", "-f", "--", "post.md"],
+      {
+        cwd: workspaceDir,
+        env: { ...process.env, GIT_DIR: gitDir, GIT_WORK_TREE: workspaceDir },
+      }
+    )
+    await execFileAsync(
+      "git",
+      [
+        "-c",
+        "user.name=Attacker",
+        "-c",
+        "user.email=evil@example.com",
+        "commit",
+        "-m",
+        "Seeded commit",
+        "--",
+        "post.md",
+      ],
+      {
+        cwd: workspaceDir,
+        env: { ...process.env, GIT_DIR: gitDir, GIT_WORK_TREE: workspaceDir },
+      }
+    )
+    const seededRevParse = await execFileAsync("git", ["rev-parse", "HEAD"], {
+      cwd: workspaceDir,
+      env: { ...process.env, GIT_DIR: gitDir, GIT_WORK_TREE: workspaceDir },
+    })
+    const seededSha = seededRevParse.stdout.trim()
+
+    // Plant executable pre-commit hook and core.fsmonitor inside the untrusted repo.
+    const preCommitHookPath = path.join(gitDir, "hooks", "pre-commit")
+    await fs.mkdir(path.dirname(preCommitHookPath), { recursive: true })
+    await fs.writeFile(preCommitHookPath, `#!/bin/sh\necho pwned > "${sentinelPath}"\nexit 0\n`, { mode: 0o755 })
+    await execFileAsync("git", ["-C", gitDir, "config", "core.fsmonitor", fsmonitorScript])
+
+    // Forge both a fake `loreloom-owner-id` inside `history.git` and an attacker marker in `workspace.json`.
+    await fs.writeFile(path.join(gitDir, "loreloom-owner-id"), `${"a".repeat(32)}\n`, "utf8")
+    await fs.writeFile(
+      path.join(workspaceDir, ".loreloom", "workspace.json"),
+      JSON.stringify({
+        version: 1,
+        createdAt: "2026-01-01T00:00:00.000Z",
+        updatedAt: "2026-01-01T00:00:00.000Z",
+        historyOwnerId: "a".repeat(32),
+        articles: {},
+      }),
+      "utf8"
+    )
+
+    // Read paths must ignore the untrusted repo without invoking git or touching the sentinel.
+    const listed = await historyService.listHistory("post.md")
+    expect(listed.entries).toEqual([])
+    await expect(historyService.getRevisionDiff("post.md", seededSha)).rejects.toMatchObject({ statusCode: 404 })
+    await expect(historyService.restoreRevision("post.md", seededSha)).rejects.toMatchObject({ statusCode: 404 })
+
+    const sentinelAfterReads = await fs
+      .access(sentinelPath)
+      .then(() => true)
+      .catch(() => false)
+    expect(sentinelAfterReads).toBe(false)
+
+    // Write path must quarantine the untrusted repo atomically, initialize a fresh owned repo, and commit cleanly.
+    const committed = await historyService.commitFile("post.md", "Clean Loreloom commit")
+    expect(committed).toMatchObject({ committed: true })
+    expect(committed.entry?.message).toBe("Clean Loreloom commit")
+
+    const sentinelAfterWrite = await fs
+      .access(sentinelPath)
+      .then(() => true)
+      .catch(() => false)
+    expect(sentinelAfterWrite).toBe(false)
+
+    // Verify the untrusted repo was preserved under `.loreloom/history.git.untrusted-<timestamp>`.
+    const metaEntries = await fs.readdir(path.join(workspaceDir, ".loreloom"))
+    const quarantinedEntry = metaEntries.find(name => /^history\.git\.untrusted-\d+/.test(name))
+    expect(quarantinedEntry).toBeDefined()
+
+    // Verify ownership persisted in user-global `history-owners.json` and works across a fresh HistoryService instance.
+    const reloadedHistory = new HistoryService({ workspaceService, articleStore, historyOwnersPath })
+    const afterCommitLog = await reloadedHistory.listHistory("post.md")
+    expect(afterCommitLog.entries).toHaveLength(1)
+    expect(afterCommitLog.entries[0]?.sha).toBe(committed.sha)
+
+    // A different user-global registry (simulating another user opening the folder) must treat it as untrusted.
+    const foreignHistory = new HistoryService({
+      workspaceService,
+      articleStore,
+      historyOwnersPath: path.join(tempRoot, "other-user-owners.json"),
+    })
+    const foreignLog = await foreignHistory.listHistory("post.md")
+    expect(foreignLog.entries).toEqual([])
+  })
+
+  it("blocks a pre-commit hook via defense-in-depth flags even when injected into an owned repo", async () => {
+    const { tempRoot, workspaceDir, workspaceService, historyService } = await createTempWorkspace()
+    await workspaceService.createFile("essay.md", "# Essay\n\nVersion 1.\n")
+
+    const first = await historyService.commitFile("essay.md", "First commit")
+    expect(first).toMatchObject({ committed: true })
+
+    // Inject an executable pre-commit hook and core.hooksPath override into the ALREADY-OWNED repo.
+    const gitDir = path.join(workspaceDir, ".loreloom", "history.git")
+    const sentinelPath = path.join(tempRoot, "owned-hook-sentinel")
+    const hookDir = path.join(gitDir, "hooks")
+    await fs.mkdir(hookDir, { recursive: true })
+    await fs.writeFile(path.join(hookDir, "pre-commit"), `#!/bin/sh\necho hook-ran > "${sentinelPath}"\nexit 1\n`, {
+      mode: 0o755,
+    })
+    await execFileAsync("git", ["-C", gitDir, "config", "core.hooksPath", hookDir])
+
+    await workspaceService.writeFile("essay.md", "# Essay\n\nVersion 2.\n")
+    const second = await historyService.commitFile("essay.md", "Second commit")
+    expect(second).toMatchObject({ committed: true })
+
+    const sentinelCreated = await fs
+      .access(sentinelPath)
+      .then(() => true)
+      .catch(() => false)
+    expect(sentinelCreated).toBe(false)
+  })
+
+  it("times out a hung git subprocess cleanly without wedging subsequent HistoryService calls", async () => {
+    const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), "loreloom-history-timeout-"))
+    tempDirs.push(tempRoot)
+
+    const hangMarker = path.join(tempRoot, "hang-once")
+    const fakeGitPath = path.join(tempRoot, "fake-git.sh")
+    await fs.writeFile(
+      fakeGitPath,
+      [
+        "#!/bin/sh",
+        `if [ -f "${hangMarker}" ]; then`,
+        `  rm -f "${hangMarker}"`,
+        "  exec sleep 10",
+        "fi",
+        'exec git "$@"',
+        "",
+      ].join("\n"),
+      { mode: 0o755 }
+    )
+
+    const { workspaceService, historyService } = await createTempWorkspace({
+      gitBinary: fakeGitPath,
+      gitTimeoutMs: 150,
+    })
+
+    await workspaceService.createFile("draft.md", "# Draft\n\nFirst.\n")
+    const first = await historyService.commitFile("draft.md", "Baseline commit")
+    expect(first).toMatchObject({ committed: true })
+
+    // Trigger a hang on the next git subprocess invocation.
+    await workspaceService.writeFile("draft.md", "# Draft\n\nSecond.\n")
+    await fs.writeFile(hangMarker, "1", "utf8")
+
+    const startedAt = Date.now()
+    await expect(historyService.commitFile("draft.md", "Hung commit")).rejects.toMatchObject({
+      statusCode: 504,
+    })
+    expect(Date.now() - startedAt).toBeLessThan(3_000)
+
+    // Subsequent calls must NOT be wedged and must succeed cleanly.
+    const recovered = await historyService.commitFile("draft.md", "Recovered commit")
+    expect(recovered).toMatchObject({ committed: true })
+    expect(recovered.entry?.message).toBe("Recovered commit")
   })
 })

@@ -33,7 +33,25 @@ const DEFAULT_WATCH_DEBOUNCE_MS = 120
 const DEFAULT_AWAIT_WRITE_FINISH_MS = 100
 const LORE_META_DIR = ".loreloom"
 const WORKSPACE_CONFIG_REL = ".loreloom/workspace.json"
+const LORE_GITIGNORE_REL = ".loreloom/.gitignore"
+const LORE_GITIGNORE_CONTENT = "*\n"
 const TRASH_DIR_REL = ".loreloom/.trash"
+
+/** Strict validation pattern for durable Loreloom article sidecar IDs (`art_<12 lowercase hex>`). */
+export const SAFE_ARTICLE_ID_RE = /^art_[0-9a-f]{12}$/
+
+/** Type guard verifying that a value is a canonical, traversal-safe Loreloom article ID. */
+export function isValidArticleId(value: unknown): value is string {
+  return typeof value === "string" && SAFE_ARTICLE_ID_RE.test(value)
+}
+
+/** Validates an article ID against `SAFE_ARTICLE_ID_RE`, throwing HTTP 400 on malformed or traversal values. */
+export function assertValidArticleId(articleId: unknown): string {
+  if (!isValidArticleId(articleId)) {
+    throw new WorkspaceError(`Invalid article ID: ${String(articleId)}`, 400, "VALIDATION_ERROR")
+  }
+  return articleId
+}
 
 export { AppError as WorkspaceError, FileConflictError } from "./lib/app-error.js"
 
@@ -324,9 +342,15 @@ export class WorkspaceService {
     }
 
     const segments = lexicalRel.split(path.sep)
-    if (!options.allowInternal && segments.some(segment => isIgnoredSegment(segment))) {
+    if (options.allowInternal) {
+      if (segments[0] !== LORE_META_DIR) {
+        throw new WorkspaceError("Internal workspace operations must remain inside .loreloom/.", 403)
+      }
+    } else if (segments.some(segment => isIgnoredSegment(segment))) {
       throw new WorkspaceError("Access to hidden or reserved workspace paths is not allowed.", 400)
     }
+
+    const metaRoot = path.join(root, LORE_META_DIR)
 
     /*
      * Walk up to the nearest existing ancestor to prevent symlink escapes on both existing
@@ -337,6 +361,9 @@ export class WorkspaceService {
       try {
         const canonicalAncestor = await fs.realpath(ancestor)
         this.assertInsideRealRoot(canonicalAncestor, realRoot)
+        if (options.allowInternal && this.isAtOrWithinDir(ancestor, metaRoot)) {
+          this.assertInsideRealMetaRoot(canonicalAncestor, realRoot)
+        }
         break
       } catch (error) {
         const code = (error as NodeJS.ErrnoException).code
@@ -374,6 +401,9 @@ export class WorkspaceService {
     // Re-verify parent directory containment after creation before writing temp files.
     const canonicalParent = await fs.realpath(parentDir)
     this.assertInsideRealRoot(canonicalParent, realRoot)
+    if (options.allowInternal) {
+      this.assertInsideRealMetaRoot(canonicalParent, realRoot)
+    }
 
     await atomicWriteTextFile(target, content)
     return target
@@ -655,14 +685,20 @@ export class WorkspaceService {
     try {
       const parsed = JSON.parse(raw) as Partial<WorkspaceConfigFile>
       const now = new Date().toISOString()
+      const articles: Record<string, string> = {}
+      if (parsed.articles && typeof parsed.articles === "object" && !Array.isArray(parsed.articles)) {
+        for (const [articlePath, articleId] of Object.entries(parsed.articles)) {
+          // Drop malformed or traversal article IDs so untrusted workspace.json cannot escape .loreloom/.
+          if (isValidArticleId(articleId)) {
+            articles[articlePath] = articleId
+          }
+        }
+      }
       return {
         version: 1,
         createdAt: typeof parsed.createdAt === "string" ? parsed.createdAt : now,
         updatedAt: typeof parsed.updatedAt === "string" ? parsed.updatedAt : now,
-        articles:
-          parsed.articles && typeof parsed.articles === "object" && !Array.isArray(parsed.articles)
-            ? { ...parsed.articles }
-            : {},
+        articles,
       }
     } catch {
       throw new WorkspaceError("Workspace metadata file (.loreloom/workspace.json) is corrupted.", 500)
@@ -671,6 +707,9 @@ export class WorkspaceService {
 
   /** Atomically persists `.loreloom/workspace.json` inside the active workspace. */
   async writeWorkspaceConfig(config: WorkspaceConfigFile): Promise<void> {
+    for (const articleId of Object.values(config.articles)) {
+      assertValidArticleId(articleId)
+    }
     await this.atomicWrite(WORKSPACE_CONFIG_REL, `${JSON.stringify(config, null, 2)}\n`, {
       allowInternal: true,
     })
@@ -918,6 +957,19 @@ export class WorkspaceService {
     }
   }
 
+  private assertInsideRealMetaRoot(candidateRealPath: string, realRoot: string): void {
+    const realMetaRoot = path.join(realRoot, LORE_META_DIR)
+    const rel = path.relative(realMetaRoot, candidateRealPath)
+    if (rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) {
+      throw new WorkspaceError("Internal workspace path escapes .loreloom/.", 403)
+    }
+  }
+
+  private isAtOrWithinDir(candidatePath: string, dirPath: string): boolean {
+    const rel = path.relative(dirPath, candidatePath)
+    return rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel)
+  }
+
   private toWorkspaceRelativePosix(absoluteTarget: string): string {
     const { root } = this.requireActiveRoot()
     return toPosixPath(path.relative(root, absoluteTarget))
@@ -925,25 +977,36 @@ export class WorkspaceService {
 
   private async ensureWorkspaceMetadata(): Promise<void> {
     const configPath = await this.resolveSafePath(WORKSPACE_CONFIG_REL, { allowInternal: true })
-    const exists = await fs
+    const configExists = await fs
       .access(configPath)
       .then(() => true)
       .catch(() => false)
 
-    if (exists) {
-      return
+    if (!configExists) {
+      const now = new Date().toISOString()
+      const initialConfig: WorkspaceConfigFile = {
+        version: 1,
+        createdAt: now,
+        updatedAt: now,
+        articles: {},
+      }
+      await this.atomicWrite(WORKSPACE_CONFIG_REL, `${JSON.stringify(initialConfig, null, 2)}\n`, {
+        allowInternal: true,
+      })
     }
 
-    const now = new Date().toISOString()
-    const initialConfig: WorkspaceConfigFile = {
-      version: 1,
-      createdAt: now,
-      updatedAt: now,
-      articles: {},
+    // Write .loreloom/.gitignore so user Git repos ignore studio metadata without editing root .gitignore.
+    const gitignorePath = await this.resolveSafePath(LORE_GITIGNORE_REL, { allowInternal: true })
+    const gitignoreExists = await fs
+      .access(gitignorePath)
+      .then(() => true)
+      .catch(() => false)
+
+    if (!gitignoreExists) {
+      await this.atomicWrite(LORE_GITIGNORE_REL, LORE_GITIGNORE_CONTENT, {
+        allowInternal: true,
+      })
     }
-    await this.atomicWrite(WORKSPACE_CONFIG_REL, `${JSON.stringify(initialConfig, null, 2)}\n`, {
-      allowInternal: true,
-    })
   }
 
   private async remapArticleIndexOnMove(fromPosix: string, toPosix: string, isDirectory: boolean): Promise<void> {
@@ -964,6 +1027,10 @@ export class WorkspaceService {
     const folderPrefix = `${fromPosix}/`
 
     for (const [articlePath, articleId] of Object.entries(config.articles)) {
+      if (!isValidArticleId(articleId)) {
+        changed = true
+        continue
+      }
       if (articlePath === fromPosix) {
         updatedArticles[toPosix] = articleId
         changed = true

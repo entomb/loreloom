@@ -16,7 +16,7 @@ import type {
   WorkspaceFileWriteEvent,
   WorkspaceService,
 } from "./workspace-service.js"
-import { FileConflictError, WorkspaceError } from "./workspace-service.js"
+import { assertValidArticleId, FileConflictError, isValidArticleId, WorkspaceError } from "./workspace-service.js"
 
 const ARTICLES_DIR_REL = ".loreloom/articles"
 const VALID_NODE_STATUSES = new Set<NodeStatus>(["empty", "draft", "synced", "stale", "unlinked"])
@@ -62,7 +62,8 @@ function generateArticleId(): string {
 }
 
 function sidecarRelPath(articleId: string): string {
-  return `${ARTICLES_DIR_REL}/${articleId}.json`
+  const safeId = assertValidArticleId(articleId)
+  return `${ARTICLES_DIR_REL}/${safeId}.json`
 }
 
 function remapPath(candidatePath: string, event: WorkspaceEntryMoveEvent): string {
@@ -86,7 +87,7 @@ function isValidSidecarShape(value: unknown): value is ArticleSidecar {
   const candidate = value as Partial<ArticleSidecar>
   return (
     candidate.version === 1 &&
-    typeof candidate.articleId === "string" &&
+    isValidArticleId(candidate.articleId) &&
     typeof candidate.filePath === "string" &&
     typeof candidate.thesis === "string" &&
     Array.isArray(candidate.contextPaths) &&
@@ -742,7 +743,7 @@ export class ArticleStore {
 
       const stillReferencedIds = new Set(Object.values(remainingArticles))
       for (const removedId of removedArticleIds) {
-        if (!stillReferencedIds.has(removedId)) {
+        if (isValidArticleId(removedId) && !stillReferencedIds.has(removedId)) {
           await this.workspaceService.deleteInternalFile(sidecarRelPath(removedId))
         }
       }
@@ -868,7 +869,8 @@ export class ArticleStore {
   }): Promise<ArticleSidecar> {
     const { posixPath, config, existing, patch } = params
     const now = new Date().toISOString()
-    const articleId = existing?.articleId || config.articles[posixPath] || generateArticleId()
+    const existingId = existing?.articleId || config.articles[posixPath]
+    const articleId = isValidArticleId(existingId) ? existingId : generateArticleId()
     const nextSidecar: ArticleSidecar = {
       version: 1,
       articleId,
@@ -969,7 +971,7 @@ export class ArticleStore {
     articleIndex: Record<string, string>
   ): Promise<ArticleSidecar | null> {
     const articleId = articleIndex[posixPath]
-    if (!articleId) {
+    if (!isValidArticleId(articleId)) {
       return null
     }
 
