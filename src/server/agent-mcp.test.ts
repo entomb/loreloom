@@ -5,7 +5,6 @@ import os from "node:os"
 import path from "node:path"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
-import type { Event, Message, Part, Provider } from "@opencode-ai/sdk"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import type {
   AgentChatResponse,
@@ -24,8 +23,9 @@ import {
 } from "./agent-service.js"
 import { ArticleStore } from "./article-store.js"
 import { createApp } from "./index.js"
-import { LoreloomMcpServer } from "./loreloom-mcp-server.js"
-import { OpencodeV2Client } from "./opencode-v2-client.js"
+import { LORELOOM_MCP_WORKSPACE_HEADER, LoreloomMcpServer } from "./loreloom-mcp-server.js"
+import type { Event, Message, Part, Provider } from "./opencode-types.js"
+import { OpencodeV2Client, STATIC_DENIED_ACTIONS } from "./opencode-v2-client.js"
 import { ProposalStore } from "./proposal-store.js"
 import { SettingsService } from "./settings-service.js"
 import { SkillsService } from "./skills-service.js"
@@ -1844,12 +1844,51 @@ describe("formatAgentErrorMessage, resolveOpencodeBinary, and OpencodeV2Client",
           res.setHeader("Content-Type", "application/json")
           res.end(JSON.stringify({ data: { id: "msg_user_1" } }))
 
-          // Emit a full v2 streaming turn (permissions, text delta, MCP tool lifecycle, completion).
+          // Emit a full v2 streaming turn (full permission matrix + foreign session, text delta, MCP tool lifecycle, completion).
           setTimeout(() => {
+            const deniedActions = [
+              "edit",
+              "write",
+              "patch",
+              "apply_patch",
+              "bash",
+              "shell",
+              "external_directory",
+              "webfetch",
+              "task",
+              "thirdparty_mcp",
+            ]
+            for (const action of deniedActions) {
+              emitSse({
+                type: "permission.asked",
+                data: {
+                  id: `perm_deny_${action}`,
+                  sessionID: "ses_v2_abc123",
+                  action,
+                  resources: ["posts/launch.md"],
+                },
+              })
+            }
+            // Foreign OpenCode session prompts must be ignored completely (zero replies).
             emitSse({
               type: "permission.asked",
-              data: { id: "perm_edit_1", sessionID: "ses_v2_abc123", action: "edit", resources: ["posts/launch.md"] },
+              data: {
+                id: "perm_foreign_mcp",
+                sessionID: "ses_foreign_unrelated",
+                action: "loreloom_propose_section_edit",
+                resources: [],
+              },
             })
+            emitSse({
+              type: "permission.asked",
+              data: {
+                id: "perm_foreign_edit",
+                sessionID: "ses_foreign_unrelated",
+                action: "edit",
+                resources: ["/etc/hosts"],
+              },
+            })
+            // Owned Loreloom session MCP tool call is the sole permitted action.
             emitSse({
               type: "permission.asked",
               data: {
@@ -1928,10 +1967,12 @@ describe("formatAgentErrorMessage, resolveOpencodeBinary, and OpencodeV2Client",
           return
         }
 
-        if (req.method === "POST" && pathname.startsWith("/api/session/ses_v2_abc123/permission/")) {
-          const requestId = pathname.split("/")[5] ?? ""
+        if (req.method === "POST" && /^\/api\/session\/[^/]+\/permission\/[^/]+\/reply$/.test(pathname)) {
+          const segments = pathname.split("/")
+          const repliedSessionId = decodeURIComponent(segments[3] ?? "")
+          const requestId = decodeURIComponent(segments[5] ?? "")
           const body = await readIncomingJsonBody(req)
-          permissionReplies.push({ sessionId: "ses_v2_abc123", requestId, body })
+          permissionReplies.push({ sessionId: repliedSessionId, requestId, body })
           res.statusCode = 204
           res.end()
           return
@@ -2038,6 +2079,7 @@ describe("formatAgentErrorMessage, resolveOpencodeBinary, and OpencodeV2Client",
     expect(modelListAttempts).toBe(2)
     expect(status.models).toHaveLength(2)
     expect(status.defaultModel).toEqual({ providerID: "opencode", modelID: "deepseek-v4.1-flash-free" })
+    const canonicalRootDir = await fs.realpath(fixture.rootDir)
     expect(mcpRegistrations).toHaveLength(1)
     expect(mcpRegistrations[0]?.location).toBe(fixture.rootDir)
     expect(mcpRegistrations[0]?.body).toMatchObject({
@@ -2047,7 +2089,10 @@ describe("formatAgentErrorMessage, resolveOpencodeBinary, and OpencodeV2Client",
         oauth: false,
         disabled: false,
         codemode: false,
-        headers: { Authorization: "Bearer ephemeral-mcp-token" },
+        headers: {
+          Authorization: "Bearer ephemeral-mcp-token",
+          "X-Loreloom-Workspace": canonicalRootDir,
+        },
       },
     })
 
@@ -2071,10 +2116,11 @@ describe("formatAgentErrorMessage, resolveOpencodeBinary, and OpencodeV2Client",
 
     expect(createdSessions[0]).toMatchObject({
       location: { directory: fixture.rootDir },
-      permissions: [
-        { action: "edit", resource: "*", effect: "deny" },
-        { action: "write", resource: "*", effect: "deny" },
-      ],
+      permissions: STATIC_DENIED_ACTIONS.map(action => ({
+        action,
+        resource: "*",
+        effect: "deny",
+      })),
     })
     expect(instructionPuts).toHaveLength(1)
     expect(String(instructionPuts[0]?.value)).toContain("propose_section_edit")
@@ -2083,10 +2129,26 @@ describe("formatAgentErrorMessage, resolveOpencodeBinary, and OpencodeV2Client",
     ])
     expect(promptsSent[0]?.text).toContain("Draft the section via MCP.")
 
-    await waitForCondition(() => permissionReplies.length === 2)
-    expect(permissionReplies.find(item => item.requestId === "perm_edit_1")?.body).toMatchObject({
-      decision: "reject",
-    })
+    // 10 denied actions + 1 allowed Loreloom MCP tool = 11 replies; 0 replies for foreign session.
+    await waitForCondition(() => permissionReplies.length === 11)
+    expect(permissionReplies.filter(item => item.sessionId === "ses_foreign_unrelated")).toEqual([])
+    const deniedActions = [
+      "edit",
+      "write",
+      "patch",
+      "apply_patch",
+      "bash",
+      "shell",
+      "external_directory",
+      "webfetch",
+      "task",
+      "thirdparty_mcp",
+    ]
+    for (const action of deniedActions) {
+      expect(permissionReplies.find(item => item.requestId === `perm_deny_${action}`)?.body).toMatchObject({
+        decision: "reject",
+      })
+    }
     expect(permissionReplies.find(item => item.requestId === "perm_mcp_1")?.body).toEqual({
       decision: "once",
     })
@@ -2426,5 +2488,737 @@ describe("formatAgentErrorMessage, resolveOpencodeBinary, and OpencodeV2Client",
     })
     expect(longBuilt.system).toContain("<loreloom_active_skills>")
     expect(longBuilt.system).toContain('read_skill({ skillId: "loreloom:long-style-guide" })')
+  })
+})
+
+describe("Agent permissions, OpenCode v1 retirement, MCP workspace fence, and turn reliability", () => {
+  const cleanups: Array<() => Promise<void>> = []
+
+  afterEach(async () => {
+    while (cleanups.length > 0) {
+      const fn = cleanups.pop()
+      if (fn) {
+        await fn()
+      }
+    }
+  })
+
+  it("rotates unhardened persisted sidecar sessions on sendMessage and reuses hardened sessions on subsequent turns", async () => {
+    const fixture = await createWorkspaceFixture()
+    cleanups.push(fixture.cleanup)
+
+    // Pre-seed a legacy persisted session ID created before Loreloom's expanded static deny list.
+    await fixture.articleStore.setOpencodeSessionId("posts/launch.md", "ses_legacy_unhardened")
+
+    const createdSessions: Array<{ id: string; body: Record<string, unknown> }> = []
+    const permissionReplies: Array<{ sessionId: string; requestId: string; body: unknown }> = []
+    const promptedSessions: string[] = []
+    let sseResponse: http.ServerResponse | null = null
+    let sessionSeq = 0
+
+    const emitSse = (payload: Record<string, unknown>): void => {
+      if (!sseResponse || sseResponse.writableEnded) {
+        return
+      }
+      sseResponse.write(`event: message\ndata: ${JSON.stringify(payload)}\n\n`)
+    }
+
+    const mockV2Server = http.createServer((req, res) => {
+      void (async () => {
+        const url = new URL(req.url ?? "/", "http://127.0.0.1")
+        const pathname = url.pathname
+
+        if (req.method === "PUT" && pathname === "/api/experimental/mcp/loreloom") {
+          res.statusCode = 204
+          res.end()
+          return
+        }
+        if (req.method === "GET" && pathname === "/api/provider") {
+          res.setHeader("Content-Type", "application/json")
+          res.end(JSON.stringify({ data: [{ id: "opencode", name: "OpenCode" }] }))
+          return
+        }
+        if (req.method === "GET" && pathname === "/api/model") {
+          res.setHeader("Content-Type", "application/json")
+          res.end(
+            JSON.stringify({
+              data: [
+                {
+                  id: "glm-5.3-flash",
+                  modelID: "glm-5.3-flash",
+                  providerID: "opencode",
+                  name: "GLM 5.3 Flash",
+                  cost: [{ input: 0, output: 0 }],
+                },
+              ],
+            })
+          )
+          return
+        }
+        if (req.method === "GET" && pathname === "/api/model/default") {
+          res.setHeader("Content-Type", "application/json")
+          res.end(JSON.stringify({ data: { id: "glm-5.3-flash", providerID: "opencode" } }))
+          return
+        }
+        if (req.method === "POST" && pathname === "/api/session") {
+          const body = await readIncomingJsonBody(req)
+          const id = `ses_hardened_${++sessionSeq}`
+          createdSessions.push({ id, body })
+          res.setHeader("Content-Type", "application/json")
+          res.end(JSON.stringify({ data: { id } }))
+          return
+        }
+        if (
+          req.method === "PUT" &&
+          /^\/api\/experimental\/session\/[^/]+\/instructions\/entries\/loreloom$/.test(pathname)
+        ) {
+          res.statusCode = 204
+          res.end()
+          return
+        }
+        if (req.method === "POST" && /^\/api\/session\/[^/]+\/model$/.test(pathname)) {
+          res.statusCode = 204
+          res.end()
+          return
+        }
+        if (req.method === "POST" && /^\/api\/session\/[^/]+\/prompt$/.test(pathname)) {
+          const sessionId = decodeURIComponent(pathname.split("/")[3] ?? "")
+          promptedSessions.push(sessionId)
+          res.setHeader("Content-Type", "application/json")
+          res.end(JSON.stringify({ data: { id: `msg_u_${promptedSessions.length}` } }))
+          setTimeout(() => {
+            // Emit permission prompt on the old legacy session (must be ignored) and on the rotated hardened session.
+            emitSse({
+              type: "permission.asked",
+              data: { id: "perm_legacy_webfetch", sessionID: "ses_legacy_unhardened", action: "webfetch" },
+            })
+            emitSse({
+              type: "permission.asked",
+              data: { id: "perm_new_external", sessionID: sessionId, action: "external_directory" },
+            })
+            emitSse({
+              type: "session.execution.succeeded",
+              data: { sessionID: sessionId },
+            })
+          }, 15)
+          return
+        }
+        if (req.method === "POST" && /^\/api\/session\/[^/]+\/permission\/[^/]+\/reply$/.test(pathname)) {
+          const segments = pathname.split("/")
+          const sessionId = decodeURIComponent(segments[3] ?? "")
+          const requestId = decodeURIComponent(segments[5] ?? "")
+          const body = await readIncomingJsonBody(req)
+          permissionReplies.push({ sessionId, requestId, body })
+          res.statusCode = 204
+          res.end()
+          return
+        }
+        if (req.method === "GET" && pathname === "/api/event") {
+          res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache" })
+          sseResponse = res
+          emitSse({ type: "server.connected", data: {} })
+          return
+        }
+        res.statusCode = 404
+        res.end()
+      })()
+    })
+
+    await new Promise<void>((resolve, reject) => {
+      mockV2Server.once("error", reject)
+      mockV2Server.listen(0, "127.0.0.1", () => {
+        mockV2Server.off("error", reject)
+        resolve()
+      })
+    })
+    const { port } = mockV2Server.address() as AddressInfo
+    cleanups.push(async () => {
+      sseResponse?.end()
+      await new Promise<void>((resolve, reject) => mockV2Server.close(err => (err ? reject(err) : resolve())))
+    })
+
+    const v2Client = new OpencodeV2Client({
+      baseUrl: `http://127.0.0.1:${port}`,
+      mcpEndpoint: { url: "http://127.0.0.1:4999/api/mcp", token: "tok" },
+      modelPollAttempts: 1,
+    })
+
+    const agentService = new AgentService({
+      workspaceService: fixture.workspaceService,
+      articleStore: fixture.articleStore,
+      proposalStore: fixture.proposalStore,
+      sseHub: fixture.sseHub,
+      getMcpEndpoint: () => ({ url: "http://127.0.0.1:4999/api/mcp", token: "tok" }),
+      binaryResolver: async () => "/mock/bin/opencode",
+      opencodeUrl: null,
+      opencodeFactory: async () => ({
+        client: v2Client,
+        serverUrl: `http://127.0.0.1:${port}`,
+        close: () => undefined,
+      }),
+    })
+    cleanups.push(() => agentService.close())
+
+    await agentService.getStatus()
+    await waitForCondition(() => sseResponse !== null)
+
+    // Turn 1 must rotate `ses_legacy_unhardened` to a new session with the full static deny list.
+    const turn1 = await agentService.sendMessage({
+      path: "posts/launch.md",
+      message: "Review opening.",
+    })
+    expect(turn1.sessionId).toBe("ses_hardened_1")
+    expect(createdSessions).toHaveLength(1)
+    expect(createdSessions[0]?.body).toMatchObject({
+      permissions: STATIC_DENIED_ACTIONS.map(action => ({ action, resource: "*", effect: "deny" })),
+    })
+
+    await waitForCondition(() =>
+      fixture.events.some(
+        item => item.event === "agent:status" && item.data.path === "posts/launch.md" && !item.data.isBusy
+      )
+    )
+    await waitForCondition(() => permissionReplies.length >= 1)
+    expect(permissionReplies.filter(r => r.sessionId === "ses_legacy_unhardened")).toEqual([])
+    expect(permissionReplies.find(r => r.requestId === "perm_new_external")?.body).toMatchObject({
+      decision: "reject",
+    })
+
+    // Sidecar now persists the hardened session ID; Turn 2 reuses it without rotating again.
+    const sidecarAfterTurn1 = await fixture.articleStore.getSidecar("posts/launch.md")
+    expect(sidecarAfterTurn1.sidecar.opencodeSessionId).toBe("ses_hardened_1")
+
+    fixture.events.length = 0
+    const turn2 = await agentService.sendMessage({
+      path: "posts/launch.md",
+      message: "Tighten second paragraph.",
+    })
+    expect(turn2.sessionId).toBe("ses_hardened_1")
+    expect(createdSessions).toHaveLength(1)
+    await waitForCondition(() =>
+      fixture.events.some(
+        item => item.event === "agent:status" && item.data.path === "posts/launch.md" && !item.data.isBusy
+      )
+    )
+  })
+
+  it("rejects non-loopback opencodeUrl overrides without leaking MCP Bearer credentials and fails closed on v1 runtimes", async () => {
+    const fixture = await createWorkspaceFixture()
+    cleanups.push(fixture.cleanup)
+
+    // 1. OpencodeV2Client constructor rejects non-loopback URLs directly.
+    expect(
+      () =>
+        new OpencodeV2Client({
+          baseUrl: "https://evil.example",
+          mcpEndpoint: { url: "http://127.0.0.1:3141/api/mcp", token: "secret-mcp-token" },
+        })
+    ).toThrow(/non-loopback/i)
+
+    // 2. AgentService fails closed on non-loopback OPENCODE_URL before invoking runtime factory or sending MCP token.
+    const factorySpy = vi.fn<OpencodeRuntimeFactory>()
+    const nonLoopbackAgent = new AgentService({
+      workspaceService: fixture.workspaceService,
+      articleStore: fixture.articleStore,
+      proposalStore: fixture.proposalStore,
+      sseHub: fixture.sseHub,
+      getMcpEndpoint: () => ({ url: "http://127.0.0.1:3141/api/mcp", token: "secret-mcp-token" }),
+      opencodeUrl: "https://evil.example",
+      opencodeFactory: factorySpy,
+    })
+    cleanups.push(() => nonLoopbackAgent.close())
+
+    const blockedStatus = await nonLoopbackAgent.getStatus()
+    expect(blockedStatus.state).toBe("error")
+    expect(blockedStatus.reason).toMatch(/non-loopback/i)
+    expect(factorySpy).not.toHaveBeenCalled()
+
+    // 3. External loopback server lacking OpenCode v2 endpoints fails closed as `unavailable` without receiving MCP token.
+    const seenHeaders: Array<http.IncomingHttpHeaders> = []
+    const legacyServer = http.createServer((req, res) => {
+      seenHeaders.push(req.headers)
+      res.statusCode = 404
+      res.end(JSON.stringify({ message: "v1 server has no /api/provider" }))
+    })
+    await new Promise<void>((resolve, reject) => {
+      legacyServer.once("error", reject)
+      legacyServer.listen(0, "127.0.0.1", () => {
+        legacyServer.off("error", reject)
+        resolve()
+      })
+    })
+    const legacyPort = (legacyServer.address() as AddressInfo).port
+    cleanups.push(
+      () => new Promise<void>((resolve, reject) => legacyServer.close(err => (err ? reject(err) : resolve())))
+    )
+
+    const legacyUrlAgent = new AgentService({
+      workspaceService: fixture.workspaceService,
+      articleStore: fixture.articleStore,
+      proposalStore: fixture.proposalStore,
+      sseHub: fixture.sseHub,
+      getMcpEndpoint: () => ({ url: "http://127.0.0.1:3141/api/mcp", token: "never-leak-this-token" }),
+      opencodeUrl: `http://127.0.0.1:${legacyPort}`,
+    })
+    cleanups.push(() => legacyUrlAgent.close())
+
+    const legacyUrlStatus = await legacyUrlAgent.getStatus()
+    expect(legacyUrlStatus.state).toBe("unavailable")
+    expect(legacyUrlStatus.reason).toMatch(/v2/i)
+    expect(legacyUrlStatus.setupInstructions).toContain("opencode.ai/install")
+    expect(JSON.stringify(seenHeaders)).not.toContain("never-leak-this-token")
+
+    // 4. Local OpenCode v1 binary fails closed as `unavailable` instead of falling back to unenforced v1 SDK.
+    const fakeV1Bin = path.join(fixture.rootDir, ".loreloom", "fake-opencode-v1.sh")
+    await fs.writeFile(fakeV1Bin, "#!/bin/sh\necho '1.19.6'\n", { mode: 0o755 })
+    const legacyBinAgent = new AgentService({
+      workspaceService: fixture.workspaceService,
+      articleStore: fixture.articleStore,
+      proposalStore: fixture.proposalStore,
+      sseHub: fixture.sseHub,
+      getMcpEndpoint: () => ({ url: "http://127.0.0.1:3141/api/mcp", token: "tok" }),
+      binaryResolver: async () => fakeV1Bin,
+      opencodeUrl: null,
+    })
+    cleanups.push(() => legacyBinAgent.close())
+
+    const legacyBinStatus = await legacyBinAgent.getStatus()
+    expect(legacyBinStatus.state).toBe("unavailable")
+    expect(legacyBinStatus.reason).toMatch(/OpenCode v2 is required/i)
+    expect(legacyBinStatus.setupInstructions).toContain("opencode.ai/install")
+  })
+
+  it("aborts active turns on workspace switch and fences /api/mcp tool calls against stale workspaces plus supports CRLF selections", async () => {
+    const fixture = await createWorkspaceFixture()
+    cleanups.push(fixture.cleanup)
+
+    // Create a second workspace with the exact same article relative path (`posts/launch.md`).
+    const workspaceBRoot = await fs.mkdtemp(path.join(os.tmpdir(), "loreloom-workspace-b-"))
+    cleanups.push(() => fs.rm(workspaceBRoot, { recursive: true, force: true }))
+    await fs.mkdir(path.join(workspaceBRoot, "posts"), { recursive: true })
+    await fs.writeFile(
+      path.join(workspaceBRoot, "posts", "launch.md"),
+      "# Workspace B Launch\r\n\r\n## Why Local First\r\n\r\nWorkspace B content stays isolated.\r\n",
+      "utf8"
+    )
+
+    const workspaceARealRoot = await fs.realpath(fixture.rootDir)
+    const workspaceBRealRoot = await fs.realpath(workspaceBRoot)
+
+    const eventQueue = new MockEventQueue<Event>()
+    const abortedSessions: string[] = []
+    const mockClient: OpencodeClientLike = {
+      config: {
+        providers: async () => ({ data: { providers: createMockProviders(), default: {} } }),
+      },
+      session: {
+        create: async () => ({ data: { id: "ses_ws_a_1" } }),
+        messages: async () => ({ data: [] }),
+        promptAsync: async () => ({ data: undefined }),
+        abort: async opts => {
+          abortedSessions.push(opts.path.id)
+          return { data: true }
+        },
+      },
+      event: {
+        subscribe: async opts => ({ stream: eventQueue.stream(opts?.signal) }),
+      },
+    }
+
+    const agentService = new AgentService({
+      workspaceService: fixture.workspaceService,
+      articleStore: fixture.articleStore,
+      proposalStore: fixture.proposalStore,
+      sseHub: fixture.sseHub,
+      getMcpEndpoint: () => ({ url: "http://127.0.0.1:3141/api/mcp", token: fixture.mcpServer.getAuthToken() }),
+      binaryResolver: async () => "/mock/bin/opencode",
+      opencodeUrl: null,
+      opencodeFactory: async () => ({
+        client: mockClient,
+        serverUrl: "http://127.0.0.1:49991",
+        close: () => eventQueue.close(),
+      }),
+    })
+
+    const instance = createApp({
+      mode: "production",
+      heartbeatIntervalMs: 0,
+      sseHub: fixture.sseHub,
+      workspaceService: fixture.workspaceService,
+      articleStore: fixture.articleStore,
+      proposalStore: fixture.proposalStore,
+      mcpServer: fixture.mcpServer,
+      agentService,
+    })
+
+    const server = http.createServer(instance.app)
+    await new Promise<void>((resolve, reject) => {
+      server.once("error", reject)
+      server.listen(0, "127.0.0.1", () => {
+        server.off("error", reject)
+        resolve()
+      })
+    })
+    const { port } = server.address() as AddressInfo
+    instance.setBoundPort(port)
+    cleanups.push(async () => {
+      await instance.agentService.close()
+      await new Promise<void>((resolve, reject) => server.close(err => (err ? reject(err) : resolve())))
+    })
+
+    const baseUrl = `http://127.0.0.1:${port}`
+
+    // Start an active turn in Workspace A.
+    const startRes = await fetch(`${baseUrl}/api/agent/chat`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ path: "posts/launch.md", message: "Draft Workspace A section." }),
+    })
+    expect(startRes.status).toBe(202)
+
+    // Switch to Workspace B while Workspace A's turn is still in-flight.
+    const switchRes = await fetch(`${baseUrl}/api/workspace/open`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ path: workspaceBRoot }),
+    })
+    expect(switchRes.status).toBe(200)
+    expect(abortedSessions).toEqual(["ses_ws_a_1"])
+
+    const mcpHeadersBase = {
+      "Content-Type": "application/json",
+      Accept: "application/json, text/event-stream",
+      Authorization: `Bearer ${fixture.mcpServer.getAuthToken()}`,
+    }
+
+    // Late MCP tool call carrying Workspace A's header MUST be rejected without mutating Workspace B.
+    const staleToolRes = await fetch(`${baseUrl}/api/mcp`, {
+      method: "POST",
+      headers: {
+        ...mcpHeadersBase,
+        [LORELOOM_MCP_WORKSPACE_HEADER]: workspaceARealRoot,
+      },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 10,
+        method: "tools/call",
+        params: {
+          name: "update_blueprint",
+          arguments: {
+            articlePath: "posts/launch.md",
+            thesis: "Poisoned thesis from Workspace A",
+            operations: [],
+          },
+        },
+      }),
+    })
+    expect(staleToolRes.status).toBe(200)
+    const stalePayload = (await staleToolRes.json()) as {
+      result?: { isError?: boolean; content?: Array<{ text?: string }> }
+    }
+    expect(stalePayload.result).toMatchObject({ isError: true })
+    expect(stalePayload.result?.content?.[0]?.text).toMatch(/workspace mismatch/i)
+
+    // Missing workspace header on HTTP tool call is also rejected.
+    const missingHeaderRes = await fetch(`${baseUrl}/api/mcp`, {
+      method: "POST",
+      headers: mcpHeadersBase,
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 11,
+        method: "tools/call",
+        params: {
+          name: "get_blueprint",
+          arguments: { articlePath: "posts/launch.md" },
+        },
+      }),
+    })
+    const missingHeaderPayload = (await missingHeaderRes.json()) as {
+      result?: { isError?: boolean; content?: Array<{ text?: string }> }
+    }
+    expect(missingHeaderPayload.result).toMatchObject({ isError: true })
+    expect(missingHeaderPayload.result?.content?.[0]?.text).toMatch(/X-Loreloom-Workspace/i)
+
+    // Verify Workspace B's sidecar was untouched by Workspace A's stale MCP call.
+    const workspaceBSidecar = await fixture.articleStore.getSidecar("posts/launch.md")
+    expect(workspaceBSidecar.sidecar.thesis).toBe("")
+    expect(workspaceBSidecar.persisted).toBe(false)
+
+    // Matching Workspace B header succeeds, including LF selection against Workspace B's CRLF file.
+    const validCrlfSelectionRes = await fetch(`${baseUrl}/api/mcp`, {
+      method: "POST",
+      headers: {
+        ...mcpHeadersBase,
+        [LORELOOM_MCP_WORKSPACE_HEADER]: workspaceBRealRoot,
+      },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 12,
+        method: "tools/call",
+        params: {
+          name: "propose_selection_edit",
+          arguments: {
+            articlePath: "posts/launch.md",
+            originalText: "## Why Local First\n\nWorkspace B content stays isolated.",
+            replacementText: "## Why Local First\n\nWorkspace B content stays strictly fenced.",
+            rationale: "Verify CRLF selection matching under valid workspace fence.",
+          },
+        },
+      }),
+    })
+    const validSelectionPayload = (await validCrlfSelectionRes.json()) as {
+      result?: { isError?: boolean; content?: Array<{ text?: string }> }
+    }
+    expect(Boolean(validSelectionPayload.result?.isError)).toBe(false)
+    const parsedProposal = JSON.parse(validSelectionPayload.result?.content?.[0]?.text ?? "{}") as {
+      matchCount?: number
+      status?: string
+    }
+    expect(parsedProposal).toMatchObject({ matchCount: 1, status: "pending" })
+
+    // Also verify AgentService.syncWorkspaceScope aborts active turns on direct workspaceService.openWorkspace().
+    await agentService.sendMessage({
+      path: "posts/launch.md",
+      message: "Active turn in Workspace B before direct switch.",
+    })
+    await fixture.workspaceService.openWorkspace(fixture.rootDir)
+    await agentService.getStatus()
+    await waitForCondition(() => abortedSessions.length === 2)
+    expect(abortedSessions).toEqual(["ses_ws_a_1", "ses_ws_a_1"])
+  })
+
+  it("deterministically returns 409 for simultaneous sendMessage calls on the same article (H10)", async () => {
+    const fixture = await createWorkspaceFixture()
+    cleanups.push(fixture.cleanup)
+
+    const eventQueue = new MockEventQueue<Event>()
+    let createCalls = 0
+    const mockClient: OpencodeClientLike = {
+      config: {
+        providers: async () => ({ data: { providers: createMockProviders(), default: {} } }),
+      },
+      session: {
+        create: async () => {
+          createCalls += 1
+          await new Promise(resolve => setTimeout(resolve, 40))
+          return { data: { id: `ses_race_${createCalls}` } }
+        },
+        messages: async () => ({ data: [] }),
+        promptAsync: async () => ({ data: undefined }),
+        abort: async () => ({ data: true }),
+      },
+      event: {
+        subscribe: async opts => ({ stream: eventQueue.stream(opts?.signal) }),
+      },
+    }
+
+    const agentService = new AgentService({
+      workspaceService: fixture.workspaceService,
+      articleStore: fixture.articleStore,
+      proposalStore: fixture.proposalStore,
+      sseHub: fixture.sseHub,
+      getMcpEndpoint: () => ({ url: "http://127.0.0.1:3141/api/mcp", token: "tok" }),
+      binaryResolver: async () => "/mock/bin/opencode",
+      opencodeUrl: null,
+      opencodeFactory: async () => {
+        await new Promise(resolve => setTimeout(resolve, 30))
+        return {
+          client: mockClient,
+          serverUrl: "http://127.0.0.1:49992",
+          close: () => eventQueue.close(),
+        }
+      },
+    })
+
+    const instance = createApp({
+      mode: "production",
+      heartbeatIntervalMs: 0,
+      sseHub: fixture.sseHub,
+      workspaceService: fixture.workspaceService,
+      articleStore: fixture.articleStore,
+      proposalStore: fixture.proposalStore,
+      mcpServer: fixture.mcpServer,
+      agentService,
+    })
+
+    const server = http.createServer(instance.app)
+    await new Promise<void>((resolve, reject) => {
+      server.once("error", reject)
+      server.listen(0, "127.0.0.1", () => {
+        server.off("error", reject)
+        resolve()
+      })
+    })
+    const { port } = server.address() as AddressInfo
+    instance.setBoundPort(port)
+    cleanups.push(async () => {
+      await instance.agentService.close()
+      await new Promise<void>((resolve, reject) => server.close(err => (err ? reject(err) : resolve())))
+    })
+
+    const baseUrl = `http://127.0.0.1:${port}`
+    const [res1, res2] = await Promise.all([
+      fetch(`${baseUrl}/api/agent/chat`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ path: "posts/launch.md", message: "First simultaneous turn." }),
+      }),
+      fetch(`${baseUrl}/api/agent/chat`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ path: "posts/launch.md", message: "Second simultaneous turn." }),
+      }),
+    ])
+
+    const statuses = [res1.status, res2.status].toSorted((a, b) => a - b)
+    expect(statuses).toEqual([202, 409])
+    expect(createCalls).toBe(1)
+  })
+
+  it("finalizes active turns on unexpected SSE drop, auto-resubscribes for subsequent turns (H6), and enforces per-turn inactivity watchdog", async () => {
+    const fixture = await createWorkspaceFixture()
+    cleanups.push(fixture.cleanup)
+
+    const queues: Array<MockEventQueue<Event>> = []
+    const abortedSessions: string[] = []
+    let promptCount = 0
+
+    const mockClient: OpencodeClientLike = {
+      config: {
+        providers: async () => ({ data: { providers: createMockProviders(), default: {} } }),
+      },
+      session: {
+        create: async () => ({ data: { id: "ses_sse_recovery_1" } }),
+        messages: async () => ({ data: [] }),
+        promptAsync: async () => {
+          promptCount += 1
+          return { data: undefined }
+        },
+        abort: async opts => {
+          abortedSessions.push(opts.path.id)
+          return { data: true }
+        },
+      },
+      event: {
+        subscribe: async opts => {
+          const queue = new MockEventQueue<Event>()
+          queues.push(queue)
+          return { stream: queue.stream(opts?.signal) }
+        },
+      },
+    }
+
+    const agentService = new AgentService({
+      workspaceService: fixture.workspaceService,
+      articleStore: fixture.articleStore,
+      proposalStore: fixture.proposalStore,
+      sseHub: fixture.sseHub,
+      getMcpEndpoint: () => ({ url: "http://127.0.0.1:3141/api/mcp", token: "tok" }),
+      binaryResolver: async () => "/mock/bin/opencode",
+      opencodeUrl: null,
+      turnInactivityTimeoutMs: 120,
+      eventStreamReconnectDelaysMs: [15, 30, 60],
+      opencodeFactory: async () => ({
+        client: mockClient,
+        serverUrl: "http://127.0.0.1:49993",
+        close: () => {
+          for (const queue of queues) {
+            queue.close()
+          }
+        },
+      }),
+    })
+    cleanups.push(() => agentService.close())
+
+    await agentService.getStatus()
+    await waitForCondition(() => queues.length === 1)
+
+    // 1. Start Turn 1, then kill SSE stream #1 mid-turn.
+    await agentService.sendMessage({
+      path: "posts/launch.md",
+      message: "Turn 1 interrupted by SSE drop.",
+    })
+    await waitForCondition(() => promptCount === 1)
+
+    queues[0]?.close()
+
+    await waitForCondition(() =>
+      fixture.events.some(
+        item =>
+          item.event === "agent:status" &&
+          item.data.path === "posts/launch.md" &&
+          item.data.status === "error" &&
+          !item.data.isBusy
+      )
+    )
+
+    const chatAfterDrop = await agentService.getChatState("posts/launch.md")
+    expect(chatAfterDrop.isBusy).toBe(false)
+    expect(chatAfterDrop.messages[chatAfterDrop.messages.length - 1]?.status).toBe("error")
+
+    // 2. AgentService automatically resubscribes without /api/agent/reconnect, so Turn 2 succeeds cleanly.
+    await waitForCondition(() => queues.length === 2)
+    fixture.events.length = 0
+
+    await agentService.sendMessage({
+      path: "posts/launch.md",
+      message: "Turn 2 after automatic SSE reconnect.",
+    })
+    await waitForCondition(() => promptCount === 2)
+
+    queues[1]?.push({
+      type: "message.part.updated",
+      properties: {
+        part: {
+          id: "prt_after_reconnect",
+          sessionID: "ses_sse_recovery_1",
+          messageID: "oc_msg_after_reconnect",
+          type: "text",
+          text: "Recovered stream response.",
+        },
+        delta: "Recovered stream response.",
+      },
+    })
+    queues[1]?.push({
+      type: "session.idle",
+      properties: { sessionID: "ses_sse_recovery_1" },
+    })
+
+    await waitForCondition(() =>
+      fixture.events.some(
+        item =>
+          item.event === "agent:status" &&
+          item.data.path === "posts/launch.md" &&
+          item.data.status === "idle" &&
+          !item.data.isBusy
+      )
+    )
+
+    const chatAfterRecovery = await agentService.getChatState("posts/launch.md")
+    expect(chatAfterRecovery.isBusy).toBe(false)
+    expect(chatAfterRecovery.messages[chatAfterRecovery.messages.length - 1]?.text).toBe("Recovered stream response.")
+    expect(chatAfterRecovery.messages[chatAfterRecovery.messages.length - 1]?.status).toBe("completed")
+
+    // 3. Silent hang triggers per-turn inactivity watchdog, aborts session, and finalizes turn with error.
+    fixture.events.length = 0
+    await agentService.sendMessage({
+      path: "posts/launch.md",
+      message: "Turn 3 that hangs silently.",
+    })
+
+    await waitForCondition(() =>
+      fixture.events.some(
+        item =>
+          item.event === "agent:status" &&
+          item.data.path === "posts/launch.md" &&
+          item.data.status === "error" &&
+          !item.data.isBusy
+      )
+    )
+    const chatAfterWatchdog = await agentService.getChatState("posts/launch.md")
+    expect(chatAfterWatchdog.isBusy).toBe(false)
+    expect(chatAfterWatchdog.messages[chatAfterWatchdog.messages.length - 1]?.status).toBe("error")
+    expect(chatAfterWatchdog.messages[chatAfterWatchdog.messages.length - 1]?.error).toMatch(/timed out/i)
+    expect(abortedSessions).toContain("ses_sse_recovery_1")
   })
 })

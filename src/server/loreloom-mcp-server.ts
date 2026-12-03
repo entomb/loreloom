@@ -1,4 +1,6 @@
 import crypto from "node:crypto"
+import fs from "node:fs/promises"
+import path from "node:path"
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js"
 import type { Request, RequestHandler, Response } from "express"
@@ -9,14 +11,26 @@ import type { ProposalStore } from "./proposal-store.js"
 import { orderBlueprintNodesPreOrder, SectionReconciler } from "./section-reconciler.js"
 import type { SkillsService } from "./skills-service.js"
 import type { SseHub } from "./sse-hub.js"
+import { readPackageVersion } from "./update-service.js"
 import type { WorkspaceService } from "./workspace-service.js"
 
 const MCP_SERVER_NAME = "loreloom"
-const MCP_SERVER_VERSION = "0.1.0"
+const MCP_SERVER_VERSION = readPackageVersion()
 const ATX_HEADING_LINE_RE = /^ {0,3}#{1,6}[ \t]+(.+?)(?:[ \t]+#+[ \t]*)?$/
 
 /** Number of Loreloom MCP tools registered on every server instance. */
 export const LORELOOM_MCP_TOOL_COUNT = 6
+
+/** HTTP header carrying the canonical workspace root that fences `/api/mcp` tool calls. */
+export const LORELOOM_MCP_WORKSPACE_HEADER = "x-loreloom-workspace"
+
+export interface CreateMcpServerOptions {
+  /**
+   * Canonical workspace root fencing tool calls for this MCP server instance.
+   * Omitted (`undefined`) only for direct in-process `InMemoryTransport` usage.
+   */
+  expectedWorkspaceRoot?: string
+}
 
 export interface LoreloomMcpServerOptions {
   workspaceService: WorkspaceService
@@ -344,10 +358,11 @@ export class LoreloomMcpServer {
   }
 
   /**
-   * Builds a configured `McpServer` instance with all 5 Loreloom tools registered.
+   * Builds a configured `McpServer` instance with all 6 Loreloom tools registered.
    * Suitable for both per-request Streamable HTTP transport and `InMemoryTransport` tests.
    */
-  createMcpServer(): McpServer {
+  createMcpServer(options: CreateMcpServerOptions = {}): McpServer {
+    const { expectedWorkspaceRoot } = options
     const server = new McpServer({
       name: MCP_SERVER_NAME,
       version: MCP_SERVER_VERSION,
@@ -371,6 +386,7 @@ export class LoreloomMcpServer {
       },
       async ({ articlePath, includeProse }) => {
         try {
+          this.assertWorkspaceFence(expectedWorkspaceRoot)
           const result = await this.handleGetBlueprint(articlePath, includeProse ?? true)
           return formatToolJson(result)
         } catch (error) {
@@ -395,6 +411,7 @@ export class LoreloomMcpServer {
       },
       async ({ articlePath, thesis, operations }) => {
         try {
+          this.assertWorkspaceFence(expectedWorkspaceRoot)
           const result = await this.handleUpdateBlueprint(articlePath, operations, thesis)
           return formatToolJson(result)
         } catch (error) {
@@ -416,6 +433,7 @@ export class LoreloomMcpServer {
       },
       async ({ articlePath, nodeId }) => {
         try {
+          this.assertWorkspaceFence(expectedWorkspaceRoot)
           const result = await this.handleGetSection(articlePath, nodeId)
           return formatToolJson(result)
         } catch (error) {
@@ -441,6 +459,7 @@ export class LoreloomMcpServer {
       },
       async args => {
         try {
+          this.assertWorkspaceFence(expectedWorkspaceRoot)
           const result = await this.handleProposeSectionEdit(args)
           return formatToolJson(result)
         } catch (error) {
@@ -464,6 +483,7 @@ export class LoreloomMcpServer {
       },
       async args => {
         try {
+          this.assertWorkspaceFence(expectedWorkspaceRoot)
           const result = await this.handleProposeSelectionEdit(args)
           return formatToolJson(result)
         } catch (error) {
@@ -484,6 +504,7 @@ export class LoreloomMcpServer {
       },
       async ({ skillId }) => {
         try {
+          this.assertWorkspaceFence(expectedWorkspaceRoot)
           const result = await this.handleReadSkill(skillId)
           return formatToolJson(result)
         } catch (error) {
@@ -517,8 +538,30 @@ export class LoreloomMcpServer {
     await Promise.all(closing)
   }
 
+  private assertWorkspaceFence(expectedWorkspaceRoot: string | undefined): void {
+    if (expectedWorkspaceRoot === undefined) {
+      return
+    }
+    if (!expectedWorkspaceRoot) {
+      throw new Error("Missing X-Loreloom-Workspace header: MCP tool calls must target the active Loreloom workspace.")
+    }
+    const currentRealRoot = this.workspaceService.getRealRoot()
+    if (!currentRealRoot || expectedWorkspaceRoot !== currentRealRoot) {
+      throw new Error(
+        "Workspace mismatch: MCP tool call targets a different workspace than the one currently open in Loreloom."
+      )
+    }
+  }
+
   private async handleStreamableHttpRequest(req: Request, res: Response): Promise<void> {
-    const server = this.createMcpServer()
+    const rawWorkspaceHeader = req.headers[LORELOOM_MCP_WORKSPACE_HEADER]
+    const headerValue = Array.isArray(rawWorkspaceHeader) ? rawWorkspaceHeader[0] : rawWorkspaceHeader
+    const trimmedHeader = typeof headerValue === "string" ? headerValue.trim() : ""
+    const expectedWorkspaceRoot = trimmedHeader
+      ? await fs.realpath(trimmedHeader).catch(() => path.resolve(trimmedHeader))
+      : ""
+
+    const server = this.createMcpServer({ expectedWorkspaceRoot })
     const transport = new StreamableHTTPServerTransport({
       sessionIdGenerator: undefined,
       enableJsonResponse: true,
@@ -755,7 +798,11 @@ export class LoreloomMcpServer {
   }) {
     const { articlePath, originalText, replacementText, rationale } = params
     const file = await this.workspaceService.readFile(articlePath)
-    const matchCount = countOccurrences(file.content, originalText)
+    let matchCount = countOccurrences(file.content, originalText)
+    // Match ProposalStore's CRLF fallback when an LF selection targets a CRLF file on disk.
+    if (matchCount === 0 && file.content.includes("\r\n") && !originalText.includes("\r\n")) {
+      matchCount = countOccurrences(file.content, originalText.replaceAll("\n", "\r\n"))
+    }
     if (matchCount === 0) {
       throw new Error(
         `originalText was not found verbatim in ${file.path}. Read the article file and pass the exact text to replace.`

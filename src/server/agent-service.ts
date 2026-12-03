@@ -1,11 +1,10 @@
 import { spawn } from "node:child_process"
+import type { ChildProcess } from "node:child_process"
 import crypto from "node:crypto"
 import fs from "node:fs/promises"
 import net from "node:net"
 import os from "node:os"
 import path from "node:path"
-import { createOpencodeClient } from "@opencode-ai/sdk"
-import type { Config, Event, Message, Part, Provider, ToolPart } from "@opencode-ai/sdk"
 import type {
   AgentChatResponse,
   AgentStatusResponse,
@@ -32,7 +31,8 @@ import type {
 import type { ArticleStore } from "./article-store.js"
 import { LORELOOM_MCP_TOOL_COUNT } from "./loreloom-mcp-server.js"
 import { compareModelsNewestFirst, inferModelFamilyGroup, ModelCatalogService } from "./model-catalog-service.js"
-import { OpencodeV2Client } from "./opencode-v2-client.js"
+import type { Event, McpEndpointInfo, OpencodeClientLike, Part, Provider, ToolPart } from "./opencode-types.js"
+import { isLoopbackHttpUrl, OpencodeV2Client } from "./opencode-v2-client.js"
 import type { ProposalStore } from "./proposal-store.js"
 import type { SectionReconciler } from "./section-reconciler.js"
 import type { SettingsService } from "./settings-service.js"
@@ -41,8 +41,14 @@ import type { SseHub } from "./sse-hub.js"
 import type { WorkspaceService } from "./workspace-service.js"
 import { WorkspaceError } from "./workspace-service.js"
 
+export type { McpEndpointInfo, OpencodeClientLike } from "./opencode-types.js"
+
 const OPENCODE_STARTUP_TIMEOUT_MS = 15_000
 const MCP_TOOL_TIMEOUT_MS = 15_000
+const DEFAULT_TURN_INACTIVITY_TIMEOUT_MS = 120_000
+const DEFAULT_EVENT_STREAM_RECONNECT_DELAYS_MS: readonly number[] = [500, 1_000, 2_000, 5_000]
+const MAX_STARTUP_OUTPUT_CHARS = 16_384
+const MAX_TRACKED_MESSAGE_ROLES = 2_000
 const MAX_SKILL_BODY_CHARS = 4_000
 const MAX_TOTAL_SKILLS_CHARS = 12_000
 const MAX_TURN_SKILL_IDS = 20
@@ -50,6 +56,55 @@ const USER_ACTION_MARKER = "[LORELOOM_USER_ACTION]"
 const USER_MESSAGE_MARKER = "[LORELOOM_USER_PROMPT]\n"
 
 const VALID_USER_ACTION_KINDS = new Set<ChatUserActionKind>(CHAT_USER_ACTION_KINDS)
+
+class OpencodeUnavailableError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = "OpencodeUnavailableError"
+  }
+}
+
+function terminateChildProcess(proc: ChildProcess, force = false): void {
+  if (proc.exitCode !== null) {
+    return
+  }
+  if (process.platform === "win32" && proc.pid) {
+    // Use taskkill /T /F so cmd.exe wrapper processes for .cmd/.bat shims terminate cleanly with their children.
+    const args = ["/PID", String(proc.pid), "/T", ...(force ? ["/F"] : [])]
+    const killer = spawn("taskkill", args, { stdio: "ignore", windowsHide: true })
+    killer.on("error", () => {
+      try {
+        proc.kill(force ? "SIGKILL" : "SIGTERM")
+      } catch {
+        // Ignore if process already exited.
+      }
+    })
+    return
+  }
+  try {
+    proc.kill(force ? "SIGKILL" : "SIGTERM")
+  } catch {
+    // Ignore if process already exited.
+  }
+}
+
+function waitWithAbort(ms: number, signal: AbortSignal): Promise<void> {
+  if (signal.aborted || ms <= 0) {
+    return Promise.resolve()
+  }
+  return new Promise(resolve => {
+    const onAbort = (): void => {
+      clearTimeout(timer)
+      resolve()
+    }
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", onAbort)
+      resolve()
+    }, ms)
+    timer.unref?.()
+    signal.addEventListener("abort", onAbort, { once: true })
+  })
+}
 
 function normalizeTurnSkillIds(raw: unknown): string[] {
   if (!Array.isArray(raw)) {
@@ -83,65 +138,7 @@ const PREFERRED_FLASH_MODELS = [
 ]
 
 const SETUP_INSTRUCTIONS =
-  "Install OpenCode (`curl -fsSL https://opencode.ai/install | bash`), authenticate at least one provider (`opencode auth login`), and click Retry. You can also point Loreloom at a running server via OPENCODE_URL."
-
-export interface McpEndpointInfo {
-  url: string
-  token: string
-}
-
-/** Narrow client seam matching the subset of `@opencode-ai/sdk` `OpencodeClient` used by `AgentService`. */
-export interface OpencodeClientLike {
-  config: {
-    providers: (options?: { query?: { directory?: string } }) => Promise<{
-      data?: { providers: Array<Provider>; default: Record<string, string> }
-      error?: unknown
-    }>
-  }
-  session: {
-    create: (options?: {
-      body?: { title?: string }
-      query?: { directory?: string }
-    }) => Promise<{ data?: { id: string }; error?: unknown }>
-    messages: (options: {
-      path: { id: string }
-      query?: { directory?: string }
-    }) => Promise<{ data?: Array<{ info: Message; parts: Array<Part> }>; error?: unknown }>
-    prompt?: (options: {
-      path: { id: string }
-      query?: { directory?: string }
-      body?: {
-        model?: AgentModelRef
-        system?: string
-        parts: Array<{ type: "text"; text: string }>
-      }
-    }) => Promise<{ data?: { info: Message; parts: Array<Part> }; error?: unknown }>
-    promptAsync?: (options: {
-      path: { id: string }
-      query?: { directory?: string }
-      body?: {
-        model?: AgentModelRef
-        system?: string
-        parts: Array<{ type: "text"; text: string }>
-      }
-    }) => Promise<{ data?: unknown; error?: unknown }>
-    abort: (options: {
-      path: { id: string }
-      query?: { directory?: string }
-    }) => Promise<{ data?: boolean; error?: unknown }>
-  }
-  event: {
-    subscribe: (options?: {
-      query?: { directory?: string }
-      signal?: AbortSignal
-    }) => Promise<{ stream: AsyncGenerator<Event, unknown, unknown> }>
-  }
-  global?: {
-    event: (options?: {
-      signal?: AbortSignal
-    }) => Promise<{ stream: AsyncGenerator<{ directory: string; payload: Event } | Event, unknown, unknown> }>
-  }
-}
+  "Install or upgrade OpenCode v2 (`curl -fsSL https://opencode.ai/install | bash`), authenticate at least one provider (`opencode auth login`), and click Retry. You can also point Loreloom at a local loopback v2 server via OPENCODE_URL."
 
 export interface OpencodeRuntimeHandle {
   client: OpencodeClientLike
@@ -172,6 +169,10 @@ export interface AgentServiceOptions {
   opencodeFactory?: OpencodeRuntimeFactory
   binaryResolver?: () => Promise<string | null>
   opencodeUrl?: string | null
+  /** Per-turn inactivity timeout in milliseconds before finalizing a silent turn as error. */
+  turnInactivityTimeoutMs?: number
+  /** Bounded backoff delays (ms) between automatic OpenCode SSE resubscribe attempts. */
+  eventStreamReconnectDelaysMs?: readonly number[]
 }
 
 /** Compact enabled-skill payload injected into system instructions when writer enables skills. */
@@ -191,6 +192,7 @@ interface ActiveTurnState {
   /** Ordered map of OpenCode text part ID -> full text so multi-step tool turns concatenate cleanly. */
   textParts: Map<string, string>
   cancelled: boolean
+  inactivityTimer: NodeJS.Timeout | null
 }
 
 interface ArticleThreadState {
@@ -950,6 +952,8 @@ export class AgentService {
   private readonly usesDefaultFactory: boolean
   private readonly binaryResolver: () => Promise<string | null>
   private readonly explicitOpencodeUrl: string | null
+  private readonly turnInactivityTimeoutMs: number
+  private readonly eventStreamReconnectDelaysMs: readonly number[]
 
   private runtime: OpencodeRuntimeHandle | null = null
   private startPromise: Promise<void> | null = null
@@ -967,8 +971,9 @@ export class AgentService {
   private workspaceModelsStale = false
   private readonly threads = new Map<string, ArticleThreadState>()
   private readonly activeTurns = new Map<string, ActiveTurnState>()
+  private readonly pendingTurnPaths = new Set<string>()
   private readonly sessionToArticlePath = new Map<string, string>()
-  private readonly messageRoles = new Map<string, "user" | "assistant">()
+  private readonly messageRoles = new Map<string, { role: "user" | "assistant"; sessionId: string }>()
   private disposed = false
 
   constructor(options: AgentServiceOptions) {
@@ -983,6 +988,11 @@ export class AgentService {
     this.binaryResolver = options.binaryResolver ?? (() => resolveOpencodeBinary())
     this.explicitOpencodeUrl =
       options.opencodeUrl !== undefined ? options.opencodeUrl : (process.env.OPENCODE_URL?.trim() ?? null)
+    this.turnInactivityTimeoutMs = options.turnInactivityTimeoutMs ?? DEFAULT_TURN_INACTIVITY_TIMEOUT_MS
+    this.eventStreamReconnectDelaysMs =
+      options.eventStreamReconnectDelaysMs && options.eventStreamReconnectDelaysMs.length > 0
+        ? options.eventStreamReconnectDelaysMs
+        : DEFAULT_EVENT_STREAM_RECONNECT_DELAYS_MS
     this.usesDefaultFactory = options.opencodeFactory === undefined
     this.opencodeFactory = options.opencodeFactory ?? (params => this.createDefaultRuntime(params))
   }
@@ -1039,6 +1049,8 @@ export class AgentService {
       turn.cancelled = true
       this.finalizeTurn(turn, "cancelled")
     }
+    this.pendingTurnPaths.clear()
+    this.messageRoles.clear()
 
     if (this.eventStreamAbort) {
       this.eventStreamAbort.abort()
@@ -1131,160 +1143,182 @@ export class AgentService {
       throw new WorkspaceError("Chat message cannot be empty.", 400)
     }
 
+    const workspaceAtStart = this.activeWorkspacePath
     const article = await this.articleStore.getSidecar(request.path)
     const posixPath = article.sidecar.filePath
 
-    if (this.activeTurns.has(posixPath)) {
+    // Synchronously reserve the per-article turn slot before any further awaits to prevent concurrent-send races.
+    if (this.activeTurns.has(posixPath) || this.pendingTurnPaths.has(posixPath)) {
       throw new WorkspaceError(
         "An agent turn is already active for this article. Cancel or wait for it to finish.",
         409
       )
     }
+    this.pendingTurnPaths.add(posixPath)
 
-    await this.ensureRuntimeSafe()
-    if (!this.runtime) {
-      throw new WorkspaceError(
-        this.statusReason ?? "OpenCode runtime is unavailable. Install and authenticate OpenCode to start chatting.",
-        503
-      )
-    }
+    try {
+      await this.ensureRuntimeSafe()
+      if (!this.runtime) {
+        throw new WorkspaceError(
+          this.statusReason ?? "OpenCode runtime is unavailable. Install and authenticate OpenCode to start chatting.",
+          503
+        )
+      }
 
-    const currentSettings = this.settingsService
-      ? await this.settingsService
-          .getSettings()
-          .then(res => res.settings)
-          .catch(() => null)
-      : null
-
-    const target: ChatTarget = request.target ?? { kind: "article" }
-    const action = normalizeChatUserAction(request.action)
-    const disabledProviders = currentSettings?.agent.disabledProviders ?? []
-    const disabledProviderSet = new Set(disabledProviders.map(id => id.trim().toLowerCase()).filter(Boolean))
-    const configuredDefault = currentSettings?.agent.defaultModel ?? null
-    const enabledConfiguredDefault =
-      configuredDefault && !disabledProviderSet.has(configuredDefault.providerID.trim().toLowerCase())
-        ? configuredDefault
+      const currentSettings = this.settingsService
+        ? await this.settingsService
+            .getSettings()
+            .then(res => res.settings)
+            .catch(() => null)
         : null
-    const autoDefault =
-      this.models.length > 0
-        ? selectDefaultModel(this.models, this.providerDefaults, disabledProviders)
-        : this.defaultModel
-    const selectedModel = request.model ?? enabledConfiguredDefault ?? autoDefault ?? undefined
-    const workspacePath = this.workspaceService.getCurrentWorkspace()?.path ?? null
 
-    // Ensure durable session ID persisted in `.loreloom/articles/<id>.json`.
-    let sessionId = article.sidecar.opencodeSessionId
-    if (!sessionId) {
-      sessionId = await this.createAndPersistSession(posixPath, workspacePath)
-    }
+      if (this.disposed || this.activeWorkspacePath !== workspaceAtStart) {
+        throw new WorkspaceError("Workspace changed before agent turn could start.", 409)
+      }
 
-    const thread = this.getOrCreateThread(posixPath, sessionId)
-    thread.sessionId = sessionId
-    thread.hydratedFromSessionId = sessionId
-    this.sessionToArticlePath.set(sessionId, posixPath)
+      const target: ChatTarget = request.target ?? { kind: "article" }
+      const action = normalizeChatUserAction(request.action)
+      const disabledProviders = currentSettings?.agent.disabledProviders ?? []
+      const disabledProviderSet = new Set(disabledProviders.map(id => id.trim().toLowerCase()).filter(Boolean))
+      const configuredDefault = currentSettings?.agent.defaultModel ?? null
+      const enabledConfiguredDefault =
+        configuredDefault && !disabledProviderSet.has(configuredDefault.providerID.trim().toLowerCase())
+          ? configuredDefault
+          : null
+      const autoDefault =
+        this.models.length > 0
+          ? selectDefaultModel(this.models, this.providerDefaults, disabledProviders)
+          : this.defaultModel
+      const selectedModel = request.model ?? enabledConfiguredDefault ?? autoDefault ?? undefined
+      const workspacePath = this.workspaceService.getCurrentWorkspace()?.path ?? null
 
-    const now = new Date().toISOString()
-    const userMessage: ChatMessage = {
-      id: generateLocalId("msg_u"),
-      role: "user",
-      text: messageText,
-      createdAt: now,
-      completedAt: now,
-      status: "completed",
-      model: selectedModel,
-      target,
-      ...(action ? { action } : {}),
-      tools: [],
-    }
+      // Ensure durable session ID persisted in `.loreloom/articles/<id>.json`.
+      // Rotate persisted sessions not created by this hardened v2 client so static deny rules always apply.
+      let sessionId = article.sidecar.opencodeSessionId
+      const requiresHardenedRotation =
+        sessionId !== null &&
+        this.runtime.client instanceof OpencodeV2Client &&
+        !this.runtime.client.isOwnedSession(sessionId)
+      if (!sessionId || requiresHardenedRotation) {
+        sessionId = await this.createAndPersistSession(posixPath, workspacePath)
+      }
 
-    const assistantMessageId = generateLocalId("msg_a")
-    const assistantMessage: ChatMessage = {
-      id: assistantMessageId,
-      role: "assistant",
-      text: "",
-      createdAt: now,
-      status: "streaming",
-      model: selectedModel,
-      target,
-      tools: [],
-    }
+      const turnSkillIds = normalizeTurnSkillIds(request.skillIds)
+      const activeSkills = this.skillsService
+        ? await this.skillsService.getActiveSkills(turnSkillIds).catch(() => [])
+        : []
 
-    thread.messages.push(userMessage, assistantMessage)
+      if (this.disposed || this.activeWorkspacePath !== workspaceAtStart) {
+        throw new WorkspaceError("Workspace changed before agent turn could start.", 409)
+      }
 
-    const turn: ActiveTurnState = {
-      articlePath: posixPath,
-      sessionId,
-      assistantMessageId,
-      opencodeAssistantMessageId: null,
-      promptText: messageText,
-      textParts: new Map(),
-      cancelled: false,
-    }
-    this.activeTurns.set(posixPath, turn)
+      const thread = this.getOrCreateThread(posixPath, sessionId)
+      thread.sessionId = sessionId
+      thread.hydratedFromSessionId = sessionId
+      this.sessionToArticlePath.set(sessionId, posixPath)
 
-    this.sseHub.broadcast("agent:message", {
-      path: posixPath,
-      sessionId,
-      message: {
-        ...userMessage,
-        ...(userMessage.action ? { action: { ...userMessage.action } } : {}),
+      const now = new Date().toISOString()
+      const userMessage: ChatMessage = {
+        id: generateLocalId("msg_u"),
+        role: "user",
+        text: messageText,
+        createdAt: now,
+        completedAt: now,
+        status: "completed",
+        model: selectedModel,
+        target,
+        ...(action ? { action } : {}),
         tools: [],
-      },
-      timestamp: now,
-    })
-    this.sseHub.broadcast("agent:message", {
-      path: posixPath,
-      sessionId,
-      message: { ...assistantMessage, tools: [] },
-      timestamp: now,
-    })
-    this.sseHub.broadcast("agent:status", {
-      path: posixPath,
-      sessionId,
-      isBusy: true,
-      messageId: assistantMessageId,
-      status: "busy",
-      timestamp: now,
-    })
+      }
 
-    const turnSkillIds = normalizeTurnSkillIds(request.skillIds)
-    const activeSkills = this.skillsService
-      ? await this.skillsService.getActiveSkills(turnSkillIds).catch(() => [])
-      : []
-
-    const { system, prompt } = buildAgentTurnPrompts({
-      workspacePath,
-      article,
-      target,
-      userMessage: messageText,
-      action,
-      customSystemInstructions: currentSettings?.agent.customSystemInstructions,
-      activeSkills: activeSkills.map(item => ({
-        id: item.skill.id,
-        name: item.skill.name,
-        description: item.skill.description,
-        body: item.body,
-      })),
-    })
-
-    // Dispatch asynchronously so the HTTP response returns promptly while SSE carries live streaming.
-    void this.dispatchTurnPrompt(turn, {
-      workspacePath,
-      system,
-      prompt,
-      model: selectedModel,
-    })
-
-    return {
-      path: posixPath,
-      sessionId,
-      userMessage: {
-        ...userMessage,
-        ...(userMessage.action ? { action: { ...userMessage.action } } : {}),
+      const assistantMessageId = generateLocalId("msg_a")
+      const assistantMessage: ChatMessage = {
+        id: assistantMessageId,
+        role: "assistant",
+        text: "",
+        createdAt: now,
+        status: "streaming",
+        model: selectedModel,
+        target,
         tools: [],
-      },
-      assistantMessageId,
-      isBusy: true,
+      }
+
+      thread.messages.push(userMessage, assistantMessage)
+
+      const turn: ActiveTurnState = {
+        articlePath: posixPath,
+        sessionId,
+        assistantMessageId,
+        opencodeAssistantMessageId: null,
+        promptText: messageText,
+        textParts: new Map(),
+        cancelled: false,
+        inactivityTimer: null,
+      }
+      this.activeTurns.set(posixPath, turn)
+      this.armTurnWatchdog(turn)
+
+      this.sseHub.broadcast("agent:message", {
+        path: posixPath,
+        sessionId,
+        message: {
+          ...userMessage,
+          ...(userMessage.action ? { action: { ...userMessage.action } } : {}),
+          tools: [],
+        },
+        timestamp: now,
+      })
+      this.sseHub.broadcast("agent:message", {
+        path: posixPath,
+        sessionId,
+        message: { ...assistantMessage, tools: [] },
+        timestamp: now,
+      })
+      this.sseHub.broadcast("agent:status", {
+        path: posixPath,
+        sessionId,
+        isBusy: true,
+        messageId: assistantMessageId,
+        status: "busy",
+        timestamp: now,
+      })
+
+      const { system, prompt } = buildAgentTurnPrompts({
+        workspacePath,
+        article,
+        target,
+        userMessage: messageText,
+        action,
+        customSystemInstructions: currentSettings?.agent.customSystemInstructions,
+        activeSkills: activeSkills.map(item => ({
+          id: item.skill.id,
+          name: item.skill.name,
+          description: item.skill.description,
+          body: item.body,
+        })),
+      })
+
+      // Dispatch asynchronously so the HTTP response returns promptly while SSE carries live streaming.
+      void this.dispatchTurnPrompt(turn, {
+        workspacePath,
+        system,
+        prompt,
+        model: selectedModel,
+      })
+
+      return {
+        path: posixPath,
+        sessionId,
+        userMessage: {
+          ...userMessage,
+          ...(userMessage.action ? { action: { ...userMessage.action } } : {}),
+          tools: [],
+        },
+        assistantMessageId,
+        isBusy: true,
+      }
+    } finally {
+      this.pendingTurnPaths.delete(posixPath)
     }
   }
 
@@ -1325,7 +1359,7 @@ export class AgentService {
     const article = await this.articleStore.getSidecar(articlePath)
     const posixPath = article.sidecar.filePath
 
-    if (this.activeTurns.has(posixPath)) {
+    if (this.activeTurns.has(posixPath) || this.pendingTurnPaths.has(posixPath)) {
       throw new WorkspaceError(
         "Cannot reset chat session while an agent turn is active. Cancel or wait for it to finish.",
         409
@@ -1342,9 +1376,20 @@ export class AgentService {
 
     if (previousSessionId) {
       this.sessionToArticlePath.delete(previousSessionId)
+      this.clearMessageRolesForSession(previousSessionId)
+      if (this.runtime?.client instanceof OpencodeV2Client) {
+        this.runtime.client.unregisterOwnedSession(previousSessionId)
+      }
     }
     if (existingThread?.sessionId && existingThread.sessionId !== previousSessionId) {
       this.sessionToArticlePath.delete(existingThread.sessionId)
+      this.clearMessageRolesForSession(existingThread.sessionId)
+      if (this.runtime?.client instanceof OpencodeV2Client) {
+        this.runtime.client.unregisterOwnedSession(existingThread.sessionId)
+      }
+    }
+    if (this.activeTurns.size === 0) {
+      this.messageRoles.clear()
     }
     this.threads.delete(posixPath)
 
@@ -1364,6 +1409,20 @@ export class AgentService {
     }
   }
 
+  /**
+   * Aborts all active OpenCode turns and clears workspace-scoped session/thread caches
+   * when Loreloom switches to a different local workspace.
+   */
+  async handleWorkspaceSwitch(): Promise<void> {
+    const currentPath = this.workspaceService.getCurrentWorkspace()?.path ?? null
+    const previousPath = this.activeWorkspacePath
+    this.activeWorkspacePath = currentPath
+    await this.abortAndClearScope(previousPath)
+    if (this.runtime && currentPath) {
+      this.workspaceModelsStale = true
+    }
+  }
+
   /** Closes the event stream and shuts down any spawned `opencode serve` child process cleanly. */
   async close(): Promise<void> {
     this.disposed = true
@@ -1372,9 +1431,15 @@ export class AgentService {
       this.eventStreamAbort = null
     }
 
+    for (const turn of this.activeTurns.values()) {
+      this.clearTurnWatchdog(turn)
+    }
+
     const runtimeToClose = this.runtime
     this.runtime = null
     this.activeTurns.clear()
+    this.pendingTurnPaths.clear()
+    this.messageRoles.clear()
 
     if (runtimeToClose) {
       try {
@@ -1388,13 +1453,47 @@ export class AgentService {
   private syncWorkspaceScope(): void {
     const currentPath = this.workspaceService.getCurrentWorkspace()?.path ?? null
     if (currentPath !== this.activeWorkspacePath) {
+      const previousPath = this.activeWorkspacePath
       this.activeWorkspacePath = currentPath
-      this.threads.clear()
-      this.activeTurns.clear()
-      this.sessionToArticlePath.clear()
+      void this.abortAndClearScope(previousPath)
       if (this.runtime && currentPath) {
         this.workspaceModelsStale = true
       }
+    }
+  }
+
+  private async abortAndClearScope(previousWorkspacePath: string | null): Promise<void> {
+    const turnsToAbort = [...this.activeTurns.values()]
+    const runtime = this.runtime
+
+    for (const turn of turnsToAbort) {
+      turn.cancelled = true
+      this.finalizeTurn(turn, "cancelled")
+    }
+
+    this.threads.clear()
+    this.activeTurns.clear()
+    this.pendingTurnPaths.clear()
+    this.sessionToArticlePath.clear()
+    this.messageRoles.clear()
+
+    if (runtime?.client instanceof OpencodeV2Client) {
+      runtime.client.clearOwnedSessions()
+    }
+
+    if (runtime && turnsToAbort.length > 0) {
+      await Promise.allSettled(
+        turnsToAbort.map(async turn => {
+          try {
+            await runtime.client.session.abort({
+              path: { id: turn.sessionId },
+              ...(previousWorkspacePath ? { query: { directory: previousWorkspacePath } } : {}),
+            })
+          } catch (error) {
+            console.warn(`OpenCode session abort failed on workspace switch (${turn.sessionId}):`, error)
+          }
+        })
+      )
     }
   }
 
@@ -1487,6 +1586,18 @@ export class AgentService {
           return
         }
       } else {
+        if (!isLoopbackHttpUrl(opencodeUrl)) {
+          this.binaryPath = null
+          this.runtime = null
+          this.runtimeVersion = null
+          this.state = "error"
+          this.statusReason = `Refusing to connect to non-loopback OpenCode URL "${opencodeUrl}". Only localhost, 127.0.0.1, and ::1 are allowed so Loreloom's MCP Bearer token is never transmitted over the network.`
+          this.providers = []
+          this.models = []
+          this.providerDefaults = {}
+          this.defaultModel = null
+          return
+        }
         this.binaryPath = null
       }
 
@@ -1511,8 +1622,13 @@ export class AgentService {
     } catch (error) {
       this.runtime = null
       this.runtimeVersion = null
-      this.state = "error"
-      this.statusReason = `Failed to start OpenCode runtime: ${getErrorMessage(error)}`
+      if (error instanceof OpencodeUnavailableError) {
+        this.state = "unavailable"
+        this.statusReason = getErrorMessage(error)
+      } else {
+        this.state = "error"
+        this.statusReason = `Failed to start OpenCode runtime: ${getErrorMessage(error)}`
+      }
       this.providers = []
       this.models = []
       this.providerDefaults = {}
@@ -1522,27 +1638,25 @@ export class AgentService {
 
   private async createDefaultRuntime(params: OpencodeRuntimeFactoryParams): Promise<OpencodeRuntimeHandle> {
     if (params.opencodeUrl) {
-      const externalPassword = process.env.OPENCODE_SERVER_PASSWORD?.trim() ?? null
-      if (externalPassword) {
-        const v2Client = new OpencodeV2Client({
-          baseUrl: params.opencodeUrl,
-          password: externalPassword,
-          mcpEndpoint: params.mcpEndpoint,
-          mcpTimeoutMs: MCP_TOOL_TIMEOUT_MS,
-        })
-        return {
-          client: v2Client,
-          serverUrl: params.opencodeUrl,
-          close: () => undefined,
-        }
+      if (!isLoopbackHttpUrl(params.opencodeUrl)) {
+        throw new Error(
+          `Refusing to connect to non-loopback OpenCode URL "${params.opencodeUrl}". Only localhost, 127.0.0.1, and ::1 are allowed.`
+        )
       }
-
-      const client = createOpencodeClient({
+      const externalPassword = process.env.OPENCODE_SERVER_PASSWORD?.trim() ?? null
+      const v2Client = new OpencodeV2Client({
         baseUrl: params.opencodeUrl,
-        ...(params.workspacePath ? { directory: params.workspacePath } : {}),
+        password: externalPassword,
+        mcpEndpoint: params.mcpEndpoint,
+        mcpTimeoutMs: MCP_TOOL_TIMEOUT_MS,
       })
+      // Probe OpenCode v2 compatibility before registering MCP credentials or returning ready.
+      const compatibility = await v2Client.verifyV2Compatibility(params.workspacePath)
+      if (!compatibility.ok) {
+        throw new OpencodeUnavailableError(compatibility.reason)
+      }
       return {
-        client: client as unknown as OpencodeClientLike,
+        client: v2Client,
         serverUrl: params.opencodeUrl,
         close: () => undefined,
       }
@@ -1553,7 +1667,11 @@ export class AgentService {
     }
 
     const version = await readBinaryVersion(params.binaryPath)
-    const expectV2 = isOpencodeV2Version(version)
+    if (!isOpencodeV2Version(version)) {
+      throw new OpencodeUnavailableError(
+        `OpenCode v2 is required (found ${version ?? "unknown version"} at ${params.binaryPath}). Upgrade OpenCode to v2.x so Loreloom can enforce session-scoped permissions and MCP proposals.`
+      )
+    }
 
     const freePort = await allocateFreeLoopbackPort()
     const binDir = path.dirname(params.binaryPath)
@@ -1566,29 +1684,9 @@ export class AgentService {
       ...process.env,
       PATH: augmentedPath,
     }
-
-    if (expectV2) {
-      // Let private `opencode serve` v2 generate a fresh ephemeral server password; MCP registers via HTTP API.
-      delete childEnv.OPENCODE_SERVER_PASSWORD
-      delete childEnv.OPENCODE_CONFIG_CONTENT
-    } else {
-      const config: Config = {}
-      if (params.mcpEndpoint) {
-        config.mcp = {
-          loreloom: {
-            type: "remote",
-            url: params.mcpEndpoint.url,
-            enabled: true,
-            oauth: false,
-            timeout: MCP_TOOL_TIMEOUT_MS,
-            headers: {
-              Authorization: `Bearer ${params.mcpEndpoint.token}`,
-            },
-          },
-        }
-      }
-      childEnv.OPENCODE_CONFIG_CONTENT = JSON.stringify(config)
-    }
+    // Let private `opencode serve` v2 generate a fresh ephemeral server password; MCP registers via HTTP API.
+    delete childEnv.OPENCODE_SERVER_PASSWORD
+    delete childEnv.OPENCODE_CONFIG_CONTENT
 
     const proc = spawn(params.binaryPath, ["serve", "--hostname=127.0.0.1", `--port=${freePort}`], {
       env: childEnv,
@@ -1597,30 +1695,39 @@ export class AgentService {
       shell: needsWindowsShell(params.binaryPath),
     })
 
-    const startup = await new Promise<{ serverUrl: string; serverPassword: string | null }>((resolve, reject) => {
+    const startup = await new Promise<{ serverUrl: string; serverPassword: string }>((resolve, reject) => {
       let combinedOutput = ""
       let settled = false
       let detectedUrl: string | null = null
       let detectedPassword: string | null = null
+
+      const cleanupStartupListeners = (): void => {
+        proc.stdout?.off("data", inspectChunk)
+        proc.stderr?.off("data", inspectChunk)
+        proc.off("error", onStartupError)
+        proc.off("exit", onStartupExit)
+        // Keep draining pipes after startup so child output cannot block on a full OS pipe buffer.
+        proc.stdout?.resume()
+        proc.stderr?.resume()
+      }
 
       const timer = setTimeout(() => {
         if (settled) {
           return
         }
         settled = true
-        proc.kill("SIGTERM")
+        cleanupStartupListeners()
+        terminateChildProcess(proc, true)
         reject(new Error(`Timeout waiting for OpenCode server to start after ${OPENCODE_STARTUP_TIMEOUT_MS}ms`))
       }, OPENCODE_STARTUP_TIMEOUT_MS)
 
       const maybeResolve = (): void => {
-        if (settled || !detectedUrl) {
-          return
-        }
-        if (expectV2 && !detectedPassword) {
+        if (settled || !detectedUrl || !detectedPassword) {
           return
         }
         settled = true
         clearTimeout(timer)
+        cleanupStartupListeners()
         resolve({ serverUrl: detectedUrl, serverPassword: detectedPassword })
       }
 
@@ -1629,6 +1736,9 @@ export class AgentService {
           return
         }
         combinedOutput += chunk.toString("utf8")
+        if (combinedOutput.length > MAX_STARTUP_OUTPUT_CHARS) {
+          combinedOutput = combinedOutput.slice(-MAX_STARTUP_OUTPUT_CHARS)
+        }
         const lines = combinedOutput.split(/\r?\n/)
         for (const line of lines) {
           if (!detectedUrl) {
@@ -1647,51 +1757,58 @@ export class AgentService {
         maybeResolve()
       }
 
+      const onStartupError = (err: Error): void => {
+        if (settled) {
+          return
+        }
+        settled = true
+        clearTimeout(timer)
+        cleanupStartupListeners()
+        reject(err)
+      }
+
+      const onStartupExit = (code: number | null): void => {
+        if (settled) {
+          return
+        }
+        settled = true
+        clearTimeout(timer)
+        cleanupStartupListeners()
+        reject(new Error(`OpenCode server exited with code ${code}: ${sanitizeErrorText(combinedOutput)}`))
+      }
+
       proc.stdout?.on("data", inspectChunk)
       proc.stderr?.on("data", inspectChunk)
-      proc.once("error", err => {
-        if (settled) {
-          return
-        }
-        settled = true
-        clearTimeout(timer)
-        reject(err)
-      })
-      proc.once("exit", code => {
-        if (settled) {
-          return
-        }
-        settled = true
-        clearTimeout(timer)
-        reject(new Error(`OpenCode server exited with code ${code}: ${sanitizeErrorText(combinedOutput)}`))
-      })
+      proc.once("error", onStartupError)
+      proc.once("exit", onStartupExit)
     })
 
-    const client: OpencodeClientLike =
-      expectV2 || startup.serverPassword
-        ? new OpencodeV2Client({
-            baseUrl: startup.serverUrl,
-            password: startup.serverPassword,
-            mcpEndpoint: params.mcpEndpoint,
-            mcpTimeoutMs: MCP_TOOL_TIMEOUT_MS,
-          })
-        : (createOpencodeClient({
-            baseUrl: startup.serverUrl,
-            ...(params.workspacePath ? { directory: params.workspacePath } : {}),
-          }) as unknown as OpencodeClientLike)
+    if (!isLoopbackHttpUrl(startup.serverUrl)) {
+      terminateChildProcess(proc, true)
+      throw new Error(`OpenCode server reported a non-loopback URL: ${startup.serverUrl}`)
+    }
 
-    return {
+    const client = new OpencodeV2Client({
+      baseUrl: startup.serverUrl,
+      password: startup.serverPassword,
+      mcpEndpoint: params.mcpEndpoint,
+      mcpTimeoutMs: MCP_TOOL_TIMEOUT_MS,
+    })
+
+    let closingIntentionally = false
+    const handle: OpencodeRuntimeHandle = {
       client,
       serverUrl: startup.serverUrl,
       runtimeVersion: version,
       close: async () => {
+        closingIntentionally = true
         if (proc.exitCode !== null || proc.killed) {
           return
         }
         await new Promise<void>(resolve => {
           const killTimer = setTimeout(() => {
             if (proc.exitCode === null) {
-              proc.kill("SIGKILL")
+              terminateChildProcess(proc, true)
             }
             resolve()
           }, 3000)
@@ -1699,10 +1816,30 @@ export class AgentService {
             clearTimeout(killTimer)
             resolve()
           })
-          proc.kill("SIGTERM")
+          terminateChildProcess(proc, process.platform === "win32")
         })
       },
     }
+
+    // Detect unexpected post-startup crashes so active turns never wedge in streaming state.
+    proc.once("exit", (code, exitSignal) => {
+      if (closingIntentionally || this.disposed || this.runtime !== handle) {
+        return
+      }
+      if (this.eventStreamAbort) {
+        this.eventStreamAbort.abort()
+        this.eventStreamAbort = null
+      }
+      const exitDetail = exitSignal ? `signal ${exitSignal}` : `code ${code ?? "unknown"}`
+      const crashReason = `OpenCode server exited unexpectedly (${exitDetail}).`
+      this.runtime = null
+      this.state = "error"
+      this.statusReason = crashReason
+      this.messageRoles.clear()
+      this.finalizeAllActiveTurns("error", crashReason)
+    })
+
+    return handle
   }
 
   private async refreshModelsSafe(): Promise<void> {
@@ -2098,28 +2235,74 @@ export class AgentService {
   }
 
   private async consumeEventStream(client: OpencodeClientLike, signal: AbortSignal): Promise<void> {
-    try {
-      const workspacePath = this.workspaceService.getCurrentWorkspace()?.path ?? null
-      const subscription = client.global?.event
-        ? await client.global.event({ signal })
-        : await client.event.subscribe({
-            ...(workspacePath ? { query: { directory: workspacePath } } : {}),
-            signal,
-          })
+    let consecutiveDrops = 0
 
-      for await (const rawEvent of subscription.stream) {
-        if (signal.aborted || this.disposed) {
-          break
+    while (!signal.aborted && !this.disposed && this.runtime?.client === client) {
+      let streamError: unknown = null
+      try {
+        const workspacePath = this.workspaceService.getCurrentWorkspace()?.path ?? null
+        const subscription = client.global?.event
+          ? await client.global.event({ signal })
+          : await client.event.subscribe({
+              ...(workspacePath ? { query: { directory: workspacePath } } : {}),
+              signal,
+            })
+
+        for await (const rawEvent of subscription.stream) {
+          if (signal.aborted || this.disposed) {
+            return
+          }
+          consecutiveDrops = 0
+          const event: Event =
+            typeof rawEvent === "object" && rawEvent !== null && "payload" in rawEvent
+              ? (rawEvent as { payload: Event }).payload
+              : (rawEvent as Event)
+          this.handleOpencodeEvent(event)
         }
-        const event: Event =
-          typeof rawEvent === "object" && rawEvent !== null && "payload" in rawEvent
-            ? (rawEvent as { payload: Event }).payload
-            : (rawEvent as Event)
-        this.handleOpencodeEvent(event)
+      } catch (error) {
+        streamError = error
       }
-    } catch (error) {
-      if (!signal.aborted && !this.disposed) {
-        console.warn("OpenCode event stream ended:", error)
+
+      if (signal.aborted || this.disposed || this.runtime?.client !== client) {
+        return
+      }
+
+      const dropReason = streamError
+        ? `OpenCode event stream disconnected: ${getErrorMessage(streamError)}`
+        : "OpenCode event stream closed unexpectedly."
+      console.warn(dropReason)
+
+      // Finalize any active turns immediately so an unexpected SSE drop never wedges the UI.
+      this.finalizeAllActiveTurns("error", dropReason)
+
+      const delayIndex = consecutiveDrops
+      consecutiveDrops += 1
+      if (consecutiveDrops > this.eventStreamReconnectDelaysMs.length) {
+        this.state = "error"
+        this.statusReason = `${dropReason} Exhausted event stream reconnect attempts.`
+        return
+      }
+
+      const backoffMs =
+        this.eventStreamReconnectDelaysMs[Math.min(delayIndex, this.eventStreamReconnectDelaysMs.length - 1)] ?? 500
+      await waitWithAbort(backoffMs, signal)
+    }
+  }
+
+  private recordMessageRole(messageId: string, role: "user" | "assistant", sessionId: string): void {
+    if (this.messageRoles.size >= MAX_TRACKED_MESSAGE_ROLES && !this.messageRoles.has(messageId)) {
+      const oldestKey = this.messageRoles.keys().next().value
+      if (oldestKey !== undefined) {
+        this.messageRoles.delete(oldestKey)
+      }
+    }
+    this.messageRoles.set(messageId, { role, sessionId })
+  }
+
+  private clearMessageRolesForSession(sessionId: string): void {
+    for (const [messageId, entry] of this.messageRoles.entries()) {
+      if (entry.sessionId === sessionId) {
+        this.messageRoles.delete(messageId)
       }
     }
   }
@@ -2131,7 +2314,7 @@ export class AgentService {
 
     if (event.type === "message.updated") {
       const info = event.properties.info
-      this.messageRoles.set(info.id, info.role)
+      this.recordMessageRole(info.id, info.role, info.sessionID)
       const turn = this.findActiveTurnBySession(info.sessionID)
       if (!turn || info.role !== "assistant") {
         return
@@ -2139,6 +2322,8 @@ export class AgentService {
       turn.opencodeAssistantMessageId = info.id
       if (info.error) {
         this.finalizeTurn(turn, "error", getErrorMessage(info.error))
+      } else {
+        this.armTurnWatchdog(turn)
       }
       return
     }
@@ -2150,7 +2335,7 @@ export class AgentService {
         return
       }
 
-      const knownRole = this.messageRoles.get(part.messageID)
+      const knownRole = this.messageRoles.get(part.messageID)?.role
       if (knownRole === "user") {
         return
       }
@@ -2168,10 +2353,11 @@ export class AgentService {
         }
         // Ignore the echoed user prompt if `message.updated` hasn't arrived yet.
         if (knownRole === undefined && part.text.includes(USER_MESSAGE_MARKER)) {
-          this.messageRoles.set(part.messageID, "user")
+          this.recordMessageRole(part.messageID, "user", part.sessionID)
           return
         }
 
+        this.armTurnWatchdog(turn)
         turn.opencodeAssistantMessageId = part.messageID
         const previousPartText = turn.textParts.get(part.id) ?? ""
         const nextPartText =
@@ -2208,6 +2394,7 @@ export class AgentService {
       }
 
       if (part.type === "tool") {
+        this.armTurnWatchdog(turn)
         turn.opencodeAssistantMessageId = part.messageID
         const activity = mapToolPartToActivity(part)
         this.upsertToolActivity(message, activity)
@@ -2232,8 +2419,12 @@ export class AgentService {
 
     if (event.type === "session.status") {
       const turn = this.findActiveTurnBySession(event.properties.sessionID)
-      if (turn && event.properties.status.type === "idle") {
-        this.finalizeTurn(turn, turn.cancelled ? "cancelled" : "completed")
+      if (turn) {
+        if (event.properties.status.type === "idle") {
+          this.finalizeTurn(turn, turn.cancelled ? "cancelled" : "completed")
+        } else {
+          this.armTurnWatchdog(turn)
+        }
       }
       return
     }
@@ -2284,7 +2475,48 @@ export class AgentService {
     }
   }
 
+  private armTurnWatchdog(turn: ActiveTurnState): void {
+    this.clearTurnWatchdog(turn)
+    if (!Number.isFinite(this.turnInactivityTimeoutMs) || this.turnInactivityTimeoutMs <= 0) {
+      return
+    }
+    const timeoutMs = this.turnInactivityTimeoutMs
+    const timeoutLabel = timeoutMs >= 1000 ? `${Math.round(timeoutMs / 1000)}s` : `${timeoutMs}ms`
+    turn.inactivityTimer = setTimeout(() => {
+      turn.inactivityTimer = null
+      if (this.activeTurns.get(turn.articlePath) !== turn || turn.cancelled) {
+        return
+      }
+      const workspacePath = this.workspaceService.getCurrentWorkspace()?.path ?? null
+      if (this.runtime) {
+        void this.runtime.client.session
+          .abort({
+            path: { id: turn.sessionId },
+            ...(workspacePath ? { query: { directory: workspacePath } } : {}),
+          })
+          .catch(() => undefined)
+      }
+      this.finalizeTurn(turn, "error", `Agent turn timed out after ${timeoutLabel} of inactivity.`)
+    }, timeoutMs)
+    turn.inactivityTimer.unref?.()
+  }
+
+  private clearTurnWatchdog(turn: ActiveTurnState): void {
+    if (turn.inactivityTimer !== null) {
+      clearTimeout(turn.inactivityTimer)
+      turn.inactivityTimer = null
+    }
+  }
+
+  private finalizeAllActiveTurns(finalStatus: "completed" | "cancelled" | "error", error?: string): void {
+    const turns = [...this.activeTurns.values()]
+    for (const turn of turns) {
+      this.finalizeTurn(turn, finalStatus, error)
+    }
+  }
+
   private finalizeTurn(turn: ActiveTurnState, finalStatus: "completed" | "cancelled" | "error", error?: string): void {
+    this.clearTurnWatchdog(turn)
     if (this.activeTurns.get(turn.articlePath) !== turn) {
       return
     }

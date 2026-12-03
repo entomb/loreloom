@@ -45,7 +45,6 @@
     "@headless-tree/core": "^1.8.1",
     "@headless-tree/react": "^1.8.1",
     "@modelcontextprotocol/sdk": "^1.32.2",
-    "@opencode-ai/sdk": "^1.19.6",
     "@tiptap/extension-mention": "^3.35.1",
     "@tiptap/extension-placeholder": "^3.35.1",
     "@tiptap/markdown": "^3.35.1",

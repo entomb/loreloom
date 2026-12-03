@@ -1,11 +1,61 @@
-import type { Event, Message, Part, Provider, ToolPart } from "@opencode-ai/sdk"
-import type { McpEndpointInfo, OpencodeClientLike } from "./agent-service.js"
+import fs from "node:fs/promises"
+import path from "node:path"
+import type { Event, McpEndpointInfo, Message, OpencodeClientLike, Part, Provider, ToolPart } from "./opencode-types.js"
 
 const DEFAULT_MODEL_POLL_ATTEMPTS = 15
 const DEFAULT_MODEL_POLL_INTERVAL_MS = 200
 const DEFAULT_MCP_TIMEOUT_MS = 15_000
+const DEFAULT_REQUEST_TIMEOUT_MS = 30_000
 const MAX_MESSAGE_PAGES = 10
-const DENIED_DIRECT_ACTIONS = new Set(["edit", "write", "apply_patch", "patch", "bash", "shell"])
+
+const LOOPBACK_HOSTNAMES = new Set(["127.0.0.1", "localhost", "::1", "[::1]"])
+
+/** Actions statically denied at OpenCode v2 session creation time to uphold Loreloom's proposal-only security invariant. */
+export const STATIC_DENIED_ACTIONS = [
+  "edit",
+  "write",
+  "patch",
+  "apply_patch",
+  "bash",
+  "shell",
+  "external_directory",
+  "webfetch",
+  "task",
+] as const
+
+const LORELOOM_MCP_ALLOWED_TOOLS = new Set([
+  "get_blueprint",
+  "update_blueprint",
+  "get_section",
+  "propose_section_edit",
+  "propose_selection_edit",
+  "read_skill",
+])
+
+/** Validates that a URL targets a local loopback HTTP/HTTPS endpoint without embedded credentials. */
+export function isLoopbackHttpUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl)
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      return false
+    }
+    if (parsed.username || parsed.password) {
+      return false
+    }
+    return LOOPBACK_HOSTNAMES.has(parsed.hostname.toLowerCase())
+  } catch {
+    return false
+  }
+}
+
+function isAllowedLoreloomMcpAction(action: string): boolean {
+  const normalized = action.trim().toLowerCase()
+  const match = /^loreloom[_:-](.+)$/.exec(normalized)
+  if (!match?.[1]) {
+    return false
+  }
+  return LORELOOM_MCP_ALLOWED_TOOLS.has(match[1])
+}
 
 export interface OpencodeV2ClientOptions {
   baseUrl: string
@@ -13,6 +63,7 @@ export interface OpencodeV2ClientOptions {
   username?: string
   mcpEndpoint?: McpEndpointInfo | null
   mcpTimeoutMs?: number
+  requestTimeoutMs?: number
   modelPollAttempts?: number
   modelPollIntervalMs?: number
   fetchImpl?: typeof fetch
@@ -290,25 +341,34 @@ export class OpencodeV2Client implements OpencodeClientLike {
   private readonly authHeader: string | null
   private readonly mcpEndpoint: McpEndpointInfo | null
   private readonly mcpTimeoutMs: number
+  private readonly requestTimeoutMs: number
   private readonly modelPollAttempts: number
   private readonly modelPollIntervalMs: number
   private readonly fetchImpl: typeof fetch
 
   private readonly registeredMcpDirs = new Set<string>()
   private readonly pendingMcpRegistrations = new Map<string, Promise<void>>()
+  private readonly ownedSessionIds = new Set<string>()
 
   readonly config: OpencodeClientLike["config"]
   readonly session: OpencodeClientLike["session"]
   readonly event: OpencodeClientLike["event"]
 
   constructor(options: OpencodeV2ClientOptions) {
-    this.baseUrl = options.baseUrl.replace(/\/+$/, "")
+    const normalizedBaseUrl = options.baseUrl.replace(/\/+$/, "")
+    if (!isLoopbackHttpUrl(normalizedBaseUrl)) {
+      throw new Error(
+        `Refusing to connect to non-loopback OpenCode URL "${options.baseUrl}". Only localhost, 127.0.0.1, and ::1 are allowed.`
+      )
+    }
+    this.baseUrl = normalizedBaseUrl
     const username = options.username ?? "opencode"
     this.authHeader = options.password
       ? `Basic ${Buffer.from(`${username}:${options.password}`).toString("base64")}`
       : null
     this.mcpEndpoint = options.mcpEndpoint ?? null
     this.mcpTimeoutMs = options.mcpTimeoutMs ?? DEFAULT_MCP_TIMEOUT_MS
+    this.requestTimeoutMs = options.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS
     this.modelPollAttempts = options.modelPollAttempts ?? DEFAULT_MODEL_POLL_ATTEMPTS
     this.modelPollIntervalMs = options.modelPollIntervalMs ?? DEFAULT_MODEL_POLL_INTERVAL_MS
     this.fetchImpl = options.fetchImpl ?? fetch
@@ -336,6 +396,55 @@ export class OpencodeV2Client implements OpencodeClientLike {
     return this.registeredMcpDirs.size > 0
   }
 
+  /** Returns true if `sessionId` was created by this client with Loreloom's hardened permission policy. */
+  isOwnedSession(sessionId: string): boolean {
+    return this.ownedSessionIds.has(sessionId)
+  }
+
+  /** Removes a session ID from the owned-session set (e.g., on reset). */
+  unregisterOwnedSession(sessionId: string): void {
+    this.ownedSessionIds.delete(sessionId)
+  }
+
+  /** Clears all tracked owned sessions (e.g., on workspace switch). */
+  clearOwnedSessions(): void {
+    this.ownedSessionIds.clear()
+  }
+
+  /**
+   * Probes `/api/provider` without registering MCP credentials to confirm that an external
+   * loopback OpenCode endpoint supports the v2 HTTP contract and accepts our credentials.
+   */
+  async verifyV2Compatibility(
+    directory?: string | null
+  ): Promise<{ ok: true } | { ok: false; status: number; reason: string }> {
+    const response = await this.requestJson("GET", `/api/provider${buildLocationQuery(directory)}`)
+    if (response.status === 401 || response.status === 403) {
+      return {
+        ok: false,
+        status: response.status,
+        reason:
+          "OpenCode v2 server requires authentication. Set OPENCODE_SERVER_PASSWORD or clear the external URL override so Loreloom can manage a local OpenCode v2 server.",
+      }
+    }
+    if (!response.ok) {
+      return {
+        ok: false,
+        status: response.status,
+        reason: `External OpenCode server at ${this.baseUrl} is not OpenCode v2 compatible (GET /api/provider returned HTTP ${response.status}). Upgrade to OpenCode v2.x.`,
+      }
+    }
+    const payload = (await response.json().catch(() => null)) as { data?: unknown } | null
+    if (!payload || !Array.isArray(payload.data)) {
+      return {
+        ok: false,
+        status: response.status,
+        reason: `External OpenCode server at ${this.baseUrl} did not return a valid OpenCode v2 provider payload. Upgrade to OpenCode v2.x.`,
+      }
+    }
+    return { ok: true }
+  }
+
   /**
    * Registers Loreloom's Streamable HTTP MCP endpoint for the given workspace location
    * using OpenCode v2's runtime API (`PUT /api/experimental/mcp/loreloom`).
@@ -343,10 +452,11 @@ export class OpencodeV2Client implements OpencodeClientLike {
    */
   async ensureMcpRegistered(directory?: string | null): Promise<void> {
     const mcpEndpoint = this.mcpEndpoint
-    if (!mcpEndpoint) {
+    if (!mcpEndpoint || !directory) {
       return
     }
-    const cacheKey = directory ?? "__default__"
+    const canonicalWorkspace = await fs.realpath(directory).catch(() => path.resolve(directory))
+    const cacheKey = `${directory}\0${canonicalWorkspace}`
     if (this.registeredMcpDirs.has(cacheKey)) {
       return
     }
@@ -373,6 +483,7 @@ export class OpencodeV2Client implements OpencodeClientLike {
           },
           headers: {
             Authorization: `Bearer ${mcpEndpoint.token}`,
+            "X-Loreloom-Workspace": canonicalWorkspace,
           },
         },
       })
@@ -409,6 +520,7 @@ export class OpencodeV2Client implements OpencodeClientLike {
     return this.fetchImpl(`${this.baseUrl}${routePath}`, {
       method,
       headers,
+      signal: AbortSignal.timeout(this.requestTimeoutMs),
       ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
     })
   }
@@ -580,11 +692,12 @@ export class OpencodeV2Client implements OpencodeClientLike {
     const response = await this.requestJson("POST", "/api/session", {
       title: title ?? null,
       ...(directory ? { location: { directory } } : {}),
-      // Enforce Loreloom's invariant at the session boundary: prose changes go via MCP proposals, not direct writes.
-      permissions: [
-        { action: "edit", resource: "*", effect: "deny" },
-        { action: "write", resource: "*", effect: "deny" },
-      ],
+      // Enforce Loreloom's invariant at the session boundary: prose changes go via MCP proposals, not direct writes or external access.
+      permissions: STATIC_DENIED_ACTIONS.map(action => ({
+        action,
+        resource: "*",
+        effect: "deny",
+      })),
     })
 
     if (!response.ok) {
@@ -595,6 +708,7 @@ export class OpencodeV2Client implements OpencodeClientLike {
     if (!payload.data?.id) {
       return { error: { message: "OpenCode v2 returned an empty session response." } }
     }
+    this.ownedSessionIds.add(payload.data.id)
     return { data: { id: payload.data.id } }
   }
 
@@ -753,19 +867,22 @@ export class OpencodeV2Client implements OpencodeClientLike {
   }
 
   private async replyToPermission(sessionId: string, permissionId: string, action: string): Promise<void> {
-    const normalizedAction = action.toLowerCase()
-    const isDenied = DENIED_DIRECT_ACTIONS.has(normalizedAction)
+    // Never respond to permission prompts belonging to unrelated OpenCode sessions.
+    if (!this.ownedSessionIds.has(sessionId)) {
+      return
+    }
+    const isAllowed = isAllowedLoreloomMcpAction(action)
     try {
       await this.requestJson(
         "POST",
         `/api/session/${encodeURIComponent(sessionId)}/permission/${encodeURIComponent(permissionId)}/reply`,
-        isDenied
-          ? {
+        isAllowed
+          ? { decision: "once" }
+          : {
               decision: "reject",
               message:
-                "Direct file edits and shell commands are disabled in Loreloom. Use Loreloom MCP proposal tools instead.",
+                "Only Loreloom MCP editorial tools are permitted in Loreloom sessions. Direct file writes, shell commands, external directory access, and web fetches are denied.",
             }
-          : { decision: "once" }
       )
     } catch (error) {
       console.warn(`Failed to reply to OpenCode v2 permission ${permissionId}:`, error)
@@ -890,7 +1007,7 @@ export class OpencodeV2Client implements OpencodeClientLike {
     if (envelope.type === "permission.asked") {
       const permissionId = typeof data.id === "string" ? data.id : null
       const action = typeof data.action === "string" ? data.action : ""
-      if (sessionId && permissionId) {
+      if (sessionId && permissionId && this.ownedSessionIds.has(sessionId)) {
         void this.replyToPermission(sessionId, permissionId, action)
       }
       return []
@@ -1120,6 +1237,7 @@ export class OpencodeV2Client implements OpencodeClientLike {
         return []
       }
       const existing = toolCalls.get(callId)
+      toolCalls.delete(callId)
       const metadata =
         typeof data.metadata === "object" && data.metadata !== null ? (data.metadata as Record<string, unknown>) : {}
       const title = typeof metadata.title === "string" ? metadata.title : (existing?.title ?? "")
@@ -1156,6 +1274,7 @@ export class OpencodeV2Client implements OpencodeClientLike {
         return []
       }
       const existing = toolCalls.get(callId)
+      toolCalls.delete(callId)
       const errorObj =
         typeof data.error === "object" && data.error !== null ? (data.error as V2StructuredError) : undefined
       return [

@@ -413,7 +413,12 @@ export function createApp(options: CreateAppOptions = {}): LoreloomAppInstance {
     "/api/workspace/open",
     asyncRoute<WorkspaceStateResponse>(async (req, res) => {
       const body = (req.body ?? {}) as Partial<OpenWorkspaceRequest>
+      const previousRealRoot = workspaceService.getRealRoot()
       const state = await workspaceService.openWorkspace(body.path ?? "")
+      const nextRealRoot = workspaceService.getRealRoot()
+      if (previousRealRoot !== nextRealRoot) {
+        await agentService.handleWorkspaceSwitch()
+      }
       res.status(200).json(state)
     })
   )
