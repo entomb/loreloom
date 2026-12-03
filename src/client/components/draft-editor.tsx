@@ -49,8 +49,6 @@ import { cn } from "@/lib/utils"
 
 type EditorMode = "rich" | "source"
 
-type ModeOverride = { filePath: string; mode: "source" } | { filePath: string; fileHash: string; mode: "rich" }
-
 interface PendingRichSwitchState {
   filePath: string
   reasons: UnsupportedMarkdownConstruct[]
@@ -163,7 +161,12 @@ export function DraftEditor({
 }: DraftEditorProps) {
   const fileCompatibility = useMemo(() => checkMarkdownRichCompatibility(file.content), [file.content])
   const [trackedFilePath, setTrackedFilePath] = useState(file.path)
-  const [modeOverride, setModeOverride] = useState<ModeOverride | null>(null)
+  const [trackedFileHash, setTrackedFileHash] = useState(file.hash)
+  const [trackedForceSyncNonce, setTrackedForceSyncNonce] = useState(forceSyncNonce)
+  const [mode, setMode] = useState<EditorMode>(() => (fileCompatibility.lossless ? "rich" : "source"))
+  const [sourceGuardReasons, setSourceGuardReasons] = useState<UnsupportedMarkdownConstruct[]>(() =>
+    fileCompatibility.lossless ? [] : fileCompatibility.reasons
+  )
   const [pendingRichSwitch, setPendingRichSwitch] = useState<PendingRichSwitchState | null>(null)
   const [draftContent, setDraftContent] = useState(file.content)
   const [baseContent, setBaseContent] = useState(file.content)
@@ -178,29 +181,40 @@ export function DraftEditor({
   const [activeGutterNodeId, setActiveGutterNodeId] = useState<string | null>(null)
   const [sourceSelection, setSourceSelection] = useState("")
 
-  // Reset per-file mode overrides on file switch so revisiting a lossy file always re-engages Source mode.
+  // Update explicit mode state only on file switches or external disk reloads (never on our own saves).
   if (trackedFilePath !== file.path) {
     setTrackedFilePath(file.path)
-    setModeOverride(null)
+    setTrackedFileHash(file.hash)
+    setTrackedForceSyncNonce(forceSyncNonce)
+    setMode(fileCompatibility.lossless ? "rich" : "source")
+    setSourceGuardReasons(fileCompatibility.lossless ? [] : fileCompatibility.reasons)
     setPendingRichSwitch(null)
     setLinkError(null)
+  } else if (forceSyncNonce !== trackedForceSyncNonce || file.hash !== trackedFileHash) {
+    const isForcedSync = forceSyncNonce !== trackedForceSyncNonce
+    const isOwnSave = !isForcedSync && (file.hash === baseHash || isSaving)
+    const isConflict = !isForcedSync && !isOwnSave && draftContent !== baseContent && file.content !== draftContent
+
+    setTrackedFileHash(file.hash)
+    setTrackedForceSyncNonce(forceSyncNonce)
+
+    if (isOwnSave) {
+      // Own saves never flip mode; only clear the quiet Source hint once unsupported constructs are removed.
+      if (mode === "source" && fileCompatibility.lossless && sourceGuardReasons.length > 0) {
+        setSourceGuardReasons([])
+      }
+    } else if (!isConflict) {
+      setPendingRichSwitch(null)
+      if (!fileCompatibility.lossless) {
+        setMode("source")
+        setSourceGuardReasons(fileCompatibility.reasons)
+      } else if (sourceGuardReasons.length > 0) {
+        setSourceGuardReasons([])
+      }
+    }
   }
 
-  // Derive active editor mode from file compatibility plus any explicit per-file user override.
-  // Lossy files always open in Source mode unless the user confirmed Rich view for this exact disk revision.
-  const mode: EditorMode =
-    modeOverride && modeOverride.filePath === file.path
-      ? modeOverride.mode === "rich"
-        ? !fileCompatibility.lossless && modeOverride.fileHash !== file.hash
-          ? "source"
-          : "rich"
-        : "source"
-      : fileCompatibility.lossless
-        ? "rich"
-        : "source"
-
   const pendingRichSwitchReasons = pendingRichSwitch?.filePath === file.path ? pendingRichSwitch.reasons : null
-  const sourceGuardReasons = !fileCompatibility.lossless ? fileCompatibility.reasons : []
 
   const prevDefaultGutterOpenRef = useRef(defaultGutterOpen)
   useEffect(() => {
@@ -534,13 +548,14 @@ export function DraftEditor({
   }, [linkBarOpen])
 
   const enterRichMode = (): void => {
+    setSourceGuardReasons([])
     setPendingRichSwitch(null)
     syncEditorMarkdown(draftContentRef.current)
     setLinkBarOpen(false)
     setLinkError(null)
     setSourceSelection("")
     modeRef.current = "rich"
-    setModeOverride({ filePath: file.path, fileHash: file.hash, mode: "rich" })
+    setMode("rich")
   }
 
   const handleModeSwitch = (nextMode: EditorMode): void => {
@@ -564,7 +579,7 @@ export function DraftEditor({
     setLinkError(null)
     setSourceSelection("")
     modeRef.current = "source"
-    setModeOverride({ filePath: file.path, mode: "source" })
+    setMode("source")
   }
 
   const handleConfirmRichSwitch = (): void => {
@@ -631,9 +646,13 @@ export function DraftEditor({
     const compatibility = checkMarkdownRichCompatibility(latest.content)
     if (!compatibility.lossless) {
       modeRef.current = "source"
-      setModeOverride(null)
+      setMode("source")
+      setSourceGuardReasons(compatibility.reasons)
     } else {
-      syncEditorMarkdown(latest.content)
+      setSourceGuardReasons([])
+      if (modeRef.current === "rich") {
+        syncEditorMarkdown(latest.content)
+      }
     }
     onAcceptDiskFile(latest)
     onDraftContentChangeRef.current?.(latest.content)
