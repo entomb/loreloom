@@ -1,7 +1,7 @@
 # Loreloom — Product Requirements Document (Full Prototype Spec)
 
 > **Status**: Locked for v0.1 prototype implementation
-> **Stage**: Rapid prototype (prioritize end-to-end writing workflow over production E2E suites, code signing, or strict coverage gates)
+> **Stage**: Rapid prototype — runs as a **local Node + Vite web app** (`127.0.0.1`) for fast authoring and browser validation; Electron desktop wrapping is deferred to a later phase behind a clean client/server API boundary.
 > **Legacy Reference**: [poc/](poc/) contains the archived "Loreroom" POC for reference only. Do not modify or ship it; `poc/` and `.poc/` are gitignored.
 > **Task Tracking**: Orchestrator task files, status logs, and scratch outputs live under gitignored `.local/tasks/` and `.local/`.
 
@@ -89,7 +89,7 @@ Loreloom is a local-first desktop writing studio built around a **Blueprint → 
 
 | Layer | Technology | Rationale |
 | --- | --- | --- |
-| Desktop shell & bundler | **Electron + `electron-vite` (TypeScript)** | Native folder picker, Node.js main process for `@opencode-ai/sdk`, `chokidar`, and `git` with zero Rust/sidecar IPC layer. Cross-platform (Windows, macOS, Linux; runs under WSLg in WSL2 dev). |
+| App host & bundler | **Local Node.js (Express/HTTP + SSE) + Vite 7 (TypeScript)** | Fast local iteration and headless/browser validation on `127.0.0.1`. Clean `src/server/`, `src/client/`, `src/shared/` boundary makes wrapping in Electron IPC straightforward later without rewriting UI or domain services. |
 | Frontend framework | **React 19 + TypeScript** | Strict typing, modern JSX transform. |
 | Styling & UI primitives | **Tailwind CSS v4 + `shadcn/ui` (Base UI)** + `lucide-react` + `react-resizable-panels` + `cmdk` | IDE-grade layout, clean theming, keyboard-first command palette, zero rigid CSS lock-in. |
 | Trees (Explorer & Blueprint) | **`@headless-tree/react`** | Headless nested drag-and-drop (reorder + nest/unnest), keyboard navigation, inline rename, typeahead, virtualization, 100% custom `shadcn/ui` node rendering. |
@@ -100,27 +100,29 @@ Loreloom is a local-first desktop writing studio built around a **Blueprint → 
 
 ### 4.2 Process & Module Architecture
 
-Keep Electron IPC thin so all core domain logic lives in clean, testable TypeScript services inside the main/core boundary (also allowing optional headless testing or browser-dev bridging):
+Keep HTTP/SSE routes thin so all core domain logic lives in clean, testable TypeScript services inside `src/server/` (ready to mount behind Electron IPC later with zero domain changes):
 
-- **Main process / Core services (`src/main/` or `src/core/`)**:
-  - `WorkspaceService`: Folder selection, workspace init (`.loreloom/`), safe path containment (reject lexical traversal and symlink escapes, inherited from POC), `.md` file tree CRUD, `chokidar` debounced watcher.
+- **Server / Core services (`src/server/`)**:
+  - `WorkspaceService`: Workspace path selection and directory browsing, workspace init (`.loreloom/`), safe path containment (reject lexical traversal and symlink escapes, inherited from POC), `.md` file tree CRUD, `chokidar` debounced watcher.
   - `ArticleStore`: Lazy creation and atomic persistence of `.loreloom/articles/<article-id>.json` (blueprint tree, attached context paths, section anchors, `opencodeSessionId`).
   - `SectionReconciler`: Pure Markdown heading-tree parser + 3-pass matcher (exact heading path → content similarity/hash → sibling position) + deterministic section reorderer + auto-recovery for missing/new/renamed sections.
   - `HistoryService`: Wraps `git` with `GIT_DIR=.loreloom/history.git` and `GIT_WORK_TREE=<workspace>`, explicit exclude rules (`.loreloom/`, `.git/`), per-file commit, log, diff, and restore.
   - `ProposalStore`: Holds pending AI section/selection edit proposals per article (in memory + optional crash-safe cache) until accepted or rejected.
-  - `AgentService`: Manages the local OpenCode server (`createOpencode`), per-article session lifecycle, context prompt assembly, SSE/stream forwarding to renderer, cancellation, and provider/model listing.
+  - `AgentService`: Manages the local OpenCode server (`createOpencode`), per-article session lifecycle, context prompt assembly, SSE/stream forwarding to client, cancellation, and provider/model listing.
   - `LoreloomMcpServer`: Local MCP server exposed to OpenCode via SDK config, translating agent tool calls (`get_blueprint`, `update_blueprint`, `get_section`, `propose_section_edit`, `propose_selection_edit`) into `ArticleStore`, `SectionReconciler`, and `ProposalStore` operations.
-- **Preload (`src/preload/`)**: Typed `contextBridge` API (`window.loreloom`) exposing request/response IPC methods and event subscriptions (workspace changes, agent stream chunks, tool activity, new diff proposals).
-- **Renderer (`src/renderer/`)**:
+  - `ServerApp` (`src/server/index.ts`): Express/HTTP loopback server (`127.0.0.1`) with Host/Origin checks, typed REST routes, SSE event stream (`/api/events`), and Vite dev middleware (or static `dist/client/` in production build).
+- **Shared contracts (`src/shared/`)**: Domain types, API request/response payloads, and SSE event shapes shared between `src/server/` and `src/client/`.
+- **Client (`src/client/`)**:
+  - Typed client API adapter (`src/client/lib/api.ts`) wrapping HTTP + SSE (single seam to swap to Electron IPC later).
   - IDE 3-pane shell (`react-resizable-panels`) with collapsible sidebars, theme switcher, and `cmdk` command palette.
-  - Left pane: Workspace Explorer (`@headless-tree/react`) + Attached Context panel for active article.
+  - Left pane: Workspace Picker (local path input + server directory browser modal + recents), Workspace Explorer (`@headless-tree/react`), and Attached Context panel for active article.
   - Center pane: Tabbed or split **Blueprint Tree** (`@headless-tree/react` custom section cards) and **Draft Editor** (TipTap + section gutter + selection `BubbleMenu` + inline/section Accept/Reject Diff overlay) + slide-over **History Drawer**.
   - Right pane: Article Chat (active target chip for article/node/selection, model selector, streaming Markdown messages, tool-activity pills, pending diff action cards, Stop button).
 
-### 4.3 WSL2 / Cross-Platform Runtime Notes
+### 4.3 Runtime & Electronification Path
 
-- **Packaged desktop builds** run natively on Windows, macOS, and Linux (Electron main process spawns `opencode` and `git` on the host OS).
-- **WSL2 development**: WSLg Wayland (`WAYLAND_DISPLAY=wayland-0`) allows launching Electron directly inside WSL2 (`electron-vite dev`) against Linux `opencode` and `git`. Keep all paths cross-platform (`node:path`, normalized `/` workspace-relative keys in `.loreloom/` JSON) and avoid OS-specific shell wrappers when spawning `git` or `opencode`.
+- **v0.1 Dev & Production Mode**: `npm run dev` serves Vite HMR + Node API on `127.0.0.1`; `npm run build` builds both client (`dist/client/`) and server (`dist/server/`) cleanly.
+- **Later Electronification**: Because `src/client/lib/api.ts` is the sole transport boundary and `src/server/` services take explicit dependencies without HTTP coupling, wrapping Loreloom in Electron later only requires adding a thin main/preload shell around the same services and UI.
 
 ---
 
@@ -224,8 +226,9 @@ Follow Singular repository standards from `git-setup-repo` while keeping v0.1 li
 - **Repo Agent Guide**: Create a root `AGENTS.md` in Slice 01 summarizing stack boundaries, `oxlint`/`oxfmt` rules, and `.local/` scratch conventions so every worker stays aligned.
 - **Git & Worktrees**: Repository uses Git for parallel agent worktrees and clean diffs. `.gitignore` excludes `poc/`, `.poc/`, `.local/`, `node_modules/`, `out/`, `dist/`, `.loreloom/`, and `coverage/`.
 - **Stable Root Scripts**:
-  - `dev` (`electron-vite dev`)
-  - `build` (`electron-vite build`)
+  - `dev` (local Node + Vite HMR dev server on `127.0.0.1`)
+  - `build` (builds client + server cleanly)
+  - `start` (serves built app on `127.0.0.1`)
   - `format` (`oxfmt .`) and `format:check` (`oxfmt --check .`)
   - `lint` (`tsc --noEmit && oxlint .`) and `lint:fix` (`oxlint --fix .`)
   - `test` (`vitest run`) and `test:watch` (`vitest`)
@@ -233,8 +236,8 @@ Follow Singular repository standards from `git-setup-repo` while keeping v0.1 li
   - Plugins: `eslint`, `typescript`, `oxc`, `import`, `unicorn`, `react`.
   - Categories: `correctness: "error"`, `suspicious: "warn"`, `style: "warn"`.
   - Key rules: `typescript/consistent-type-imports: "error"`, `typescript/consistent-type-exports: "error"`, `unicorn/filename-case: ["error", { "cases": { "kebabCase": true } }]`, `react/jsx-no-undef: "error"`, `react/rules-of-hooks: "error"`, `react/react-in-jsx-scope: "off"`, `oxc/no-barrel-file: "warn"`.
-  - Split environment overrides: `browser: true` ONLY on `src/renderer/**`; `node: true` ONLY on `src/main/**`, `src/preload/**`, and root config files; Vitest plugin + relaxed test rules on `**/*.test.{ts,tsx}`.
-  - Ignore `poc/**`, `.poc/**`, `out/**`, `dist/**`, `node_modules/**`, `coverage/**`.
+  - Split environment overrides: `browser: true` ONLY on `src/client/**`; `node: true` ONLY on `src/server/**` and root config files; Vitest plugin + relaxed test rules on `**/*.test.{ts,tsx}`.
+  - Ignore `poc/**`, `.poc/**`, `.local/**`, `out/**`, `dist/**`, `node_modules/**`, `coverage/**`.
 - **Oxfmt (`.oxfmtrc.json`)**:
   - `printWidth: 120`, `tabWidth: 2`, `semi: false`, `singleQuote: false`, `trailingComma: "es5"`, `arrowParens: "avoid"`, `endOfLine: "lf"`, JSON override `trailingComma: "none"`.
   - Ignore `poc/**`, `.poc/**`, `out/**`, `dist/**`, lockfiles.
@@ -260,12 +263,12 @@ Agent integration (`AgentService` + `LoreloomMcpServer`) is verified with a mock
 
 ## 8. Tracer-Bullet Vertical Slices (Roadmap for `/to-tickets` & `/teamwork`)
 
-Each slice cuts vertically through main/preload/renderer and produces a demoable milestone:
+Each slice cuts vertically through `src/server/`, `src/shared/`, and `src/client/` and produces a demoable milestone:
 
 | Slice | Title | Blocked By | What It Delivers |
 | --- | --- | --- | --- |
-| **01** | **Repo Bootstrap & IDE Shell** | None | `electron-vite` + React 19 + TS + Tailwind v4 + `shadcn/ui` (Base UI) + `oxlint`/`oxfmt`/`vitest` configured (`poc/` ignored); resizable 3-pane IDE layout with dark/light theme toggle and `Cmd/Ctrl+K` command palette shell. |
-| **02** | **Workspace Folder & File Explorer** | 01 | Native folder picker, `.loreloom/workspace.json` init, safe filesystem service + `chokidar` watcher, `@headless-tree/react` Workspace Explorer with create/rename/move/delete `.md` files and folders, opening any `.md` file in the center pane. |
+| **01** | **Repo Bootstrap & IDE Shell** | None | Local Node + Vite 7 + React 19 + TS + Tailwind v4 + `shadcn/ui` (Base UI) + `oxlint`/`oxfmt`/`vitest` configured (`poc/` ignored); resizable 3-pane IDE layout with dark/light theme toggle, `Cmd/Ctrl+K` command palette, `/api/health` + SSE skeleton, and Electron-ready `api.ts` transport layer. |
+| **02** | **Workspace Folder & File Explorer** | 01 | Workspace Picker modal (path input + server folder browser + recents), `.loreloom/workspace.json` init, safe filesystem service + `chokidar` watcher over SSE, `@headless-tree/react` Workspace Explorer with create/rename/move/delete `.md` files and folders, opening any `.md` file in the center pane. |
 | **03** | **Draft Markdown Editor & Context Attachment** | 02 | TipTap Markdown editor with source toggle, autosave/dirty handling, and the Attached Context panel allowing users to attach/detach workspace folders and `.md` files to the active article (persisted lazily in `.loreloom/articles/<id>.json`). |
 | **04** | **Blueprint Tree & Section Reconciliation** | 03 | `@headless-tree/react` Blueprint Tree view (add/edit/nest/drag-reorder/delete nodes with title, prompt, status), `SectionReconciler` 1:1 Markdown mapping with auto-recovery (`unlinked`, new heading discovery, rename preservation), deterministic reorder-to-Markdown, and section gutter jump between Blueprint and Draft. |
 | **05** | **Isolated Git History Timeline** | 02 | `HistoryService` using `GIT_DIR=.loreloom/history.git` (zero `.git` collision), automatic commit on accepted edits/checkpoints, and slide-over History Drawer with version list, diff preview, and one-click restore. |
@@ -276,7 +279,7 @@ Each slice cuts vertically through main/preload/renderer and produces a demoable
 
 ## 9. Explicitly Out of Scope (v0.1)
 
-- Automated Electron E2E test suites, CI coverage thresholds, auto-updater, and OS code signing/notarization.
+- Electron desktop packaging, native OS auto-updater, code signing/notarization, and automated E2E test suites (deferred until after the local Node+Vite prototype is validated).
 - Multi-user collaboration, cloud sync, or web hosting.
 - Parallel concurrent agents editing the same article simultaneously.
 - Non-linear DAG graphs (cycles, merges, diamonds) — v0.1 uses an ordered tree.
