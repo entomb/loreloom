@@ -514,6 +514,40 @@ export interface SseSkillsUpdatedPayload {
   timestamp: string
 }
 
+/** Single downloadable installer file attached to a GitHub Release. */
+export interface ReleaseAssetInfo {
+  name: string
+  downloadUrl: string
+  sizeBytes: number
+}
+
+/** Latest GitHub Release metadata surfaced by the in-app update checker. */
+export interface ReleaseUpdateInfo {
+  version: string
+  tagName: string
+  name: string
+  releaseUrl: string
+  publishedAt: string | null
+  prerelease: boolean
+  notes: string
+  assets: ReleaseAssetInfo[]
+  /** Best-matching direct installer asset for the active OS/arch, or null if none matches. */
+  recommendedAsset: ReleaseAssetInfo | null
+}
+
+/** Outcome of checking GitHub Releases for a newer Loreloom version. */
+export type UpdateCheckStatus = "up-to-date" | "update-available" | "unavailable" | "error"
+
+/** Response returned by GET /api/updates/check. */
+export interface UpdateCheckResponse {
+  status: UpdateCheckStatus
+  currentVersion: string
+  latest: ReleaseUpdateInfo | null
+  checkedAt: string
+  cached: boolean
+  error: string | null
+}
+
 export type SseEventMap = {
   connected: SseConnectedPayload
   heartbeat: SseHeartbeatPayload

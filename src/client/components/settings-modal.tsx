@@ -5,6 +5,7 @@ import {
   BookOpen,
   Check,
   ChevronRight,
+  Download,
   Keyboard,
   Loader2,
   Minus,
@@ -32,15 +33,17 @@ import type {
   UiDensity,
 } from "@shared/domain-types"
 import { SkillsSettingsSection } from "@/components/skills-settings-section"
+import { UpdatesSettingsSection } from "@/components/updates-settings-section"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog"
 import type { SkillsController } from "@/hooks/use-skills"
+import type { UpdateCheckController } from "@/hooks/use-update-check"
 import type { ThemeDefinition } from "@/lib/themes"
 import { DARK_THEMES, LIGHT_THEMES, THEME_DEFINITIONS } from "@/lib/themes"
 import { cn } from "@/lib/utils"
 
-export type SettingsSection = "appearance" | "editor" | "ai" | "skills" | "shortcuts"
+export type SettingsSection = "appearance" | "editor" | "ai" | "skills" | "updates" | "shortcuts"
 
 export interface SettingsModalProps {
   open: boolean
@@ -56,6 +59,8 @@ export interface SettingsModalProps {
   isLoadingAgentStatus: boolean
   isReconnectingAgent: boolean
   skillsController: SkillsController
+  updateController: UpdateCheckController
+  appVersion: string | null
   onUpdateSettings: (patch: StudioSettingsPatch) => Promise<unknown>
   onResetSettings: () => Promise<unknown>
   onReconnectAgent: () => Promise<AgentStatusResponse>
@@ -197,6 +202,12 @@ const NAV_ITEMS: ReadonlyArray<{
     label: "Skills",
     subtitle: "Installed and local writing skills",
     icon: BookOpen,
+  },
+  {
+    id: "updates",
+    label: "Updates",
+    subtitle: "Version status and release downloads",
+    icon: Download,
   },
   {
     id: "shortcuts",
@@ -555,6 +566,8 @@ function SettingsModalBody({
   isLoadingAgentStatus,
   isReconnectingAgent,
   skillsController,
+  updateController,
+  appVersion,
   onUpdateSettings,
   onResetSettings,
   onReconnectAgent,
@@ -840,6 +853,9 @@ function SettingsModalBody({
                     <span className="shrink-0 font-mono text-[10px] text-muted-foreground">
                       {settings.agent.enabledSkillIds.length}
                     </span>
+                  ) : null}
+                  {item.id === "updates" && updateController.hasAvailableUpdate ? (
+                    <span aria-label="Update available" className="size-1.5 shrink-0 rounded-full bg-accent-warm" />
                   ) : null}
                 </button>
               )
@@ -1671,6 +1687,16 @@ function SettingsModalBody({
               enabledSkillIds={settings.agent.enabledSkillIds}
               isSavingSettings={isSaving}
               onToggleSkill={handleToggleSkill}
+            />
+          ) : null}
+
+          {section === "updates" ? (
+            <UpdatesSettingsSection
+              updateSettings={settings.updates}
+              updateController={updateController}
+              currentVersion={appVersion}
+              isSavingSettings={isSaving}
+              onUpdateSettings={onUpdateSettings}
             />
           ) : null}
 

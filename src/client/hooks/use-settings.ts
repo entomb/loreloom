@@ -56,6 +56,20 @@ function mergeClientSettings(base: StudioSettings, patch: StudioSettingsPatch): 
             ]
           : base.agent.enabledSkillIds,
     },
+    updates: {
+      checkOnStartup:
+        typeof patch.updates?.checkOnStartup === "boolean" ? patch.updates.checkOnStartup : base.updates.checkOnStartup,
+      includePrereleases:
+        typeof patch.updates?.includePrereleases === "boolean"
+          ? patch.updates.includePrereleases
+          : base.updates.includePrereleases,
+      dismissedVersion:
+        patch.updates?.dismissedVersion !== undefined
+          ? typeof patch.updates.dismissedVersion === "string" && patch.updates.dismissedVersion.trim().length > 0
+            ? patch.updates.dismissedVersion.trim().replace(/^v/i, "")
+            : null
+          : base.updates.dismissedVersion,
+    },
   }
 }
 
@@ -69,6 +83,7 @@ function readCachedSettings(): StudioSettings {
         theme,
         editor: parsed.editor,
         agent: parsed.agent,
+        updates: parsed.updates,
       })
     }
 

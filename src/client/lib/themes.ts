@@ -343,6 +343,11 @@ export const DEFAULT_STUDIO_SETTINGS: StudioSettings = {
     opencodeBinaryOverride: "",
     opencodeUrlOverride: "",
   },
+  updates: {
+    checkOnStartup: true,
+    includePrereleases: false,
+    dismissedVersion: null,
+  },
 }
 
 /** Type guard verifying that an arbitrary string is a supported curated Loreloom ThemeId. */

@@ -49,6 +49,7 @@ import type {
   SkillsSearchResponse,
   UpdateArticleBlueprintRequest,
   UpdateArticleContextRequest,
+  UpdateCheckResponse,
   UpdateSettingsRequest,
   WorkspaceFileResponse,
   WorkspaceSearchResponse,
@@ -66,9 +67,10 @@ import { ProposalStore } from "./proposal-store.js"
 import { SettingsService } from "./settings-service.js"
 import { SkillsService } from "./skills-service.js"
 import { SseHub } from "./sse-hub.js"
+import { readPackageVersion, UpdateService } from "./update-service.js"
 import { FileConflictError, WorkspaceError, WorkspaceService } from "./workspace-service.js"
 
-const APP_VERSION = "0.1.0"
+const APP_VERSION = readPackageVersion()
 const LOOPBACK_HOST = "127.0.0.1"
 const DEFAULT_PORT = 3141
 
@@ -84,6 +86,7 @@ export interface CreateAppOptions {
   proposalStore?: ProposalStore
   settingsService?: SettingsService
   skillsService?: SkillsService
+  updateService?: UpdateService
   mcpServer?: LoreloomMcpServer
   agentService?: AgentService
   getMcpEndpoint?: () => McpEndpointInfo | null
@@ -98,6 +101,7 @@ export interface LoreloomAppInstance {
   proposalStore: ProposalStore
   settingsService: SettingsService
   skillsService: SkillsService
+  updateService: UpdateService
   mcpServer: LoreloomMcpServer
   agentService: AgentService
   setBoundPort: (port: number) => void
@@ -115,6 +119,7 @@ export interface RunningServer {
   proposalStore: ProposalStore
   settingsService: SettingsService
   skillsService: SkillsService
+  updateService: UpdateService
   mcpServer: LoreloomMcpServer
   agentService: AgentService
   host: string
@@ -261,6 +266,7 @@ export function createApp(options: CreateAppOptions = {}): LoreloomAppInstance {
       settingsService,
       sseHub,
     })
+  const updateService = options.updateService ?? new UpdateService({ currentVersion: APP_VERSION })
   const mcpServer =
     options.mcpServer ??
     new LoreloomMcpServer({
@@ -308,7 +314,7 @@ export function createApp(options: CreateAppOptions = {}): LoreloomAppInstance {
     res.status(200).json({
       status: "ok",
       app: "loreloom",
-      version: APP_VERSION,
+      version: updateService.getCurrentVersion(),
       mode,
       uptimeSeconds: Math.floor((Date.now() - startedAtMs) / 1000),
       timestamp: new Date().toISOString(),
@@ -317,6 +323,34 @@ export function createApp(options: CreateAppOptions = {}): LoreloomAppInstance {
       wslDistro: runtime.wslDistro,
     })
   })
+
+  app.get(
+    "/api/updates/check",
+    asyncRoute<UpdateCheckResponse>(async (req, res) => {
+      const rawForce = readQueryString(req.query.force)
+      const force = rawForce === "1" || rawForce === "true"
+
+      const rawIncludePrereleases = readQueryString(req.query.includePrereleases)
+      let includePrereleases = false
+      if (rawIncludePrereleases !== undefined && rawIncludePrereleases !== "") {
+        includePrereleases = rawIncludePrereleases === "1" || rawIncludePrereleases === "true"
+      } else {
+        const currentSettings = await settingsService.getSettings().catch(() => null)
+        includePrereleases = currentSettings?.settings.updates.includePrereleases ?? false
+      }
+
+      const platform = readQueryString(req.query.platform)
+      const arch = readQueryString(req.query.arch)
+
+      const response = await updateService.checkForUpdates({
+        force,
+        includePrereleases,
+        ...(platform ? { platform } : {}),
+        ...(arch ? { arch } : {}),
+      })
+      res.status(200).json(response)
+    })
+  )
 
   app.get("/api/events", (req: Request, res: Response) => {
     sseHub.handleConnection(req, res)
@@ -735,6 +769,7 @@ export function createApp(options: CreateAppOptions = {}): LoreloomAppInstance {
     proposalStore,
     settingsService,
     skillsService,
+    updateService,
     mcpServer,
     agentService,
     setBoundPort,
@@ -760,6 +795,7 @@ export async function startServer(
     proposalStore,
     settingsService,
     skillsService,
+    updateService,
     mcpServer,
     agentService,
     setBoundPort,
@@ -826,6 +862,7 @@ export async function startServer(
     proposalStore,
     settingsService,
     skillsService,
+    updateService,
     mcpServer,
     agentService,
     host: requestedHost,

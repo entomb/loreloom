@@ -64,6 +64,7 @@ export interface CommandPaletteProps {
   onExportHtml: () => void
   onDownloadMarkdown: () => void
   onOpenSettings: (section?: SettingsSection) => void
+  onCheckForUpdates: () => void
   onResetLayout: () => void
   onSelectTheme: (themeId: ThemeId) => void
   onToggleThemeMode: () => void
@@ -135,6 +136,7 @@ export function CommandPalette({
   onExportHtml,
   onDownloadMarkdown,
   onOpenSettings,
+  onCheckForUpdates,
   onResetLayout,
   onSelectTheme,
   onToggleThemeMode,
@@ -735,6 +737,17 @@ export function CommandPalette({
                     <span className="flex items-center gap-2">
                       <BookOpen className="size-3.5 text-accent-warm" />
                       <span>Agent Writing Skills (skills.sh)</span>
+                    </span>
+                  </Command.Item>
+
+                  <Command.Item
+                    value="check for updates version release download github settings"
+                    onSelect={() => runAndClose(onCheckForUpdates)}
+                    className={ITEM_CLASS}
+                  >
+                    <span className="flex items-center gap-2">
+                      <Download className="size-3.5 text-accent-warm" />
+                      <span>Check for Updates</span>
                     </span>
                   </Command.Item>
 

@@ -21,6 +21,7 @@ import type {
   StudioSettingsPatch,
   ThemeId,
   UiDensity,
+  UpdateSettingsPatch,
 } from "../shared/domain-types.js"
 import { THEME_IDS } from "../shared/domain-types.js"
 import type { SseHub } from "./sse-hub.js"
@@ -75,6 +76,11 @@ export function createDefaultStudioSettings(): StudioSettings {
       customSystemInstructions: "",
       opencodeBinaryOverride: "",
       opencodeUrlOverride: "",
+    },
+    updates: {
+      checkOnStartup: true,
+      includePrereleases: false,
+      dismissedVersion: null,
     },
   }
 }
@@ -417,6 +423,46 @@ function validateAgentPatch(raw: unknown, strict: boolean): AgentSettingsPatch {
   return result
 }
 
+function validateUpdatesPatch(raw: unknown, strict: boolean): UpdateSettingsPatch {
+  if (!isPlainRecord(raw)) {
+    if (strict) {
+      throw new WorkspaceError("Invalid updates settings payload: expected an object.", 400)
+    }
+    return {}
+  }
+
+  const result: UpdateSettingsPatch = {}
+
+  if (raw.checkOnStartup !== undefined) {
+    if (typeof raw.checkOnStartup === "boolean") {
+      result.checkOnStartup = raw.checkOnStartup
+    } else if (strict) {
+      throw new WorkspaceError("Invalid updates.checkOnStartup: expected a boolean.", 400)
+    }
+  }
+
+  if (raw.includePrereleases !== undefined) {
+    if (typeof raw.includePrereleases === "boolean") {
+      result.includePrereleases = raw.includePrereleases
+    } else if (strict) {
+      throw new WorkspaceError("Invalid updates.includePrereleases: expected a boolean.", 400)
+    }
+  }
+
+  if (raw.dismissedVersion !== undefined) {
+    if (raw.dismissedVersion === null) {
+      result.dismissedVersion = null
+    } else if (typeof raw.dismissedVersion === "string" && !raw.dismissedVersion.includes("\0")) {
+      const normalized = raw.dismissedVersion.trim().replace(/^v/i, "").slice(0, 64)
+      result.dismissedVersion = normalized.length > 0 ? normalized : null
+    } else if (strict) {
+      throw new WorkspaceError("Invalid updates.dismissedVersion: expected a string or null.", 400)
+    }
+  }
+
+  return result
+}
+
 /** Validates and sanitizes an incoming or on-disk StudioSettingsPatch (strict rejects invalid API input). */
 export function parseSettingsPatch(raw: unknown, strict: boolean): StudioSettingsPatch {
   if (!isPlainRecord(raw)) {
@@ -450,6 +496,13 @@ export function parseSettingsPatch(raw: unknown, strict: boolean): StudioSetting
     }
   }
 
+  if (raw.updates !== undefined) {
+    const updatesPatch = validateUpdatesPatch(raw.updates, strict)
+    if (Object.keys(updatesPatch).length > 0) {
+      patch.updates = updatesPatch
+    }
+  }
+
   return patch
 }
 
@@ -464,6 +517,7 @@ function mergeStudioSettings(base: StudioSettings, ...patches: StudioSettingsPat
       disabledProviders: [...base.agent.disabledProviders],
       enabledSkillIds: [...base.agent.enabledSkillIds],
     },
+    updates: { ...base.updates },
   }
 
   for (const patch of patches) {
@@ -493,6 +547,10 @@ function mergeStudioSettings(base: StudioSettings, ...patches: StudioSettingsPat
         enabledSkillIds:
           patch.agent?.enabledSkillIds !== undefined ? [...patch.agent.enabledSkillIds] : merged.agent.enabledSkillIds,
       },
+      updates: {
+        ...merged.updates,
+        ...patch.updates,
+      },
     }
   }
 
@@ -510,6 +568,9 @@ function mergePatches(existing: StudioSettingsPatch, incoming: StudioSettingsPat
   if (incoming.agent && Object.keys(incoming.agent).length > 0) {
     next.agent = { ...existing.agent, ...incoming.agent }
   }
+  if (incoming.updates && Object.keys(incoming.updates).length > 0) {
+    next.updates = { ...existing.updates, ...incoming.updates }
+  }
   return next
 }
 
@@ -522,6 +583,7 @@ function syncOverlappingOverrides(
     ...(existing.theme !== undefined ? { theme: existing.theme } : {}),
     ...(existing.editor ? { editor: { ...existing.editor } } : {}),
     ...(existing.agent ? { agent: { ...existing.agent } } : {}),
+    ...(existing.updates ? { updates: { ...existing.updates } } : {}),
   }
 
   if (updated.theme !== undefined && existing.theme !== undefined) {
@@ -547,6 +609,15 @@ function syncOverlappingOverrides(
     }
   }
 
+  if (updated.updates && existing.updates && next.updates) {
+    for (const [key, value] of Object.entries(updated.updates)) {
+      if (key in existing.updates && value !== undefined) {
+        ;(next.updates as Record<string, unknown>)[key] = value
+        changed = true
+      }
+    }
+  }
+
   return changed ? next : null
 }
 
@@ -554,7 +625,8 @@ function hasAnyPatchKeys(patch: StudioSettingsPatch): boolean {
   return (
     patch.theme !== undefined ||
     Boolean(patch.editor && Object.keys(patch.editor).length > 0) ||
-    Boolean(patch.agent && Object.keys(patch.agent).length > 0)
+    Boolean(patch.agent && Object.keys(patch.agent).length > 0) ||
+    Boolean(patch.updates && Object.keys(patch.updates).length > 0)
   )
 }
 

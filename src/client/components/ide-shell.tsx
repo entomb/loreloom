@@ -5,6 +5,7 @@ import {
   ChevronDown,
   Command as CommandIcon,
   Cpu,
+  Download,
   FolderOpen,
   History,
   Maximize2,
@@ -63,8 +64,9 @@ import { useHistory } from "@/hooks/use-history"
 import { useServerStatus } from "@/hooks/use-server-status"
 import { useSettings } from "@/hooks/use-settings"
 import { useSkills } from "@/hooks/use-skills"
+import { useUpdateCheck } from "@/hooks/use-update-check"
 import { useWorkspace } from "@/hooks/use-workspace"
-import { formatBrowserRuntimeHostLabel } from "@/lib/desktop-bridge"
+import { formatBrowserRuntimeHostLabel, getDesktopBridge } from "@/lib/desktop-bridge"
 import { copyArticleHtml, copyCleanMarkdown, copyTextToClipboard, downloadMarkdownFile } from "@/lib/export-article"
 import { getThemeDefinition } from "@/lib/themes"
 import { cn } from "@/lib/utils"
@@ -440,6 +442,19 @@ export function IdeShell() {
     onProposalUpdated: handleSseProposalUpdated,
   })
 
+  const handleDismissUpdateVersion = useCallback(
+    (version: string | null) => handleUpdateSettings({ updates: { dismissedVersion: version } }),
+    [handleUpdateSettings]
+  )
+
+  const updateController = useUpdateCheck({
+    settings: settings.updates,
+    isLoadingSettings: settingsController.isLoading,
+    desktopPlatform: desktopBackend.backendState?.platform ?? getDesktopBridge()?.platform ?? null,
+    currentVersion: health?.version ?? null,
+    onDismissVersion: handleDismissUpdateVersion,
+  })
+
   const activeFile = workspaceController.activeFile
   const isDraftDirty = Boolean(
     activeFile && draftBuffer?.path === activeFile.path && draftBuffer.content !== activeFile.content
@@ -611,6 +626,12 @@ export function IdeShell() {
     setSettingsSection(section)
     setSettingsOpen(true)
   }, [])
+
+  const handleCheckForUpdates = useCallback((): void => {
+    setSettingsSection("updates")
+    setSettingsOpen(true)
+    void updateController.checkNow({ force: true })
+  }, [updateController])
 
   const handleSelectTheme = useCallback(
     (themeId: ThemeId): void => {
@@ -1563,12 +1584,34 @@ export function IdeShell() {
           <footer className="flex h-7 shrink-0 items-center justify-between gap-2 border-t border-border/60 bg-chrome-titlebar px-2.5 font-mono text-[10px] text-muted-foreground/85 select-none">
             {/* Left Group: Connection, Host Runtime, Workspace & Git History */}
             <div className="flex min-w-0 items-center gap-2">
-              <Tooltip content={`Local studio · 127.0.0.1${health ? ` · v${health.version}` : ""}`} side="top">
+              <Tooltip
+                content={`Local studio · 127.0.0.1${health ? ` · v${health.version.replace(/^v/i, "")}` : ""}`}
+                side="top"
+              >
                 <span className="flex shrink-0 items-center gap-1.5 px-1">
                   <span className={cn("size-1.5 rounded-full", connectionDotClass)} />
                   <span>{connectionLabel}</span>
                 </span>
               </Tooltip>
+
+              {updateController.hasAvailableUpdate && updateController.updateInfo?.latest ? (
+                <>
+                  <span className="text-border-strong">|</span>
+                  <Tooltip
+                    content={`Loreloom v${updateController.updateInfo.latest.version.replace(/^v/i, "")} is available — open Settings → Updates`}
+                    side="top"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => handleOpenSettings("updates")}
+                      className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-accent-warm transition-colors hover:bg-accent-warm-soft hover:text-accent-warm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                    >
+                      <Download className="size-2.5 shrink-0" />
+                      <span>v{updateController.updateInfo.latest.version.replace(/^v/i, "")} available</span>
+                    </button>
+                  </Tooltip>
+                </>
+              ) : null}
 
               {desktopBackend.isElectron && desktopBackend.backendState ? (
                 <>
@@ -1830,6 +1873,7 @@ export function IdeShell() {
           onExportHtml={handleExportHtml}
           onDownloadMarkdown={handleDownloadMarkdown}
           onOpenSettings={handleOpenSettings}
+          onCheckForUpdates={handleCheckForUpdates}
           onResetLayout={resetLayout}
           onSelectTheme={handleSelectTheme}
           onToggleThemeMode={handleToggleThemeMode}
@@ -1852,6 +1896,8 @@ export function IdeShell() {
           isLoadingAgentStatus={agentChatController.isLoadingStatus}
           isReconnectingAgent={agentChatController.isReconnecting}
           skillsController={skillsController}
+          updateController={updateController}
+          appVersion={health?.version ?? null}
           onUpdateSettings={handleUpdateSettings}
           onResetSettings={handleResetSettings}
           onReconnectAgent={handleReconnectAgent}

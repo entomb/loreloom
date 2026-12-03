@@ -277,6 +277,11 @@ describe("SettingsService & Slice 10 Settings/Agent integration", () => {
       opencodeBinaryOverride: "",
       opencodeUrlOverride: "",
     })
+    expect(result.settings.updates).toEqual({
+      checkOnStartup: true,
+      includePrereleases: false,
+      dismissedVersion: null,
+    })
     expect(result.workspaceSettingsPath).toBeNull()
     expect(result.hasWorkspaceOverrides).toBe(false)
   })
@@ -569,6 +574,89 @@ describe("SettingsService & Slice 10 Settings/Agent integration", () => {
 
     const reset = await fixture.settingsService.resetSettings("all")
     expect(reset.settings.agent.enabledSkillIds).toEqual([])
+  })
+
+  it("validates, normalizes, persists, and resets updates preferences", async () => {
+    const fixture = await createSettingsFixture({ openWorkspace: false })
+    cleanups.push(fixture.cleanup)
+
+    // Strict API validation rejects invalid shapes and field types.
+    await expect(
+      fixture.settingsService.updateSettings({
+        updates: "invalid" as unknown as { checkOnStartup: boolean },
+      })
+    ).rejects.toThrow(WorkspaceError)
+
+    await expect(
+      fixture.settingsService.updateSettings({
+        updates: { checkOnStartup: "yes" as unknown as boolean },
+      })
+    ).rejects.toThrow(WorkspaceError)
+
+    await expect(
+      fixture.settingsService.updateSettings({
+        updates: { includePrereleases: 1 as unknown as boolean },
+      })
+    ).rejects.toThrow(WorkspaceError)
+
+    await expect(
+      fixture.settingsService.updateSettings({
+        updates: { dismissedVersion: 123 as unknown as string },
+      })
+    ).rejects.toThrow(WorkspaceError)
+
+    await expect(
+      fixture.settingsService.updateSettings({
+        updates: { dismissedVersion: "0.3.0\0bad" },
+      })
+    ).rejects.toThrow(WorkspaceError)
+
+    // Normalizes dismissedVersion (trims whitespace, strips leading v) and persists across reloads.
+    const updated = await fixture.settingsService.updateSettings({
+      updates: {
+        checkOnStartup: false,
+        includePrereleases: true,
+        dismissedVersion: "  v0.3.0  ",
+      },
+    })
+    expect(updated.settings.updates).toEqual({
+      checkOnStartup: false,
+      includePrereleases: true,
+      dismissedVersion: "0.3.0",
+    })
+
+    const reloadedService = new SettingsService({
+      workspaceService: fixture.workspaceService,
+      globalSettingsPath: fixture.globalSettingsPath,
+    })
+    const reloaded = await reloadedService.getSettings()
+    expect(reloaded.settings.updates).toEqual({
+      checkOnStartup: false,
+      includePrereleases: true,
+      dismissedVersion: "0.3.0",
+    })
+
+    // Whitespace-only dismissedVersion normalizes to null, and explicit null clears it cleanly.
+    const blankNormalized = await fixture.settingsService.updateSettings({
+      updates: { dismissedVersion: "   " },
+    })
+    expect(blankNormalized.settings.updates.dismissedVersion).toBeNull()
+
+    await fixture.settingsService.updateSettings({
+      updates: { dismissedVersion: "V0.4.0-beta.1" },
+    })
+    const cleared = await fixture.settingsService.updateSettings({
+      updates: { dismissedVersion: null },
+    })
+    expect(cleared.settings.updates.dismissedVersion).toBeNull()
+
+    // Reset restores factory defaults.
+    const reset = await fixture.settingsService.resetSettings("all")
+    expect(reset.settings.updates).toEqual({
+      checkOnStartup: true,
+      includePrereleases: false,
+      dismissedVersion: null,
+    })
   })
 
   it("injects customSystemInstructions into AgentService prompts and re-probes OpenCode on reconnect()", async () => {

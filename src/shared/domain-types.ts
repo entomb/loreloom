@@ -285,11 +285,22 @@ export interface RemoteSkillResult {
 /** Partial update payload for patching AgentSettings fields. */
 export type AgentSettingsPatch = Partial<AgentSettings>
 
+/** Lightweight in-app update-check preferences (checks GitHub Releases without auto-installing). */
+export interface UpdateSettings {
+  checkOnStartup: boolean
+  includePrereleases: boolean
+  dismissedVersion: string | null
+}
+
+/** Partial update payload for patching UpdateSettings fields. */
+export type UpdateSettingsPatch = Partial<UpdateSettings>
+
 /** Complete persisted studio configuration (never stores API keys or credentials). */
 export interface StudioSettings {
   theme: ThemeId
   editor: EditorSettings
   agent: AgentSettings
+  updates: UpdateSettings
 }
 
 /** Partial update payload for patching one or more StudioSettings fields. */
@@ -297,6 +308,7 @@ export interface StudioSettingsPatch {
   theme?: ThemeId
   editor?: Partial<EditorSettings>
   agent?: AgentSettingsPatch
+  updates?: UpdateSettingsPatch
 }
 
 /** Scope targeted by a chat turn (whole article, single node, branch, or highlighted passage). */

@@ -55,6 +55,7 @@ import type {
   SseWorkspaceChangedPayload,
   UpdateArticleBlueprintRequest,
   UpdateArticleContextRequest,
+  UpdateCheckResponse,
   UpdateSettingsRequest,
   WorkspaceFileResponse,
   WorkspaceSearchResponse,
@@ -111,6 +112,31 @@ export class LoreloomApiClient {
   /** Fetches backend health diagnostics from GET /api/health. */
   async getHealth(signal?: AbortSignal): Promise<HealthResponse> {
     return this.requestJson<HealthResponse>("/api/health", { method: "GET", signal })
+  }
+
+  /** Checks GitHub Releases for a newer version of Loreloom via GET /api/updates/check. */
+  async checkForUpdates(
+    options: { force?: boolean; includePrereleases?: boolean; platform?: string; arch?: string } = {},
+    signal?: AbortSignal
+  ): Promise<UpdateCheckResponse> {
+    const params = new URLSearchParams()
+    if (options.force) {
+      params.set("force", "1")
+    }
+    if (options.includePrereleases !== undefined) {
+      params.set("includePrereleases", options.includePrereleases ? "1" : "0")
+    }
+    if (options.platform?.trim()) {
+      params.set("platform", options.platform.trim())
+    }
+    if (options.arch?.trim()) {
+      params.set("arch", options.arch.trim())
+    }
+    const query = params.toString()
+    return this.requestJson<UpdateCheckResponse>(`/api/updates/check${query ? `?${query}` : ""}`, {
+      method: "GET",
+      signal,
+    })
   }
 
   /** Lists local directories for the Workspace Picker via GET /api/fs/browse. */
