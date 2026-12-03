@@ -1,0 +1,140 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": ["eslint", "typescript", "oxc", "import", "unicorn", "react"],
+  "categories": {
+    "correctness": "error",
+    "suspicious": "warn",
+    "style": "warn",
+    "pedantic": "off"
+  },
+  "env": {
+    "es2024": true
+  },
+  "ignorePatterns": [
+    "**/node_modules/**",
+    "**/.cache/**",
+    "**/.output/**",
+    "**/build/**",
+    "**/out/**",
+    "**/dist/**",
+    "**/coverage/**",
+    "poc/**",
+    ".poc/**",
+    ".local/**",
+    "**/*.gen.*",
+    "**/generated/**"
+  ],
+  "rules": {
+    "eslint/no-unused-vars": "error",
+    "typescript/no-unused-vars": "error",
+    "eslint/no-undef": "error",
+    "eslint/no-duplicate-imports": ["error", { "allowSeparateTypeImports": true }],
+    "import/first": "off",
+    "import/group-exports": "off",
+    "import/no-duplicates": "off",
+    "import/consistent-type-specifier-style": "off",
+    "import/no-nodejs-modules": "off",
+    "import/no-named-export": "off",
+    "import/no-anonymous-default-export": "off",
+    "import/prefer-default-export": "off",
+    "import/exports-last": "off",
+    "import/no-unassigned-import": ["error", { "allow": ["**/*.css", "**/*.scss"] }],
+    "eslint/no-var": "error",
+    "eslint/prefer-const": "error",
+    "eslint/curly": "off",
+    "eslint/no-nested-ternary": "off",
+    "eslint/id-length": "off",
+    "eslint/sort-imports": "off",
+    "eslint/sort-keys": "off",
+    "eslint/one-var": "off",
+    "eslint/no-magic-numbers": "off",
+    "eslint/func-style": "off",
+    "eslint/no-ternary": "off",
+    "eslint/max-statements": "off",
+    "eslint/no-continue": "off",
+    "eslint/prefer-destructuring": "off",
+    "eslint/prefer-named-capture-group": "off",
+    "typescript/array-type": "off",
+    "typescript/consistent-type-imports": "error",
+    "typescript/consistent-type-exports": "error",
+    "typescript/consistent-type-definitions": "off",
+    "eslint/prefer-template": "error",
+    "eslint/eqeqeq": "error",
+    "eslint/no-debugger": "error",
+    "eslint/no-async-promise-executor": "error",
+    "eslint/no-alert": "error",
+    "eslint/no-empty": "error",
+    "eslint/no-console": ["warn", { "allow": ["warn", "error", "info"] }],
+    "typescript/no-explicit-any": "warn",
+    "typescript/no-non-null-assertion": "warn",
+    "typescript/no-extraneous-class": "off",
+    "typescript/no-unnecessary-type-constraint": "error",
+    "unicorn/filename-case": ["error", { "cases": { "kebabCase": true } }],
+    "unicorn/no-null": "off",
+    "unicorn/no-nested-ternary": "off",
+    "unicorn/prefer-global-this": "off",
+    "unicorn/numeric-separators-style": "off",
+    "react/jsx-no-undef": "error",
+    "react/rules-of-hooks": "error",
+    "react/react-in-jsx-scope": "off",
+    "react/jsx-max-depth": "off",
+    "react/jsx-props-no-spreading": "off",
+    "oxc/no-barrel-file": "warn"
+  },
+  "overrides": [
+    {
+      "files": ["src/client/**/*.{js,jsx,ts,tsx}"],
+      "env": {
+        "browser": true
+      }
+    },
+    {
+      "files": ["src/server/**/*.{js,mjs,cjs,ts,mts,cts}", "*.config.{js,mjs,cjs,ts,mts,cts}"],
+      "env": {
+        "node": true
+      }
+    },
+    {
+      "files": ["**/*.{test,spec}.{js,jsx,mjs,cjs,ts,tsx,mts,cts}", "**/tests/**/*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}"],
+      "plugins": ["vitest"],
+      "globals": {
+        "beforeEach": "readonly",
+        "afterEach": "readonly",
+        "beforeAll": "readonly",
+        "afterAll": "readonly",
+        "aroundEach": "readonly",
+        "aroundAll": "readonly",
+        "describe": "readonly",
+        "suite": "readonly",
+        "it": "readonly",
+        "test": "readonly",
+        "expect": "readonly",
+        "assert": "readonly",
+        "chai": "readonly",
+        "expectTypeOf": "readonly",
+        "assertType": "readonly",
+        "onTestFailed": "readonly",
+        "onTestFinished": "readonly",
+        "vi": "readonly",
+        "vitest": "readonly"
+      },
+      "rules": {
+        "typescript/no-explicit-any": "off",
+        "typescript/no-non-null-assertion": "off",
+        "unicorn/filename-case": "off",
+        "vitest/prefer-importing-vitest-globals": "off",
+        "vitest/no-importing-vitest-globals": "off",
+        "vitest/no-hooks": "off",
+        "vitest/prefer-expect-assertions": "off",
+        "vitest/max-expects": "off",
+        "vitest/padding-around-all": "off",
+        "vitest/padding-around-expect-groups": "off",
+        "vitest/prefer-lowercase-title": "off",
+        "vitest/prefer-strict-equal": "off",
+        "vitest/prefer-to-be-falsy": "off",
+        "vitest/prefer-expect-type-of": "off",
+        "vitest/prefer-expect-resolves": "off"
+      }
+    }
+  ]
+}
