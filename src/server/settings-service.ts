@@ -33,6 +33,7 @@ const MIN_FONT_SIZE = 14
 const MAX_FONT_SIZE = 20
 const MAX_CUSTOM_INSTRUCTIONS_LENGTH = 10_000
 const MAX_PINNED_MODELS = 50
+const MAX_RECENT_MODELS = 5
 const MAX_DISABLED_PROVIDERS = 100
 const MAX_ENABLED_SKILL_IDS = 100
 
@@ -71,6 +72,7 @@ export function createDefaultStudioSettings(): StudioSettings {
     agent: {
       defaultModel: null,
       pinnedModels: [],
+      recentModels: [],
       disabledProviders: [],
       enabledSkillIds: [],
       customSystemInstructions: "",
@@ -116,10 +118,14 @@ function normalizeModelRef(raw: unknown, fieldName: string, strict: boolean): Ag
   return { providerID, modelID }
 }
 
-function normalizePinnedModels(raw: unknown, strict: boolean): AgentModelRef[] | undefined {
+function normalizeModelRefList(
+  raw: unknown,
+  fieldName: string,
+  options: { maxItems: number; strict: boolean }
+): AgentModelRef[] | undefined {
   if (!Array.isArray(raw)) {
-    if (strict) {
-      throw new WorkspaceError("Invalid agent.pinnedModels: expected an array.", 400)
+    if (options.strict) {
+      throw new WorkspaceError(`Invalid ${fieldName}: expected an array.`, 400)
     }
     return undefined
   }
@@ -127,7 +133,7 @@ function normalizePinnedModels(raw: unknown, strict: boolean): AgentModelRef[] |
   const deduped: AgentModelRef[] = []
   const seen = new Set<string>()
   for (const item of raw) {
-    const normalized = normalizeModelRef(item, "agent.pinnedModels[]", strict)
+    const normalized = normalizeModelRef(item, `${fieldName}[]`, options.strict)
     if (!normalized) {
       continue
     }
@@ -135,7 +141,7 @@ function normalizePinnedModels(raw: unknown, strict: boolean): AgentModelRef[] |
     if (!seen.has(key)) {
       seen.add(key)
       deduped.push(normalized)
-      if (deduped.length >= MAX_PINNED_MODELS) {
+      if (deduped.length >= options.maxItems) {
         break
       }
     }
@@ -371,9 +377,22 @@ function validateAgentPatch(raw: unknown, strict: boolean): AgentSettingsPatch {
   }
 
   if (raw.pinnedModels !== undefined) {
-    const normalized = normalizePinnedModels(raw.pinnedModels, strict)
+    const normalized = normalizeModelRefList(raw.pinnedModels, "agent.pinnedModels", {
+      maxItems: MAX_PINNED_MODELS,
+      strict,
+    })
     if (normalized !== undefined) {
       result.pinnedModels = normalized
+    }
+  }
+
+  if (raw.recentModels !== undefined) {
+    const normalized = normalizeModelRefList(raw.recentModels, "agent.recentModels", {
+      maxItems: MAX_RECENT_MODELS,
+      strict,
+    })
+    if (normalized !== undefined) {
+      result.recentModels = normalized
     }
   }
 
@@ -514,6 +533,7 @@ function mergeStudioSettings(base: StudioSettings, ...patches: StudioSettingsPat
       ...base.agent,
       defaultModel: base.agent.defaultModel ? { ...base.agent.defaultModel } : null,
       pinnedModels: base.agent.pinnedModels.map(item => ({ ...item })),
+      recentModels: base.agent.recentModels.map(item => ({ ...item })),
       disabledProviders: [...base.agent.disabledProviders],
       enabledSkillIds: [...base.agent.enabledSkillIds],
     },
@@ -540,6 +560,10 @@ function mergeStudioSettings(base: StudioSettings, ...patches: StudioSettingsPat
           patch.agent?.pinnedModels !== undefined
             ? patch.agent.pinnedModels.map(item => ({ ...item }))
             : merged.agent.pinnedModels,
+        recentModels:
+          patch.agent?.recentModels !== undefined
+            ? patch.agent.recentModels.map(item => ({ ...item }))
+            : merged.agent.recentModels,
         disabledProviders:
           patch.agent?.disabledProviders !== undefined
             ? [...patch.agent.disabledProviders]

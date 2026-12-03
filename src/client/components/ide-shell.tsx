@@ -600,6 +600,28 @@ export function IdeShell() {
     [handleUpdateSettings, settings.agent.pinnedModels]
   )
 
+  const handleSelectChatModel = useCallback(
+    (model: AgentModelRef): void => {
+      handleSelectAgentModel(model)
+      const nextRef: AgentModelRef = { providerID: model.providerID, modelID: model.modelID }
+      const currentRecent = settings.agent.recentModels
+      const nextRecent = [
+        nextRef,
+        ...currentRecent.filter(item => !(item.providerID === nextRef.providerID && item.modelID === nextRef.modelID)),
+      ].slice(0, 5)
+      const unchanged =
+        currentRecent.length === nextRecent.length &&
+        currentRecent.every(
+          (item, index) =>
+            item.providerID === nextRecent[index]?.providerID && item.modelID === nextRecent[index]?.modelID
+        )
+      if (!unchanged) {
+        void handleUpdateSettings({ agent: { recentModels: nextRecent } })
+      }
+    },
+    [handleSelectAgentModel, handleUpdateSettings, settings.agent.recentModels]
+  )
+
   const handleResetChatAndNotify = useCallback(async (): Promise<void> => {
     await handleResetAgentSession()
     showToast("Started a fresh chat session")
@@ -1481,6 +1503,7 @@ export function IdeShell() {
                   isLoadingStatus={agentChatController.isLoadingStatus}
                   selectedModel={agentChatController.selectedModel}
                   pinnedModels={settings.agent.pinnedModels}
+                  recentModels={settings.agent.recentModels}
                   disabledProviders={settings.agent.disabledProviders}
                   sessionId={agentChatController.sessionId}
                   messages={agentChatController.messages}
@@ -1495,7 +1518,7 @@ export function IdeShell() {
                   target={agentChatController.target}
                   composerFocusNonce={composerFocusNonce}
                   composerPrefill={composerPrefill}
-                  onSelectModel={handleSelectAgentModel}
+                  onSelectModel={handleSelectChatModel}
                   onTogglePinModel={handleTogglePinModel}
                   onOpenAiSettings={() => handleOpenSettings("ai")}
                   onResetSession={handleResetChatAndNotify}

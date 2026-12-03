@@ -19,6 +19,7 @@ import type {
   AgentMcpStatus,
   AgentModelOption,
   AgentModelRef,
+  AgentModelStatus,
   AgentProviderSummary,
   BlueprintNode,
   ChatMessage,
@@ -29,6 +30,7 @@ import type {
 } from "../shared/domain-types.js"
 import type { ArticleStore } from "./article-store.js"
 import { LORELOOM_MCP_TOOL_COUNT } from "./loreloom-mcp-server.js"
+import { compareModelsNewestFirst, inferModelFamilyGroup, ModelCatalogService } from "./model-catalog-service.js"
 import { OpencodeV2Client } from "./opencode-v2-client.js"
 import type { ProposalStore } from "./proposal-store.js"
 import type { SectionReconciler } from "./section-reconciler.js"
@@ -145,6 +147,7 @@ export interface AgentServiceOptions {
   proposalStore: ProposalStore
   settingsService?: SettingsService
   skillsService?: SkillsService
+  modelCatalogService?: ModelCatalogService
   sseHub: SseHub
   getMcpEndpoint: () => McpEndpointInfo | null
   opencodeFactory?: OpencodeRuntimeFactory
@@ -921,6 +924,7 @@ export class AgentService {
   private readonly proposalStore: ProposalStore
   private readonly settingsService: SettingsService | null
   private readonly skillsService: SkillsService | null
+  private readonly modelCatalogService: ModelCatalogService
   private readonly sseHub: SseHub
   private readonly getMcpEndpoint: () => McpEndpointInfo | null
   private readonly opencodeFactory: OpencodeRuntimeFactory
@@ -954,6 +958,7 @@ export class AgentService {
     this.proposalStore = options.proposalStore
     this.settingsService = options.settingsService ?? null
     this.skillsService = options.skillsService ?? null
+    this.modelCatalogService = options.modelCatalogService ?? new ModelCatalogService()
     this.sseHub = options.sseHub
     this.getMcpEndpoint = options.getMcpEndpoint
     this.binaryResolver = options.binaryResolver ?? (() => resolveOpencodeBinary())
@@ -1684,9 +1689,10 @@ export class AgentService {
     }
     try {
       const workspacePath = this.workspaceService.getCurrentWorkspace()?.path ?? null
-      const result = await this.runtime.client.config.providers(
-        workspacePath ? { query: { directory: workspacePath } } : undefined
-      )
+      const [result, catalog] = await Promise.all([
+        this.runtime.client.config.providers(workspacePath ? { query: { directory: workspacePath } } : undefined),
+        this.modelCatalogService.getCatalog().catch(() => null),
+      ])
       const providers = result.data?.providers ?? []
       const providerDefaults = result.data?.default ?? {}
 
@@ -1700,12 +1706,92 @@ export class AgentService {
           if (isFree) {
             freeModelCount += 1
           }
+
+          const rawModel = model as Provider["models"][string] & {
+            family?: unknown
+            release_date?: unknown
+            capabilities?: Provider["models"][string]["capabilities"] & { tools?: boolean }
+          }
+          const metaOptions = (rawModel.options ?? {}) as Record<string, unknown>
+          const catalogMeta = catalog?.lookup(provider.id, model.id) ?? null
+
+          const runtimeReleaseDate =
+            typeof rawModel.release_date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(rawModel.release_date.trim())
+              ? rawModel.release_date.trim()
+              : null
+          const releaseDate = runtimeReleaseDate ?? catalogMeta?.releaseDate ?? null
+
+          const runtimeRawFamily =
+            typeof rawModel.family === "string" && rawModel.family.trim().length > 0 ? rawModel.family.trim() : null
+          const rawFamily = runtimeRawFamily ?? catalogMeta?.rawFamily ?? null
+          const displayName = model.name || model.id
+          const family = inferModelFamilyGroup({
+            modelID: model.id,
+            name: displayName,
+            rawFamily,
+            providerID: provider.id,
+          })
+
+          // Preserve explicit runtime status, otherwise let models.dev lifecycle status refine defaulted "active".
+          const hasExplicitStatus = metaOptions.loreloomHasStatus !== false
+          const runtimeStatus =
+            rawModel.status === "alpha" ||
+            rawModel.status === "beta" ||
+            rawModel.status === "deprecated" ||
+            rawModel.status === "active"
+              ? (rawModel.status as AgentModelStatus)
+              : undefined
+          const status: AgentModelStatus =
+            hasExplicitStatus && runtimeStatus && runtimeStatus !== "active"
+              ? runtimeStatus
+              : (catalogMeta?.status ?? runtimeStatus ?? "active")
+
+          const hasExplicitReasoning = metaOptions.loreloomHasReasoning !== false
+          const runtimeReasoning =
+            hasExplicitReasoning && typeof rawModel.capabilities?.reasoning === "boolean"
+              ? rawModel.capabilities.reasoning
+              : undefined
+          const reasoning = runtimeReasoning ?? catalogMeta?.reasoning ?? false
+
+          const hasExplicitTools = metaOptions.loreloomHasTools !== false
+          const rawTools = rawModel.capabilities?.toolcall ?? rawModel.capabilities?.tools
+          const runtimeTools = hasExplicitTools && typeof rawTools === "boolean" ? rawTools : undefined
+          const supportsTools = runtimeTools ?? catalogMeta?.supportsTools ?? true
+
+          const hasExplicitContextLimit = metaOptions.loreloomHasContextLimit !== false
+          const runtimeContextLimit =
+            hasExplicitContextLimit && typeof rawModel.limit?.context === "number" && rawModel.limit.context > 0
+              ? rawModel.limit.context
+              : null
+          const contextLimit = runtimeContextLimit ?? catalogMeta?.contextLimit ?? null
+
+          const hasExplicitCost = metaOptions.loreloomHasCost !== false
+          const runtimeInputCost =
+            hasExplicitCost && typeof rawModel.cost?.input === "number" && Number.isFinite(rawModel.cost.input)
+              ? rawModel.cost.input
+              : null
+          const runtimeOutputCost =
+            hasExplicitCost && typeof rawModel.cost?.output === "number" && Number.isFinite(rawModel.cost.output)
+              ? rawModel.cost.output
+              : null
+          const inputCost = runtimeInputCost ?? catalogMeta?.inputCost ?? null
+          const outputCost = runtimeOutputCost ?? catalogMeta?.outputCost ?? null
+
           options.push({
             providerID: provider.id,
             modelID: model.id,
             providerName: provider.name || provider.id,
-            name: model.name || model.id,
+            name: displayName,
             free: isFree,
+            releaseDate,
+            family,
+            rawFamily,
+            status,
+            reasoning,
+            supportsTools,
+            contextLimit,
+            inputCost,
+            outputCost,
           })
         }
         providerSummaries.push({
@@ -1719,16 +1805,7 @@ export class AgentService {
       providerSummaries.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }))
       this.providers = providerSummaries
 
-      options.sort((a, b) => {
-        if (a.free !== b.free) {
-          return a.free ? -1 : 1
-        }
-        const providerCompare = a.providerName.localeCompare(b.providerName, undefined, { sensitivity: "base" })
-        if (providerCompare !== 0) {
-          return providerCompare
-        }
-        return a.name.localeCompare(b.name, undefined, { sensitivity: "base" })
-      })
+      options.sort(compareModelsNewestFirst)
 
       this.providerDefaults = { ...providerDefaults }
       this.models = options

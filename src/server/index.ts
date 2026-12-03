@@ -63,6 +63,7 @@ import { ArticleStore } from "./article-store.js"
 import { HistoryService } from "./history-service.js"
 import { HostGuard } from "./host-guard.js"
 import { LoreloomMcpServer } from "./loreloom-mcp-server.js"
+import { ModelCatalogService } from "./model-catalog-service.js"
 import { ProposalStore } from "./proposal-store.js"
 import { SettingsService } from "./settings-service.js"
 import { SkillsService } from "./skills-service.js"
@@ -87,6 +88,7 @@ export interface CreateAppOptions {
   settingsService?: SettingsService
   skillsService?: SkillsService
   updateService?: UpdateService
+  modelCatalogService?: ModelCatalogService
   mcpServer?: LoreloomMcpServer
   agentService?: AgentService
   getMcpEndpoint?: () => McpEndpointInfo | null
@@ -102,6 +104,7 @@ export interface LoreloomAppInstance {
   settingsService: SettingsService
   skillsService: SkillsService
   updateService: UpdateService
+  modelCatalogService: ModelCatalogService
   mcpServer: LoreloomMcpServer
   agentService: AgentService
   setBoundPort: (port: number) => void
@@ -120,6 +123,7 @@ export interface RunningServer {
   settingsService: SettingsService
   skillsService: SkillsService
   updateService: UpdateService
+  modelCatalogService: ModelCatalogService
   mcpServer: LoreloomMcpServer
   agentService: AgentService
   host: string
@@ -267,6 +271,7 @@ export function createApp(options: CreateAppOptions = {}): LoreloomAppInstance {
       sseHub,
     })
   const updateService = options.updateService ?? new UpdateService({ currentVersion: APP_VERSION })
+  const modelCatalogService = options.modelCatalogService ?? new ModelCatalogService()
   const mcpServer =
     options.mcpServer ??
     new LoreloomMcpServer({
@@ -298,6 +303,7 @@ export function createApp(options: CreateAppOptions = {}): LoreloomAppInstance {
       proposalStore,
       settingsService,
       skillsService,
+      modelCatalogService,
       sseHub,
       getMcpEndpoint: resolveMcpEndpoint,
     })
@@ -770,6 +776,7 @@ export function createApp(options: CreateAppOptions = {}): LoreloomAppInstance {
     settingsService,
     skillsService,
     updateService,
+    modelCatalogService,
     mcpServer,
     agentService,
     setBoundPort,
@@ -796,6 +803,7 @@ export async function startServer(
     settingsService,
     skillsService,
     updateService,
+    modelCatalogService,
     mcpServer,
     agentService,
     setBoundPort,
@@ -863,6 +871,7 @@ export async function startServer(
     settingsService,
     skillsService,
     updateService,
+    modelCatalogService,
     mcpServer,
     agentService,
     host: requestedHost,

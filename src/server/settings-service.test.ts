@@ -271,6 +271,7 @@ describe("SettingsService & Slice 10 Settings/Agent integration", () => {
     expect(result.settings.agent).toEqual({
       defaultModel: null,
       pinnedModels: [],
+      recentModels: [],
       disabledProviders: [],
       enabledSkillIds: [],
       customSystemInstructions: "",
@@ -657,6 +658,64 @@ describe("SettingsService & Slice 10 Settings/Agent integration", () => {
       includePrereleases: false,
       dismissedVersion: null,
     })
+  })
+
+  it("validates, deduplicates, caps at 5, persists, and resets agent.recentModels", async () => {
+    const fixture = await createSettingsFixture({ openWorkspace: false })
+    cleanups.push(fixture.cleanup)
+
+    // Strict API validation rejects non-array and malformed entries.
+    await expect(
+      fixture.settingsService.updateSettings({
+        agent: { recentModels: "anthropic/claude-sonnet" as unknown as Array<{ providerID: string; modelID: string }> },
+      })
+    ).rejects.toThrow(WorkspaceError)
+
+    await expect(
+      fixture.settingsService.updateSettings({
+        agent: { recentModels: [{ providerID: "", modelID: "gpt-5" }] },
+      })
+    ).rejects.toThrow(WorkspaceError)
+
+    await expect(
+      fixture.settingsService.updateSettings({
+        agent: { recentModels: [null as unknown as { providerID: string; modelID: string }] },
+      })
+    ).rejects.toThrow(WorkspaceError)
+
+    // Trims, deduplicates preserving recency order, caps at 5, and persists across reloads.
+    const updated = await fixture.settingsService.updateSettings({
+      agent: {
+        recentModels: [
+          { providerID: " anthropic ", modelID: " claude-sonnet-4-5 " },
+          { providerID: "openai", modelID: "gpt-5.2" },
+          { providerID: "anthropic", modelID: "claude-sonnet-4-5" },
+          { providerID: "google", modelID: "gemini-2.5-pro" },
+          { providerID: "deepseek", modelID: "deepseek-r1" },
+          { providerID: "qwen", modelID: "qwen3-235b" },
+          { providerID: "xai", modelID: "grok-3" },
+        ],
+      },
+    })
+
+    expect(updated.settings.agent.recentModels).toEqual([
+      { providerID: "anthropic", modelID: "claude-sonnet-4-5" },
+      { providerID: "openai", modelID: "gpt-5.2" },
+      { providerID: "google", modelID: "gemini-2.5-pro" },
+      { providerID: "deepseek", modelID: "deepseek-r1" },
+      { providerID: "qwen", modelID: "qwen3-235b" },
+    ])
+
+    const reloadedService = new SettingsService({
+      workspaceService: fixture.workspaceService,
+      globalSettingsPath: fixture.globalSettingsPath,
+    })
+    const reloaded = await reloadedService.getSettings()
+    expect(reloaded.settings.agent.recentModels).toEqual(updated.settings.agent.recentModels)
+
+    // Resetting clears recentModels back to [].
+    const reset = await fixture.settingsService.resetSettings("all")
+    expect(reset.settings.agent.recentModels).toEqual([])
   })
 
   it("injects customSystemInstructions into AgentService prompts and re-probes OpenCode on reconnect()", async () => {

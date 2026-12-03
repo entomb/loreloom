@@ -34,9 +34,13 @@ function mergeClientSettings(base: StudioSettings, patch: StudioSettingsPatch): 
             : null
           : base.agent.defaultModel,
       pinnedModels:
-        patch.agent?.pinnedModels !== undefined
+        patch.agent?.pinnedModels !== undefined && Array.isArray(patch.agent.pinnedModels)
           ? patch.agent.pinnedModels.map(item => ({ ...item }))
           : base.agent.pinnedModels,
+      recentModels:
+        patch.agent?.recentModels !== undefined && Array.isArray(patch.agent.recentModels)
+          ? patch.agent.recentModels.map(item => ({ ...item }))
+          : base.agent.recentModels,
       disabledProviders:
         patch.agent?.disabledProviders !== undefined && Array.isArray(patch.agent.disabledProviders)
           ? patch.agent.disabledProviders

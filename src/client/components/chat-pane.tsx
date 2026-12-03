@@ -58,6 +58,7 @@ export interface ChatPaneProps {
   isLoadingStatus: boolean
   selectedModel: AgentModelRef | null
   pinnedModels: readonly AgentModelRef[]
+  recentModels?: readonly AgentModelRef[]
   disabledProviders?: readonly string[]
   sessionId: string | null
   messages: ChatMessage[]
@@ -582,6 +583,7 @@ export function ChatPane({
   isLoadingStatus,
   selectedModel,
   pinnedModels,
+  recentModels = [],
   disabledProviders = [],
   sessionId,
   messages,
@@ -1066,6 +1068,7 @@ export function ChatPane({
                 models={agentStatus?.models ?? []}
                 selectedModel={selectedModel}
                 pinnedModels={pinnedModels}
+                recentModels={recentModels}
                 disabledProviders={disabledProviders}
                 isLoadingStatus={isLoadingStatus}
                 isRuntimeReady={isRuntimeReady}

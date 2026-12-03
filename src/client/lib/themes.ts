@@ -390,6 +390,7 @@ export const DEFAULT_STUDIO_SETTINGS: StudioSettings = {
   agent: {
     defaultModel: null,
     pinnedModels: [],
+    recentModels: [],
     disabledProviders: [],
     enabledSkillIds: [],
     customSystemInstructions: "",

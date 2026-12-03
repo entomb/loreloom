@@ -143,6 +143,9 @@ export interface AgentModelRef {
   modelID: string
 }
 
+/** Lifecycle status of an OpenCode / models.dev model entry. */
+export type AgentModelStatus = "active" | "beta" | "alpha" | "deprecated"
+
 /** Available LLM option exposed by the configured OpenCode providers. */
 export interface AgentModelOption {
   providerID: string
@@ -151,6 +154,15 @@ export interface AgentModelOption {
   name: string
   free: boolean
   recommended?: boolean
+  releaseDate?: string | null
+  family?: string | null
+  rawFamily?: string | null
+  status?: AgentModelStatus
+  reasoning?: boolean
+  supportsTools?: boolean
+  contextLimit?: number | null
+  inputCost?: number | null
+  outputCost?: number | null
 }
 
 /** Connected OpenCode provider summary exposed to the UI without credentials or API keys. */
@@ -247,6 +259,7 @@ export interface EditorSettings {
 export interface AgentSettings {
   defaultModel: AgentModelRef | null
   pinnedModels: AgentModelRef[]
+  recentModels: AgentModelRef[]
   disabledProviders: string[]
   enabledSkillIds: string[]
   customSystemInstructions: string

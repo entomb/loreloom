@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react"
 import { Popover as BasePopover } from "@base-ui/react/popover"
 import { Command } from "cmdk"
-import { Check, ChevronDown, Loader2, Search, Settings2, Star, X, Zap } from "lucide-react"
+import { Brain, Check, ChevronDown, Clock, Loader2, Search, Settings2, Sparkles, Star, X, Zap } from "lucide-react"
 import type { AgentModelOption, AgentModelRef } from "@shared/domain-types"
 import { cn } from "@/lib/utils"
 
@@ -9,6 +9,7 @@ export interface ModelPickerProps {
   models: readonly AgentModelOption[]
   selectedModel: AgentModelRef | null
   pinnedModels: readonly AgentModelRef[]
+  recentModels?: readonly AgentModelRef[]
   disabledProviders?: readonly string[]
   isLoadingStatus: boolean
   isRuntimeReady: boolean
@@ -20,6 +21,13 @@ export interface ModelPickerProps {
   onTogglePinModel: (model: AgentModelRef) => void
   onOpenAiSettings: () => void
 }
+
+type GroupByMode = "family" | "provider"
+type FilterChip = "all" | "free" | "reasoning"
+
+const MAX_RECOMMENDED_MODELS = 6
+const MAJOR_FAMILY_ORDER = ["Claude", "GPT", "Gemini", "DeepSeek", "Qwen", "Llama", "Grok", "Mistral"] as const
+const MAJOR_FAMILY_RANK = new Map<string, number>(MAJOR_FAMILY_ORDER.map((family, idx) => [family, idx]))
 
 const ITEM_CLASS =
   "group/item flex cursor-pointer items-center justify-between gap-2 rounded-md px-2 py-1.5 text-xs text-foreground outline-none transition-colors data-[selected=true]:bg-surface-hover"
@@ -36,9 +44,116 @@ function isFlashModel(model: Pick<AgentModelOption, "modelID" | "name">): boolea
   return haystack.includes("flash")
 }
 
+function formatReleaseHint(releaseDate?: string | null): string | null {
+  if (!releaseDate || releaseDate.length < 7) {
+    return null
+  }
+  return releaseDate.slice(0, 7)
+}
+
+function getNormalizedModelBaseKey(model: AgentModelOption): string {
+  const withoutSuffix = model.modelID
+    .trim()
+    .toLowerCase()
+    .replace(/(?::[a-z0-9._-]+|@[a-z0-9._-]+)+$/i, "")
+  const segments = withoutSuffix.split("/").filter(Boolean)
+  const base = segments[segments.length - 1] ?? withoutSuffix
+  return `${model.family ?? "Other"}::${base.replace(/(\d)\.(\d)/g, "$1-$2")}`
+}
+
+function selectRecommendedModels(
+  models: readonly AgentModelOption[],
+  excludedKeys: ReadonlySet<string>
+): AgentModelOption[] {
+  const eligible = models.filter(
+    item =>
+      !excludedKeys.has(encodeModelKey(item)) &&
+      item.status !== "deprecated" &&
+      item.supportsTools !== false &&
+      item.status !== "alpha"
+  )
+  if (eligible.length === 0) {
+    return []
+  }
+
+  // Group eligible models by family (preserving server newest-first order inside each family).
+  const byFamily = new Map<string, AgentModelOption[]>()
+  for (const model of eligible) {
+    const family = model.family || "Other"
+    const list = byFamily.get(family)
+    if (list) {
+      list.push(model)
+    } else {
+      byFamily.set(family, [model])
+    }
+  }
+
+  const orderedFamilies = [...byFamily.keys()].toSorted((a, b) => {
+    if (a === "Other" || b === "Other") {
+      return a === "Other" ? 1 : -1
+    }
+    const aMajor = MAJOR_FAMILY_RANK.has(a)
+    const bMajor = MAJOR_FAMILY_RANK.has(b)
+    if (aMajor !== bMajor) {
+      return aMajor ? -1 : 1
+    }
+    const aDate = byFamily.get(a)?.[0]?.releaseDate ?? null
+    const bDate = byFamily.get(b)?.[0]?.releaseDate ?? null
+    if (aDate !== bDate) {
+      if (aDate && bDate) {
+        return bDate.localeCompare(aDate)
+      }
+      return aDate ? -1 : 1
+    }
+    const aRank = MAJOR_FAMILY_RANK.get(a) ?? Number.MAX_SAFE_INTEGER
+    const bRank = MAJOR_FAMILY_RANK.get(b) ?? Number.MAX_SAFE_INTEGER
+    if (aRank !== bRank) {
+      return aRank - bRank
+    }
+    return a.localeCompare(b, undefined, { sensitivity: "base" })
+  })
+
+  const picked: AgentModelOption[] = []
+  const pickedKeys = new Set<string>()
+  const pickedBaseKeys = new Set<string>()
+  const familyCursor = new Map<string, number>()
+
+  // Round-robin across distinct families (up to 2 per family, capped at 6 total) for balanced diversity.
+  for (let round = 0; round < 2 && picked.length < MAX_RECOMMENDED_MODELS; round += 1) {
+    for (const family of orderedFamilies) {
+      if (picked.length >= MAX_RECOMMENDED_MODELS) {
+        break
+      }
+      if (round === 1 && !MAJOR_FAMILY_RANK.has(family)) {
+        continue
+      }
+      const candidates = byFamily.get(family) ?? []
+      let idx = familyCursor.get(family) ?? 0
+      while (idx < candidates.length) {
+        const candidate = candidates[idx]
+        idx += 1
+        if (!candidate) {
+          continue
+        }
+        const key = encodeModelKey(candidate)
+        const baseKey = getNormalizedModelBaseKey(candidate)
+        if (!pickedKeys.has(key) && !pickedBaseKeys.has(baseKey)) {
+          picked.push(candidate)
+          pickedKeys.add(key)
+          pickedBaseKeys.add(baseKey)
+          break
+        }
+      }
+      familyCursor.set(family, idx)
+    }
+  }
+
+  return picked
+}
+
 interface ModelRowProps {
   model: AgentModelOption
-  valuePrefix: "pinned" | "provider"
+  valuePrefix: "pinned" | "recent" | "recommended" | "family" | "provider"
   isSelected: boolean
   isPinned: boolean
   showProviderName?: boolean
@@ -56,9 +171,14 @@ function ModelOptionRow({
   onTogglePin,
 }: ModelRowProps) {
   const flash = isFlashModel(model)
+  const releaseHint = formatReleaseHint(model.releaseDate)
+  const isDeprecated = model.status === "deprecated"
+  const noTools = model.supportsTools === false
   const searchValue = `${valuePrefix} ${model.name} ${model.modelID} ${model.providerName} ${model.providerID}${
-    model.free ? " free" : ""
-  }${flash ? " flash" : ""}`
+    model.family ? ` ${model.family}` : ""
+  }${model.rawFamily ? ` ${model.rawFamily}` : ""}${model.free ? " free" : ""}${flash ? " flash" : ""}${
+    model.reasoning ? " reasoning" : ""
+  }${isDeprecated ? " deprecated" : ""}`
 
   return (
     <Command.Item value={searchValue} onSelect={onSelect} className={ITEM_CLASS}>
@@ -68,9 +188,20 @@ function ModelOptionRow({
         </span>
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-1.5">
-            <span className={cn("truncate text-[11px]", isSelected ? "font-semibold text-foreground" : "font-medium")}>
+            <span
+              className={cn(
+                "truncate text-[11px]",
+                isSelected ? "font-semibold text-foreground" : "font-medium",
+                isDeprecated && "text-muted-foreground"
+              )}
+            >
               {model.name}
             </span>
+            {model.reasoning ? (
+              <span title="Reasoning model" className="inline-flex shrink-0 items-center text-foreground-subtle/60">
+                <Brain className="size-2.5" />
+              </span>
+            ) : null}
           </div>
           <div className="flex items-center gap-1 truncate font-mono text-[10px] text-muted-foreground">
             {showProviderName ? (
@@ -80,11 +211,22 @@ function ModelOptionRow({
               </>
             ) : null}
             <span className="truncate">{model.modelID}</span>
+            {releaseHint ? <span className="shrink-0 text-foreground-subtle/60">· {releaseHint}</span> : null}
           </div>
         </div>
       </div>
 
       <div className="flex shrink-0 items-center gap-1">
+        {isDeprecated ? (
+          <span className="rounded border border-border bg-muted/65 px-1 py-0.2 font-mono text-[9px] text-foreground-subtle/70">
+            deprecated
+          </span>
+        ) : null}
+        {noTools ? (
+          <span className="rounded border border-border bg-muted/65 px-1 py-0.2 font-mono text-[9px] text-foreground-subtle/70">
+            no tools
+          </span>
+        ) : null}
         {model.free ? (
           <span className="rounded border border-status-ok/35 bg-status-ok/10 px-1 py-0.2 font-mono text-[9px] font-medium text-status-ok">
             free
@@ -127,12 +269,13 @@ function ModelOptionRow({
 
 /**
  * Searchable, keyboard-navigable `cmdk` popover for selecting an OpenCode provider/model,
- * managing pinned favorites synced with StudioSettings, and jumping to AI & Provider settings.
+ * organized by Pinned, Recent, Recommended, and Family/Provider groups with quick filters.
  */
 export function ModelPicker({
   models,
   selectedModel,
   pinnedModels,
+  recentModels = [],
   disabledProviders = [],
   isLoadingStatus,
   isRuntimeReady,
@@ -146,6 +289,8 @@ export function ModelPicker({
 }: ModelPickerProps) {
   const [open, setOpen] = useState(false)
   const [search, setSearch] = useState("")
+  const [groupBy, setGroupBy] = useState<GroupByMode>("family")
+  const [filterChip, setFilterChip] = useState<FilterChip>("all")
 
   const disabledProviderSet = useMemo(
     () => new Set(disabledProviders.map(id => id.trim().toLowerCase()).filter(Boolean)),
@@ -155,6 +300,25 @@ export function ModelPicker({
   const enabledModels = useMemo(
     () => models.filter(item => !disabledProviderSet.has(item.providerID.trim().toLowerCase())),
     [disabledProviderSet, models]
+  )
+
+  const isSearching = search.trim().length > 0
+
+  const filteredModels = useMemo(
+    () =>
+      enabledModels.filter(model => {
+        if (!isSearching && (model.status === "deprecated" || model.supportsTools === false)) {
+          return false
+        }
+        if (filterChip === "free" && !model.free) {
+          return false
+        }
+        if (filterChip === "reasoning" && !model.reasoning) {
+          return false
+        }
+        return true
+      }),
+    [enabledModels, filterChip, isSearching]
   )
 
   const allProvidersDisabled = isRuntimeReady && models.length > 0 && enabledModels.length === 0
@@ -174,10 +338,10 @@ export function ModelPicker({
   const pinnedKeySet = useMemo(() => new Set(pinnedModels.map(encodeModelKey)), [pinnedModels])
 
   const pinnedModelOptions = useMemo(() => {
-    if (pinnedModels.length === 0 || enabledModels.length === 0) {
+    if (pinnedModels.length === 0 || filteredModels.length === 0) {
       return []
     }
-    const byKey = new Map(enabledModels.map(item => [encodeModelKey(item), item]))
+    const byKey = new Map(filteredModels.map(item => [encodeModelKey(item), item]))
     const resolved: AgentModelOption[] = []
     for (const ref of pinnedModels) {
       const match = byKey.get(encodeModelKey(ref))
@@ -186,25 +350,98 @@ export function ModelPicker({
       }
     }
     return resolved
-  }, [enabledModels, pinnedModels])
+  }, [filteredModels, pinnedModels])
+
+  const recentModelOptions = useMemo(() => {
+    if (isSearching || recentModels.length === 0 || filteredModels.length === 0) {
+      return []
+    }
+    const byKey = new Map(filteredModels.map(item => [encodeModelKey(item), item]))
+    const resolved: AgentModelOption[] = []
+    for (const ref of recentModels) {
+      const key = encodeModelKey(ref)
+      if (pinnedKeySet.has(key)) {
+        continue
+      }
+      const match = byKey.get(key)
+      if (match) {
+        resolved.push(match)
+      }
+    }
+    return resolved
+  }, [filteredModels, isSearching, pinnedKeySet, recentModels])
+
+  const recommendedModelOptions = useMemo(() => {
+    if (isSearching || filteredModels.length === 0) {
+      return []
+    }
+    const excludedKeys = new Set<string>(pinnedModelOptions.map(encodeModelKey))
+    for (const item of recentModelOptions) {
+      excludedKeys.add(encodeModelKey(item))
+    }
+    return selectRecommendedModels(filteredModels, excludedKeys)
+  }, [filteredModels, isSearching, pinnedModelOptions, recentModelOptions])
+
+  const familyGroups = useMemo(() => {
+    const groups = new Map<string, { id: string; label: string; items: AgentModelOption[] }>()
+    for (const model of filteredModels) {
+      const familyLabel = model.family || "Other"
+      const existing = groups.get(familyLabel)
+      if (existing) {
+        existing.items.push(model)
+      } else {
+        groups.set(familyLabel, {
+          id: familyLabel,
+          label: familyLabel,
+          items: [model],
+        })
+      }
+    }
+
+    return [...groups.values()].toSorted((a, b) => {
+      if (a.label === "Other" || b.label === "Other") {
+        return a.label === "Other" ? 1 : -1
+      }
+      const aMajor = MAJOR_FAMILY_RANK.has(a.label)
+      const bMajor = MAJOR_FAMILY_RANK.has(b.label)
+      if (aMajor !== bMajor) {
+        return aMajor ? -1 : 1
+      }
+      const aNewestDate = a.items[0]?.releaseDate ?? null
+      const bNewestDate = b.items[0]?.releaseDate ?? null
+      if (aNewestDate !== bNewestDate) {
+        if (aNewestDate && bNewestDate) {
+          return bNewestDate.localeCompare(aNewestDate)
+        }
+        return aNewestDate ? -1 : 1
+      }
+      const aRank = MAJOR_FAMILY_RANK.get(a.label) ?? Number.MAX_SAFE_INTEGER
+      const bRank = MAJOR_FAMILY_RANK.get(b.label) ?? Number.MAX_SAFE_INTEGER
+      if (aRank !== bRank) {
+        return aRank - bRank
+      }
+      return a.label.localeCompare(b.label, undefined, { sensitivity: "base" })
+    })
+  }, [filteredModels])
 
   const providerGroups = useMemo(() => {
-    const groups = new Map<string, { providerID: string; providerName: string; items: AgentModelOption[] }>()
-    for (const model of enabledModels) {
+    const groups = new Map<string, { id: string; label: string; items: AgentModelOption[] }>()
+    for (const model of filteredModels) {
       const existing = groups.get(model.providerID)
       if (existing) {
         existing.items.push(model)
       } else {
         groups.set(model.providerID, {
-          providerID: model.providerID,
-          providerName: model.providerName,
+          id: model.providerID,
+          label: model.providerName,
           items: [model],
         })
       }
     }
-    return [...groups.values()]
-  }, [enabledModels])
+    return [...groups.values()].toSorted((a, b) => a.label.localeCompare(b.label, undefined, { sensitivity: "base" }))
+  }, [filteredModels])
 
+  const catalogGroups = groupBy === "family" ? familyGroups : providerGroups
   const isTriggerDisabled = disabled || !isRuntimeReady || (models.length === 0 && !allProvidersDisabled)
   const activeIsFlash = activeModelOption ? isFlashModel(activeModelOption) : false
 
@@ -315,7 +552,7 @@ export function ModelPicker({
         <BasePopover.Positioner side={side} align={align} sideOffset={6} collisionPadding={8} className="z-50">
           <BasePopover.Popup
             className={cn(
-              "w-[340px] max-w-[calc(100vw-1.5rem)] overflow-hidden rounded-lg border border-border-strong bg-surface text-foreground shadow-2xl outline-none transition-all duration-100",
+              "w-[360px] max-w-[calc(100vw-1.5rem)] overflow-hidden rounded-lg border border-border-strong bg-surface text-foreground shadow-2xl outline-none transition-all duration-100",
               "data-[starting-style]:scale-[0.98] data-[starting-style]:opacity-0",
               "data-[ending-style]:scale-[0.98] data-[ending-style]:opacity-0"
             )}
@@ -361,12 +598,76 @@ export function ModelPicker({
                       <X className="size-3" />
                     </button>
                   ) : (
-                    <span className="shrink-0 font-mono text-[10px] text-muted-foreground">{enabledModels.length}</span>
+                    <span className="shrink-0 font-mono text-[10px] text-muted-foreground">
+                      {filteredModels.length}
+                    </span>
                   )}
                 </div>
 
+                {/* Compact Group & Filter Bar */}
+                <div className="flex items-center justify-between gap-2 border-b border-border/70 bg-panel/45 px-2.5 py-1.5">
+                  <div role="group" aria-label="Filter models" className="flex items-center gap-1">
+                    {(
+                      [
+                        { id: "all", label: "All" },
+                        { id: "free", label: "Free" },
+                        { id: "reasoning", label: "Reasoning" },
+                      ] as const
+                    ).map(chip => {
+                      const active = filterChip === chip.id
+                      return (
+                        <button
+                          key={chip.id}
+                          type="button"
+                          aria-pressed={active}
+                          onMouseDown={event => event.preventDefault()}
+                          onClick={() => setFilterChip(chip.id)}
+                          className={cn(
+                            "rounded px-1.5 py-0.5 text-[10px] font-medium transition-colors",
+                            active
+                              ? "bg-accent-warm-soft text-accent-warm"
+                              : "text-muted-foreground hover:bg-surface-hover hover:text-foreground"
+                          )}
+                        >
+                          {chip.label}
+                        </button>
+                      )
+                    })}
+                  </div>
+
+                  <div
+                    role="group"
+                    aria-label="Group models by"
+                    className="flex items-center rounded border border-border/70 bg-surface p-0.5"
+                  >
+                    {(
+                      [
+                        { id: "family", label: "Family" },
+                        { id: "provider", label: "Provider" },
+                      ] as const
+                    ).map(mode => {
+                      const active = groupBy === mode.id
+                      return (
+                        <button
+                          key={mode.id}
+                          type="button"
+                          aria-pressed={active}
+                          onMouseDown={event => event.preventDefault()}
+                          onClick={() => setGroupBy(mode.id)}
+                          className={cn(
+                            "rounded-sm px-1.5 py-0.5 text-[10px] font-medium transition-colors",
+                            active ? "bg-surface-hover text-foreground" : "text-muted-foreground hover:text-foreground"
+                          )}
+                        >
+                          {mode.label}
+                        </button>
+                      )
+                    })}
+                  </div>
+                </div>
+
                 {/* Grouped Model List */}
-                <Command.List className="max-h-[min(18rem,calc(100vh-11rem))] overflow-y-auto p-1.5">
+                <Command.List className="max-h-[min(20rem,calc(100vh-12rem))] overflow-y-auto p-1.5">
                   <Command.Empty className="py-8 text-center text-xs text-foreground-subtle/65">
                     No matching models.
                   </Command.Empty>
@@ -377,7 +678,7 @@ export function ModelPicker({
                         <span className="flex items-center justify-between gap-2">
                           <span className="inline-flex items-center gap-1 text-accent-warm">
                             <Star className="size-2.5 fill-current" />
-                            <span>Pinned Favorites</span>
+                            <span>Pinned</span>
                           </span>
                           <span className="font-mono text-[9px] text-muted-foreground">
                             {pinnedModelOptions.length}
@@ -406,14 +707,85 @@ export function ModelPicker({
                     </Command.Group>
                   ) : null}
 
-                  {providerGroups.map(group => {
+                  {recentModelOptions.length > 0 ? (
+                    <Command.Group
+                      heading={
+                        <span className="flex items-center justify-between gap-2">
+                          <span className="inline-flex items-center gap-1">
+                            <Clock className="size-2.5" />
+                            <span>Recent</span>
+                          </span>
+                          <span className="font-mono text-[9px] text-muted-foreground">
+                            {recentModelOptions.length}
+                          </span>
+                        </span>
+                      }
+                      className={GROUP_CLASS}
+                    >
+                      {recentModelOptions.map(model => {
+                        const key = encodeModelKey(model)
+                        return (
+                          <ModelOptionRow
+                            key={`recent::${key}`}
+                            model={model}
+                            valuePrefix="recent"
+                            isSelected={key === selectedKey}
+                            isPinned={pinnedKeySet.has(key)}
+                            showProviderName
+                            onSelect={() => handleSelect(model)}
+                            onTogglePin={() =>
+                              onTogglePinModel({ providerID: model.providerID, modelID: model.modelID })
+                            }
+                          />
+                        )
+                      })}
+                    </Command.Group>
+                  ) : null}
+
+                  {recommendedModelOptions.length > 0 ? (
+                    <Command.Group
+                      heading={
+                        <span className="flex items-center justify-between gap-2">
+                          <span className="inline-flex items-center gap-1">
+                            <Sparkles className="size-2.5 text-accent-warm" />
+                            <span>Recommended</span>
+                          </span>
+                          <span className="font-mono text-[9px] text-muted-foreground">
+                            {recommendedModelOptions.length}
+                          </span>
+                        </span>
+                      }
+                      className={GROUP_CLASS}
+                    >
+                      {recommendedModelOptions.map(model => {
+                        const key = encodeModelKey(model)
+                        return (
+                          <ModelOptionRow
+                            key={`recommended::${key}`}
+                            model={model}
+                            valuePrefix="recommended"
+                            isSelected={key === selectedKey}
+                            isPinned={pinnedKeySet.has(key)}
+                            showProviderName
+                            onSelect={() => handleSelect(model)}
+                            onTogglePin={() =>
+                              onTogglePinModel({ providerID: model.providerID, modelID: model.modelID })
+                            }
+                          />
+                        )
+                      })}
+                    </Command.Group>
+                  ) : null}
+
+                  {catalogGroups.map(group => {
                     const freeCount = group.items.filter(item => item.free).length
+                    const valuePrefix = groupBy === "family" ? "family" : "provider"
                     return (
                       <Command.Group
-                        key={group.providerID}
+                        key={`${valuePrefix}::${group.id}`}
                         heading={
                           <span className="flex items-center justify-between gap-2">
-                            <span className="truncate">{group.providerName}</span>
+                            <span className="truncate">{group.label}</span>
                             <span className="shrink-0 font-mono text-[9px] font-normal normal-case text-muted-foreground">
                               {group.items.length}
                               {freeCount > 0 ? ` · ${freeCount} free` : ""}
@@ -426,11 +798,12 @@ export function ModelPicker({
                           const key = encodeModelKey(model)
                           return (
                             <ModelOptionRow
-                              key={`provider::${key}`}
+                              key={`${valuePrefix}::${key}`}
                               model={model}
-                              valuePrefix="provider"
+                              valuePrefix={valuePrefix}
                               isSelected={key === selectedKey}
                               isPinned={pinnedKeySet.has(key)}
+                              showProviderName={groupBy === "family"}
                               onSelect={() => handleSelect(model)}
                               onTogglePin={() =>
                                 onTogglePinModel({ providerID: model.providerID, modelID: model.modelID })

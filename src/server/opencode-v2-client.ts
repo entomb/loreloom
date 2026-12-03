@@ -40,6 +40,8 @@ interface V2ModelInfo {
   name: string
   enabled?: boolean
   status?: string
+  family?: string
+  release_date?: string
   cost?: V2ModelCostTier[]
   capabilities?: {
     temperature?: boolean
@@ -495,12 +497,24 @@ export class OpencodeV2Client implements OpencodeClientLike {
       const firstCostTier = Array.isArray(model.cost) && model.cost.length > 0 ? model.cost[0] : undefined
       const inputCaps = new Set(model.capabilities?.input ?? ["text"])
       const outputCaps = new Set(model.capabilities?.output ?? ["text"])
+      const hasExplicitStatus =
+        model.status === "alpha" ||
+        model.status === "beta" ||
+        model.status === "deprecated" ||
+        model.status === "active"
+      const hasExplicitReasoning = typeof model.capabilities?.reasoning === "boolean"
+      const hasExplicitTools = typeof model.capabilities?.tools === "boolean"
+      const hasExplicitContext = typeof model.limit?.context === "number" && Number.isFinite(model.limit.context)
 
-      provider.models[modelId] = {
+      const mappedModel: Provider["models"][string] & { family?: string; release_date?: string } = {
         id: modelId,
         providerID: model.providerID,
         api: { id: modelId, url: "", npm: "" },
         name: model.name || modelId,
+        ...(typeof model.family === "string" && model.family.trim().length > 0 ? { family: model.family.trim() } : {}),
+        ...(typeof model.release_date === "string" && model.release_date.trim().length > 0
+          ? { release_date: model.release_date.trim() }
+          : {}),
         capabilities: {
           temperature: Boolean(model.capabilities?.temperature ?? true),
           reasoning: Boolean(model.capabilities?.reasoning ?? false),
@@ -540,9 +554,16 @@ export class OpencodeV2Client implements OpencodeClientLike {
           model.status === "alpha" || model.status === "beta" || model.status === "deprecated"
             ? model.status
             : "active",
-        options: {},
+        options: {
+          loreloomHasStatus: hasExplicitStatus,
+          loreloomHasReasoning: hasExplicitReasoning,
+          loreloomHasTools: hasExplicitTools,
+          loreloomHasContextLimit: hasExplicitContext,
+          loreloomHasCost: Boolean(firstCostTier),
+        },
         headers: {},
       }
+      provider.models[modelId] = mappedModel
     }
 
     return {
