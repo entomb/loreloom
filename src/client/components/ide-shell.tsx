@@ -439,16 +439,9 @@ export function IdeShell() {
     if (!panel) {
       return
     }
-    if (panel.isCollapsed()) {
+    if (isZenMode) {
+      setIsZenMode(false)
       panel.expand()
-    } else {
-      panel.collapse()
-    }
-  }, [explorerPanelRef])
-
-  const toggleChat = useCallback(() => {
-    const panel = chatPanelRef.current
-    if (!panel) {
       return
     }
     if (panel.isCollapsed()) {
@@ -456,7 +449,24 @@ export function IdeShell() {
     } else {
       panel.collapse()
     }
-  }, [chatPanelRef])
+  }, [explorerPanelRef, isZenMode])
+
+  const toggleChat = useCallback(() => {
+    const panel = chatPanelRef.current
+    if (!panel) {
+      return
+    }
+    if (isZenMode) {
+      setIsZenMode(false)
+      panel.expand()
+      return
+    }
+    if (panel.isCollapsed()) {
+      panel.expand()
+    } else {
+      panel.collapse()
+    }
+  }, [chatPanelRef, isZenMode])
 
   const ensureChatOpen = useCallback(() => {
     if (isZenMode) {
@@ -1177,6 +1187,7 @@ export function IdeShell() {
                   openTabs={workspaceController.openTabs}
                   dirtyFilePath={dirtyFilePath}
                   pendingProposalsByPath={pendingProposalsByPath}
+                  wordCount={wordCount}
                   activeFile={workspaceController.activeFile}
                   isLoadingFile={workspaceController.isLoadingFile}
                   lastSyncedAt={workspaceController.lastSyncedAt}

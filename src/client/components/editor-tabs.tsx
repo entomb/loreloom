@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react"
+import { useEffect, useMemo, useState } from "react"
 import { ChevronDown, Copy, FileDiff, FileText, MoreHorizontal, Paperclip, X } from "lucide-react"
 import {
   Menu,
@@ -73,6 +73,22 @@ export function EditorTabs({
 }: EditorTabsProps) {
   const [contextMenuState, setContextMenuState] = useState<{ path: string; x: number; y: number } | null>(null)
 
+  useEffect(() => {
+    if (!contextMenuState) {
+      return
+    }
+    const handleKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === "Escape") {
+        event.preventDefault()
+        setContextMenuState(null)
+      }
+    }
+    window.addEventListener("keydown", handleKeyDown)
+    return () => {
+      window.removeEventListener("keydown", handleKeyDown)
+    }
+  }, [contextMenuState])
+
   const disambiguators = useMemo(() => {
     const byBasename = new Map<string, string[]>()
     for (const tabPath of openTabs) {
@@ -124,17 +140,6 @@ export function EditorTabs({
           return (
             <div
               key={tabPath}
-              role="tab"
-              aria-selected={isActive}
-              tabIndex={isActive ? 0 : -1}
-              title={tabPath}
-              onClick={() => onSelectTab(tabPath)}
-              onKeyDown={event => {
-                if (event.key === "Enter" || event.key === " ") {
-                  event.preventDefault()
-                  onSelectTab(tabPath)
-                }
-              }}
               onMouseDown={event => {
                 // Prevent middle-click autoscroll icon so middle-click closes tabs cleanly.
                 if (event.button === 1) {
@@ -152,7 +157,7 @@ export function EditorTabs({
                 setContextMenuState({ path: tabPath, x: event.clientX, y: event.clientY })
               }}
               className={cn(
-                "group relative flex max-w-56 shrink-0 cursor-pointer items-center gap-1.5 border-r border-border px-2.5 text-xs transition-colors outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
+                "group relative flex max-w-56 shrink-0 items-center border-r border-border transition-colors",
                 isActive
                   ? "bg-background text-foreground"
                   : "bg-panel text-muted-foreground hover:bg-surface-hover/65 hover:text-foreground"
@@ -162,39 +167,49 @@ export function EditorTabs({
                 <span aria-hidden="true" className="absolute inset-x-0 top-0 h-[2px] bg-accent-warm" />
               ) : null}
 
-              <FileText
-                className={cn("size-3.5 shrink-0", isActive ? "text-accent-warm" : "text-muted-foreground/75")}
-              />
+              <button
+                type="button"
+                role="tab"
+                aria-selected={isActive}
+                tabIndex={isActive ? 0 : -1}
+                title={tabPath}
+                onClick={() => onSelectTab(tabPath)}
+                className="flex h-full min-w-0 flex-1 items-center gap-1.5 py-0 pr-1 pl-2.5 text-left text-xs outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+              >
+                <FileText
+                  className={cn("size-3.5 shrink-0", isActive ? "text-accent-warm" : "text-muted-foreground/75")}
+                />
 
-              <span className="truncate font-medium">{fileName}</span>
+                <span className="truncate font-medium">{fileName}</span>
 
-              {parentHint ? (
-                <span className="max-w-20 truncate font-mono text-[10px] text-muted-foreground/75">{parentHint}</span>
-              ) : null}
+                {parentHint ? (
+                  <span className="max-w-20 truncate font-mono text-[10px] text-muted-foreground/75">{parentHint}</span>
+                ) : null}
 
-              {pendingCount > 0 ? (
-                <Tooltip content={`${pendingCount} pending AI ${pendingCount === 1 ? "diff" : "diffs"}`} side="bottom">
-                  <span className="inline-flex items-center gap-0.5 rounded bg-accent-warm-soft px-1 py-0.5 font-mono text-[9px] font-medium text-accent-warm">
-                    <FileDiff className="size-2.5" />
-                    <span>{pendingCount}</span>
-                  </span>
-                </Tooltip>
-              ) : null}
+                {pendingCount > 0 ? (
+                  <Tooltip
+                    content={`${pendingCount} pending AI ${pendingCount === 1 ? "diff" : "diffs"}`}
+                    side="bottom"
+                  >
+                    <span className="inline-flex items-center gap-0.5 rounded bg-accent-warm-soft px-1 py-0.5 font-mono text-[9px] font-medium text-accent-warm">
+                      <FileDiff className="size-2.5" />
+                      <span>{pendingCount}</span>
+                    </span>
+                  </Tooltip>
+                ) : null}
+              </button>
 
               <button
                 type="button"
                 aria-label={`Close ${fileName}`}
-                onClick={event => {
-                  event.stopPropagation()
-                  onCloseTab(tabPath)
-                }}
+                onClick={() => onCloseTab(tabPath)}
                 className={cn(
-                  "ml-0.5 flex size-4 shrink-0 items-center justify-center rounded-sm transition-colors hover:bg-surface-hover hover:text-foreground",
+                  "mr-1.5 flex size-4 shrink-0 items-center justify-center rounded-sm transition-colors outline-none hover:bg-surface-hover hover:text-foreground focus-visible:opacity-100 focus-visible:ring-1 focus-visible:ring-ring",
                   isDirty
                     ? "text-accent-warm"
                     : isActive
                       ? "text-muted-foreground opacity-80 hover:opacity-100"
-                      : "text-muted-foreground opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
+                      : "text-muted-foreground opacity-0 group-hover:opacity-100"
                 )}
               >
                 {isDirty ? (

@@ -40,6 +40,7 @@ export interface WorkspacePaneProps {
   openTabs: string[]
   dirtyFilePath: string | null
   pendingProposalsByPath: Record<string, number>
+  wordCount: number
   activeFile: WorkspaceFileResponse | null
   isLoadingFile: boolean
   lastSyncedAt: string | null
@@ -91,14 +92,6 @@ export interface WorkspacePaneProps {
   onDraftContentReport?: (path: string, content: string) => void
 }
 
-function countWords(text: string): number {
-  const trimmed = text.trim()
-  if (!trimmed) {
-    return 0
-  }
-  return trimmed.split(/\s+/).length
-}
-
 /** Center IDE pane housing multi-file tabs, Blueprint/Split/Draft switcher, Export menu, and diff review. */
 export function WorkspacePane({
   activeTab,
@@ -106,6 +99,7 @@ export function WorkspacePane({
   openTabs,
   dirtyFilePath,
   pendingProposalsByPath,
+  wordCount,
   activeFile,
   isLoadingFile,
   lastSyncedAt,
@@ -156,7 +150,6 @@ export function WorkspacePane({
   onToggleHistory,
   onDraftContentReport,
 }: WorkspacePaneProps) {
-  const [draftOverride, setDraftOverride] = useState<{ path: string; content: string } | null>(null)
   const [localJumpTarget, setLocalJumpTarget] = useState<DraftJumpTarget | null>(null)
   const [focusedNodeId, setFocusedNodeId] = useState<string | null>(null)
   const jumpNonceRef = useRef(0)
@@ -167,7 +160,6 @@ export function WorkspacePane({
       if (!activeFilePath) {
         return
       }
-      setDraftOverride({ path: activeFilePath, content })
       onDraftContentReport?.(activeFilePath, content)
     },
     [activeFilePath, onDraftContentReport]
@@ -212,12 +204,6 @@ export function WorkspacePane({
     return externalJumpTarget.nonce >= localJumpTarget.nonce ? externalJumpTarget : localJumpTarget
   }, [externalJumpTarget, localJumpTarget])
 
-  const effectiveContent = activeFile
-    ? draftOverride?.path === activeFile.path
-      ? draftOverride.content
-      : activeFile.content
-    : ""
-  const wordCount = useMemo(() => (activeFile ? countWords(effectiveContent) : 0), [activeFile, effectiveContent])
   const pendingProposals = useMemo(() => proposals.filter(item => item.status === "pending"), [proposals])
 
   const renderBlueprintContent = () => {
