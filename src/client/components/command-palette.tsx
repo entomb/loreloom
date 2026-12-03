@@ -13,6 +13,7 @@ import {
   FolderOpen,
   GitBranch,
   History,
+  Info,
   Keyboard,
   LayoutGrid,
   Maximize2,
@@ -64,6 +65,7 @@ export interface CommandPaletteProps {
   onExportHtml: () => void
   onDownloadMarkdown: () => void
   onOpenSettings: (section?: SettingsSection) => void
+  onOpenAbout: () => void
   onCheckForUpdates: () => void
   onResetLayout: () => void
   onSelectTheme: (themeId: ThemeId) => void
@@ -136,6 +138,7 @@ export function CommandPalette({
   onExportHtml,
   onDownloadMarkdown,
   onOpenSettings,
+  onOpenAbout,
   onCheckForUpdates,
   onResetLayout,
   onSelectTheme,
@@ -673,7 +676,7 @@ export function CommandPalette({
 
                 <Command.Group heading="Appearance & Settings" className={GROUP_CLASS}>
                   <Command.Item
-                    value="switch theme color palette studio obsidian warm paper catppuccin mocha macchiato frappe latte tokyo night nord dracula rose pine moon dawn gruvbox one dark pro solarized github kanagawa everforest vesper shiki vscode"
+                    value="switch theme color palette studio loreloom obsidian warm paper catppuccin mocha macchiato frappe latte tokyo night nord dracula rose pine moon dawn gruvbox one dark pro solarized github kanagawa everforest vesper shiki vscode"
                     onSelect={() => onModeChange("themes")}
                     className={ITEM_CLASS}
                   >
@@ -759,6 +762,17 @@ export function CommandPalette({
                     <span className="flex items-center gap-2">
                       <Keyboard className="size-3.5 text-muted-foreground" />
                       <span>Keyboard Shortcuts Reference</span>
+                    </span>
+                  </Command.Item>
+
+                  <Command.Item
+                    value="about loreloom version license github releases"
+                    onSelect={() => runAndClose(onOpenAbout)}
+                    className={ITEM_CLASS}
+                  >
+                    <span className="flex items-center gap-2">
+                      <Info className="size-3.5 text-muted-foreground" />
+                      <span>About Loreloom</span>
                     </span>
                   </Command.Item>
                 </Command.Group>

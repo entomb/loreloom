@@ -14,7 +14,6 @@ import {
   PanelLeft,
   PanelRight,
   Settings,
-  Sparkles,
   Sun,
   Terminal,
   X,
@@ -35,6 +34,7 @@ import type {
   EditProposal,
   ThemeId,
 } from "@shared/domain-types"
+import { AboutModal } from "@/components/about-modal"
 import { ActivityRail } from "@/components/activity-rail"
 import type { SidebarView } from "@/components/activity-rail"
 import { BackendSwitcher } from "@/components/backend-switcher"
@@ -266,6 +266,7 @@ export function IdeShell() {
   const [paletteMode, setPaletteMode] = useState<PaletteMode>("commands")
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [settingsSection, setSettingsSection] = useState<SettingsSection>("appearance")
+  const [aboutOpen, setAboutOpen] = useState(false)
   const [pickerOpen, setPickerOpen] = useState(false)
   const [historyOpen, setHistoryOpen] = useState(false)
   const [isZenMode, setIsZenMode] = useState(false)
@@ -471,6 +472,9 @@ export function IdeShell() {
     [activeFile, effectiveDraftContent]
   )
   const readingMinutes = useMemo(() => estimateReadingMinutes(wordCount), [wordCount])
+  const sectionCount = articleController.article?.sidecar.nodes.length ?? 0
+  const headingCount = articleController.article?.sections.length ?? 0
+  const charCount = activeFile ? effectiveDraftContent.length : 0
 
   const handleDraftContentReport = useCallback((path: string, content: string): void => {
     setDraftBuffer({ path, content })
@@ -1172,9 +1176,6 @@ export function IdeShell() {
     [agentChatController.agentStatus?.providers, disabledProviderSet]
   )
 
-  const allProvidersDisabled =
-    agentChatController.agentStatus?.state === "ready" && totalProviderCount > 0 && enabledProviderCount === 0
-
   const providerCountLabel =
     totalProviderCount === 0
       ? "Providers"
@@ -1184,35 +1185,21 @@ export function IdeShell() {
 
   const providerCountTooltip =
     totalProviderCount > 0
-      ? `${enabledProviderCount} of ${totalProviderCount} AI providers enabled — open settings`
+      ? `${enabledProviderCount} of ${totalProviderCount} AI providers enabled — open Settings → AI`
       : "Open AI & OpenCode Provider Settings"
 
-  const activeModelOption = useMemo(() => {
-    const selected = agentChatController.selectedModel
-    if (!selected || !agentChatController.agentStatus) {
-      return null
-    }
-    return (
-      agentChatController.agentStatus.models.find(
-        item => item.providerID === selected.providerID && item.modelID === selected.modelID
-      ) ?? null
-    )
-  }, [agentChatController.agentStatus, agentChatController.selectedModel])
+  const enabledSkillCount = settings.agent.enabledSkillIds.length
+  const skillCountLabel = `${enabledSkillCount} ${enabledSkillCount === 1 ? "skill" : "skills"}`
+  const skillCountTooltip =
+    enabledSkillCount > 0
+      ? `${enabledSkillCount} active writing ${enabledSkillCount === 1 ? "skill" : "skills"} — open Settings → Skills`
+      : "No active writing skills — open Settings → Skills"
 
-  const modelStatusDotClass =
-    agentChatController.agentStatus?.state === "ready"
-      ? allProvidersDisabled
-        ? "bg-muted-foreground/50"
-        : "bg-status-ok"
-      : agentChatController.agentStatus?.state === "starting"
-        ? "bg-status-warn"
-        : "bg-muted-foreground/50"
-
-  const modelStatusLabel = allProvidersDisabled
-    ? "All providers disabled"
-    : (activeModelOption?.name ??
-      agentChatController.selectedModel?.modelID ??
-      (agentChatController.agentStatus?.state === "ready" ? "Select model" : "Agent offline"))
+  const rawCurrentVersion = updateController.updateInfo?.currentVersion ?? health?.version ?? "0.1.0"
+  const currentVersionTag = `v${rawCurrentVersion.trim().replace(/^v/i, "") || "0.1.0"}`
+  const latestVersionTag = updateController.updateInfo?.latest
+    ? `v${updateController.updateInfo.latest.version.trim().replace(/^v/i, "")}`
+    : null
 
   return (
     <TooltipProvider delay={300}>
@@ -1222,12 +1209,7 @@ export function IdeShell() {
           <header className="flex h-10 shrink-0 items-center justify-between border-b border-border/60 bg-chrome-titlebar px-3 select-none">
             <div className="flex min-w-0 items-center gap-2">
               <div className="flex items-center gap-2">
-                <span
-                  aria-hidden="true"
-                  className="flex size-5 items-center justify-center rounded-[5px] border border-accent-warm/40 bg-accent-warm-soft font-serif text-xs font-semibold text-accent-warm"
-                >
-                  L
-                </span>
+                <img src="/logo.png" alt="" aria-hidden="true" className="size-5 shrink-0 rounded-full" />
                 <span className="text-[13px] font-semibold tracking-tight text-foreground">Loreloom</span>
               </div>
               <span className="text-border-strong/70">/</span>
@@ -1594,25 +1576,6 @@ export function IdeShell() {
                 </span>
               </Tooltip>
 
-              {updateController.hasAvailableUpdate && updateController.updateInfo?.latest ? (
-                <>
-                  <span className="text-border-strong">|</span>
-                  <Tooltip
-                    content={`Loreloom v${updateController.updateInfo.latest.version.replace(/^v/i, "")} is available — open Settings → Updates`}
-                    side="top"
-                  >
-                    <button
-                      type="button"
-                      onClick={() => handleOpenSettings("updates")}
-                      className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-accent-warm transition-colors hover:bg-accent-warm-soft hover:text-accent-warm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-                    >
-                      <Download className="size-2.5 shrink-0" />
-                      <span>v{updateController.updateInfo.latest.version.replace(/^v/i, "")} available</span>
-                    </button>
-                  </Tooltip>
-                </>
-              ) : null}
-
               {desktopBackend.isElectron && desktopBackend.backendState ? (
                 <>
                   <span className="text-border-strong">|</span>
@@ -1684,103 +1647,105 @@ export function IdeShell() {
               ) : null}
             </div>
 
-            {/* Right Group: Reading Time, Model Pill, Theme Pill, Focus Pill, Command Palette */}
+            {/* Right Group: Document Counters, Skills, Providers, Version/Updates & About */}
             <div className="flex shrink-0 items-center gap-1.5">
               {activeFile ? (
                 <>
-                  <span className="hidden px-1 text-foreground/85 sm:inline">
-                    {wordCount} {wordCount === 1 ? "word" : "words"} · {readingMinutes} min read
-                  </span>
+                  <Tooltip
+                    content={`${sectionCount} blueprint ${sectionCount === 1 ? "section" : "sections"} · ${headingCount} Markdown ${headingCount === 1 ? "heading" : "headings"} · ${charCount.toLocaleString()} ${charCount === 1 ? "char" : "chars"}`}
+                    side="top"
+                  >
+                    <span className="hidden px-1 text-foreground/85 sm:inline">
+                      {sectionCount} {sectionCount === 1 ? "section" : "sections"} · {wordCount}{" "}
+                      {wordCount === 1 ? "word" : "words"} · {readingMinutes} min read
+                    </span>
+                  </Tooltip>
                   <span className="hidden text-border-strong sm:inline">|</span>
                 </>
               ) : null}
 
-              <Tooltip
-                content={allProvidersDisabled ? "All providers disabled — open Settings" : "Focus Chat (⌘J)"}
-                side="top"
-              >
+              <Tooltip content={skillCountTooltip} side="top">
                 <button
                   type="button"
-                  onClick={allProvidersDisabled ? () => handleOpenSettings("ai") : focusChatComposer}
-                  className="inline-flex max-w-44 items-center gap-1.5 rounded px-1.5 py-0.5 transition-colors hover:bg-surface-hover hover:text-foreground"
+                  onClick={() => handleOpenSettings("skills")}
+                  className={cn(
+                    "inline-flex items-center gap-1 rounded px-1.5 py-0.5 transition-colors hover:bg-surface-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
+                    enabledSkillCount === 0 && "text-muted-foreground/75"
+                  )}
                 >
-                  <span className={cn("size-1.5 shrink-0 rounded-full", modelStatusDotClass)} />
-                  <Sparkles className="size-2.5 shrink-0 text-accent-warm" />
-                  <span className="truncate">{modelStatusLabel}</span>
+                  <BookOpen
+                    className={cn(
+                      "size-2.5 shrink-0",
+                      enabledSkillCount > 0 ? "text-accent-warm" : "text-muted-foreground/75"
+                    )}
+                  />
+                  <span>{skillCountLabel}</span>
                 </button>
               </Tooltip>
+
+              <span className="text-border-strong">|</span>
 
               <Tooltip content={providerCountTooltip} side="top">
                 <button
                   type="button"
                   onClick={() => handleOpenSettings("ai")}
-                  className="hidden items-center gap-1 rounded px-1.5 py-0.5 transition-colors hover:bg-surface-hover hover:text-foreground lg:inline-flex"
+                  className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 transition-colors hover:bg-surface-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
                 >
-                  <Cpu className="size-2.5 text-muted-foreground" />
+                  <Cpu className="size-2.5 shrink-0 text-muted-foreground" />
                   <span>{providerCountLabel}</span>
                 </button>
               </Tooltip>
 
-              {settings.agent.enabledSkillIds.length > 0 ? (
-                <Tooltip
-                  content={`${settings.agent.enabledSkillIds.length} active writing ${settings.agent.enabledSkillIds.length === 1 ? "skill" : "skills"} — open Settings → Skills`}
-                  side="top"
-                >
-                  <button
-                    type="button"
-                    onClick={() => handleOpenSettings("skills")}
-                    className="hidden items-center gap-1 rounded px-1.5 py-0.5 transition-colors hover:bg-surface-hover hover:text-foreground md:inline-flex"
-                  >
-                    <BookOpen className="size-2.5 text-accent-warm" />
-                    <span>
-                      {settings.agent.enabledSkillIds.length}{" "}
-                      {settings.agent.enabledSkillIds.length === 1 ? "skill" : "skills"}
-                    </span>
-                  </button>
-                </Tooltip>
-              ) : null}
+              <span className="text-border-strong">|</span>
 
-              <span className="hidden text-border-strong md:inline">|</span>
-
-              <ThemeQuickPicker
-                activeTheme={settings.theme}
-                onSelectTheme={handleSelectTheme}
-                onOpenThemeStudio={() => handleOpenSettings("appearance")}
-                tooltip={`Theme: ${activeThemeDef.name} (Click to switch)`}
-                tooltipSide="top"
+              <Tooltip
+                content={
+                  updateController.hasAvailableUpdate && latestVersionTag
+                    ? `Loreloom ${latestVersionTag} is available (current ${currentVersionTag}) — open Settings → Updates`
+                    : `Loreloom ${currentVersionTag} — open Settings → Updates`
+                }
                 side="top"
-                align="end"
-                triggerLabel="Switch color theme"
-                triggerClassName="hidden items-center gap-1.5 rounded px-1.5 py-0.5 transition-colors outline-none hover:bg-surface-hover hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring md:inline-flex"
               >
-                <span
-                  aria-hidden="true"
-                  className="size-2 shrink-0 rounded-full border border-border-strong"
-                  style={{ backgroundColor: activeThemeDef.swatches.accent }}
-                />
-                <span>{activeThemeDef.name}</span>
-              </ThemeQuickPicker>
-
-              <Tooltip content="Enter Zen Focus Mode (⇧⌘Z)" side="top">
                 <button
                   type="button"
-                  onClick={handleToggleZenMode}
-                  className="hidden items-center gap-1 rounded px-1.5 py-0.5 transition-colors hover:bg-surface-hover hover:text-foreground sm:inline-flex"
+                  onClick={() => handleOpenSettings("updates")}
+                  className={cn(
+                    "inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
+                    updateController.hasAvailableUpdate && latestVersionTag
+                      ? "text-accent-warm hover:bg-accent-warm-soft hover:text-accent-warm"
+                      : "text-muted-foreground/80 hover:bg-surface-hover hover:text-foreground"
+                  )}
                 >
-                  <Maximize2 className="size-2.5" />
-                  <span>Focus</span>
+                  {updateController.hasAvailableUpdate && latestVersionTag ? (
+                    <>
+                      <Download className="size-2.5 shrink-0" />
+                      <span>
+                        {currentVersionTag} → {latestVersionTag}
+                      </span>
+                    </>
+                  ) : (
+                    <span>{currentVersionTag}</span>
+                  )}
                 </button>
               </Tooltip>
 
-              <span className="hidden text-border-strong sm:inline">|</span>
+              <span className="text-border-strong">|</span>
 
-              <button
-                type="button"
-                onClick={() => openCommandPalette("commands")}
-                className="hidden rounded px-1.5 py-0.5 transition-colors hover:bg-surface-hover hover:text-foreground sm:inline"
-              >
-                ⌘K Palette
-              </button>
+              <Tooltip content="About Loreloom" side="top">
+                <button
+                  type="button"
+                  aria-label="About Loreloom"
+                  onClick={() => setAboutOpen(true)}
+                  className="group inline-flex size-5 shrink-0 items-center justify-center rounded transition-colors hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                >
+                  <img
+                    src="/logo.png"
+                    alt=""
+                    aria-hidden="true"
+                    className="size-3.5 shrink-0 rounded-full opacity-85 transition-opacity group-hover:opacity-100"
+                  />
+                </button>
+              </Tooltip>
             </div>
           </footer>
         ) : null}
@@ -1873,6 +1838,7 @@ export function IdeShell() {
           onExportHtml={handleExportHtml}
           onDownloadMarkdown={handleDownloadMarkdown}
           onOpenSettings={handleOpenSettings}
+          onOpenAbout={() => setAboutOpen(true)}
           onCheckForUpdates={handleCheckForUpdates}
           onResetLayout={resetLayout}
           onSelectTheme={handleSelectTheme}
@@ -1902,6 +1868,18 @@ export function IdeShell() {
           onResetSettings={handleResetSettings}
           onReconnectAgent={handleReconnectAgent}
           onClearError={handleClearSettingsError}
+        />
+
+        <AboutModal
+          open={aboutOpen}
+          onOpenChange={setAboutOpen}
+          currentVersion={updateController.updateInfo?.currentVersion ?? health?.version ?? null}
+          latestVersion={updateController.updateInfo?.latest?.version ?? null}
+          hasAvailableUpdate={updateController.hasAvailableUpdate}
+          isElectron={desktopBackend.isElectron}
+          backendState={desktopBackend.backendState}
+          health={health}
+          onOpenUpdates={() => handleOpenSettings("updates")}
         />
 
         <HistoryDrawer
