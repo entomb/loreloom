@@ -2,6 +2,8 @@
 
 Local-first AI writing studio built around a **Blueprint → Draft → Polish** loop on plain Markdown folders.
 
+![Loreloom writing studio showing Explorer, Blueprint Tree, Split Draft Editor, and Article Chat](docs/assets/loreloom-studio.png)
+
 ## Highlights
 
 - **Plain Markdown workspaces**: Open any local folder. Your `.md` files stay free of mandatory frontmatter while blueprints, context links, and metadata live in `<workspace>/.loreloom/`.
@@ -35,14 +37,14 @@ npm run electron:dev
 
 ## Desktop Builds & Releases
 
-Prebuilt desktop installers for Windows (NSIS + Portable `.exe`), macOS (`.dmg` + `.zip` for `arm64` and `x64`), and Linux (`.AppImage` + `.deb`) are published on [GitHub Releases](https://github.com/entomb/loreloom/releases).
+Prebuilt desktop installers for macOS (Apple Silicon `.dmg`), Windows (x64 Installer + Portable `.exe`), and Linux (`amd64` and `arm64` `.deb` + `x86_64` `.AppImage`) are published on [GitHub Releases](https://github.com/entomb/loreloom/releases).
 
 To package locally into `release/`:
 
 ```bash
-npm run dist:win    # Windows (run from Windows PowerShell, not WSL)
-npm run dist:mac    # macOS (arm64 + x64)
-npm run dist:linux  # Linux (x64)
+npm run dist:win    # Windows x64 installer + portable (run from Windows PowerShell, not WSL)
+npm run dist:mac    # macOS Apple Silicon (.dmg)
+npm run dist:linux  # Linux (.deb amd64/arm64 + AppImage x86_64)
 npm run dist:dir    # Unpacked smoke build
 ```
 

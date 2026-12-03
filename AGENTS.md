@@ -45,9 +45,9 @@ Local-first AI writing studio built around a **Blueprint → Draft → Polish** 
 | `npm start`              | Serve built production app on `127.0.0.1`                                       |
 | `npm run electron:dev`   | Build all bundles and launch Electron desktop shell locally                     |
 | `npm run dist:dir`       | Package unpacked desktop app into `release/` for smoke verification             |
-| `npm run dist:win`       | Build Windows NSIS installer + portable `.exe`                                  |
-| `npm run dist:mac`       | Build macOS `.dmg` + `.zip` (`arm64` + `x64`)                                   |
-| `npm run dist:linux`     | Build Linux `.AppImage` + `.deb` (`x64`)                                        |
+| `npm run dist:win`       | Build Windows x64 NSIS installer + portable `.exe`                              |
+| `npm run dist:mac`       | Build macOS Apple Silicon `.dmg` (`arm64`)                                      |
+| `npm run dist:linux`     | Build Linux `.deb` (`amd64` + `arm64`) and `.AppImage` (`x86_64`)               |
 | `npm run themes:sync`    | Regenerate `src/client/lib/shiki-palettes.ts` from `@shikijs/themes`            |
 | `npm run format`         | Format repository with `oxfmt`                                                  |
 | `npm run format:check`   | Verify formatting without modifying files                                       |
