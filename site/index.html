@@ -387,11 +387,11 @@
                   <path d="M3 3v5h5" />
                   <path d="M12 7v5l3 2" />
                 </svg>
-                <span>Isolated Git history</span>
+                <span>Isolated Git &amp; zero telemetry</span>
               </dt>
               <dd>
                 Per-article snapshots in <code>GIT_DIR=.loreloom/history.git</code> never collide with your repo's
-                <code>.git</code>.
+                <code>.git</code>. Binds to <code>127.0.0.1</code> with zero analytics or crash tracking.
               </dd>
             </div>
             <div class="feature-row">
@@ -509,50 +509,12 @@
         </div>
       </section>
 
-      <section id="workflow" class="section" aria-labelledby="workflow-heading">
-        <div class="container narrow">
-          <div class="section-head">
-            <h2 id="workflow-heading">Blueprint, Draft, Polish</h2>
-          </div>
-
-          <div class="workflow-strip">
-            <article class="workflow-stage stage-sage">
-              <div class="stage-rule" aria-hidden="true"></div>
-              <p class="stage-step">01 / Blueprint</p>
-              <h3>Shape the outline first</h3>
-              <p>
-                Map your argument as nested outline cards synced to Markdown headings. Saved cleanly in
-                <code>&lt;workspace&gt;/.loreloom/</code> without touching your <code>.md</code> files.
-              </p>
-              <p class="stage-meta"><code>.loreloom/articles/&lt;id&gt;.json</code></p>
-            </article>
-
-            <article class="workflow-stage stage-ochre">
-              <div class="stage-rule" aria-hidden="true"></div>
-              <p class="stage-step">02 / Draft</p>
-              <h3>Write side by side</h3>
-              <p>
-                Write in rich or raw Markdown beside your outline. Target any <code>#section</code> chip and invoke
-                <code>$skill</code> instructions right in chat.
-              </p>
-              <p class="stage-meta"><code>#section</code> · <code>$skill</code> · <code>SKILL.md</code></p>
-            </article>
-
-            <article class="workflow-stage stage-terracotta">
-              <div class="stage-rule" aria-hidden="true"></div>
-              <p class="stage-step">03 / Polish &amp; Diff</p>
-              <h3>Review every prose change</h3>
-              <p>
-                Run <code>/de-slop</code> or <code>/tighten</code>; <code>propose_section_edit</code> opens an
-                accept/reject diff while <code>GIT_DIR=.loreloom/history.git</code> tracks snapshots.
-              </p>
-              <p class="stage-meta"><code>propose_section_edit</code> · <code>/de-slop</code></p>
-            </article>
-          </div>
+      <section id="download" class="section section-download" aria-labelledby="download-heading">
+        <div class="tri-rule" aria-hidden="true">
+          <span class="tri-sage"></span>
+          <span class="tri-ochre"></span>
+          <span class="tri-terracotta"></span>
         </div>
-      </section>
-
-      <section id="download" class="section" aria-labelledby="download-heading">
         <div class="container narrow">
           <div class="section-head section-head-split">
             <div>
@@ -562,6 +524,24 @@
                 <a href="https://github.com/entomb/loreloom/releases/latest" target="_blank" rel="noopener noreferrer"
                   >GitHub Releases</a
                 >.
+              </p>
+              <p class="download-trust">
+                <svg
+                  class="ui-icon accent-sage"
+                  width="15"
+                  height="15"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.7"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+                  <path d="m9 12 2 2 4-4" />
+                </svg>
+                <span>Zero telemetry · Loopback <code>127.0.0.1</code> · MIT licensed</span>
               </p>
             </div>
             <a
@@ -1110,7 +1090,10 @@ npm run dev</code></pre>
                     target="_blank"
                     rel="noopener noreferrer"
                     >MIT License</a
-                  >, binds strictly to loopback (<code>127.0.0.1</code>), and includes no telemetry or cloud sync.
+                  >, binds strictly to loopback (<code>127.0.0.1</code>), and includes zero analytics, zero crash
+                  tracking, and no cloud sync. The only outbound network requests are explicit optional calls to GitHub
+                  Releases (update checks), <code>models.dev</code> (model catalog metadata), and
+                  <code>skills.sh</code> (skill search and install).
                 </p>
               </div>
             </details>

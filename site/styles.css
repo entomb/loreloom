@@ -334,6 +334,7 @@ summary:focus-visible {
 
 /* Sections */
 .section {
+  scroll-margin-top: 56px;
   padding-block: 72px;
   border-top: 1px solid #1e2029;
 }
@@ -682,79 +683,43 @@ summary:focus-visible {
   padding: 0.14em 0.48em;
 }
 
-/* 3-column workflow strip */
-.workflow-strip {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 32px;
-  padding-top: 8px;
-}
-
-.workflow-stage {
-  display: flex;
-  flex-direction: column;
-}
-
-.stage-rule {
-  height: 2px;
-  width: 100%;
-  margin-bottom: 18px;
-}
-
-.stage-sage .stage-rule {
-  background-color: var(--sage);
-}
-
-.stage-ochre .stage-rule {
-  background-color: var(--ochre);
-}
-
-.stage-terracotta .stage-rule {
-  background-color: var(--terracotta);
-}
-
-.stage-step {
-  margin: 0;
-  font-family: var(--font-mono);
-  font-size: 0.78rem;
-  letter-spacing: 0.02em;
-}
-
-.stage-sage .stage-step {
-  color: var(--sage);
-}
-
-.stage-ochre .stage-step {
-  color: var(--ochre);
-}
-
-.stage-terracotta .stage-step {
-  color: var(--terracotta);
-}
-
-.workflow-stage h3 {
-  margin: 8px 0 0;
-  font-size: 1.0625rem;
-  font-weight: 600;
-  letter-spacing: -0.01em;
-  color: var(--text);
-}
-
-.workflow-stage p {
-  margin: 10px 0 0;
-  font-size: 0.9375rem;
-  line-height: 1.55;
-  color: var(--text-muted);
-}
-
-.workflow-stage .stage-meta {
-  margin-top: auto;
-  padding-top: 16px;
-  font-size: 0.8125rem;
-  color: var(--text-subtle);
-}
-
 /* Downloads & Quick start */
+.section-download {
+  position: relative;
+  border-top: 0;
+  border-bottom: 1px solid #2b2e3a;
+  background: radial-gradient(ellipse 72% 42% at 50% 0%, rgba(216, 157, 77, 0.055), transparent 72%), #1b1d24;
+  box-shadow: inset 0 -1px 0 rgba(0, 0, 0, 0.25);
+}
+
+.section-download > .tri-rule {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+}
+
+.download-trust {
+  margin: 12px 0 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 11px;
+  border-radius: 6px;
+  border: 1px solid rgba(134, 176, 140, 0.26);
+  background: rgba(134, 176, 140, 0.08);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  color: var(--text);
+  line-height: 1.4;
+}
+
+.download-trust code {
+  font-size: 0.8125em;
+  background: rgba(20, 21, 25, 0.55);
+  border-color: rgba(255, 255, 255, 0.08);
+}
+
 .release-status {
   margin: 8px 0 0;
   font-size: 0.9375rem;
@@ -773,8 +738,8 @@ summary:focus-visible {
 }
 
 .download-list {
-  border-top: 1px solid var(--border);
-  border-bottom: 1px solid var(--border);
+  border-top: 1px solid #2d303c;
+  border-bottom: 1px solid #2d303c;
 }
 
 .download-row {
@@ -785,7 +750,7 @@ summary:focus-visible {
   padding: 15px 14px;
   margin-inline: -14px;
   border-radius: 7px;
-  border-bottom: 1px solid #20222b;
+  border-bottom: 1px solid #252834;
   text-decoration: none;
   color: inherit;
   transition:
@@ -798,7 +763,15 @@ summary:focus-visible {
 }
 
 .download-row:hover {
-  background-color: rgba(255, 255, 255, 0.03);
+  background-color: #242733;
+}
+
+.download-row.is-recommended {
+  background-color: rgba(216, 157, 77, 0.06);
+}
+
+.download-row.is-recommended:hover {
+  background-color: rgba(216, 157, 77, 0.11);
 }
 
 .download-platform {
@@ -861,8 +834,8 @@ summary:focus-visible {
   font-size: 0.8125rem;
   font-weight: 500;
   color: var(--text);
-  background: var(--surface);
-  border: 1px solid var(--border);
+  background: var(--bg);
+  border: 1px solid #2f3340;
   border-radius: 5px;
   padding: 3px 9px;
   transition:
@@ -893,10 +866,11 @@ summary:focus-visible {
 
 .quickstart {
   margin-top: 28px;
-  border: 1px solid var(--border);
+  border: 1px solid #2c2f3b;
   border-radius: 8px;
-  background-color: var(--surface);
+  background-color: #141519;
   overflow: hidden;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.28);
 }
 
 .quickstart-head {
@@ -905,7 +879,8 @@ summary:focus-visible {
   justify-content: space-between;
   gap: 12px;
   padding: 10px 16px;
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid #252834;
+  background-color: #17181e;
   font-size: 0.8125rem;
   color: var(--text-muted);
 }
@@ -949,6 +924,7 @@ summary:focus-visible {
 
 /* Accordion FAQ */
 .section-notes {
+  border-top: 0;
   padding-bottom: 64px;
 }
 
@@ -1023,7 +999,7 @@ summary:focus-visible {
   text-decoration-color: var(--ochre);
 }
 
-/* Single 2px 3-color hairline rule separating page body from Footer */
+/* 2px 3-color hairline rule framing the download band and footer */
 .tri-rule {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
@@ -1116,8 +1092,7 @@ summary:focus-visible {
 /* Responsive adjustments */
 @media (max-width: 900px) {
   .craft-plates,
-  .craft-pillars,
-  .workflow-strip {
+  .craft-pillars {
     grid-template-columns: 1fr;
     gap: 24px;
   }
@@ -1204,6 +1179,16 @@ summary:focus-visible {
 
   .section {
     padding-block: 52px;
+  }
+
+  .download-trust {
+    align-items: flex-start;
+    font-size: 0.75rem;
+    padding: 6px 10px;
+  }
+
+  .download-trust .ui-icon {
+    margin-top: 1px;
   }
 
   .view-tabs {
