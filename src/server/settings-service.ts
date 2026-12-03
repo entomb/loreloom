@@ -22,6 +22,7 @@ import type {
   ThemeId,
   UiDensity,
 } from "../shared/domain-types.js"
+import { THEME_IDS } from "../shared/domain-types.js"
 import type { SseHub } from "./sse-hub.js"
 import type { WorkspaceService } from "./workspace-service.js"
 import { WorkspaceError } from "./workspace-service.js"
@@ -34,18 +35,7 @@ const MAX_PINNED_MODELS = 50
 const MAX_DISABLED_PROVIDERS = 100
 const MAX_ENABLED_SKILL_IDS = 100
 
-const VALID_THEMES = new Set<ThemeId>([
-  "obsidian",
-  "warm-paper",
-  "catppuccin-mocha",
-  "catppuccin-latte",
-  "tokyo-night",
-  "nord",
-  "dracula",
-  "rose-pine",
-  "solarized-dark",
-  "github-light",
-])
+const VALID_THEMES = new Set<ThemeId>(THEME_IDS)
 
 const VALID_FONT_FAMILIES = new Set<EditorFontFamily>(["serif", "sans", "mono"])
 const VALID_PROSE_WIDTHS = new Set<ProseWidth>(["narrow", "comfortable", "wide", "full"])

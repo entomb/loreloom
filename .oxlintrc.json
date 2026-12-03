@@ -93,6 +93,7 @@
       "files": [
         "src/server/**/*.{js,mjs,cjs,ts,mts,cts}",
         "src/electron/**/*.{js,mjs,cjs,ts,mts,cts}",
+        "scripts/**/*.{js,mjs,cjs,ts,mts,cts}",
         "*.config.{js,mjs,cjs,ts,mts,cts}"
       ],
       "env": {

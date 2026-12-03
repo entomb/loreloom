@@ -12,18 +12,39 @@
     />
     <script>
       ;(function () {
-        var LIGHT_THEMES = { "warm-paper": true, "catppuccin-latte": true, "github-light": true }
+        var LIGHT_THEMES = {
+          "warm-paper": true,
+          "catppuccin-latte": true,
+          "rose-pine-dawn": true,
+          "github-light": true,
+          "solarized-light": true,
+          "gruvbox-light-medium": true,
+          "everforest-light": true,
+        }
         var VALID_THEMES = {
           obsidian: true,
           "warm-paper": true,
           "catppuccin-mocha": true,
-          "catppuccin-latte": true,
+          "catppuccin-macchiato": true,
+          "catppuccin-frappe": true,
           "tokyo-night": true,
           nord: true,
           dracula: true,
           "rose-pine": true,
+          "rose-pine-moon": true,
+          "gruvbox-dark-medium": true,
+          "one-dark-pro": true,
+          "github-dark": true,
           "solarized-dark": true,
+          "kanagawa-wave": true,
+          "everforest-dark": true,
+          vesper: true,
+          "catppuccin-latte": true,
+          "rose-pine-dawn": true,
           "github-light": true,
+          "solarized-light": true,
+          "gruvbox-light-medium": true,
+          "everforest-light": true,
         }
         var FONT_MAP = { serif: "var(--font-serif)", sans: "var(--font-sans)", mono: "var(--font-mono)" }
         var WIDTH_MAP = { narrow: "64ch", comfortable: "72ch", wide: "88ch", full: "100%" }
@@ -70,6 +91,24 @@
           root.dataset.theme = theme
           root.dataset.mode = mode
           root.dataset.density = density
+          root.style.colorScheme = mode
+
+          // Rehydrate cached resolved theme CSS custom properties synchronously for zero-flash startup.
+          var varsRaw = localStorage.getItem("loreloom-theme-vars-cache")
+          if (varsRaw) {
+            var varsCache = JSON.parse(varsRaw)
+            if (varsCache && varsCache.theme === theme && varsCache.vars && typeof varsCache.vars === "object") {
+              var keys = Object.keys(varsCache.vars)
+              for (var i = 0; i < keys.length; i += 1) {
+                var key = keys[i]
+                var val = varsCache.vars[key]
+                if (key.indexOf("--") === 0 && typeof val === "string") {
+                  root.style.setProperty(key, val)
+                }
+              }
+            }
+          }
+
           root.style.setProperty("--editor-font-family", FONT_MAP[fontFamily])
           root.style.setProperty("--editor-font-size", fontSize + "px")
           root.style.setProperty("--editor-prose-max-width", WIDTH_MAP[proseWidth])

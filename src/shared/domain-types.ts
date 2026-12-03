@@ -180,18 +180,35 @@ export interface AgentStatus {
   activeTurnPaths: string[]
 }
 
+/** Canonical list of supported Loreloom IDE color theme identifiers (Editorial + `@shikijs/themes`). */
+export const THEME_IDS = [
+  "obsidian",
+  "warm-paper",
+  "catppuccin-mocha",
+  "catppuccin-macchiato",
+  "catppuccin-frappe",
+  "tokyo-night",
+  "nord",
+  "dracula",
+  "rose-pine",
+  "rose-pine-moon",
+  "gruvbox-dark-medium",
+  "one-dark-pro",
+  "github-dark",
+  "solarized-dark",
+  "kanagawa-wave",
+  "everforest-dark",
+  "vesper",
+  "catppuccin-latte",
+  "rose-pine-dawn",
+  "github-light",
+  "solarized-light",
+  "gruvbox-light-medium",
+  "everforest-light",
+] as const
+
 /** Curated Loreloom IDE color theme identifiers. */
-export type ThemeId =
-  | "obsidian"
-  | "warm-paper"
-  | "catppuccin-mocha"
-  | "catppuccin-latte"
-  | "tokyo-night"
-  | "nord"
-  | "dracula"
-  | "rose-pine"
-  | "solarized-dark"
-  | "github-light"
+export type ThemeId = (typeof THEME_IDS)[number]
 
 /** Font family preset applied to the Draft prose editor. */
 export type EditorFontFamily = "serif" | "sans" | "mono"

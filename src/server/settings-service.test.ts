@@ -335,6 +335,36 @@ describe("SettingsService & Slice 10 Settings/Agent integration", () => {
     expect(reloaded.settings).toEqual(updated.settings)
   })
 
+  it("accepts all expanded Shiki IDE theme IDs and rejects unknown theme IDs", async () => {
+    const fixture = await createSettingsFixture({ openWorkspace: false })
+    cleanups.push(fixture.cleanup)
+
+    const newThemeIds = [
+      "catppuccin-macchiato",
+      "catppuccin-frappe",
+      "rose-pine-moon",
+      "rose-pine-dawn",
+      "gruvbox-dark-medium",
+      "gruvbox-light-medium",
+      "one-dark-pro",
+      "github-dark",
+      "solarized-light",
+      "kanagawa-wave",
+      "everforest-dark",
+      "everforest-light",
+      "vesper",
+    ] as const
+
+    for (const themeId of newThemeIds) {
+      const updated = await fixture.settingsService.updateSettings({ theme: themeId })
+      expect(updated.settings.theme).toBe(themeId)
+    }
+
+    await expect(
+      fixture.settingsService.updateSettings({ theme: "made-up-theme" as unknown as "obsidian" })
+    ).rejects.toThrow(WorkspaceError)
+  })
+
   it("validates unknown theme/font enums, clamps fontSize to 14..20, and rejects credentialed URLs", async () => {
     const fixture = await createSettingsFixture({ openWorkspace: false })
     cleanups.push(fixture.cleanup)

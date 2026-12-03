@@ -31,7 +31,7 @@ import type { RecentWorkspace, ThemeId, WorkspaceTreeNode } from "@shared/domain
 import type { SettingsSection } from "@/components/settings-modal"
 import type { WorkspaceTab } from "@/components/workspace-pane"
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog"
-import { DARK_THEMES, getThemeDefinition, LIGHT_THEMES } from "@/lib/themes"
+import { DARK_THEMES, getThemeDefinition, LIGHT_THEMES, THEME_DEFINITIONS } from "@/lib/themes"
 import { cn } from "@/lib/utils"
 
 export type PaletteMode = "commands" | "files" | "themes"
@@ -186,7 +186,7 @@ export function CommandPalette({
           {mode === "files"
             ? "Fuzzy search and switch between open tabs and workspace Markdown files."
             : mode === "themes"
-              ? "Preview and switch between Loreloom's 10 curated dark and light IDE themes."
+              ? `Preview and switch between Loreloom's ${THEME_DEFINITIONS.length} curated dark and light IDE themes.`
               : "Search files, workspaces, export actions, navigation, layout, and appearance commands."}
         </DialogDescription>
 
@@ -205,7 +205,7 @@ export function CommandPalette({
                 mode === "files"
                   ? "Go to Markdown file by name or path..."
                   : mode === "themes"
-                    ? "Search 10 curated dark & light themes..."
+                    ? `Search ${THEME_DEFINITIONS.length} curated dark & light themes...`
                     : "Type a command, file name, or theme..."
               }
               className="h-10 w-full bg-transparent text-xs text-foreground placeholder:text-muted-foreground focus:outline-none"
@@ -324,24 +324,25 @@ export function CommandPalette({
               </>
             ) : mode === "themes" ? (
               <>
-                <Command.Group heading="Dark Themes" className={GROUP_CLASS}>
+                <Command.Group heading={`Dark Themes (${DARK_THEMES.length})`} className={GROUP_CLASS}>
                   {DARK_THEMES.map(themeDef => {
                     const isSelected = themeDef.id === activeTheme
                     return (
                       <Command.Item
                         key={themeDef.id}
-                        value={`${themeDef.name} ${themeDef.id} dark ${themeDef.description}`}
+                        value={`${themeDef.name} ${themeDef.id} dark ${themeDef.source} ${themeDef.description}`}
                         onSelect={() => runAndClose(() => onSelectTheme(themeDef.id))}
                         className={ITEM_CLASS}
                       >
                         <span className="flex min-w-0 items-center gap-2.5">
                           <span
                             aria-hidden="true"
-                            className="inline-flex h-3.5 w-9 shrink-0 overflow-hidden rounded-[3px] border"
+                            className="inline-flex h-3.5 w-10 shrink-0 overflow-hidden rounded-[3px] border"
                             style={{ borderColor: themeDef.swatches.border }}
                           >
+                            <span className="h-full flex-1" style={{ backgroundColor: themeDef.swatches.rail }} />
+                            <span className="h-full flex-1" style={{ backgroundColor: themeDef.swatches.panel }} />
                             <span className="h-full flex-1" style={{ backgroundColor: themeDef.swatches.bg }} />
-                            <span className="h-full flex-1" style={{ backgroundColor: themeDef.swatches.surface }} />
                             <span className="h-full flex-1" style={{ backgroundColor: themeDef.swatches.accent }} />
                             <span className="h-full flex-1" style={{ backgroundColor: themeDef.swatches.text }} />
                           </span>
@@ -350,30 +351,36 @@ export function CommandPalette({
                             {themeDef.description}
                           </span>
                         </span>
-                        {isSelected ? <Check className="size-3.5 shrink-0 text-accent-warm" /> : null}
+                        <span className="flex shrink-0 items-center gap-1.5">
+                          <span className="font-mono text-[9px] text-muted-foreground/80">
+                            {themeDef.source === "editorial" ? "Editorial" : "VS Code"}
+                          </span>
+                          {isSelected ? <Check className="size-3.5 shrink-0 text-accent-warm" /> : null}
+                        </span>
                       </Command.Item>
                     )
                   })}
                 </Command.Group>
 
-                <Command.Group heading="Light Themes" className={GROUP_CLASS}>
+                <Command.Group heading={`Light Themes (${LIGHT_THEMES.length})`} className={GROUP_CLASS}>
                   {LIGHT_THEMES.map(themeDef => {
                     const isSelected = themeDef.id === activeTheme
                     return (
                       <Command.Item
                         key={themeDef.id}
-                        value={`${themeDef.name} ${themeDef.id} light ${themeDef.description}`}
+                        value={`${themeDef.name} ${themeDef.id} light ${themeDef.source} ${themeDef.description}`}
                         onSelect={() => runAndClose(() => onSelectTheme(themeDef.id))}
                         className={ITEM_CLASS}
                       >
                         <span className="flex min-w-0 items-center gap-2.5">
                           <span
                             aria-hidden="true"
-                            className="inline-flex h-3.5 w-9 shrink-0 overflow-hidden rounded-[3px] border"
+                            className="inline-flex h-3.5 w-10 shrink-0 overflow-hidden rounded-[3px] border"
                             style={{ borderColor: themeDef.swatches.border }}
                           >
+                            <span className="h-full flex-1" style={{ backgroundColor: themeDef.swatches.rail }} />
+                            <span className="h-full flex-1" style={{ backgroundColor: themeDef.swatches.panel }} />
                             <span className="h-full flex-1" style={{ backgroundColor: themeDef.swatches.bg }} />
-                            <span className="h-full flex-1" style={{ backgroundColor: themeDef.swatches.surface }} />
                             <span className="h-full flex-1" style={{ backgroundColor: themeDef.swatches.accent }} />
                             <span className="h-full flex-1" style={{ backgroundColor: themeDef.swatches.text }} />
                           </span>
@@ -382,7 +389,12 @@ export function CommandPalette({
                             {themeDef.description}
                           </span>
                         </span>
-                        {isSelected ? <Check className="size-3.5 shrink-0 text-accent-warm" /> : null}
+                        <span className="flex shrink-0 items-center gap-1.5">
+                          <span className="font-mono text-[9px] text-muted-foreground/80">
+                            {themeDef.source === "editorial" ? "Editorial" : "VS Code"}
+                          </span>
+                          {isSelected ? <Check className="size-3.5 shrink-0 text-accent-warm" /> : null}
+                        </span>
                       </Command.Item>
                     )
                   })}
@@ -663,7 +675,7 @@ export function CommandPalette({
 
                 <Command.Group heading="Appearance & Settings" className={GROUP_CLASS}>
                   <Command.Item
-                    value="switch theme color palette studio obsidian catppuccin tokyo night nord dracula rose pine solarized github"
+                    value="switch theme color palette studio obsidian warm paper catppuccin mocha macchiato frappe latte tokyo night nord dracula rose pine moon dawn gruvbox one dark pro solarized github kanagawa everforest vesper shiki vscode"
                     onSelect={() => onModeChange("themes")}
                     className={ITEM_CLASS}
                   >

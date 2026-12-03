@@ -37,7 +37,7 @@ import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog"
 import type { SkillsController } from "@/hooks/use-skills"
 import type { ThemeDefinition } from "@/lib/themes"
-import { THEME_DEFINITIONS } from "@/lib/themes"
+import { DARK_THEMES, LIGHT_THEMES, THEME_DEFINITIONS } from "@/lib/themes"
 import { cn } from "@/lib/utils"
 
 export type SettingsSection = "appearance" | "editor" | "ai" | "skills" | "shortcuts"
@@ -177,7 +177,7 @@ const NAV_ITEMS: ReadonlyArray<{
   {
     id: "appearance",
     label: "Appearance",
-    subtitle: "10 IDE themes, fonts & reading width",
+    subtitle: `${THEME_DEFINITIONS.length} IDE themes, fonts & reading width`,
     icon: Palette,
   },
   {
@@ -402,43 +402,95 @@ function ThemeCard({ theme, selected, onSelect }: { theme: ThemeDefinition; sele
       onClick={onSelect}
       aria-pressed={selected}
       className={cn(
-        "group flex flex-col gap-1.5 rounded-lg border p-2 text-left transition-all outline-none focus-visible:ring-2 focus-visible:ring-ring",
+        "group flex flex-col gap-2 rounded-lg border p-2 text-left transition-all outline-none focus-visible:ring-2 focus-visible:ring-ring",
         selected
           ? "border-accent-warm bg-accent-warm-soft/45 ring-1 ring-accent-warm/70"
           : "border-border bg-panel/50 hover:border-border-strong hover:bg-surface-hover/55"
       )}
     >
-      {/* Live 4-color IDE window & swatch preview */}
+      {/* Live miniature 5-zone IDE window swatch (Titlebar, Rail, Panel, Tabs, Canvas + Card) */}
       <div
         aria-hidden="true"
-        className="flex flex-col gap-1 overflow-hidden rounded-md border p-1.5"
+        className="flex h-14 flex-col overflow-hidden rounded-md border"
         style={{
           backgroundColor: theme.swatches.bg,
           borderColor: theme.swatches.border,
         }}
       >
-        <div className="flex items-center justify-between gap-2">
+        {/* Zone 1: Titlebar */}
+        <div
+          className="flex h-3 shrink-0 items-center justify-between border-b px-1.5"
+          style={{
+            backgroundColor: theme.swatches.titlebar,
+            borderColor: theme.swatches.border,
+          }}
+        >
           <div className="flex items-center gap-1">
-            <span className="size-1.5 rounded-full opacity-70" style={{ backgroundColor: theme.swatches.accent }} />
-            <span className="h-1.5 w-10 rounded-full opacity-80" style={{ backgroundColor: theme.swatches.text }} />
+            <span className="size-1 rounded-full" style={{ backgroundColor: theme.swatches.accent }} />
+            <span className="h-1 w-7 rounded-full opacity-55" style={{ backgroundColor: theme.swatches.text }} />
           </div>
-          <span className="h-1.5 w-6 rounded-full" style={{ backgroundColor: theme.swatches.accent }} />
+          <span className="h-1 w-4 rounded-full opacity-40" style={{ backgroundColor: theme.swatches.text }} />
         </div>
-        <div className="grid grid-cols-4 gap-1 pt-0.5">
-          <span
-            className="h-2 rounded-[3px] border"
-            style={{ backgroundColor: theme.swatches.bg, borderColor: theme.swatches.border }}
-          />
-          <span
-            className="h-2 rounded-[3px] border"
-            style={{ backgroundColor: theme.swatches.surface, borderColor: theme.swatches.border }}
-          />
-          <span className="h-2 rounded-[3px]" style={{ backgroundColor: theme.swatches.accent }} />
-          <span className="h-2 rounded-[3px]" style={{ backgroundColor: theme.swatches.text }} />
+
+        {/* Zones 2–5: Activity Rail | Sidebar Panel | Tabs + Canvas */}
+        <div className="flex min-h-0 flex-1">
+          {/* Zone 2: Activity Rail */}
+          <div
+            className="flex w-2.5 shrink-0 flex-col items-center gap-1 border-r py-1"
+            style={{
+              backgroundColor: theme.swatches.rail,
+              borderColor: theme.swatches.border,
+            }}
+          >
+            <span className="h-2 w-0.5 rounded-full" style={{ backgroundColor: theme.swatches.accent }} />
+            <span className="size-1 rounded-full opacity-35" style={{ backgroundColor: theme.swatches.text }} />
+          </div>
+
+          {/* Zone 3: Sidebar / Explorer Panel */}
+          <div
+            className="flex w-10 shrink-0 flex-col justify-center gap-1 border-r px-1.5 py-1"
+            style={{
+              backgroundColor: theme.swatches.panel,
+              borderColor: theme.swatches.border,
+            }}
+          >
+            <span className="h-1 w-5 rounded-full opacity-65" style={{ backgroundColor: theme.swatches.text }} />
+            <span className="h-1 w-6 rounded-full opacity-35" style={{ backgroundColor: theme.swatches.text }} />
+            <span className="h-1 w-4 rounded-full opacity-35" style={{ backgroundColor: theme.swatches.text }} />
+          </div>
+
+          {/* Zones 4 & 5: Tab Strip + Editor Canvas & Surface Card */}
+          <div className="flex min-w-0 flex-1 flex-col">
+            <div
+              className="flex h-2.5 shrink-0 items-center gap-1 border-b px-1.5"
+              style={{
+                backgroundColor: theme.swatches.tabs,
+                borderColor: theme.swatches.border,
+              }}
+            >
+              <span className="h-1 w-6 rounded-full" style={{ backgroundColor: theme.swatches.accent }} />
+              <span className="h-1 w-4 rounded-full opacity-30" style={{ backgroundColor: theme.swatches.text }} />
+            </div>
+            <div className="flex flex-1 items-center px-1.5 py-1">
+              <div
+                className="flex w-full items-center justify-between gap-1.5 rounded-[3px] border px-1.5 py-1"
+                style={{
+                  backgroundColor: theme.swatches.surface,
+                  borderColor: theme.swatches.border,
+                }}
+              >
+                <div className="flex flex-col gap-0.5">
+                  <span className="h-1 w-10 rounded-full opacity-85" style={{ backgroundColor: theme.swatches.text }} />
+                  <span className="h-1 w-7 rounded-full opacity-45" style={{ backgroundColor: theme.swatches.text }} />
+                </div>
+                <span className="h-2 w-4 shrink-0 rounded-[2px]" style={{ backgroundColor: theme.swatches.accent }} />
+              </div>
+            </div>
+          </div>
         </div>
       </div>
 
-      {/* Theme Name, Mode Pill & Description */}
+      {/* Theme Name, Source Tag, Mode Pill & Description */}
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
           <div className="flex items-center gap-1.5">
@@ -447,23 +499,28 @@ function ThemeCard({ theme, selected, onSelect }: { theme: ThemeDefinition; sele
           </div>
           <p className="mt-0.5 line-clamp-1 text-[10px] text-muted-foreground">{theme.description}</p>
         </div>
-        <span
-          className={cn(
-            "shrink-0 rounded border px-1.5 py-0.5 font-mono text-[9px] uppercase",
-            theme.mode === "dark"
-              ? "border-border bg-background/60 text-muted-foreground"
-              : "border-accent-warm/30 bg-accent-warm-soft text-accent-warm"
-          )}
-        >
-          {theme.mode}
-        </span>
+        <div className="flex shrink-0 flex-col items-end gap-1">
+          <span
+            className={cn(
+              "rounded border px-1.5 py-0.5 font-mono text-[9px] uppercase",
+              theme.mode === "dark"
+                ? "border-border bg-background/60 text-muted-foreground"
+                : "border-accent-warm/30 bg-accent-warm-soft text-accent-warm"
+            )}
+          >
+            {theme.mode}
+          </span>
+          <span className="font-mono text-[9px] text-muted-foreground/80">
+            {theme.source === "editorial" ? "Editorial" : "Shiki / VS Code"}
+          </span>
+        </div>
       </div>
     </button>
   )
 }
 
 /**
- * Production 2-column IDE Settings Dialog (`Cmd/Ctrl+,`) housing Theme Studio (10 curated themes),
+ * Production 2-column IDE Settings Dialog (`Cmd/Ctrl+,`) housing Theme Studio (Editorial + Shiki VS Code themes),
  * Typography & Editor workflow controls, OpenCode AI & MCP Provider diagnostics, and Keyboard Shortcuts.
  */
 export function SettingsModal(props: SettingsModalProps) {
@@ -504,6 +561,8 @@ function SettingsModalBody({
   onClearError,
 }: SettingsModalProps) {
   const [section, setSection] = useState<SettingsSection>(initialSection)
+  const [themeModeFilter, setThemeModeFilter] = useState<"all" | "dark" | "light">("all")
+  const [themeSearch, setThemeSearch] = useState("")
   const [modelSearch, setModelSearch] = useState("")
   const [shortcutSearch, setShortcutSearch] = useState("")
   const [instructionsEdit, setInstructionsEdit] = useState<{ base: string; value: string } | null>(null)
@@ -584,6 +643,26 @@ function SettingsModalBody({
     settings.agent.defaultModel && !disabledProviderSet.has(settings.agent.defaultModel.providerID.trim().toLowerCase())
       ? settings.agent.defaultModel
       : null
+
+  const filteredThemes = useMemo(() => {
+    const needle = themeSearch.trim().toLowerCase()
+    return THEME_DEFINITIONS.filter(themeDef => {
+      if (themeModeFilter !== "all" && themeDef.mode !== themeModeFilter) {
+        return false
+      }
+      if (!needle) {
+        return true
+      }
+      const sourceLabel = themeDef.source === "editorial" ? "editorial loreloom" : "shiki vs code vscode"
+      return (
+        themeDef.name.toLowerCase().includes(needle) ||
+        themeDef.id.toLowerCase().includes(needle) ||
+        themeDef.description.toLowerCase().includes(needle) ||
+        themeDef.mode.includes(needle) ||
+        sourceLabel.includes(needle)
+      )
+    })
+  }, [themeModeFilter, themeSearch])
 
   const filteredShortcuts = useMemo(() => {
     const needle = shortcutSearch.trim().toLowerCase()
@@ -839,30 +918,107 @@ function SettingsModalBody({
         <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
           {section === "appearance" ? (
             <div className="space-y-6">
-              {/* 10 Curated IDE Themes Grid */}
-              <section className="space-y-2.5">
+              {/* Curated Editorial + Shiki VS Code Themes Gallery */}
+              <section className="space-y-3">
                 <div className="flex items-center justify-between gap-2">
                   <div>
                     <h3 className="text-xs font-semibold text-foreground">Color Theme</h3>
                     <p className="text-[11px] text-muted-foreground">
-                      10 curated IDE palettes — click any theme to preview and apply immediately.
+                      Loreloom Editorial presets and authentic upstream VS Code palettes — click to preview live.
                     </p>
                   </div>
-                  <Badge variant="muted" className="font-mono text-[10px]">
-                    10 themes
+                  <Badge variant="muted" className="shrink-0 font-mono text-[10px]">
+                    {filteredThemes.length === THEME_DEFINITIONS.length
+                      ? `${THEME_DEFINITIONS.length} themes`
+                      : `${filteredThemes.length} / ${THEME_DEFINITIONS.length}`}
                   </Badge>
                 </div>
 
-                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                  {THEME_DEFINITIONS.map(themeDef => (
-                    <ThemeCard
-                      key={themeDef.id}
-                      theme={themeDef}
-                      selected={settings.theme === themeDef.id}
-                      onSelect={() => void onUpdateSettings({ theme: themeDef.id })}
+                {/* Filter Tabs (All / Dark / Light) + Lightweight Search */}
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div
+                    role="tablist"
+                    aria-label="Filter themes by appearance mode"
+                    className="inline-flex items-center gap-0.5 rounded-md border border-border bg-panel p-0.5"
+                  >
+                    {(
+                      [
+                        { id: "all", label: "All", count: THEME_DEFINITIONS.length },
+                        { id: "dark", label: "Dark", count: DARK_THEMES.length },
+                        { id: "light", label: "Light", count: LIGHT_THEMES.length },
+                      ] as const
+                    ).map(tab => {
+                      const active = themeModeFilter === tab.id
+                      return (
+                        <button
+                          key={tab.id}
+                          type="button"
+                          role="tab"
+                          aria-selected={active}
+                          onClick={() => setThemeModeFilter(tab.id)}
+                          className={cn(
+                            "inline-flex items-center gap-1 rounded-xs px-2 py-1 text-[11px] font-medium transition-colors outline-none focus-visible:ring-1 focus-visible:ring-ring",
+                            active
+                              ? "bg-surface text-foreground shadow-2xs"
+                              : "text-muted-foreground hover:text-foreground"
+                          )}
+                        >
+                          <span>{tab.label}</span>
+                          <span className="font-mono text-[10px] opacity-70">{tab.count}</span>
+                        </button>
+                      )
+                    })}
+                  </div>
+
+                  <div className="relative min-w-44 flex-1 sm:max-w-60">
+                    <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
+                    <input
+                      type="text"
+                      value={themeSearch}
+                      onChange={event => setThemeSearch(event.target.value)}
+                      placeholder="Search themes..."
+                      aria-label="Search color themes"
+                      className="h-7 w-full rounded-md border border-border bg-panel/70 pr-7 pl-7.5 text-xs text-foreground placeholder:text-muted-foreground focus:border-accent-warm/70 focus:outline-none focus:ring-1 focus:ring-ring"
                     />
-                  ))}
+                    {themeSearch ? (
+                      <button
+                        type="button"
+                        aria-label="Clear theme search"
+                        onClick={() => setThemeSearch("")}
+                        className="absolute top-1/2 right-1.5 -translate-y-1/2 rounded p-0.5 text-muted-foreground hover:text-foreground"
+                      >
+                        <X className="size-3" />
+                      </button>
+                    ) : null}
+                  </div>
                 </div>
+
+                {filteredThemes.length > 0 ? (
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    {filteredThemes.map(themeDef => (
+                      <ThemeCard
+                        key={themeDef.id}
+                        theme={themeDef}
+                        selected={settings.theme === themeDef.id}
+                        onSelect={() => void onUpdateSettings({ theme: themeDef.id })}
+                      />
+                    ))}
+                  </div>
+                ) : (
+                  <div className="flex flex-col items-center justify-center gap-2 rounded-lg border border-dashed border-border bg-panel/30 py-8 text-center">
+                    <p className="text-xs text-muted-foreground">No color themes match &ldquo;{themeSearch}&rdquo;.</p>
+                    <Button
+                      variant="outline"
+                      size="xs"
+                      onClick={() => {
+                        setThemeModeFilter("all")
+                        setThemeSearch("")
+                      }}
+                    >
+                      Reset filters
+                    </Button>
+                  </div>
+                )}
               </section>
 
               {/* Editor Typography */}
