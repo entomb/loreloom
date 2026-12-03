@@ -265,6 +265,8 @@ export interface AgentSettings {
   customSystemInstructions: string
   opencodeBinaryOverride: string
   opencodeUrlOverride: string
+  /** Opt-in flag controlling whether Loreloom fetches model metadata from `https://models.dev/api.json`. */
+  enrichModelsFromCatalog: boolean
 }
 
 /** Origin classification for a discovered or installed agent skill. */

@@ -171,7 +171,7 @@ export function UpdatesSettingsSection({
                 ? "Checking GitHub Releases..."
                 : checkedTimeLabel
                   ? `Last checked at ${checkedTimeLabel}`
-                  : "Check GitHub Releases for a newer version."}
+                  : "Manual by default. Click Check Now to query GitHub Releases."}
             </p>
           </div>
 
@@ -312,7 +312,7 @@ export function UpdatesSettingsSection({
           disabled={isSavingSettings}
           onCheckedChange={next => void onUpdateSettings({ updates: { checkOnStartup: next } })}
           label="Check for updates on startup"
-          description="Check GitHub Releases once when Loreloom opens."
+          description="Off by default. Check GitHub Releases once when Loreloom opens."
         />
 
         <UpdateToggleRow

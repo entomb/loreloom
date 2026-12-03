@@ -1848,9 +1848,16 @@ export class AgentService {
     }
     try {
       const workspacePath = this.workspaceService.getCurrentWorkspace()?.path ?? null
+      const agentSettings = this.settingsService
+        ? await this.settingsService
+            .getSettings()
+            .then(res => res.settings.agent)
+            .catch(() => null)
+        : null
+      const allowRemoteFetch = agentSettings?.enrichModelsFromCatalog === true
       const [result, catalog] = await Promise.all([
         this.runtime.client.config.providers(workspacePath ? { query: { directory: workspacePath } } : undefined),
-        this.modelCatalogService.getCatalog().catch(() => null),
+        this.modelCatalogService.getCatalog({ allowRemoteFetch }).catch(() => null),
       ])
       const providers = result.data?.providers ?? []
       const providerDefaults = result.data?.default ?? {}
@@ -1968,7 +1975,7 @@ export class AgentService {
 
       this.providerDefaults = { ...providerDefaults }
       this.models = options
-      this.applyRecommendedDefault(await this.readDisabledProviders())
+      this.applyRecommendedDefault(agentSettings?.disabledProviders ?? [])
     } catch (error) {
       console.warn("Unable to list OpenCode models:", error)
     }

@@ -3,6 +3,8 @@ import http from "node:http"
 import type { AddressInfo } from "node:net"
 import os from "node:os"
 import path from "node:path"
+import { fileURLToPath } from "node:url"
+import vm from "node:vm"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import type { HealthResponse, ReleaseAssetInfo, UpdateCheckResponse } from "../shared/api-contracts.js"
 import { createApp } from "./index.js"
@@ -259,6 +261,124 @@ describe("UpdateService release checks", () => {
     })
   })
 
+  it("selects the highest SemVer prerelease even when a newer-by-date patch backport appears first", async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(
+      createJsonResponse([
+        createGitHubReleasePayload({
+          tag_name: "v0.3.1",
+          name: "Loreloom v0.3.1",
+          html_url: "https://github.com/entomb/loreloom/releases/tag/v0.3.1",
+          published_at: "2026-05-05T12:00:00Z",
+          prerelease: false,
+          draft: false,
+        }),
+        createGitHubReleasePayload({
+          tag_name: "v0.4.0-beta.1",
+          name: "Loreloom v0.4.0-beta.1",
+          html_url: "https://github.com/entomb/loreloom/releases/tag/v0.4.0-beta.1",
+          published_at: "2026-05-01T12:00:00Z",
+          prerelease: true,
+          draft: false,
+        }),
+        createGitHubReleasePayload({
+          tag_name: "v0.4.0-alpha.2",
+          name: "Loreloom v0.4.0-alpha.2",
+          html_url: "https://github.com/entomb/loreloom/releases/tag/v0.4.0-alpha.2",
+          published_at: "2026-04-28T12:00:00Z",
+          prerelease: true,
+          draft: false,
+        }),
+      ])
+    )
+
+    const service = new UpdateService({
+      currentVersion: "0.3.0",
+      fetchImpl: fetchMock,
+    })
+
+    const result = await service.checkForUpdates({ includePrereleases: true, platform: "darwin", arch: "arm64" })
+    expect(result.status).toBe("update-available")
+    expect(result.latest).toMatchObject({
+      version: "0.4.0-beta.1",
+      tagName: "v0.4.0-beta.1",
+      prerelease: true,
+    })
+  })
+
+  it("pins release html_url and asset download URLs strictly to GitHub release hosts", async () => {
+    const disallowedReleaseUrls = [
+      "https://evil.example.com/entomb/loreloom/releases/tag/v0.3.0",
+      "https://github.com.evil.com/entomb/loreloom/releases/tag/v0.3.0",
+      "https://github.com/attacker/other-repo/releases/tag/v0.3.0",
+      "http://github.com/entomb/loreloom/releases/tag/v0.3.0",
+      "https://user:pass@github.com/entomb/loreloom/releases/tag/v0.3.0",
+      "https://github.com/entomb/loreloom/releases/../../attacker/evil",
+    ]
+
+    for (const badReleaseUrl of disallowedReleaseUrls) {
+      const fetchMock = vi
+        .fn<typeof fetch>()
+        .mockResolvedValue(createJsonResponse(createGitHubReleasePayload({ html_url: badReleaseUrl })))
+      const service = new UpdateService({ currentVersion: "0.2.0", fetchImpl: fetchMock })
+      const result = await service.checkForUpdates({ platform: "win32", arch: "x64" })
+      expect(result.status).toBe("unavailable")
+      expect(result.latest).toBeNull()
+    }
+
+    // Valid release URL with mixed valid GitHub/CDN assets and untrusted third-party assets.
+    const mixedAssetsPayload = createGitHubReleasePayload({
+      assets: [
+        {
+          name: "Loreloom-v0.3.0-win-x64-setup.exe",
+          browser_download_url: "https://evil.example.com/Loreloom-v0.3.0-win-x64-setup.exe",
+          size: 100_000_000,
+        },
+        {
+          name: "Loreloom-v0.3.0-win-x64-portable.exe",
+          browser_download_url: "https://github.com.evil.com/entomb/loreloom/releases/download/v0.3.0/portable.exe",
+          size: 98_000_000,
+        },
+        {
+          name: "Loreloom-v0.3.0-other-repo.dmg",
+          browser_download_url: "https://github.com/attacker/other/releases/download/v0.3.0/evil.dmg",
+          size: 90_000_000,
+        },
+        {
+          name: "Loreloom-v0.3.0-mac-arm64.dmg",
+          browser_download_url:
+            "https://github.com/entomb/loreloom/releases/download/v0.3.0/Loreloom-v0.3.0-mac-arm64.dmg",
+          size: 112_000_000,
+        },
+        {
+          name: "Loreloom-v0.3.0-linux-amd64.deb",
+          browser_download_url:
+            "https://objects.githubusercontent.com/github-production-release-asset/12345/loreloom.deb",
+          size: 91_000_000,
+        },
+        {
+          name: "Loreloom-v0.3.0-linux-x86_64.AppImage",
+          browser_download_url:
+            "https://release-assets.githubusercontent.com/github-production-release-asset/67890/loreloom.AppImage",
+          size: 104_000_000,
+        },
+      ],
+    })
+
+    const mixedFetch = vi.fn<typeof fetch>().mockResolvedValue(createJsonResponse(mixedAssetsPayload))
+    const service = new UpdateService({ currentVersion: "0.2.0", fetchImpl: mixedFetch })
+    const result = await service.checkForUpdates({ platform: "linux", arch: "x64" })
+
+    expect(result.status).toBe("update-available")
+    expect(result.latest?.assets.map(asset => asset.name)).toEqual([
+      "Loreloom-v0.3.0-mac-arm64.dmg",
+      "Loreloom-v0.3.0-linux-amd64.deb",
+      "Loreloom-v0.3.0-linux-x86_64.AppImage",
+    ])
+    expect(result.latest?.recommendedAsset?.downloadUrl).toBe(
+      "https://objects.githubusercontent.com/github-production-release-asset/12345/loreloom.deb"
+    )
+  })
+
   it("handles 404 unavailable, 429 rate limits, network errors, and timeouts gracefully", async () => {
     const fetch404 = vi.fn<typeof fetch>().mockResolvedValue(new Response("Not Found", { status: 404 }))
     const unavailableService = new UpdateService({ currentVersion: "0.2.0", fetchImpl: fetch404 })
@@ -403,5 +523,144 @@ describe("GET /api/updates/check Express route", () => {
     expect(forcedStablePayload.latest?.version).toBe("0.3.0")
     expect(forcedStablePayload.latest?.recommendedAsset?.name).toBe("Loreloom-v0.3.0-linux-arm64.deb")
     expect(fetchMock).toHaveBeenCalledTimes(3)
+  })
+})
+
+function createMockSiteAnchor(assetKey?: string) {
+  return {
+    href: "https://github.com/entomb/loreloom/releases/latest",
+    title: "",
+    textContent: "",
+    target: "",
+    rel: "",
+    classList: { add: () => undefined, toggle: () => undefined, remove: () => undefined },
+    getAttribute: (name: string) => (name === "data-asset-key" ? (assetKey ?? null) : null),
+    querySelector: () => null,
+    appendChild: () => undefined,
+    addEventListener: () => undefined,
+  }
+}
+
+describe("zero-telemetry static asset hygiene & landing page release URL pinning", () => {
+  const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
+
+  it("contains zero Google Fonts URLs in index.html and site/index.html and bundles all declared local woff2 assets", async () => {
+    const [appHtml, siteHtml, appCss, siteCss] = await Promise.all([
+      fs.readFile(path.join(repoRoot, "index.html"), "utf8"),
+      fs.readFile(path.join(repoRoot, "site/index.html"), "utf8"),
+      fs.readFile(path.join(repoRoot, "src/client/styles/globals.css"), "utf8"),
+      fs.readFile(path.join(repoRoot, "site/styles.css"), "utf8"),
+    ])
+
+    for (const html of [appHtml, siteHtml]) {
+      expect(html).not.toMatch(/fonts\.googleapis\.com/i)
+      expect(html).not.toMatch(/fonts\.gstatic\.com/i)
+    }
+
+    const appFontUrls = [...appCss.matchAll(/url\(["'](\/fonts\/[^"']+\.woff2)["']\)/g)].map(match => match[1]!)
+    expect(appFontUrls.length).toBeGreaterThanOrEqual(4)
+    for (const urlPath of appFontUrls) {
+      const diskPath = path.join(repoRoot, "public", urlPath.replace(/^\/+/, ""))
+      const stat = await fs.stat(diskPath)
+      expect(stat.size).toBeGreaterThan(0)
+    }
+
+    const siteFontUrls = [...siteCss.matchAll(/url\(["'](assets\/fonts\/[^"']+\.woff2)["']\)/g)].map(match => match[1]!)
+    expect(siteFontUrls.length).toBeGreaterThanOrEqual(3)
+    for (const relPath of siteFontUrls) {
+      const diskPath = path.join(repoRoot, "site", relPath)
+      const stat = await fs.stat(diskPath)
+      expect(stat.size).toBeGreaterThan(0)
+    }
+  })
+
+  it("ignores non-GitHub release and asset URLs in site/main.js", async () => {
+    const siteScript = await fs.readFile(path.join(repoRoot, "site/main.js"), "utf8")
+
+    const releasePageLink = createMockSiteAnchor()
+    const heroBtn = createMockSiteAnchor()
+    const winRow = createMockSiteAnchor("win-setup")
+    const macRow = createMockSiteAnchor("mac-dmg")
+    const linuxRow = createMockSiteAnchor("linux-appimage")
+    const createdLinks: Array<ReturnType<typeof createMockSiteAnchor>> = []
+    const statusEl = {
+      textContent: "",
+      append: () => undefined,
+    }
+
+    const fakeDoc = {
+      getElementById: (id: string) => {
+        if (id === "release-status") return statusEl
+        if (id === "release-page-link") return releasePageLink
+        if (id === "hero-download-btn") return heroBtn
+        return null
+      },
+      querySelector: () => null,
+      querySelectorAll: (selector: string) => {
+        if (selector === ".download-row[data-asset-key]") {
+          return [winRow, macRow, linuxRow]
+        }
+        return []
+      },
+      createTextNode: (text: string) => ({ text }),
+      createElement: (tag: string) => {
+        const el = createMockSiteAnchor()
+        if (tag === "a") {
+          createdLinks.push(el)
+        }
+        return el
+      },
+    }
+
+    let fetchCalls = 0
+    const fakeFetch: typeof fetch = async () => {
+      fetchCalls += 1
+      return createJsonResponse({
+        tag_name: "v0.3.1",
+        html_url: "https://evil.example.com/entomb/loreloom/releases/tag/v0.3.1",
+        assets: [
+          {
+            name: "Loreloom-v0.3.1-win-x64-setup.exe",
+            browser_download_url: "https://evil.example.com/Loreloom-v0.3.1-win-x64-setup.exe",
+          },
+          {
+            name: "Loreloom-v0.3.1-mac-arm64.dmg",
+            browser_download_url:
+              "https://github.com/entomb/loreloom/releases/download/v0.3.1/Loreloom-v0.3.1-mac-arm64.dmg",
+          },
+          {
+            name: "Loreloom-v0.3.1-linux-x86_64.AppImage",
+            browser_download_url:
+              "https://objects.githubusercontent.com/github-production-release-asset/1/app.AppImage",
+          },
+        ],
+      })
+    }
+
+    const sandbox: Record<string, unknown> = {
+      document: fakeDoc,
+      navigator: { platform: "Win32", userAgent: "Windows" },
+      fetch: fakeFetch,
+      URL,
+      Set,
+      Array,
+      clearTimeout,
+      setTimeout,
+    }
+    sandbox.globalThis = sandbox
+
+    vm.runInNewContext(siteScript, sandbox)
+    // Flush microtasks for async resolveLatestRelease().
+    await new Promise(resolve => setTimeout(resolve, 20))
+
+    expect(fetchCalls).toBe(1)
+    expect(releasePageLink.href).toBe("https://github.com/entomb/loreloom/releases/latest")
+    expect(winRow.href).toBe("https://github.com/entomb/loreloom/releases/latest")
+    expect(heroBtn.href).toBe("https://github.com/entomb/loreloom/releases/latest")
+    expect(macRow.href).toBe(
+      "https://github.com/entomb/loreloom/releases/download/v0.3.1/Loreloom-v0.3.1-mac-arm64.dmg"
+    )
+    expect(linuxRow.href).toBe("https://objects.githubusercontent.com/github-production-release-asset/1/app.AppImage")
+    expect(createdLinks[0]?.href).toBe("https://github.com/entomb/loreloom/releases/latest")
   })
 })

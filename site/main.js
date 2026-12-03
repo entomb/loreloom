@@ -2,9 +2,31 @@ const win = globalThis
 const doc = globalThis.document
 const nav = globalThis.navigator
 const fetchApi = globalThis.fetch
+const UrlCtor = globalThis.URL
 
 const REPO_API_LATEST = "https://api.github.com/repos/entomb/loreloom/releases/latest"
 const REPO_RELEASES_LATEST = "https://github.com/entomb/loreloom/releases/latest"
+const REPO_RELEASES_PATH_PREFIX = "/entomb/loreloom/releases/"
+const ALLOWED_GITHUB_ASSET_HOSTS = new Set(["objects.githubusercontent.com", "release-assets.githubusercontent.com"])
+
+function isAllowedGitHubReleaseUrl(rawUrl, allowAssetHosts = false) {
+  if (typeof rawUrl !== "string" || typeof UrlCtor !== "function") {
+    return false
+  }
+  try {
+    const parsed = new UrlCtor(rawUrl.trim())
+    if (parsed.protocol !== "https:" || parsed.username || parsed.password || parsed.port !== "") {
+      return false
+    }
+    const host = parsed.hostname.toLowerCase()
+    if (host === "github.com") {
+      return parsed.pathname.toLowerCase().startsWith(REPO_RELEASES_PATH_PREFIX)
+    }
+    return allowAssetHosts && ALLOWED_GITHUB_ASSET_HOSTS.has(host) && parsed.pathname.length > 1
+  } catch {
+    return false
+  }
+}
 
 const ASSET_PATTERNS = {
   "mac-dmg": /-mac-arm64\.dmg$/i,
@@ -215,7 +237,8 @@ async function resolveLatestRelease(osKey) {
     const release = await response.json()
     const assets = Array.isArray(release.assets) ? release.assets : []
     const tag = typeof release.tag_name === "string" ? release.tag_name : ""
-    const releaseUrl = typeof release.html_url === "string" ? release.html_url : REPO_RELEASES_LATEST
+    const rawReleaseUrl = typeof release.html_url === "string" ? release.html_url.trim() : ""
+    const releaseUrl = isAllowedGitHubReleaseUrl(rawReleaseUrl) ? rawReleaseUrl : REPO_RELEASES_LATEST
 
     if (releasePageLink) {
       releasePageLink.href = releaseUrl
@@ -229,10 +252,12 @@ async function resolveLatestRelease(osKey) {
       if (!pattern) continue
 
       const asset = assets.find(item => typeof item.name === "string" && pattern.test(item.name))
-      if (asset && typeof asset.browser_download_url === "string") {
-        row.href = asset.browser_download_url
+      const rawAssetUrl =
+        asset && typeof asset.browser_download_url === "string" ? asset.browser_download_url.trim() : ""
+      if (asset && isAllowedGitHubReleaseUrl(rawAssetUrl, true)) {
+        row.href = rawAssetUrl
         row.title = asset.name
-        matchedUrls[key] = asset.browser_download_url
+        matchedUrls[key] = rawAssetUrl
       } else {
         row.href = releaseUrl
       }
@@ -254,7 +279,7 @@ async function resolveLatestRelease(osKey) {
 
     if (heroBtn && osKey && OS_META[osKey]) {
       const directUrl = matchedUrls[OS_META[osKey].primaryAssetKey]
-      if (directUrl) {
+      if (directUrl && isAllowedGitHubReleaseUrl(directUrl, true)) {
         heroBtn.href = directUrl
       }
     }

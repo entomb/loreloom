@@ -123,6 +123,7 @@ export const SETTINGS_FIELD_DESCRIPTORS = {
   "agent.customSystemInstructions": { key: "agent.customSystemInstructions", workspaceOverridable: false },
   "agent.opencodeBinaryOverride": { key: "agent.opencodeBinaryOverride", workspaceOverridable: false },
   "agent.opencodeUrlOverride": { key: "agent.opencodeUrlOverride", workspaceOverridable: false },
+  "agent.enrichModelsFromCatalog": { key: "agent.enrichModelsFromCatalog", workspaceOverridable: false },
   "updates.checkOnStartup": { key: "updates.checkOnStartup", workspaceOverridable: false },
   "updates.includePrereleases": { key: "updates.includePrereleases", workspaceOverridable: false },
   "updates.dismissedVersion": { key: "updates.dismissedVersion", workspaceOverridable: false },
@@ -338,6 +339,7 @@ export const AgentSettingsSchema = z.object({
   customSystemInstructions: z.string().transform(value => value.trim().slice(0, MAX_CUSTOM_INSTRUCTIONS_LENGTH)),
   opencodeBinaryOverride: NoNullBytesStringSchema.transform(value => value.trim()),
   opencodeUrlOverride: OpencodeUrlOverrideSchema,
+  enrichModelsFromCatalog: z.boolean(),
 })
 
 /** Canonical Zod schema for `UpdateSettings`. */
@@ -394,9 +396,10 @@ export function createDefaultStudioSettings(): StudioSettings {
       customSystemInstructions: "",
       opencodeBinaryOverride: "",
       opencodeUrlOverride: "",
+      enrichModelsFromCatalog: false,
     },
     updates: {
-      checkOnStartup: true,
+      checkOnStartup: false,
       includePrereleases: false,
       dismissedVersion: null,
     },
@@ -523,6 +526,12 @@ function parseLenientAgentPatch(raw: unknown): AgentSettingsPatch {
     const parsed = shape.opencodeUrlOverride.safeParse(raw.opencodeUrlOverride)
     if (parsed.success) {
       result.opencodeUrlOverride = parsed.data
+    }
+  }
+  if (raw.enrichModelsFromCatalog !== undefined) {
+    const parsed = shape.enrichModelsFromCatalog.safeParse(raw.enrichModelsFromCatalog)
+    if (parsed.success) {
+      result.enrichModelsFromCatalog = parsed.data
     }
   }
 

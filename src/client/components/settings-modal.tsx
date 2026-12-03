@@ -1488,6 +1488,17 @@ function SettingsModalBody({
                 </select>
               </section>
 
+              {/* Optional models.dev Catalog Metadata Toggle */}
+              <section>
+                <ToggleSwitch
+                  checked={settings.agent.enrichModelsFromCatalog}
+                  disabled={isSaving}
+                  onCheckedChange={next => void onUpdateSettings({ agent: { enrichModelsFromCatalog: next } })}
+                  label="Fetch model metadata from models.dev"
+                  description="Off by default. Enriches the model picker with release dates, pricing, and context limits."
+                />
+              </section>
+
               {/* Collapsible Secondary Disclosures (Closed by Default) */}
               <section className="space-y-2">
                 <SettingsDisclosure

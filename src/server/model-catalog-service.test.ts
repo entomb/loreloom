@@ -1,7 +1,7 @@
 import fs from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
-import { afterEach, describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 import type { AgentModelOption } from "../shared/domain-types.js"
 import type { OpencodeClientLike } from "./agent-service.js"
 import { AgentService } from "./agent-service.js"
@@ -9,6 +9,7 @@ import { ArticleStore } from "./article-store.js"
 import { compareModelsNewestFirst, inferModelFamilyGroup, ModelCatalogService } from "./model-catalog-service.js"
 import type { Event, Provider } from "./opencode-types.js"
 import { ProposalStore } from "./proposal-store.js"
+import { SettingsService } from "./settings-service.js"
 import { SseHub } from "./sse-hub.js"
 import { WorkspaceService } from "./workspace-service.js"
 
@@ -106,7 +107,48 @@ describe("ModelCatalogService, inferModelFamilyGroup, and compareModelsNewestFir
     }
   })
 
-  it("parses models.dev payload and matches exact and aggregator-prefixed/suffixed model IDs", async () => {
+  it("makes zero remote calls by default (allowRemoteFetch: false) while reading pre-populated disk cache", async () => {
+    const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "loreloom-catalog-opt-in-"))
+    cleanups.push(() => fs.rm(tempDir, { recursive: true, force: true }))
+    const cachePath = path.join(tempDir, "models-dev-cache.json")
+
+    let fetchCalls = 0
+    const fetchSpy = vi.fn<typeof fetch>().mockImplementation(async () => {
+      fetchCalls += 1
+      return Response.json(SAMPLE_MODELS_DEV_PAYLOAD, { status: 200 })
+    })
+
+    // Cold launch without cache: neither default getCatalog() nor explicit allowRemoteFetch: false triggers fetch.
+    const coldService = new ModelCatalogService({
+      cachePath,
+      fetchImpl: fetchSpy,
+      now: () => 1_700_000_000_000,
+    })
+    const emptyDefault = await coldService.getCatalog()
+    const emptyExplicit = await coldService.getCatalog({ allowRemoteFetch: false })
+    expect(emptyDefault.size).toBe(0)
+    expect(emptyExplicit.size).toBe(0)
+    expect(fetchCalls).toBe(0)
+
+    // Pre-populate disk cache (even with an expired timestamp) and verify allowRemoteFetch: false reads it offline.
+    await fs.writeFile(cachePath, JSON.stringify(SAMPLE_MODELS_DEV_PAYLOAD), "utf8")
+    const cachedService = new ModelCatalogService({
+      cachePath,
+      cacheTtlMs: 1_000,
+      fetchImpl: fetchSpy,
+      now: () => 9_999_999_999_999,
+    })
+    const diskOnlyCatalog = await cachedService.getCatalog({ allowRemoteFetch: false })
+    expect(diskOnlyCatalog.lookup("openai", "gpt-5")?.releaseDate).toBe("2025-08-07")
+    expect(fetchCalls).toBe(0)
+
+    // Opting in via allowRemoteFetch: true fetches models.dev when stale.
+    const remoteCatalog = await cachedService.getCatalog({ allowRemoteFetch: true })
+    expect(remoteCatalog.lookup("anthropic", "claude-sonnet-4-5-20250929")?.releaseDate).toBe("2025-09-29")
+    expect(fetchCalls).toBe(1)
+  })
+
+  it("parses models.dev payload when opted in and matches exact and aggregator-prefixed/suffixed model IDs", async () => {
     const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "loreloom-catalog-test-"))
     cleanups.push(() => fs.rm(tempDir, { recursive: true, force: true }))
     const cachePath = path.join(tempDir, "models-dev-cache.json")
@@ -122,7 +164,7 @@ describe("ModelCatalogService, inferModelFamilyGroup, and compareModelsNewestFir
       now: () => 1_700_000_000_000,
     })
 
-    const catalog = await service.getCatalog()
+    const catalog = await service.getCatalog({ allowRemoteFetch: true })
     expect(fetchCalls).toBe(1)
     expect(catalog.size).toBe(5)
 
@@ -176,14 +218,14 @@ describe("ModelCatalogService, inferModelFamilyGroup, and compareModelsNewestFir
       return Response.json(SAMPLE_MODELS_DEV_PAYLOAD, { status: 200 })
     }
 
-    // Populate disk cache with first instance.
+    // Populate disk cache with first instance when opted in.
     const serviceA = new ModelCatalogService({
       cachePath,
       cacheTtlMs: 24 * 60 * 60 * 1000,
       fetchImpl: fetchMock,
       now: () => currentMs,
     })
-    const firstCatalog = await serviceA.getCatalog()
+    const firstCatalog = await serviceA.getCatalog({ allowRemoteFetch: true })
     expect(firstCatalog.lookup("openai", "gpt-5")?.releaseDate).toBe("2025-08-07")
     expect(fetchCalls).toBe(1)
 
@@ -199,7 +241,7 @@ describe("ModelCatalogService, inferModelFamilyGroup, and compareModelsNewestFir
       fetchImpl: fetchMock,
       now: () => currentMs,
     })
-    const cachedCatalog = await serviceB.getCatalog()
+    const cachedCatalog = await serviceB.getCatalog({ allowRemoteFetch: true })
     expect(cachedCatalog.lookup("openai", "gpt-5")?.releaseDate).toBe("2025-08-07")
     expect(fetchCalls).toBe(1)
 
@@ -212,7 +254,7 @@ describe("ModelCatalogService, inferModelFamilyGroup, and compareModelsNewestFir
       fetchImpl: fetchMock,
       now: () => currentMs,
     })
-    const staleCatalog = await serviceC.getCatalog()
+    const staleCatalog = await serviceC.getCatalog({ allowRemoteFetch: true })
     expect(fetchCalls).toBe(2)
     expect(staleCatalog.lookup("openai", "gpt-5")?.releaseDate).toBe("2025-08-07")
 
@@ -222,7 +264,7 @@ describe("ModelCatalogService, inferModelFamilyGroup, and compareModelsNewestFir
       fetchImpl: (async () => Response.json({}, { status: 503 })) as unknown as typeof fetch,
       now: () => currentMs,
     })
-    const emptyCatalog = await emptyService.getCatalog()
+    const emptyCatalog = await emptyService.getCatalog({ allowRemoteFetch: true })
     expect(emptyCatalog.size).toBe(0)
     expect(emptyCatalog.lookup("openai", "gpt-5")).toBeNull()
   })
@@ -306,7 +348,7 @@ describe("ModelCatalogService, inferModelFamilyGroup, and compareModelsNewestFir
     ])
   })
 
-  it("enriches AgentService models with catalog metadata and sorts newest-first", async () => {
+  it("skips remote models.dev calls on AgentService cold launch by default and enriches models once opted in", async () => {
     const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), "loreloom-agent-catalog-"))
     cleanups.push(() => fs.rm(tempRoot, { recursive: true, force: true }))
     const workspaceDir = path.join(tempRoot, "workspace")
@@ -315,12 +357,22 @@ describe("ModelCatalogService, inferModelFamilyGroup, and compareModelsNewestFir
     const sseHub = new SseHub({ heartbeatIntervalMs: 0 })
     const workspaceService = new WorkspaceService({ sseHub, recentsPath: path.join(tempRoot, "recents.json") })
     await workspaceService.openWorkspace(workspaceDir)
+    const settingsService = new SettingsService({
+      workspaceService,
+      sseHub,
+      globalSettingsPath: path.join(tempRoot, "settings.json"),
+    })
     const articleStore = new ArticleStore({ workspaceService, sseHub })
     const proposalStore = new ProposalStore({ workspaceService, articleStore, sseHub })
 
+    let fetchCalls = 0
+    const fetchSpy = vi.fn<typeof fetch>().mockImplementation(async () => {
+      fetchCalls += 1
+      return Response.json(SAMPLE_MODELS_DEV_PAYLOAD, { status: 200 })
+    })
     const catalogService = new ModelCatalogService({
       cachePath: path.join(tempRoot, "models-dev-cache.json"),
-      fetchImpl: (async () => Response.json(SAMPLE_MODELS_DEV_PAYLOAD, { status: 200 })) as unknown as typeof fetch,
+      fetchImpl: fetchSpy,
     })
 
     const providers: Provider[] = [
@@ -413,6 +465,7 @@ describe("ModelCatalogService, inferModelFamilyGroup, and compareModelsNewestFir
       workspaceService,
       articleStore,
       proposalStore,
+      settingsService,
       modelCatalogService: catalogService,
       sseHub,
       getMcpEndpoint: () => null,
@@ -431,7 +484,16 @@ describe("ModelCatalogService, inferModelFamilyGroup, and compareModelsNewestFir
       sseHub.closeAll()
     })
 
-    const status = await agentService.getStatus()
+    // Cold launch with default settings (enrichModelsFromCatalog: false) makes zero outbound requests.
+    const coldStatus = await agentService.getStatus()
+    expect(fetchCalls).toBe(0)
+    expect(coldStatus.models).toHaveLength(2)
+    expect(coldStatus.models.map(model => model.releaseDate)).toEqual([null, null])
+
+    // Opting in via settings enables models.dev enrichment on refresh.
+    await settingsService.updateSettings({ agent: { enrichModelsFromCatalog: true } })
+    const status = await agentService.getStatus({ refreshModels: true })
+    expect(fetchCalls).toBe(1)
     expect(status.models).toHaveLength(2)
     // Claude Sonnet 4.5 (2025-09-29) sorts ahead of DeepSeek R1 (2025-01-20) even though DeepSeek is free.
     expect(status.models[0]).toMatchObject({

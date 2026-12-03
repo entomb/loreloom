@@ -51,6 +51,15 @@ export interface ModelCatalogLookup {
   lookup: (providerID: string, modelID: string) => ModelCatalogMetadata | null
 }
 
+/** Options controlling whether `ModelCatalogService` may contact `https://models.dev/api.json`. */
+export interface GetCatalogOptions {
+  /**
+   * Explicitly allows fetching `https://models.dev/api.json` when the local cache is missing or stale.
+   * Defaults to `false` so Loreloom never performs unsolicited outbound network requests.
+   */
+  allowRemoteFetch?: boolean
+}
+
 /** Constructor options for `ModelCatalogService`. */
 export interface ModelCatalogServiceOptions {
   /** Disk cache file path (defaults to `~/.config/loreloom/models-dev-cache.json`). */
@@ -564,8 +573,8 @@ export function compareModelsNewestFirst(a: AgentModelOption, b: AgentModelOptio
 }
 
 /**
- * Lazily loads and caches `https://models.dev/api.json` once per 24h on disk so Loreloom can enrich
- * OpenCode models with release dates, families, reasoning flags, and lifecycle statuses offline-safely.
+ * Lazily loads and caches `https://models.dev/api.json` once per 24h on disk when explicitly opted in,
+ * enriching OpenCode models with release dates, families, reasoning flags, and lifecycle statuses offline-safely.
  */
 export class ModelCatalogService {
   private readonly cachePath: string
@@ -594,32 +603,34 @@ export class ModelCatalogService {
   }
 
   /**
-   * Returns the active catalog lookup index, refreshing lazily from `models.dev` when stale.
-   * Never throws: falls back silently to stale disk cache or an empty index when offline.
+   * Returns the active catalog lookup index from memory or an existing local disk cache.
+   * Never contacts `models.dev` unless `options.allowRemoteFetch` is `true`, and never throws.
    */
-  async getCatalog(): Promise<ModelCatalogLookup> {
-    if (this.disableDiskCache && !this.fetchImpl) {
+  async getCatalog(options: GetCatalogOptions = {}): Promise<ModelCatalogLookup> {
+    const allowRemoteFetch = options.allowRemoteFetch === true
+
+    if (this.disableDiskCache && (!allowRemoteFetch || !this.fetchImpl)) {
       return EMPTY_CATALOG_INDEX
     }
 
     const nowMs = this.now()
-    if (this.memoryIndex && nowMs - this.memoryFetchedAtMs < this.cacheTtlMs) {
+    if (this.memoryIndex && (!allowRemoteFetch || nowMs - this.memoryFetchedAtMs < this.cacheTtlMs)) {
       return this.memoryIndex
     }
 
-    if (!this.diskChecked) {
+    if (!this.diskChecked && !this.disableDiskCache) {
       this.diskChecked = true
       const diskState = await this.readDiskCacheSafe()
       if (diskState) {
         this.memoryIndex = diskState.index
         this.memoryFetchedAtMs = diskState.fetchedAtMs
-        if (nowMs - diskState.fetchedAtMs < this.cacheTtlMs) {
+        if (!allowRemoteFetch || nowMs - diskState.fetchedAtMs < this.cacheTtlMs) {
           return diskState.index
         }
       }
     }
 
-    if (!this.fetchImpl) {
+    if (!allowRemoteFetch || !this.fetchImpl) {
       return this.memoryIndex ?? EMPTY_CATALOG_INDEX
     }
 
@@ -633,8 +644,12 @@ export class ModelCatalogService {
   }
 
   /** Convenience helper looking up metadata for a single `(providerID, modelID)` pair. */
-  async lookupModel(providerID: string, modelID: string): Promise<ModelCatalogMetadata | null> {
-    const index = await this.getCatalog()
+  async lookupModel(
+    providerID: string,
+    modelID: string,
+    options?: GetCatalogOptions
+  ): Promise<ModelCatalogMetadata | null> {
+    const index = await this.getCatalog(options)
     return index.lookup(providerID, modelID)
   }
 

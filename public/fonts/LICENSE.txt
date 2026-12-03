@@ -1,0 +1,16 @@
+Self-hosted SIL Open Font License 1.1 (OFL-1.1) font assets for Loreloom:
+
+- Inter — Copyright 2020 The Inter Project Authors (https://github.com/rsms/inter)
+- Newsreader — Copyright 2020 The Newsreader Project Authors (https://github.com/productiontype/Newsreader)
+- JetBrains Mono — Copyright 2020 The JetBrains Mono Project Authors (https://github.com/JetBrains/JetBrainsMono)
+
+Sourced from Fontsource variable WOFF2 builds (`@fontsource-variable/inter`,
+`@fontsource-variable/newsreader`, `@fontsource-variable/jetbrains-mono`).
+
+Licensed under the SIL Open Font License, Version 1.1:
+https://openfontlicense.org/open-font-license-official-text/
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of
+the Font Software, to use, study, copy, merge, embed, modify, redistribute, and
+sell modified and unmodified copies of the Font Software, subject to the terms
+of the SIL Open Font License, Version 1.1.

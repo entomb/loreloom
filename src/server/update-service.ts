@@ -151,16 +151,51 @@ export function compareSemver(a: string, b: string): number {
   return 0
 }
 
-function isSafeHttpsUrl(value: string): boolean {
+const ALLOWED_GITHUB_ASSET_HOSTS = new Set(["objects.githubusercontent.com", "release-assets.githubusercontent.com"])
+
+function normalizeRepositorySlug(repository: string): string {
+  return repository
+    .trim()
+    .replace(/^\/+|\/+$/g, "")
+    .toLowerCase()
+}
+
+/** Validates that a release page URL uses HTTPS on `github.com` under `/<repository>/releases/`. */
+function isAllowedGitHubReleaseUrl(value: string, repository: string): boolean {
   try {
     const parsed = new URL(value)
-    return parsed.protocol === "https:"
+    if (parsed.protocol !== "https:" || parsed.username || parsed.password || parsed.port !== "") {
+      return false
+    }
+    if (parsed.hostname.toLowerCase() !== "github.com") {
+      return false
+    }
+    const repoSlug = normalizeRepositorySlug(repository)
+    return repoSlug.length > 0 && parsed.pathname.toLowerCase().startsWith(`/${repoSlug}/releases/`)
   } catch {
     return false
   }
 }
 
-function normalizeAssets(rawAssets: unknown): ReleaseAssetInfo[] {
+/** Validates that a release asset URL uses HTTPS on `github.com/<repository>/releases/` or official GitHub CDN hosts. */
+function isAllowedGitHubAssetUrl(value: string, repository: string): boolean {
+  try {
+    const parsed = new URL(value)
+    if (parsed.protocol !== "https:" || parsed.username || parsed.password || parsed.port !== "") {
+      return false
+    }
+    const host = parsed.hostname.toLowerCase()
+    if (host === "github.com") {
+      const repoSlug = normalizeRepositorySlug(repository)
+      return repoSlug.length > 0 && parsed.pathname.toLowerCase().startsWith(`/${repoSlug}/releases/`)
+    }
+    return ALLOWED_GITHUB_ASSET_HOSTS.has(host) && parsed.pathname.length > 1
+  } catch {
+    return false
+  }
+}
+
+function normalizeAssets(rawAssets: unknown, repository: string): ReleaseAssetInfo[] {
   if (!Array.isArray(rawAssets)) {
     return []
   }
@@ -174,7 +209,7 @@ function normalizeAssets(rawAssets: unknown): ReleaseAssetInfo[] {
     const name = typeof candidate.name === "string" ? candidate.name.trim() : ""
     const downloadUrl = typeof candidate.browser_download_url === "string" ? candidate.browser_download_url.trim() : ""
     const sizeBytes = typeof candidate.size === "number" && Number.isFinite(candidate.size) ? candidate.size : 0
-    if (!name || !isSafeHttpsUrl(downloadUrl)) {
+    if (!name || !isAllowedGitHubAssetUrl(downloadUrl, repository)) {
       continue
     }
     // Skip update metadata files from direct-download lists when older releases still include them.
@@ -245,7 +280,10 @@ export function selectRecommendedAsset(
   return null
 }
 
-function parseReleasePayload(raw: unknown, platform: string, arch: string): ReleaseUpdateInfo | null {
+function parseReleasePayload(
+  raw: unknown,
+  context: { platform: string; arch: string; repository: string }
+): ReleaseUpdateInfo | null {
   if (typeof raw !== "object" || raw === null) {
     return null
   }
@@ -255,7 +293,7 @@ function parseReleasePayload(raw: unknown, platform: string, arch: string): Rele
   }
   const tagName = typeof payload.tag_name === "string" ? payload.tag_name.trim() : ""
   const releaseUrl = typeof payload.html_url === "string" ? payload.html_url.trim() : ""
-  if (!tagName || !isSafeHttpsUrl(releaseUrl)) {
+  if (!tagName || !isAllowedGitHubReleaseUrl(releaseUrl, context.repository)) {
     return null
   }
   const version = tagName.replace(/^v/i, "")
@@ -267,7 +305,7 @@ function parseReleasePayload(raw: unknown, platform: string, arch: string): Rele
   const publishedAt = typeof payload.published_at === "string" ? payload.published_at : null
   const prerelease = payload.prerelease === true
   const notes = typeof payload.body === "string" ? payload.body.trim() : ""
-  const assets = normalizeAssets(payload.assets)
+  const assets = normalizeAssets(payload.assets, context.repository)
 
   return {
     version,
@@ -278,7 +316,7 @@ function parseReleasePayload(raw: unknown, platform: string, arch: string): Rele
     prerelease,
     notes,
     assets,
-    recommendedAsset: selectRecommendedAsset(assets, platform, arch),
+    recommendedAsset: selectRecommendedAsset(assets, context.platform, context.arch),
   }
 }
 
@@ -387,18 +425,22 @@ export class UpdateService {
       const payload = (await response.json()) as unknown
       let latest: ReleaseUpdateInfo | null = null
 
+      const parseContext = { platform, arch, repository: this.repository }
       if (includePrereleases) {
         if (Array.isArray(payload)) {
+          // Select the highest SemVer release across the page so a newer-by-date patch backport never hides a higher prerelease.
           for (const item of payload) {
-            const parsed = parseReleasePayload(item, platform, arch)
-            if (parsed) {
+            const parsed = parseReleasePayload(item, parseContext)
+            if (!parsed) {
+              continue
+            }
+            if (!latest || compareSemver(parsed.version, latest.version) > 0) {
               latest = parsed
-              break
             }
           }
         }
       } else {
-        latest = parseReleasePayload(payload, platform, arch)
+        latest = parseReleasePayload(payload, parseContext)
       }
 
       if (!latest) {
