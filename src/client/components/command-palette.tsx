@@ -2,6 +2,7 @@ import { useMemo } from "react"
 import { Command } from "cmdk"
 import {
   Clock,
+  Columns2,
   FileText,
   FolderOpen,
   GitBranch,
@@ -175,6 +176,18 @@ export function CommandPalette({
                 {activeTab === "blueprint" ? (
                   <span className="font-mono text-[10px] text-accent-warm">Active</span>
                 ) : null}
+              </Command.Item>
+
+              <Command.Item
+                value="split view blueprint draft side by side"
+                onSelect={() => runAndClose(() => onSelectTab("split"))}
+                className={ITEM_CLASS}
+              >
+                <span className="flex items-center gap-2">
+                  <Columns2 className="size-3.5 text-accent-warm" />
+                  <span>Switch to Split View (Blueprint + Draft)</span>
+                </span>
+                {activeTab === "split" ? <span className="font-mono text-[10px] text-accent-warm">Active</span> : null}
               </Command.Item>
 
               <Command.Item

@@ -17,12 +17,17 @@ import type {
   MoveEntryRequest,
   MoveEntryResponse,
   OpenWorkspaceRequest,
+  ReconcileArticleRequest,
+  ReorderDraftRequest,
+  ReorderDraftResponse,
   ServerMode,
+  UpdateArticleBlueprintRequest,
   UpdateArticleContextRequest,
   WorkspaceFileResponse,
   WorkspaceStateResponse,
   WriteFileRequest,
 } from "../shared/api-contracts.js"
+import type { BlueprintNode } from "../shared/domain-types.js"
 import { ArticleStore } from "./article-store.js"
 import { HostGuard } from "./host-guard.js"
 import { SseHub } from "./sse-hub.js"
@@ -222,6 +227,35 @@ export function createApp(options: CreateAppOptions = {}): LoreloomAppInstance {
     asyncRoute<ArticleSidecarResponse>(async (req, res) => {
       const body = (req.body ?? {}) as Partial<UpdateArticleContextRequest>
       const response = await articleStore.updateContext(body.path ?? "", body.contextPaths as string[], body.thesis)
+      res.status(200).json(response)
+    })
+  )
+
+  app.put(
+    "/api/article/blueprint",
+    asyncRoute<ArticleSidecarResponse>(async (req, res) => {
+      const body = (req.body ?? {}) as Partial<UpdateArticleBlueprintRequest>
+      const response = await articleStore.updateBlueprint(body.path ?? "", body.nodes as BlueprintNode[], body.thesis)
+      res.status(200).json(response)
+    })
+  )
+
+  app.post(
+    "/api/article/reorder-draft",
+    asyncRoute<ReorderDraftResponse>(async (req, res) => {
+      const body = (req.body ?? {}) as Partial<ReorderDraftRequest>
+      const expectedHash = typeof body.expectedHash === "string" ? body.expectedHash : undefined
+      const response = await articleStore.reorderDraft(body.path ?? "", { expectedHash })
+      res.status(200).json(response)
+    })
+  )
+
+  app.post(
+    "/api/article/reconcile",
+    asyncRoute<ArticleSidecarResponse>(async (req, res) => {
+      const body = (req.body ?? {}) as Partial<ReconcileArticleRequest>
+      const adoptDraftOrder = typeof body.adoptDraftOrder === "boolean" ? body.adoptDraftOrder : undefined
+      const response = await articleStore.reconcileArticle(body.path ?? "", { adoptDraftOrder })
       res.status(200).json(response)
     })
   )

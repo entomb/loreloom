@@ -11,6 +11,7 @@ import {
   Code,
   Code2,
   FileCode2,
+  GitBranch,
   Heading1,
   Heading2,
   Heading3,
@@ -19,6 +20,7 @@ import {
   Link2,
   List,
   ListOrdered,
+  ListTree,
   Loader2,
   Minus,
   PenLine,
@@ -31,6 +33,7 @@ import {
   X,
 } from "lucide-react"
 import type { WorkspaceFileResponse } from "@shared/api-contracts"
+import type { NodeStatus, SectionGutterItem } from "@shared/domain-types"
 import { Button } from "@/components/ui/button"
 import { Tooltip } from "@/components/ui/tooltip"
 import type { WriteFileApiOptions } from "@/lib/api"
@@ -41,8 +44,27 @@ type EditorMode = "rich" | "source"
 
 const AUTOSAVE_DEBOUNCE_MS = 1200
 
+const GUTTER_STATUS_DOT: Record<NodeStatus, { dotClass: string; label: string }> = {
+  synced: { dotClass: "bg-status-ok", label: "Synced" },
+  draft: { dotClass: "bg-foreground/60", label: "Draft" },
+  empty: { dotClass: "bg-muted-foreground/45", label: "Empty" },
+  stale: { dotClass: "bg-status-warn", label: "Stale prompt" },
+  unlinked: { dotClass: "bg-destructive", label: "Unlinked from Draft" },
+}
+
+export interface DraftJumpTarget {
+  nodeId: string
+  title: string
+  sectionIndex: number | null
+  startLine: number | null
+  nonce: number
+}
+
 export interface DraftEditorProps {
   file: WorkspaceFileResponse
+  sectionGutter?: SectionGutterItem[]
+  jumpTarget?: DraftJumpTarget | null
+  onJumpToBlueprintNode?: (nodeId: string) => void
   onSaveFile: (filePath: string, content: string, options?: WriteFileApiOptions) => Promise<WorkspaceFileResponse>
   onAcceptDiskFile: (file: WorkspaceFileResponse) => void
   onDraftContentChange?: (content: string) => void
@@ -59,7 +81,15 @@ function formatSerializedMarkdown(markdown: string): string {
  * TipTap v3 OSS Markdown editor with Rich/Source toggle, compact formatting toolbar,
  * debounced autosave + Cmd/Ctrl+S, and non-destructive external edit conflict resolution.
  */
-export function DraftEditor({ file, onSaveFile, onAcceptDiskFile, onDraftContentChange }: DraftEditorProps) {
+export function DraftEditor({
+  file,
+  sectionGutter = [],
+  jumpTarget = null,
+  onJumpToBlueprintNode,
+  onSaveFile,
+  onAcceptDiskFile,
+  onDraftContentChange,
+}: DraftEditorProps) {
   const [mode, setMode] = useState<EditorMode>("rich")
   const [draftContent, setDraftContent] = useState(file.content)
   const [baseContent, setBaseContent] = useState(file.content)
@@ -69,6 +99,8 @@ export function DraftEditor({ file, onSaveFile, onAcceptDiskFile, onDraftContent
   const [conflictFile, setConflictFile] = useState<WorkspaceFileResponse | null>(null)
   const [linkBarOpen, setLinkBarOpen] = useState(false)
   const [linkUrlInput, setLinkUrlInput] = useState("")
+  const [gutterOpen, setGutterOpen] = useState(true)
+  const [activeGutterNodeId, setActiveGutterNodeId] = useState<string | null>(null)
 
   const filePathRef = useRef(file.path)
   const draftContentRef = useRef(draftContent)
@@ -79,6 +111,7 @@ export function DraftEditor({ file, onSaveFile, onAcceptDiskFile, onDraftContent
   const isSyncingFromExternalRef = useRef(false)
   const autosaveTimerRef = useRef<number | null>(null)
   const linkInputRef = useRef<HTMLInputElement | null>(null)
+  const sourceTextareaRef = useRef<HTMLTextAreaElement | null>(null)
   const onDraftContentChangeRef = useRef(onDraftContentChange)
   const onSaveFileRef = useRef(onSaveFile)
 
@@ -97,7 +130,7 @@ export function DraftEditor({ file, onSaveFile, onAcceptDiskFile, onDraftContent
   const extensions = useMemo(
     () => [
       StarterKit.configure({
-        heading: { levels: [1, 2, 3, 4] },
+        heading: { levels: [1, 2, 3, 4, 5, 6] },
         link: {
           openOnClick: false,
           autolink: true,
@@ -425,6 +458,85 @@ export function DraftEditor({ file, onSaveFile, onAcceptDiskFile, onDraftContent
     setLinkBarOpen(false)
   }
 
+  const focusHeadingInEditor = useCallback(
+    (target: { nodeId: string; title: string; sectionIndex: number | null; startLine: number | null }): void => {
+      setActiveGutterNodeId(target.nodeId)
+
+      if (mode === "source") {
+        const textarea = sourceTextareaRef.current
+        if (!textarea || target.startLine === null) {
+          return
+        }
+        const lines = draftContentRef.current.split("\n")
+        const clampedLine = Math.max(1, Math.min(lines.length, target.startLine))
+        let offset = 0
+        for (let idx = 0; idx < clampedLine - 1; idx += 1) {
+          offset += (lines[idx]?.length ?? 0) + 1
+        }
+        const lineLength = lines[clampedLine - 1]?.length ?? 0
+        textarea.focus()
+        textarea.setSelectionRange(offset, offset + lineLength)
+        const lineRatio = lines.length > 1 ? (clampedLine - 1) / lines.length : 0
+        textarea.scrollTop = Math.max(0, lineRatio * textarea.scrollHeight - textarea.clientHeight * 0.25)
+        return
+      }
+
+      // Rich mode: locate the matching heading node in ProseMirror by section index or normalized title.
+      const headings: Array<{ pos: number; text: string; level: number }> = []
+      editor.state.doc.descendants((node, pos) => {
+        if (node.type.name === "heading") {
+          const level = typeof node.attrs.level === "number" ? node.attrs.level : 2
+          headings.push({ pos, text: node.textContent.trim(), level })
+        }
+      })
+
+      const h1Count = headings.filter(heading => heading.level === 1).length
+      const sectionHeadings = h1Count === 1 && headings[0]?.level === 1 ? headings.slice(1) : headings
+
+      let matched =
+        target.sectionIndex !== null && target.sectionIndex >= 0 && target.sectionIndex < sectionHeadings.length
+          ? sectionHeadings[target.sectionIndex]
+          : undefined
+
+      if (!matched || matched.text.toLowerCase() !== target.title.trim().toLowerCase()) {
+        const byTitle = sectionHeadings.find(
+          heading => heading.text.toLowerCase() === target.title.trim().toLowerCase()
+        )
+        if (byTitle) {
+          matched = byTitle
+        }
+      }
+
+      if (!matched) {
+        return
+      }
+
+      editor
+        .chain()
+        .focus()
+        .setTextSelection(matched.pos + 1)
+        .run()
+      const domNode = editor.view.nodeDOM(matched.pos)
+      if (domNode instanceof HTMLElement) {
+        domNode.scrollIntoView({ behavior: "smooth", block: "center" })
+      }
+    },
+    [editor, mode]
+  )
+
+  useEffect(() => {
+    if (!jumpTarget) {
+      return
+    }
+    // Defer slightly so editor content finishes mounting after a tab switch from Blueprint -> Draft.
+    const frame = window.requestAnimationFrame(() => {
+      focusHeadingInEditor(jumpTarget)
+    })
+    return () => {
+      window.cancelAnimationFrame(frame)
+    }
+  }, [focusHeadingInEditor, jumpTarget])
+
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
       {/* Compact Formatting & Mode Toolbar */}
@@ -670,8 +782,27 @@ export function DraftEditor({ file, onSaveFile, onAcceptDiskFile, onDraftContent
           )}
         </div>
 
-        {/* Save Status & Manual Save Control */}
+        {/* Save Status, Outline Toggle & Manual Save Control */}
         <div className="flex shrink-0 items-center gap-2">
+          <Tooltip content={gutterOpen ? "Hide Section Outline" : "Show Section Outline"} side="bottom">
+            <Button
+              variant="ghost"
+              size="xs"
+              aria-label="Toggle section outline"
+              aria-pressed={gutterOpen}
+              onClick={() => setGutterOpen(open => !open)}
+              className={cn(gutterOpen && "bg-surface-hover text-foreground")}
+            >
+              <ListTree className="size-3" />
+              <span className="hidden sm:inline">Outline</span>
+              {sectionGutter.length > 0 ? (
+                <span className="font-mono text-[10px] text-muted-foreground">{sectionGutter.length}</span>
+              ) : null}
+            </Button>
+          </Tooltip>
+
+          <div className="h-3.5 w-px bg-border" />
+
           {conflictFile ? (
             <span className="inline-flex items-center gap-1 font-mono text-[10px] font-medium text-status-warn">
               <AlertTriangle className="size-3" />
@@ -797,26 +928,115 @@ export function DraftEditor({ file, onSaveFile, onAcceptDiskFile, onDraftContent
         </div>
       ) : null}
 
-      {/* Editor Surface */}
-      <div className="min-h-0 flex-1 overflow-y-auto">
-        {mode === "source" ? (
-          <div className="mx-auto flex h-full w-full max-w-4xl flex-col px-6 py-5">
-            <textarea
-              value={draftContent}
-              onChange={event => handleSourceChange(event.target.value)}
-              spellCheck={false}
-              autoCapitalize="off"
-              autoCorrect="off"
-              aria-label={`Markdown source for ${file.path}`}
-              placeholder="# Start writing in Markdown..."
-              className="min-h-[60vh] w-full flex-1 resize-none rounded-md border border-border bg-surface/65 p-4 font-mono text-[13px] leading-relaxed text-foreground outline-none transition-colors focus:border-border-strong"
-            />
-          </div>
-        ) : (
-          <div className="loreloom-editor mx-auto w-full max-w-[72ch] px-8 py-9">
-            <EditorContent editor={editor} />
-          </div>
-        )}
+      {/* Editor Surface + Collapsible Blueprint Section Gutter */}
+      <div className="flex min-h-0 flex-1 overflow-hidden">
+        {gutterOpen ? (
+          <aside
+            aria-label="Draft section outline"
+            className="hidden w-52 shrink-0 flex-col border-r border-border bg-panel/45 sm:flex"
+          >
+            <div className="flex h-8 shrink-0 items-center justify-between border-b border-border/70 px-2.5">
+              <span className="font-mono text-[10px] font-semibold uppercase tracking-[0.08em] text-muted-foreground">
+                Sections
+              </span>
+              <span className="font-mono text-[10px] text-muted-foreground">{sectionGutter.length}</span>
+            </div>
+
+            <div className="min-h-0 flex-1 overflow-y-auto px-1.5 py-1.5">
+              {sectionGutter.length === 0 ? (
+                <p className="px-2 py-4 text-[11px] leading-relaxed text-muted-foreground">
+                  Add <code className="rounded bg-muted px-1 py-0.5 font-mono text-[10px]">##</code> headings or outline
+                  nodes in Blueprint to navigate sections here.
+                </p>
+              ) : (
+                <ul className="space-y-0.5">
+                  {sectionGutter.map(item => {
+                    const statusDot = GUTTER_STATUS_DOT[item.status]
+                    const isLinked = item.startLine !== null
+                    const isActive = activeGutterNodeId === item.nodeId
+
+                    return (
+                      <li key={item.nodeId} className="group flex items-center gap-0.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (isLinked) {
+                              focusHeadingInEditor({
+                                nodeId: item.nodeId,
+                                title: item.title,
+                                sectionIndex: item.sectionIndex,
+                                startLine: item.startLine,
+                              })
+                            } else {
+                              onJumpToBlueprintNode?.(item.nodeId)
+                            }
+                          }}
+                          style={{ paddingLeft: `${Math.min(item.depth, 3) * 10 + 6}px` }}
+                          title={
+                            isLinked
+                              ? `${item.title} (${statusDot.label} · line ${item.startLine})`
+                              : `${item.title} (${statusDot.label} · open in Blueprint)`
+                          }
+                          className={cn(
+                            "flex min-w-0 flex-1 items-center gap-1.5 rounded-sm py-1 pr-1.5 text-left text-[11px] transition-colors",
+                            isActive
+                              ? "bg-accent-warm-soft/80 font-medium text-foreground"
+                              : "text-foreground/80 hover:bg-surface-hover/75 hover:text-foreground",
+                            !isLinked && "italic text-muted-foreground"
+                          )}
+                        >
+                          <span
+                            aria-label={statusDot.label}
+                            className={cn("size-1.5 shrink-0 rounded-full", statusDot.dotClass)}
+                          />
+                          <span className="shrink-0 font-mono text-[9px] text-muted-foreground">
+                            H{item.headingLevel}
+                          </span>
+                          <span className="truncate">{item.title || "Untitled"}</span>
+                        </button>
+
+                        {onJumpToBlueprintNode ? (
+                          <Tooltip content="Open card in Blueprint" side="right">
+                            <button
+                              type="button"
+                              aria-label={`Open ${item.title} in Blueprint`}
+                              onClick={() => onJumpToBlueprintNode(item.nodeId)}
+                              className="shrink-0 rounded p-1 text-muted-foreground opacity-0 transition-opacity hover:bg-surface hover:text-accent-warm group-hover:opacity-100 focus-visible:opacity-100"
+                            >
+                              <GitBranch className="size-3" />
+                            </button>
+                          </Tooltip>
+                        ) : null}
+                      </li>
+                    )
+                  })}
+                </ul>
+              )}
+            </div>
+          </aside>
+        ) : null}
+
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          {mode === "source" ? (
+            <div className="mx-auto flex h-full w-full max-w-4xl flex-col px-6 py-5">
+              <textarea
+                ref={sourceTextareaRef}
+                value={draftContent}
+                onChange={event => handleSourceChange(event.target.value)}
+                spellCheck={false}
+                autoCapitalize="off"
+                autoCorrect="off"
+                aria-label={`Markdown source for ${file.path}`}
+                placeholder="# Start writing in Markdown..."
+                className="min-h-[60vh] w-full flex-1 resize-none rounded-md border border-border bg-surface/65 p-4 font-mono text-[13px] leading-relaxed text-foreground outline-none transition-colors focus:border-border-strong"
+              />
+            </div>
+          ) : (
+            <div className="loreloom-editor mx-auto w-full max-w-[72ch] px-8 py-9">
+              <EditorContent editor={editor} />
+            </div>
+          )}
+        </div>
       </div>
     </div>
   )

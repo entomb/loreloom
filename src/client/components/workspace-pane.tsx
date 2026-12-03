@@ -1,13 +1,17 @@
-import { useCallback, useMemo, useState } from "react"
-import { FileText, GitBranch, Layers, Loader2, RefreshCw, Sparkles } from "lucide-react"
-import type { WorkspaceFileResponse } from "@shared/api-contracts"
+import { useCallback, useMemo, useRef, useState } from "react"
+import { Columns2, FileText, GitBranch, Loader2, RefreshCw, Sparkles } from "lucide-react"
+import { Group, Panel, Separator } from "react-resizable-panels"
+import type { ArticleSidecarResponse, ReorderDraftResponse, WorkspaceFileResponse } from "@shared/api-contracts"
+import type { BlueprintNode, SectionGutterItem } from "@shared/domain-types"
+import { BlueprintTree } from "@/components/blueprint-tree"
 import { DraftEditor } from "@/components/draft-editor"
+import type { DraftJumpTarget } from "@/components/draft-editor"
 import { Badge } from "@/components/ui/badge"
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import type { ReconcileArticleClientOptions } from "@/hooks/use-article"
 import type { WriteFileApiOptions } from "@/lib/api"
-import { cn } from "@/lib/utils"
 
-export type WorkspaceTab = "blueprint" | "draft"
+export type WorkspaceTab = "blueprint" | "draft" | "split"
 
 export interface WorkspacePaneProps {
   activeTab: WorkspaceTab
@@ -15,79 +19,18 @@ export interface WorkspacePaneProps {
   activeFile: WorkspaceFileResponse | null
   isLoadingFile: boolean
   lastSyncedAt: string | null
+  article: ArticleSidecarResponse | null
+  isLoadingArticle: boolean
+  isSavingArticle: boolean
+  isReorderingDraft: boolean
+  isReconcilingArticle: boolean
+  articleError: string | null
+  onClearArticleError: () => void
+  onUpdateBlueprint: (nodes: BlueprintNode[], thesis?: string) => Promise<ArticleSidecarResponse | null>
+  onReorderDraft: (expectedHash?: string) => Promise<ReorderDraftResponse | null>
+  onReconcileArticle: (options?: ReconcileArticleClientOptions) => Promise<ArticleSidecarResponse | null>
   onSaveFile: (filePath: string, content: string, options?: WriteFileApiOptions) => Promise<WorkspaceFileResponse>
   onAcceptDiskFile: (file: WorkspaceFileResponse) => void
-}
-
-interface OutlinePreviewItem {
-  id: string
-  level: "H1" | "H2" | "H3" | "H4"
-  title: string
-  prompt?: string
-  status: "synced" | "draft" | "empty"
-  nested?: boolean
-}
-
-const DEFAULT_OUTLINE_PREVIEW: OutlinePreviewItem[] = [
-  {
-    id: "sec_intro",
-    level: "H2",
-    title: "Why linear chat breaks on long-form drafts",
-    prompt: "Contrast quick prose generation against losing section hierarchy as drafts grow.",
-    status: "synced",
-  },
-  {
-    id: "sec_blueprint",
-    level: "H2",
-    title: "Blueprint-first writing in plain Markdown",
-    prompt: "Explain 1:1 section mapping while keeping .md files portable and frontmatter-free.",
-    status: "draft",
-  },
-  {
-    id: "sec_isolation",
-    level: "H3",
-    title: "Regenerating one branch without clobbering edits",
-    prompt: "Show scoped section generation and accept/reject diff review.",
-    status: "empty",
-    nested: true,
-  },
-]
-
-const STATUS_BADGE_VARIANT: Record<OutlinePreviewItem["status"], "warm" | "default" | "muted"> = {
-  synced: "warm",
-  draft: "default",
-  empty: "muted",
-}
-
-function extractHeadingsForOutline(markdown: string): OutlinePreviewItem[] {
-  const items: OutlinePreviewItem[] = []
-  const lines = markdown.replaceAll("\r\n", "\n").split("\n")
-  let inCodeFence = false
-
-  for (let index = 0; index < lines.length; index += 1) {
-    const trimmed = (lines[index] ?? "").trim()
-    if (trimmed.startsWith("```")) {
-      inCodeFence = !inCodeFence
-      continue
-    }
-    if (inCodeFence) {
-      continue
-    }
-    const match = /^(#{2,4})\s+(.*)$/.exec(trimmed)
-    if (!match) {
-      continue
-    }
-    const depth = match[1]?.length ?? 2
-    const level = depth === 2 ? "H2" : depth === 3 ? "H3" : "H4"
-    items.push({
-      id: `heading_${index}`,
-      level,
-      title: match[2] ?? "",
-      status: "synced",
-      nested: depth > 2,
-    })
-  }
-  return items
 }
 
 function countWords(text: string): number {
@@ -98,17 +41,30 @@ function countWords(text: string): number {
   return trimmed.split(/\s+/).length
 }
 
-/** Center IDE pane switching between Blueprint Tree and Draft Markdown views. */
+/** Center IDE pane switching smoothly between Blueprint Tree, Split, and Draft Markdown views. */
 export function WorkspacePane({
   activeTab,
   onTabChange,
   activeFile,
   isLoadingFile,
   lastSyncedAt,
+  article,
+  isLoadingArticle,
+  isSavingArticle,
+  isReorderingDraft,
+  isReconcilingArticle,
+  articleError,
+  onClearArticleError,
+  onUpdateBlueprint,
+  onReorderDraft,
+  onReconcileArticle,
   onSaveFile,
   onAcceptDiskFile,
 }: WorkspacePaneProps) {
   const [draftOverride, setDraftOverride] = useState<{ path: string; content: string } | null>(null)
+  const [jumpTarget, setJumpTarget] = useState<DraftJumpTarget | null>(null)
+  const [focusedNodeId, setFocusedNodeId] = useState<string | null>(null)
+  const jumpNonceRef = useRef(0)
 
   const activeFilePath = activeFile?.path ?? null
   const handleDraftContentChange = useCallback(
@@ -121,23 +77,159 @@ export function WorkspacePane({
     [activeFilePath]
   )
 
+  const handleJumpToDraftSection = useCallback(
+    (item: SectionGutterItem): void => {
+      jumpNonceRef.current += 1
+      setJumpTarget({
+        nodeId: item.nodeId,
+        title: item.title,
+        sectionIndex: item.sectionIndex,
+        startLine: item.startLine,
+        nonce: jumpNonceRef.current,
+      })
+      if (activeTab === "blueprint") {
+        onTabChange("draft")
+      }
+    },
+    [activeTab, onTabChange]
+  )
+
+  const handleJumpToBlueprintNode = useCallback(
+    (nodeId: string): void => {
+      setFocusedNodeId(nodeId)
+      if (activeTab === "draft") {
+        onTabChange("blueprint")
+      }
+    },
+    [activeTab, onTabChange]
+  )
+
   const effectiveContent = activeFile
     ? draftOverride?.path === activeFile.path
       ? draftOverride.content
       : activeFile.content
     : ""
-  const extractedHeadings = useMemo(
-    () => (activeFile ? extractHeadingsForOutline(effectiveContent) : []),
-    [activeFile, effectiveContent]
-  )
   const wordCount = useMemo(() => (activeFile ? countWords(effectiveContent) : 0), [activeFile, effectiveContent])
+
+  const renderBlueprintContent = () => {
+    if (!activeFile) {
+      return (
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          <div className="mx-auto flex w-full max-w-2xl flex-col gap-5 px-8 py-12">
+            <div className="flex items-center gap-2">
+              <Badge variant="warm">Blueprint View</Badge>
+              <span className="font-mono text-[11px] text-muted-foreground">1:1 Markdown section tree</span>
+            </div>
+            <h1 className="font-serif text-3xl font-medium tracking-tight text-foreground">
+              Structure the argument before expanding prose
+            </h1>
+            <p className="max-w-xl text-sm leading-relaxed text-muted-foreground">
+              Select a Markdown article from the Explorer to inspect or edit its Blueprint Tree. Outlines persist lazily
+              under{" "}
+              <code className="rounded bg-muted px-1 py-0.5 font-mono text-xs text-foreground">
+                .loreloom/articles/
+              </code>{" "}
+              while keeping your <code className="rounded bg-muted px-1 py-0.5 font-mono text-xs">.md</code> files
+              completely clean.
+            </p>
+          </div>
+        </div>
+      )
+    }
+
+    if (isLoadingArticle || !article) {
+      return (
+        <div className="flex flex-1 items-center justify-center gap-2 text-xs text-muted-foreground">
+          <Loader2 className="size-4 animate-spin" />
+          <span>Reconciling Blueprint Tree...</span>
+        </div>
+      )
+    }
+
+    return (
+      <BlueprintTree
+        article={article}
+        activeFileHash={activeFile.hash}
+        isSaving={isSavingArticle}
+        isReordering={isReorderingDraft}
+        isReconciling={isReconcilingArticle}
+        error={articleError}
+        focusedNodeId={focusedNodeId}
+        onClearError={onClearArticleError}
+        onUpdateBlueprint={onUpdateBlueprint}
+        onReorderDraft={onReorderDraft}
+        onReconcileArticle={onReconcileArticle}
+        onDraftReordered={onAcceptDiskFile}
+        onJumpToDraftSection={handleJumpToDraftSection}
+      />
+    )
+  }
+
+  const renderDraftContent = () => {
+    if (isLoadingFile) {
+      return (
+        <div className="flex flex-1 items-center justify-center gap-2 text-xs text-muted-foreground">
+          <Loader2 className="size-4 animate-spin" />
+          <span>Loading Markdown file...</span>
+        </div>
+      )
+    }
+
+    if (!activeFile) {
+      return (
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          <div className="mx-auto flex w-full max-w-[68ch] flex-col gap-5 px-8 py-12">
+            <div className="flex items-center gap-2">
+              <Badge variant="muted">Draft View</Badge>
+              <span className="font-mono text-[11px] text-muted-foreground">Select a Markdown file to edit</span>
+            </div>
+
+            <h1 className="font-serif text-4xl font-medium leading-tight tracking-tight text-foreground">
+              Clean Markdown prose, with surgical AI diff review
+            </h1>
+
+            <p className="font-serif text-lg leading-relaxed text-muted-foreground">
+              Select an article from the Explorer once a workspace is open. Loreloom keeps your{" "}
+              <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground">.md</code> files
+              readable in any editor while linking headings directly to your Blueprint Tree.
+            </p>
+
+            <div className="mt-2 rounded-md border border-border bg-surface/65 p-4 text-xs text-muted-foreground">
+              <div className="mb-1.5 flex items-center gap-1.5 font-medium text-foreground">
+                <Sparkles className="size-3.5 text-accent-warm" />
+                <span>Zero silent overwrites</span>
+              </div>
+              Every rewrite proposed from a blueprint node or highlighted passage opens as an explicit accept/reject
+              diff before touching disk, with automatic snapshots in{" "}
+              <code className="rounded bg-muted px-1 py-0.5 font-mono text-[11px] text-foreground">
+                .loreloom/history.git
+              </code>
+              .
+            </div>
+          </div>
+        </div>
+      )
+    }
+
+    return (
+      <DraftEditor
+        file={activeFile}
+        sectionGutter={article?.sectionGutter ?? []}
+        jumpTarget={jumpTarget}
+        onJumpToBlueprintNode={handleJumpToBlueprintNode}
+        onSaveFile={onSaveFile}
+        onAcceptDiskFile={onAcceptDiskFile}
+        onDraftContentChange={handleDraftContentChange}
+      />
+    )
+  }
 
   return (
     <main className="flex h-full min-w-0 flex-col bg-background text-foreground">
       <Tabs
         value={activeTab}
         onValueChange={value => {
-          if (value === "blueprint" || value === "draft") {
+          if (value === "blueprint" || value === "draft" || value === "split") {
             onTabChange(value)
           }
         }}
@@ -149,6 +241,10 @@ export function WorkspacePane({
               <TabsTrigger value="blueprint">
                 <GitBranch className="size-3.5" />
                 <span>Blueprint</span>
+              </TabsTrigger>
+              <TabsTrigger value="split">
+                <Columns2 className="size-3.5" />
+                <span>Split</span>
               </TabsTrigger>
               <TabsTrigger value="draft">
                 <FileText className="size-3.5" />
@@ -165,6 +261,12 @@ export function WorkspacePane({
           </div>
 
           <div className="flex shrink-0 items-center gap-2">
+            {activeFile && article && !article.orderMatchesDraft ? (
+              <Badge variant="warm" className="hidden font-mono text-[10px] md:inline-flex">
+                Order out of sync
+              </Badge>
+            ) : null}
+
             {activeFile && lastSyncedAt ? (
               <span className="hidden items-center gap-1 font-mono text-[10px] text-status-ok md:inline-flex">
                 <RefreshCw className="size-2.5" />
@@ -184,121 +286,24 @@ export function WorkspacePane({
           </div>
         </div>
 
-        {/* Blueprint Tab */}
-        <TabsContent value="blueprint" className="overflow-y-auto">
-          <div className="mx-auto flex w-full max-w-2xl flex-col gap-6 px-8 py-10">
-            <header className="space-y-2 border-b border-border pb-6">
-              <div className="flex items-center gap-2">
-                <Badge variant="warm">Blueprint View</Badge>
-                <span className="font-mono text-[11px] text-muted-foreground">
-                  {activeFile ? activeFile.path : "1:1 Markdown section tree"}
-                </span>
-              </div>
-              <h1 className="font-serif text-3xl font-medium tracking-tight text-foreground">
-                {activeFile ? "Detected section hierarchy" : "Structure the argument before expanding prose"}
-              </h1>
-              <p className="max-w-xl text-sm leading-relaxed text-muted-foreground">
-                Each article owns a hierarchical outline stored under{" "}
-                <code className="rounded bg-muted px-1 py-0.5 font-mono text-xs text-foreground">
-                  .loreloom/articles/
-                </code>
-                . Reorder nodes to move Markdown sections deterministically, or expand a single branch with AI.
-              </p>
-            </header>
-
-            <section aria-label="Blueprint structure preview" className="space-y-2.5">
-              <div className="flex items-center justify-between text-[11px] font-medium text-muted-foreground">
-                <span className="flex items-center gap-1.5 uppercase tracking-[0.07em]">
-                  <Layers className="size-3.5 text-accent-warm" />
-                  {activeFile ? "Active File Headings" : "Outline Preview"}
-                </span>
-                <span className="font-mono">Interactive tree arrives in Slice 04</span>
-              </div>
-
-              {activeFile && extractedHeadings.length === 0 ? (
-                <div className="rounded-md border border-dashed border-border-strong bg-surface/50 p-5 text-xs text-muted-foreground">
-                  No <code className="rounded bg-muted px-1 py-0.5 font-mono text-[11px]">##</code>–
-                  <code className="rounded bg-muted px-1 py-0.5 font-mono text-[11px]">####</code> headings detected in{" "}
-                  <code className="font-mono text-foreground">{activeFile.path}</code> yet.
-                </div>
-              ) : (
-                <div className="space-y-2">
-                  {(activeFile ? extractedHeadings : DEFAULT_OUTLINE_PREVIEW).map(item => (
-                    <div
-                      key={item.id}
-                      className={cn(
-                        "rounded-md border border-border bg-surface/75 p-3.5 transition-colors hover:border-border-strong",
-                        item.nested && "ml-7 border-l-2 border-l-accent-warm/50"
-                      )}
-                    >
-                      <div className="flex items-center justify-between gap-3">
-                        <div className="flex min-w-0 items-center gap-2">
-                          <span className="font-mono text-[10px] font-medium text-muted-foreground">{item.level}</span>
-                          <span className="truncate text-sm font-medium text-foreground">{item.title}</span>
-                        </div>
-                        <Badge variant={STATUS_BADGE_VARIANT[item.status]} className="shrink-0 font-mono">
-                          {item.status}
-                        </Badge>
-                      </div>
-                      {item.prompt ? (
-                        <p className="mt-1.5 pl-6 text-xs leading-relaxed text-muted-foreground">{item.prompt}</p>
-                      ) : null}
-                    </div>
-                  ))}
-                </div>
-              )}
-            </section>
-          </div>
-        </TabsContent>
-
-        {/* Draft Tab */}
-        <TabsContent value="draft" className="flex min-h-0 flex-1 flex-col overflow-hidden">
-          {isLoadingFile ? (
-            <div className="flex flex-1 items-center justify-center gap-2 text-xs text-muted-foreground">
-              <Loader2 className="size-4 animate-spin" />
-              <span>Loading Markdown file...</span>
-            </div>
-          ) : activeFile ? (
-            <DraftEditor
-              file={activeFile}
-              onSaveFile={onSaveFile}
-              onAcceptDiskFile={onAcceptDiskFile}
-              onDraftContentChange={handleDraftContentChange}
-            />
+        {/* Center Content Surface: Blueprint, Draft, or Resizable Split */}
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+          {activeTab === "blueprint" ? (
+            renderBlueprintContent()
+          ) : activeTab === "draft" ? (
+            renderDraftContent()
           ) : (
-            <div className="overflow-y-auto">
-              <div className="mx-auto flex w-full max-w-[68ch] flex-col gap-5 px-8 py-12">
-                <div className="flex items-center gap-2">
-                  <Badge variant="muted">Draft View</Badge>
-                  <span className="font-mono text-[11px] text-muted-foreground">Select a Markdown file to edit</span>
-                </div>
-
-                <h1 className="font-serif text-4xl font-medium leading-tight tracking-tight text-foreground">
-                  Clean Markdown prose, with surgical AI diff review
-                </h1>
-
-                <p className="font-serif text-lg leading-relaxed text-muted-foreground">
-                  Select an article from the Explorer once a workspace is open. Loreloom keeps your{" "}
-                  <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground">.md</code> files
-                  readable in any editor while linking headings directly to your Blueprint Tree.
-                </p>
-
-                <div className="mt-2 rounded-md border border-border bg-surface/65 p-4 text-xs text-muted-foreground">
-                  <div className="mb-1.5 flex items-center gap-1.5 font-medium text-foreground">
-                    <Sparkles className="size-3.5 text-accent-warm" />
-                    <span>Zero silent overwrites</span>
-                  </div>
-                  Every rewrite proposed from a blueprint node or highlighted passage opens as an explicit accept/reject
-                  diff before touching disk, with automatic snapshots in{" "}
-                  <code className="rounded bg-muted px-1 py-0.5 font-mono text-[11px] text-foreground">
-                    .loreloom/history.git
-                  </code>
-                  .
-                </div>
-              </div>
-            </div>
+            <Group id="loreloom-center-split" orientation="horizontal" className="h-full min-h-0 w-full">
+              <Panel id="split-blueprint" defaultSize="44%" minSize="28%">
+                <div className="flex h-full min-h-0 flex-col overflow-hidden">{renderBlueprintContent()}</div>
+              </Panel>
+              <Separator className="ide-resize-handle" aria-label="Resize Blueprint and Draft split" />
+              <Panel id="split-draft" defaultSize="56%" minSize="32%">
+                <div className="flex h-full min-h-0 flex-col overflow-hidden">{renderDraftContent()}</div>
+              </Panel>
+            </Group>
           )}
-        </TabsContent>
+        </div>
       </Tabs>
     </main>
   )

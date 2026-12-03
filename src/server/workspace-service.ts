@@ -66,6 +66,12 @@ export interface WorkspaceEntryDeleteEvent {
   isDirectory: boolean
 }
 
+export interface WorkspaceFileWriteEvent {
+  path: string
+  previousContent: string | null
+  file: WorkspaceFileResponse
+}
+
 export type WorkspaceEntryKindOnDisk = "folder" | "file" | "missing"
 
 export interface WorkspaceEntryStat {
@@ -146,6 +152,8 @@ export class WorkspaceService {
   private readonly pendingChanges = new Map<string, WorkspaceChangeEventType>()
   private readonly entryMovedListeners = new Set<(event: WorkspaceEntryMoveEvent) => Promise<void> | void>()
   private readonly entryDeletedListeners = new Set<(event: WorkspaceEntryDeleteEvent) => Promise<void> | void>()
+  private readonly fileWrittenListeners = new Set<(event: WorkspaceFileWriteEvent) => Promise<void> | void>()
+  private readonly filesChangedListeners = new Set<(payload: SseWorkspaceChangedPayload) => Promise<void> | void>()
 
   constructor(options: WorkspaceServiceOptions = {}) {
     this.sseHub = options.sseHub ?? null
@@ -435,6 +443,22 @@ export class WorkspaceService {
     }
   }
 
+  /** Registers a listener invoked after a workspace Markdown file is saved via `writeFile`. */
+  onFileWritten(listener: (event: WorkspaceFileWriteEvent) => Promise<void> | void): () => void {
+    this.fileWrittenListeners.add(listener)
+    return () => {
+      this.fileWrittenListeners.delete(listener)
+    }
+  }
+
+  /** Registers a listener invoked when debounced filesystem watcher changes flush. */
+  onFilesChanged(listener: (payload: SseWorkspaceChangedPayload) => Promise<void> | void): () => void {
+    this.filesChangedListeners.add(listener)
+    return () => {
+      this.filesChangedListeners.delete(listener)
+    }
+  }
+
   /** Resolves a safe workspace-relative path and returns its normalized POSIX form. */
   async normalizeRelativePath(relPath: string): Promise<string> {
     const target = await this.resolveSafePath(relPath)
@@ -579,6 +603,7 @@ export class WorkspaceService {
     }
     this.assertMarkdownExtension(relPath)
 
+    let previousContent: string | null = null
     if (options.expectedHash !== undefined) {
       const target = await this.resolveSafePath(relPath)
       let currentContent = ""
@@ -605,17 +630,31 @@ export class WorkspaceService {
           hash: currentHash,
         })
       }
+      previousContent = currentContent
+    } else if (this.fileWrittenListeners.size > 0) {
+      const target = await this.resolveSafePath(relPath)
+      previousContent = await fs.readFile(target, "utf8").catch(() => null)
     }
 
     const target = await this.atomicWrite(relPath, content)
     const stats = await fs.stat(target)
 
-    return {
+    const writtenFile: WorkspaceFileResponse = {
       path: this.toWorkspaceRelativePosix(target),
       content,
       mtimeMs: stats.mtimeMs,
       hash: hashContent(content),
     }
+
+    for (const listener of this.fileWrittenListeners) {
+      await listener({
+        path: writtenFile.path,
+        previousContent,
+        file: writtenFile,
+      })
+    }
+
+    return writtenFile
   }
 
   /** Creates a new Markdown file without overwriting an existing entry. */
@@ -1037,6 +1076,11 @@ export class WorkspaceService {
 
       this.sseHub?.broadcast("workspace:changed", payload)
       this.onWorkspaceChanged?.(payload)
+      for (const listener of this.filesChangedListeners) {
+        void Promise.resolve(listener(payload)).catch(error => {
+          console.warn("Workspace change listener failed:", error)
+        })
+      }
     }, this.watchDebounceMs)
     this.debounceTimer.unref()
   }

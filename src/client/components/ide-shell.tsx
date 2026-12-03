@@ -41,9 +41,25 @@ export function IdeShell() {
   const {
     clearError: handleClearArticleError,
     updateContextPaths: handleUpdateContextPaths,
+    updateBlueprint: handleUpdateBlueprint,
+    reorderDraft: handleReorderDraft,
+    reconcileArticle: handleReconcileArticle,
     refreshArticle: handleRefreshArticle,
     handleArticleUpdated,
   } = articleController
+
+  const handleSaveFileAndRefresh = useCallback(
+    async (
+      filePath: string,
+      content: string,
+      options?: Parameters<typeof handleSaveFile>[2]
+    ): ReturnType<typeof handleSaveFile> => {
+      const saved = await handleSaveFile(filePath, content, options)
+      void handleRefreshArticle()
+      return saved
+    },
+    [handleRefreshArticle, handleSaveFile]
+  )
 
   const handleWorkspaceChanged = useCallback(
     (payload: SseWorkspaceChangedPayload): void => {
@@ -304,7 +320,17 @@ export function IdeShell() {
                 activeFile={workspaceController.activeFile}
                 isLoadingFile={workspaceController.isLoadingFile}
                 lastSyncedAt={workspaceController.lastSyncedAt}
-                onSaveFile={handleSaveFile}
+                article={articleController.article}
+                isLoadingArticle={articleController.isLoading}
+                isSavingArticle={articleController.isSaving}
+                isReorderingDraft={articleController.isReordering}
+                isReconcilingArticle={articleController.isReconciling}
+                articleError={articleController.error}
+                onClearArticleError={handleClearArticleError}
+                onUpdateBlueprint={handleUpdateBlueprint}
+                onReorderDraft={handleReorderDraft}
+                onReconcileArticle={handleReconcileArticle}
+                onSaveFile={handleSaveFileAndRefresh}
                 onAcceptDiskFile={handleAcceptDiskFile}
               />
             </Panel>

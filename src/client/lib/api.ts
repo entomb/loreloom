@@ -11,10 +11,14 @@ import type {
   MoveEntryRequest,
   MoveEntryResponse,
   OpenWorkspaceRequest,
+  ReconcileArticleRequest,
+  ReorderDraftRequest,
+  ReorderDraftResponse,
   SseArticleUpdatedPayload,
   SseConnectedPayload,
   SseHeartbeatPayload,
   SseWorkspaceChangedPayload,
+  UpdateArticleBlueprintRequest,
   UpdateArticleContextRequest,
   WorkspaceFileResponse,
   WorkspaceStateResponse,
@@ -118,6 +122,30 @@ export class LoreloomApiClient {
   async updateArticleContext(request: UpdateArticleContextRequest): Promise<ArticleSidecarResponse> {
     return this.requestJson<ArticleSidecarResponse>("/api/article/context", {
       method: "PUT",
+      body: JSON.stringify(request),
+    })
+  }
+
+  /** Lazily persists Blueprint Tree edits (and optional thesis) via PUT /api/article/blueprint. */
+  async updateArticleBlueprint(request: UpdateArticleBlueprintRequest): Promise<ArticleSidecarResponse> {
+    return this.requestJson<ArticleSidecarResponse>("/api/article/blueprint", {
+      method: "PUT",
+      body: JSON.stringify(request),
+    })
+  }
+
+  /** Deterministically reorders Markdown sections to match the Blueprint Tree via POST /api/article/reorder-draft. */
+  async reorderDraft(request: ReorderDraftRequest): Promise<ReorderDraftResponse> {
+    return this.requestJson<ReorderDraftResponse>("/api/article/reorder-draft", {
+      method: "POST",
+      body: JSON.stringify(request),
+    })
+  }
+
+  /** Explicitly reconciles an article's blueprint sidecar against disk via POST /api/article/reconcile. */
+  async reconcileArticle(request: ReconcileArticleRequest): Promise<ArticleSidecarResponse> {
+    return this.requestJson<ArticleSidecarResponse>("/api/article/reconcile", {
+      method: "POST",
       body: JSON.stringify(request),
     })
   }

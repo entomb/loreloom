@@ -9,6 +9,45 @@ export interface SectionAnchor {
   contentHash: string
 }
 
+/** Parsed heading section extracted from a plain Markdown article. */
+export interface ParsedMarkdownSection {
+  headingText: string
+  headingLevel: number
+  headingPath: string[]
+  /** Index of the nearest preceding ancestor section in the parsed list, or null for top-level. */
+  parentIndex: number | null
+  /** Zero-based sibling index under parentIndex. */
+  order: number
+  /** Section prose body below the heading line (excluding nested child heading blocks). */
+  body: string
+  /** Raw Markdown slice for this heading and its direct body (trimmed of inter-section blank lines). */
+  rawSection: string
+  /** 1-based line number of the section heading line. */
+  startLine: number
+  /** 1-based inclusive line number of the last content line belonging to this section. */
+  endLine: number
+  /** SHA-256 hex digest of the normalized section body. */
+  contentHash: string
+}
+
+/** Ordered mapping between a BlueprintNode and its Markdown line coordinates for the Draft gutter. */
+export interface SectionGutterItem {
+  nodeId: string
+  parentId: string | null
+  order: number
+  depth: number
+  title: string
+  status: NodeStatus
+  headingLevel: number
+  headingPath: string[]
+  /** 1-based start line in the Markdown document, or null when unlinked/not yet drafted. */
+  startLine: number | null
+  /** 1-based inclusive end line in the Markdown document, or null when unlinked/not yet drafted. */
+  endLine: number | null
+  /** Zero-based index in the parsed Markdown sections list when linked, or null otherwise. */
+  sectionIndex: number | null
+}
+
 /** Single node inside a per-article Blueprint Tree. */
 export interface BlueprintNode {
   id: string

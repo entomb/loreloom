@@ -1,4 +1,12 @@
-import type { ArticleSidecar, RecentWorkspace, WorkspaceInfo, WorkspaceTreeNode } from "./domain-types.js"
+import type {
+  ArticleSidecar,
+  BlueprintNode,
+  ParsedMarkdownSection,
+  RecentWorkspace,
+  SectionGutterItem,
+  WorkspaceInfo,
+  WorkspaceTreeNode,
+} from "./domain-types.js"
 
 export type ServerMode = "development" | "production"
 
@@ -79,7 +87,7 @@ export interface ContextPathResolution {
   fileCount: number
 }
 
-/** Response returned by GET /api/article and PUT /api/article/context. */
+/** Response returned by GET /api/article, PUT /api/article/context, PUT /api/article/blueprint, and POST /api/article/reconcile. */
 export interface ArticleSidecarResponse {
   sidecar: ArticleSidecar
   /** False when returning an unsaved virtual default (not yet written to .loreloom/articles/). */
@@ -88,6 +96,14 @@ export interface ArticleSidecarResponse {
   resolvedContextFiles: string[]
   /** Per-entry breakdown for showing folder/file counts and missing-path warnings in the UI. */
   contextResolutions: ContextPathResolution[]
+  /** Optional top `# H1` article title parsed from the Markdown file. */
+  articleTitle: string | null
+  /** Parsed heading sections extracted from the active Markdown file. */
+  sections: ParsedMarkdownSection[]
+  /** Ordered blueprint-to-draft section mappings for the Draft outline gutter. */
+  sectionGutter: SectionGutterItem[]
+  /** True when linked blueprint nodes match the Markdown file's current section order and heading depth. */
+  orderMatchesDraft: boolean
 }
 
 /** Request payload for PUT /api/article/context. */
@@ -95,6 +111,34 @@ export interface UpdateArticleContextRequest {
   path: string
   contextPaths: string[]
   thesis?: string
+}
+
+/** Request payload for PUT /api/article/blueprint. */
+export interface UpdateArticleBlueprintRequest {
+  path: string
+  nodes: BlueprintNode[]
+  thesis?: string
+}
+
+/** Request payload for POST /api/article/reorder-draft. */
+export interface ReorderDraftRequest {
+  path: string
+  /** Optional SHA-256 hash of the previously loaded Markdown file to guard against overwriting external edits. */
+  expectedHash?: string
+}
+
+/** Response returned by POST /api/article/reorder-draft. */
+export interface ReorderDraftResponse {
+  file: WorkspaceFileResponse
+  article: ArticleSidecarResponse
+  changed: boolean
+}
+
+/** Request payload for POST /api/article/reconcile. */
+export interface ReconcileArticleRequest {
+  path: string
+  /** When true, aligns existing linked blueprint node parenting and order to the Markdown file's hierarchy. */
+  adoptDraftOrder?: boolean
 }
 
 /** Request payload for POST /api/workspace/files. */
