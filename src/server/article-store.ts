@@ -321,6 +321,25 @@ export class ArticleStore {
     })
   }
 
+  /** Lazily persists the per-article OpenCode session ID in `.loreloom/articles/<id>.json`. */
+  async setOpencodeSessionId(filePath: string, sessionId: string | null): Promise<ArticleSidecarResponse> {
+    if (sessionId !== null && (typeof sessionId !== "string" || sessionId.trim().length === 0)) {
+      throw new WorkspaceError("sessionId must be a non-empty string or null.", 400)
+    }
+    return this.updateSidecar(filePath, {
+      opencodeSessionId: sessionId === null ? null : sessionId.trim(),
+    })
+  }
+
+  /** Ensures an article has a persisted sidecar and durable `articleId` on disk. */
+  async ensureSidecar(filePath: string): Promise<ArticleSidecarResponse> {
+    const existing = await this.getSidecar(filePath)
+    if (existing.persisted && existing.sidecar.articleId) {
+      return existing
+    }
+    return this.updateSidecar(filePath, {})
+  }
+
   /**
    * Saves Blueprint Tree edits (and optional thesis) lazily to `.loreloom/articles/<id>.json`.
    * Marks linked nodes whose `prompt` changed as `stale` whenever they already have prose in `.md`.

@@ -1,8 +1,14 @@
 import { useEffect, useRef, useState } from "react"
 import type {
   HealthResponse,
+  SseAgentDeltaPayload,
+  SseAgentMessagePayload,
+  SseAgentStatusPayload,
+  SseAgentToolPayload,
   SseArticleUpdatedPayload,
   SseHistoryUpdatedPayload,
+  SseProposalCreatedPayload,
+  SseProposalUpdatedPayload,
   SseWorkspaceChangedPayload,
 } from "@shared/api-contracts"
 import { loreloomApi } from "@/lib/api"
@@ -13,6 +19,12 @@ export interface UseServerStatusOptions {
   onWorkspaceChanged?: (payload: SseWorkspaceChangedPayload) => void
   onArticleUpdated?: (payload: SseArticleUpdatedPayload) => void
   onHistoryUpdated?: (payload: SseHistoryUpdatedPayload) => void
+  onAgentDelta?: (payload: SseAgentDeltaPayload) => void
+  onAgentTool?: (payload: SseAgentToolPayload) => void
+  onAgentStatus?: (payload: SseAgentStatusPayload) => void
+  onAgentMessage?: (payload: SseAgentMessagePayload) => void
+  onProposalCreated?: (payload: SseProposalCreatedPayload) => void
+  onProposalUpdated?: (payload: SseProposalUpdatedPayload) => void
 }
 
 export interface ServerStatus {
@@ -30,12 +42,34 @@ export function useServerStatus(options: UseServerStatusOptions = {}): ServerSta
   const onWorkspaceChangedRef = useRef(options.onWorkspaceChanged)
   const onArticleUpdatedRef = useRef(options.onArticleUpdated)
   const onHistoryUpdatedRef = useRef(options.onHistoryUpdated)
+  const onAgentDeltaRef = useRef(options.onAgentDelta)
+  const onAgentToolRef = useRef(options.onAgentTool)
+  const onAgentStatusRef = useRef(options.onAgentStatus)
+  const onAgentMessageRef = useRef(options.onAgentMessage)
+  const onProposalCreatedRef = useRef(options.onProposalCreated)
+  const onProposalUpdatedRef = useRef(options.onProposalUpdated)
 
   useEffect(() => {
     onWorkspaceChangedRef.current = options.onWorkspaceChanged
     onArticleUpdatedRef.current = options.onArticleUpdated
     onHistoryUpdatedRef.current = options.onHistoryUpdated
-  }, [options.onArticleUpdated, options.onHistoryUpdated, options.onWorkspaceChanged])
+    onAgentDeltaRef.current = options.onAgentDelta
+    onAgentToolRef.current = options.onAgentTool
+    onAgentStatusRef.current = options.onAgentStatus
+    onAgentMessageRef.current = options.onAgentMessage
+    onProposalCreatedRef.current = options.onProposalCreated
+    onProposalUpdatedRef.current = options.onProposalUpdated
+  }, [
+    options.onAgentDelta,
+    options.onAgentMessage,
+    options.onAgentStatus,
+    options.onAgentTool,
+    options.onArticleUpdated,
+    options.onHistoryUpdated,
+    options.onProposalCreated,
+    options.onProposalUpdated,
+    options.onWorkspaceChanged,
+  ])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -74,6 +108,36 @@ export function useServerStatus(options: UseServerStatusOptions = {}): ServerSta
         setConnection("connected")
         setLastEventAt(payload.timestamp)
         onHistoryUpdatedRef.current?.(payload)
+      },
+      onAgentDelta: payload => {
+        setConnection("connected")
+        setLastEventAt(payload.timestamp)
+        onAgentDeltaRef.current?.(payload)
+      },
+      onAgentTool: payload => {
+        setConnection("connected")
+        setLastEventAt(payload.timestamp)
+        onAgentToolRef.current?.(payload)
+      },
+      onAgentStatus: payload => {
+        setConnection("connected")
+        setLastEventAt(payload.timestamp)
+        onAgentStatusRef.current?.(payload)
+      },
+      onAgentMessage: payload => {
+        setConnection("connected")
+        setLastEventAt(payload.timestamp)
+        onAgentMessageRef.current?.(payload)
+      },
+      onProposalCreated: payload => {
+        setConnection("connected")
+        setLastEventAt(payload.timestamp)
+        onProposalCreatedRef.current?.(payload)
+      },
+      onProposalUpdated: payload => {
+        setConnection("connected")
+        setLastEventAt(payload.timestamp)
+        onProposalUpdatedRef.current?.(payload)
       },
       onError: () => {
         setConnection("reconnecting")

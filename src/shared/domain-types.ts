@@ -75,6 +75,8 @@ export interface ArticleSidecar {
 export interface EditProposal {
   id: string
   articleId: string
+  /** Workspace-relative POSIX article path for convenience in UI and SSE consumers. */
+  filePath?: string
   kind: "section" | "selection" | "full-reorder"
   nodeId: string | null
   originalText: string
@@ -130,4 +132,75 @@ export interface HistoryEntry {
   message: string
   timestamp: string
   author: string
+}
+
+/** Availability state of the local OpenCode agent runtime. */
+export type AgentAvailabilityState = "ready" | "starting" | "unavailable" | "error"
+
+/** Provider and model pair referencing a specific OpenCode model. */
+export interface AgentModelRef {
+  providerID: string
+  modelID: string
+}
+
+/** Available LLM option exposed by the configured OpenCode providers. */
+export interface AgentModelOption {
+  providerID: string
+  modelID: string
+  providerName: string
+  name: string
+  free: boolean
+  recommended?: boolean
+}
+
+/** Structured runtime availability, model catalog, and active turn summary for OpenCode. */
+export interface AgentStatus {
+  state: AgentAvailabilityState
+  reason: string | null
+  setupInstructions: string | null
+  binaryPath: string | null
+  serverUrl: string | null
+  models: AgentModelOption[]
+  defaultModel: AgentModelRef | null
+  activeTurnPaths: string[]
+}
+
+/** Scope targeted by a chat turn (whole article, single node, branch, or highlighted passage). */
+export type ChatTarget =
+  | { kind: "article" }
+  | { kind: "node"; nodeId: string; title: string }
+  | { kind: "branch"; nodeId: string; title: string }
+  | { kind: "selection"; text: string; preview?: string }
+
+/** Execution status of a single tool call inside an assistant chat message. */
+export type ChatToolStatus = "pending" | "running" | "completed" | "error"
+
+/** Compact tool-call activity entry rendered inline inside an assistant message. */
+export interface ChatToolActivity {
+  callId: string
+  tool: string
+  title: string
+  status: ChatToolStatus
+  inputSummary?: string
+  outputSummary?: string
+  error?: string
+  startedAt: string
+  completedAt?: string
+}
+
+/** Lifecycle status of a chat message in an article thread. */
+export type ChatMessageStatus = "streaming" | "completed" | "cancelled" | "error"
+
+/** Single user or assistant turn in a per-article chat session. */
+export interface ChatMessage {
+  id: string
+  role: "user" | "assistant"
+  text: string
+  createdAt: string
+  completedAt?: string
+  status: ChatMessageStatus
+  error?: string
+  model?: AgentModelRef
+  target?: ChatTarget
+  tools: ChatToolActivity[]
 }

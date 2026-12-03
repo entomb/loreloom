@@ -1,6 +1,12 @@
 import type {
+  AgentModelRef,
+  AgentStatus,
   ArticleSidecar,
   BlueprintNode,
+  ChatMessage,
+  ChatTarget,
+  ChatToolActivity,
+  EditProposal,
   HistoryEntry,
   ParsedMarkdownSection,
   RecentWorkspace,
@@ -251,6 +257,100 @@ export interface HistoryRestoreResponse {
   entry: HistoryEntry | null
 }
 
+/** Response returned by GET /api/agent/status. */
+export type AgentStatusResponse = AgentStatus
+
+/** Response returned by GET /api/agent/chat. */
+export interface AgentChatResponse {
+  path: string
+  articleId: string | null
+  sessionId: string | null
+  isBusy: boolean
+  activeMessageId: string | null
+  messages: ChatMessage[]
+  proposals: EditProposal[]
+}
+
+/** Request payload for POST /api/agent/chat. */
+export interface SendChatRequest {
+  path: string
+  message: string
+  model?: AgentModelRef
+  target?: ChatTarget
+}
+
+/** Response returned by POST /api/agent/chat when a turn is started. */
+export interface SendChatResponse {
+  path: string
+  sessionId: string
+  userMessage: ChatMessage
+  assistantMessageId: string
+  isBusy: boolean
+}
+
+/** Request payload for POST /api/agent/cancel. */
+export interface CancelChatRequest {
+  path: string
+}
+
+/** Response returned by POST /api/agent/cancel. */
+export interface CancelChatResponse {
+  path: string
+  cancelled: boolean
+}
+
+/** Streaming assistant text delta emitted over GET /api/events. */
+export interface SseAgentDeltaPayload {
+  path: string
+  sessionId: string
+  messageId: string
+  delta: string
+  text: string
+  timestamp: string
+}
+
+/** Live tool-call lifecycle update emitted over GET /api/events. */
+export interface SseAgentToolPayload {
+  path: string
+  sessionId: string
+  messageId: string
+  tool: ChatToolActivity
+  timestamp: string
+}
+
+/** Turn lifecycle status change emitted over GET /api/events. */
+export interface SseAgentStatusPayload {
+  path: string
+  sessionId: string | null
+  isBusy: boolean
+  messageId: string | null
+  status: "busy" | "idle" | "cancelled" | "error"
+  error?: string
+  timestamp: string
+}
+
+/** Full message snapshot emitted over GET /api/events when a turn starts, updates, or completes. */
+export interface SseAgentMessagePayload {
+  path: string
+  sessionId: string
+  message: ChatMessage
+  timestamp: string
+}
+
+/** Notification emitted over GET /api/events when an MCP tool creates a pending EditProposal. */
+export interface SseProposalCreatedPayload {
+  proposal: EditProposal
+  filePath: string
+  timestamp: string
+}
+
+/** Notification emitted over GET /api/events when an EditProposal status changes. */
+export interface SseProposalUpdatedPayload {
+  proposal: EditProposal
+  filePath: string
+  timestamp: string
+}
+
 /** Notification emitted over GET /api/events when an article sidecar is persisted or remapped. */
 export interface SseArticleUpdatedPayload {
   articleId: string
@@ -272,6 +372,12 @@ export type SseEventMap = {
   "workspace:changed": SseWorkspaceChangedPayload
   "article:updated": SseArticleUpdatedPayload
   "history:updated": SseHistoryUpdatedPayload
+  "agent:delta": SseAgentDeltaPayload
+  "agent:tool": SseAgentToolPayload
+  "agent:status": SseAgentStatusPayload
+  "agent:message": SseAgentMessagePayload
+  "proposal:created": SseProposalCreatedPayload
+  "proposal:updated": SseProposalUpdatedPayload
 }
 
 export type SseEventName = keyof SseEventMap

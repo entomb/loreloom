@@ -5,8 +5,12 @@ import { fileURLToPath } from "node:url"
 import express from "express"
 import type { Express, NextFunction, Request, Response } from "express"
 import type {
+  AgentChatResponse,
+  AgentStatusResponse,
   ApiErrorResponse,
   ArticleSidecarResponse,
+  CancelChatRequest,
+  CancelChatResponse,
   CreateFileRequest,
   CreateFolderRequest,
   CreateFolderResponse,
@@ -27,6 +31,8 @@ import type {
   ReconcileArticleRequest,
   ReorderDraftRequest,
   ReorderDraftResponse,
+  SendChatRequest,
+  SendChatResponse,
   ServerMode,
   UpdateArticleBlueprintRequest,
   UpdateArticleContextRequest,
@@ -35,9 +41,13 @@ import type {
   WriteFileRequest,
 } from "../shared/api-contracts.js"
 import type { BlueprintNode } from "../shared/domain-types.js"
+import type { McpEndpointInfo } from "./agent-service.js"
+import { AgentService } from "./agent-service.js"
 import { ArticleStore } from "./article-store.js"
 import { HistoryService } from "./history-service.js"
 import { HostGuard } from "./host-guard.js"
+import { LoreloomMcpServer } from "./loreloom-mcp-server.js"
+import { ProposalStore } from "./proposal-store.js"
 import { SseHub } from "./sse-hub.js"
 import { FileConflictError, WorkspaceError, WorkspaceService } from "./workspace-service.js"
 
@@ -54,6 +64,10 @@ export interface CreateAppOptions {
   workspaceService?: WorkspaceService
   articleStore?: ArticleStore
   historyService?: HistoryService
+  proposalStore?: ProposalStore
+  mcpServer?: LoreloomMcpServer
+  agentService?: AgentService
+  getMcpEndpoint?: () => McpEndpointInfo | null
 }
 
 export interface LoreloomAppInstance {
@@ -62,6 +76,10 @@ export interface LoreloomAppInstance {
   workspaceService: WorkspaceService
   articleStore: ArticleStore
   historyService: HistoryService
+  proposalStore: ProposalStore
+  mcpServer: LoreloomMcpServer
+  agentService: AgentService
+  setBoundPort: (port: number) => void
   mode: ServerMode
   clientDistDir: string
 }
@@ -73,6 +91,9 @@ export interface RunningServer {
   workspaceService: WorkspaceService
   articleStore: ArticleStore
   historyService: HistoryService
+  proposalStore: ProposalStore
+  mcpServer: LoreloomMcpServer
+  agentService: AgentService
   host: string
   port: number
   close: () => Promise<void>
@@ -122,6 +143,39 @@ export function createApp(options: CreateAppOptions = {}): LoreloomAppInstance {
   const workspaceService = options.workspaceService ?? new WorkspaceService({ sseHub })
   const articleStore = options.articleStore ?? new ArticleStore({ workspaceService, sseHub })
   const historyService = options.historyService ?? new HistoryService({ workspaceService, articleStore, sseHub })
+  const proposalStore = options.proposalStore ?? new ProposalStore({ workspaceService, sseHub })
+  const mcpServer =
+    options.mcpServer ??
+    new LoreloomMcpServer({
+      workspaceService,
+      articleStore,
+      proposalStore,
+      sseHub,
+    })
+
+  let boundPort: number | null = null
+  const resolveMcpEndpoint =
+    options.getMcpEndpoint ??
+    ((): McpEndpointInfo | null => {
+      if (boundPort === null) {
+        return null
+      }
+      return {
+        url: `http://${LOOPBACK_HOST}:${boundPort}/api/mcp`,
+        token: mcpServer.getAuthToken(),
+      }
+    })
+
+  const agentService =
+    options.agentService ??
+    new AgentService({
+      workspaceService,
+      articleStore,
+      proposalStore,
+      sseHub,
+      getMcpEndpoint: resolveMcpEndpoint,
+    })
+
   const startedAtMs = Date.now()
 
   const app = express()
@@ -315,6 +369,49 @@ export function createApp(options: CreateAppOptions = {}): LoreloomAppInstance {
     })
   )
 
+  app.all("/api/mcp", mcpServer.createExpressHandler())
+
+  app.get(
+    "/api/agent/status",
+    asyncRoute<AgentStatusResponse>(async (req, res) => {
+      const refresh = readQueryString(req.query.refresh) === "1" || readQueryString(req.query.refresh) === "true"
+      const status = await agentService.getStatus({ refreshModels: refresh })
+      res.status(200).json(status)
+    })
+  )
+
+  app.get(
+    "/api/agent/chat",
+    asyncRoute<AgentChatResponse>(async (req, res) => {
+      const articlePath = readQueryString(req.query.path) ?? ""
+      const chat = await agentService.getChatState(articlePath)
+      res.status(200).json(chat)
+    })
+  )
+
+  app.post(
+    "/api/agent/chat",
+    asyncRoute<SendChatResponse>(async (req, res) => {
+      const body = (req.body ?? {}) as Partial<SendChatRequest>
+      const response = await agentService.sendMessage({
+        path: body.path ?? "",
+        message: body.message ?? "",
+        ...(body.model ? { model: body.model } : {}),
+        ...(body.target ? { target: body.target } : {}),
+      })
+      res.status(202).json(response)
+    })
+  )
+
+  app.post(
+    "/api/agent/cancel",
+    asyncRoute<CancelChatResponse>(async (req, res) => {
+      const body = (req.body ?? {}) as Partial<CancelChatRequest>
+      const response = await agentService.cancelTurn(body.path ?? "")
+      res.status(200).json(response)
+    })
+  )
+
   // Any unmatched /api path must return JSON 404 rather than falling through to SPA HTML.
   app.use("/api", (_req: Request, res: Response<ApiErrorResponse>) => {
     res.status(404).json({ error: "API route not found" })
@@ -351,7 +448,23 @@ export function createApp(options: CreateAppOptions = {}): LoreloomAppInstance {
     }
   )
 
-  return { app, sseHub, workspaceService, articleStore, historyService, mode, clientDistDir }
+  const setBoundPort = (port: number): void => {
+    boundPort = port
+  }
+
+  return {
+    app,
+    sseHub,
+    workspaceService,
+    articleStore,
+    historyService,
+    proposalStore,
+    mcpServer,
+    agentService,
+    setBoundPort,
+    mode,
+    clientDistDir,
+  }
 }
 
 /**
@@ -360,7 +473,19 @@ export function createApp(options: CreateAppOptions = {}): LoreloomAppInstance {
  */
 export async function startServer(options: CreateAppOptions & { port?: number } = {}): Promise<RunningServer> {
   const instance = createApp(options)
-  const { app, sseHub, workspaceService, articleStore, historyService, mode, clientDistDir } = instance
+  const {
+    app,
+    sseHub,
+    workspaceService,
+    articleStore,
+    historyService,
+    proposalStore,
+    mcpServer,
+    agentService,
+    setBoundPort,
+    mode,
+    clientDistDir,
+  } = instance
   const requestedPort = options.port ?? parsePortEnv(process.env.PORT)
 
   let closeVite: (() => Promise<void>) | null = null
@@ -388,8 +513,11 @@ export async function startServer(options: CreateAppOptions & { port?: number } 
 
   const address = server.address()
   const boundPort = typeof address === "object" && address ? address.port : requestedPort
+  setBoundPort(boundPort)
 
   const close = async (): Promise<void> => {
+    await agentService.close()
+    await mcpServer.close()
     articleStore.dispose()
     await workspaceService.close()
     sseHub.closeAll()
@@ -414,6 +542,9 @@ export async function startServer(options: CreateAppOptions & { port?: number } 
     workspaceService,
     articleStore,
     historyService,
+    proposalStore,
+    mcpServer,
+    agentService,
     host: LOOPBACK_HOST,
     port: boundPort,
     close,

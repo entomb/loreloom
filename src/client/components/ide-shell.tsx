@@ -11,6 +11,7 @@ import type { WorkspaceTab } from "@/components/workspace-pane"
 import { WorkspacePickerModal } from "@/components/workspace-picker-modal"
 import { Button } from "@/components/ui/button"
 import { Tooltip, TooltipProvider } from "@/components/ui/tooltip"
+import { useAgentChat } from "@/hooks/use-agent-chat"
 import { useArticle } from "@/hooks/use-article"
 import { useHistory } from "@/hooks/use-history"
 import { useServerStatus } from "@/hooks/use-server-status"
@@ -103,10 +104,32 @@ export function IdeShell() {
     handleHistoryUpdated,
   } = historyController
 
+  const agentChatController = useAgentChat(workspaceController.activeFilePath)
+  const {
+    setSelectedModel: handleSelectAgentModel,
+    resetTarget: handleResetChatTarget,
+    refreshStatus: handleRefreshAgentStatus,
+    sendMessage: handleSendAgentMessage,
+    cancelTurn: handleCancelAgentTurn,
+    clearError: handleClearAgentError,
+    handleAgentDelta,
+    handleAgentTool,
+    handleAgentStatus,
+    handleAgentMessage,
+    handleProposalCreated,
+    handleProposalUpdated,
+  } = agentChatController
+
   const { connection, health } = useServerStatus({
     onWorkspaceChanged: handleWorkspaceChanged,
     onArticleUpdated: handleArticleUpdated,
     onHistoryUpdated: handleHistoryUpdated,
+    onAgentDelta: handleAgentDelta,
+    onAgentTool: handleAgentTool,
+    onAgentStatus: handleAgentStatus,
+    onAgentMessage: handleAgentMessage,
+    onProposalCreated: handleProposalCreated,
+    onProposalUpdated: handleProposalUpdated,
   })
 
   const activeFile = workspaceController.activeFile
@@ -422,7 +445,29 @@ export function IdeShell() {
                 setIsChatCollapsed(size.asPercentage <= 0.1)
               }}
             >
-              <ChatPane onCollapse={toggleChat} />
+              <ChatPane
+                activeFilePath={workspaceController.activeFilePath}
+                article={articleController.article}
+                agentStatus={agentChatController.agentStatus}
+                isLoadingStatus={agentChatController.isLoadingStatus}
+                selectedModel={agentChatController.selectedModel}
+                messages={agentChatController.messages}
+                proposals={agentChatController.proposals}
+                isLoadingChat={agentChatController.isLoadingChat}
+                isBusy={agentChatController.isBusy}
+                isSending={agentChatController.isSending}
+                isCancelling={agentChatController.isCancelling}
+                error={agentChatController.error}
+                target={agentChatController.target}
+                onSelectModel={handleSelectAgentModel}
+                onResetTarget={handleResetChatTarget}
+                onRefreshStatus={handleRefreshAgentStatus}
+                onSendMessage={handleSendAgentMessage}
+                onCancelTurn={handleCancelAgentTurn}
+                onClearError={handleClearAgentError}
+                onOpenDraft={() => setActiveTab("draft")}
+                onCollapse={toggleChat}
+              />
             </Panel>
           </Group>
         </div>

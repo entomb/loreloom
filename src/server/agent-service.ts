@@ -1,0 +1,1610 @@
+import { spawn } from "node:child_process"
+import crypto from "node:crypto"
+import fs from "node:fs/promises"
+import net from "node:net"
+import os from "node:os"
+import path from "node:path"
+import { createOpencodeClient } from "@opencode-ai/sdk"
+import type { Config, Event, Message, Part, Provider, ToolPart } from "@opencode-ai/sdk"
+import type {
+  AgentChatResponse,
+  AgentStatusResponse,
+  ArticleSidecarResponse,
+  CancelChatResponse,
+  SendChatRequest,
+  SendChatResponse,
+} from "../shared/api-contracts.js"
+import type {
+  AgentModelOption,
+  AgentModelRef,
+  BlueprintNode,
+  ChatMessage,
+  ChatTarget,
+  ChatToolActivity,
+} from "../shared/domain-types.js"
+import type { ArticleStore } from "./article-store.js"
+import type { ProposalStore } from "./proposal-store.js"
+import type { SectionReconciler } from "./section-reconciler.js"
+import type { SseHub } from "./sse-hub.js"
+import type { WorkspaceService } from "./workspace-service.js"
+import { WorkspaceError } from "./workspace-service.js"
+
+const OPENCODE_STARTUP_TIMEOUT_MS = 15_000
+const MCP_TOOL_TIMEOUT_MS = 15_000
+const USER_MESSAGE_MARKER = "[LORELOOM_USER_PROMPT]\n"
+
+const PREFERRED_FLASH_MODELS = [
+  "glm-5.3-flash",
+  "deepseek-v4.1-flash",
+  "deepseek-4.1-flash",
+  "hy4-flash",
+  "mimo-v2.6-flash",
+]
+
+const SETUP_INSTRUCTIONS =
+  "Install OpenCode (`curl -fsSL https://opencode.ai/install | bash`), authenticate at least one provider (`opencode auth login`), and click Retry. You can also point Loreloom at a running server via OPENCODE_URL."
+
+export interface McpEndpointInfo {
+  url: string
+  token: string
+}
+
+/** Narrow client seam matching the subset of `@opencode-ai/sdk` `OpencodeClient` used by `AgentService`. */
+export interface OpencodeClientLike {
+  config: {
+    providers: (options?: { query?: { directory?: string } }) => Promise<{
+      data?: { providers: Array<Provider>; default: Record<string, string> }
+      error?: unknown
+    }>
+  }
+  session: {
+    create: (options?: {
+      body?: { title?: string }
+      query?: { directory?: string }
+    }) => Promise<{ data?: { id: string }; error?: unknown }>
+    messages: (options: {
+      path: { id: string }
+      query?: { directory?: string }
+    }) => Promise<{ data?: Array<{ info: Message; parts: Array<Part> }>; error?: unknown }>
+    prompt?: (options: {
+      path: { id: string }
+      query?: { directory?: string }
+      body?: {
+        model?: AgentModelRef
+        system?: string
+        parts: Array<{ type: "text"; text: string }>
+      }
+    }) => Promise<{ data?: { info: Message; parts: Array<Part> }; error?: unknown }>
+    promptAsync?: (options: {
+      path: { id: string }
+      query?: { directory?: string }
+      body?: {
+        model?: AgentModelRef
+        system?: string
+        parts: Array<{ type: "text"; text: string }>
+      }
+    }) => Promise<{ data?: unknown; error?: unknown }>
+    abort: (options: {
+      path: { id: string }
+      query?: { directory?: string }
+    }) => Promise<{ data?: boolean; error?: unknown }>
+  }
+  event: {
+    subscribe: (options?: {
+      query?: { directory?: string }
+      signal?: AbortSignal
+    }) => Promise<{ stream: AsyncGenerator<Event, unknown, unknown> }>
+  }
+  global?: {
+    event: (options?: {
+      signal?: AbortSignal
+    }) => Promise<{ stream: AsyncGenerator<{ directory: string; payload: Event } | Event, unknown, unknown> }>
+  }
+}
+
+export interface OpencodeRuntimeHandle {
+  client: OpencodeClientLike
+  serverUrl: string
+  close: () => Promise<void> | void
+}
+
+export interface OpencodeRuntimeFactoryParams {
+  binaryPath: string | null
+  opencodeUrl: string | null
+  mcpEndpoint: McpEndpointInfo | null
+  workspacePath: string | null
+}
+
+export type OpencodeRuntimeFactory = (params: OpencodeRuntimeFactoryParams) => Promise<OpencodeRuntimeHandle>
+
+export interface AgentServiceOptions {
+  workspaceService: WorkspaceService
+  articleStore: ArticleStore
+  sectionReconciler?: SectionReconciler
+  proposalStore: ProposalStore
+  sseHub: SseHub
+  getMcpEndpoint: () => McpEndpointInfo | null
+  opencodeFactory?: OpencodeRuntimeFactory
+  binaryResolver?: () => Promise<string | null>
+  opencodeUrl?: string | null
+}
+
+interface ActiveTurnState {
+  articlePath: string
+  sessionId: string
+  assistantMessageId: string
+  opencodeAssistantMessageId: string | null
+  promptText: string
+  /** Ordered map of OpenCode text part ID -> full text so multi-step tool turns concatenate cleanly. */
+  textParts: Map<string, string>
+  cancelled: boolean
+}
+
+interface ArticleThreadState {
+  sessionId: string | null
+  hydratedFromSessionId: string | null
+  messages: ChatMessage[]
+}
+
+function generateLocalId(prefix: string): string {
+  return `${prefix}_${crypto.randomBytes(6).toString("hex")}`
+}
+
+function getErrorMessage(error: unknown): string {
+  if (error instanceof Error) {
+    return error.message
+  }
+  if (typeof error === "object" && error !== null) {
+    if ("data" in error && typeof (error as { data?: { message?: unknown } }).data?.message === "string") {
+      return (error as { data: { message: string } }).data.message
+    }
+    if ("message" in error && typeof (error as { message?: unknown }).message === "string") {
+      return (error as { message: string }).message
+    }
+    if ("name" in error && typeof (error as { name?: unknown }).name === "string") {
+      return (error as { name: string }).name
+    }
+  }
+  return String(error)
+}
+
+async function isExecutableFile(candidatePath: string): Promise<boolean> {
+  try {
+    const stat = await fs.stat(candidatePath)
+    if (!stat.isFile()) {
+      return false
+    }
+    if (process.platform === "win32") {
+      return true
+    }
+    await fs.access(candidatePath, fs.constants.X_OK)
+    return true
+  } catch {
+    return false
+  }
+}
+
+async function readBinaryVersion(candidatePath: string): Promise<string | null> {
+  return new Promise(resolve => {
+    let output = ""
+    const proc = spawn(candidatePath, ["--version"], { stdio: ["ignore", "pipe", "pipe"] })
+    const timer = setTimeout(() => {
+      proc.kill("SIGTERM")
+      resolve(null)
+    }, 3000)
+
+    proc.stdout?.on("data", (chunk: Buffer) => {
+      output += chunk.toString("utf8")
+    })
+    proc.stderr?.on("data", (chunk: Buffer) => {
+      output += chunk.toString("utf8")
+    })
+    proc.on("error", () => {
+      clearTimeout(timer)
+      resolve(null)
+    })
+    proc.on("close", () => {
+      clearTimeout(timer)
+      const trimmed = output.trim()
+      resolve(trimmed.length > 0 ? trimmed : null)
+    })
+  })
+}
+
+async function allocateFreeLoopbackPort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const probe = net.createServer()
+    probe.unref()
+    probe.once("error", reject)
+    probe.listen(0, "127.0.0.1", () => {
+      const address = probe.address()
+      const port = typeof address === "object" && address ? address.port : 0
+      probe.close(closeError => {
+        if (closeError) {
+          reject(closeError)
+          return
+        }
+        resolve(port)
+      })
+    })
+  })
+}
+
+/**
+ * Searches `OPENCODE_BIN`, `PATH`, and common user bin directories (`~/.opencode/bin`,
+ * `~/.local/bin`, `~/.bun/bin`, and `~/.nvm/versions/node/<ver>/bin`) for a compatible
+ * `opencode` binary. When OpenCode v2 is installed alongside `opencode-v1`, prefers
+ * `opencode-v1` so `@opencode-ai/sdk` v1 HTTP routes work seamlessly.
+ */
+export async function resolveOpencodeBinary(env: NodeJS.ProcessEnv = process.env): Promise<string | null> {
+  const explicitBin = env.OPENCODE_BIN?.trim()
+  if (explicitBin && (await isExecutableFile(explicitBin))) {
+    return explicitBin
+  }
+
+  const binaryNames =
+    process.platform === "win32" ? ["opencode.exe", "opencode.cmd", "opencode"] : ["opencode", "opencode-v1"]
+  const candidateDirs: string[] = []
+
+  const pathEntries = (env.PATH ?? "").split(path.delimiter).filter(Boolean)
+  candidateDirs.push(...pathEntries)
+
+  const homeDir = os.homedir()
+  candidateDirs.push(
+    path.join(homeDir, ".opencode", "bin"),
+    path.join(homeDir, ".local", "bin"),
+    path.join(homeDir, ".bun", "bin")
+  )
+
+  // Include nvm node bin directories (newest version first) for non-login shells.
+  const nvmDir = path.join(homeDir, ".nvm", "versions", "node")
+  try {
+    const versions = await fs.readdir(nvmDir)
+    const sortedVersions = versions.toSorted((a, b) => b.localeCompare(a, undefined, { numeric: true }))
+    for (const version of sortedVersions) {
+      candidateDirs.push(path.join(nvmDir, version, "bin"))
+    }
+  } catch {
+    // ~/.nvm is optional; ignore when absent.
+  }
+
+  const seenDirs = new Set<string>()
+  let v2Fallback: string | null = null
+
+  for (const dir of candidateDirs) {
+    const normalized = path.resolve(dir)
+    if (seenDirs.has(normalized)) {
+      continue
+    }
+    seenDirs.add(normalized)
+    for (const binName of binaryNames) {
+      const candidate = path.join(normalized, binName)
+      if (!(await isExecutableFile(candidate))) {
+        continue
+      }
+      if (binName === "opencode-v1") {
+        return candidate
+      }
+      const version = await readBinaryVersion(candidate)
+      /*
+       * OpenCode v2 (`opencode v2.x`) uses a different HTTP API surface than `@opencode-ai/sdk` v1;
+       * keep looking in this and other dirs for a v1 binary (`opencode-v1`) before falling back.
+       */
+      if (version && /(?:^|\s)v?2\./i.test(version)) {
+        v2Fallback ??= candidate
+        continue
+      }
+      return candidate
+    }
+  }
+
+  return v2Fallback
+}
+
+function isFreeModel(modelId: string, cost?: { input?: number; output?: number }): boolean {
+  const lower = modelId.toLowerCase()
+  if (lower.includes(":free") || lower.endsWith("-free") || lower.includes("/free")) {
+    return true
+  }
+  return Boolean(cost && cost.input === 0 && cost.output === 0)
+}
+
+/**
+ * Selects a cheap/free flash default model when available, preferring built-in free
+ * OpenCode flash models first, then preferred flash models, then OpenCode's default.
+ */
+export function selectDefaultModel(
+  models: readonly AgentModelOption[],
+  providerDefaults: Record<string, string> = {}
+): AgentModelRef | null {
+  if (models.length === 0) {
+    return null
+  }
+
+  // Prefer built-in free OpenCode flash models first so first-run works without extra provider billing.
+  for (const preferred of PREFERRED_FLASH_MODELS) {
+    const builtInFreeMatch = models.find(
+      item => item.free && item.providerID === "opencode" && item.modelID.toLowerCase().includes(preferred)
+    )
+    if (builtInFreeMatch) {
+      return { providerID: builtInFreeMatch.providerID, modelID: builtInFreeMatch.modelID }
+    }
+  }
+
+  for (const preferred of PREFERRED_FLASH_MODELS) {
+    const freeMatch = models.find(item => item.free && item.modelID.toLowerCase().includes(preferred))
+    if (freeMatch) {
+      return { providerID: freeMatch.providerID, modelID: freeMatch.modelID }
+    }
+  }
+
+  for (const preferred of PREFERRED_FLASH_MODELS) {
+    const match = models.find(item => item.modelID.toLowerCase().includes(preferred))
+    if (match) {
+      return { providerID: match.providerID, modelID: match.modelID }
+    }
+  }
+
+  const freeFlash = models.find(item => item.free && item.modelID.toLowerCase().includes("flash"))
+  if (freeFlash) {
+    return { providerID: freeFlash.providerID, modelID: freeFlash.modelID }
+  }
+
+  const anyFree = models.find(item => item.free)
+  if (anyFree) {
+    return { providerID: anyFree.providerID, modelID: anyFree.modelID }
+  }
+
+  const anyFlash = models.find(item => {
+    const lower = item.modelID.toLowerCase()
+    return lower.includes("flash") || lower.includes("mini") || lower.includes("haiku")
+  })
+  if (anyFlash) {
+    return { providerID: anyFlash.providerID, modelID: anyFlash.modelID }
+  }
+
+  for (const [providerID, modelID] of Object.entries(providerDefaults)) {
+    const match = models.find(item => item.providerID === providerID && item.modelID === modelID)
+    if (match) {
+      return { providerID: match.providerID, modelID: match.modelID }
+    }
+  }
+
+  const first = models[0]
+  return first ? { providerID: first.providerID, modelID: first.modelID } : null
+}
+
+function formatToolTitle(toolName: string, stateTitle?: string): string {
+  if (stateTitle && stateTitle.trim().length > 0) {
+    return stateTitle.trim()
+  }
+  const cleanName = toolName.replace(/^loreloom[_:-]/i, "")
+  switch (cleanName) {
+    case "get_blueprint": {
+      return "Read blueprint"
+    }
+    case "update_blueprint": {
+      return "Update blueprint"
+    }
+    case "get_section": {
+      return "Read section"
+    }
+    case "propose_section_edit": {
+      return "Propose section edit"
+    }
+    case "propose_selection_edit": {
+      return "Propose selection edit"
+    }
+    case "websearch":
+    case "web_search":
+    case "webfetch": {
+      return "Search web"
+    }
+    case "read": {
+      return "Read file"
+    }
+    case "glob":
+    case "grep": {
+      return "Search workspace"
+    }
+    default: {
+      return cleanName.replace(/[_-]+/g, " ")
+    }
+  }
+}
+
+function summarizeUnknown(value: unknown, maxLength = 240): string | undefined {
+  if (value === undefined || value === null) {
+    return undefined
+  }
+  let text = ""
+  if (typeof value === "string") {
+    text = value.trim()
+  } else {
+    try {
+      text = JSON.stringify(value)
+    } catch {
+      return undefined
+    }
+  }
+  if (!text) {
+    return undefined
+  }
+  return text.length > maxLength ? `${text.slice(0, maxLength - 1)}…` : text
+}
+
+function mapToolPartToActivity(part: ToolPart): ChatToolActivity {
+  const nowIso = new Date().toISOString()
+  const state = part.state
+  const inputSummary = summarizeUnknown(state.input)
+
+  if (state.status === "pending") {
+    return {
+      callId: part.callID,
+      tool: part.tool,
+      title: formatToolTitle(part.tool),
+      status: "pending",
+      inputSummary,
+      startedAt: nowIso,
+    }
+  }
+
+  if (state.status === "running") {
+    return {
+      callId: part.callID,
+      tool: part.tool,
+      title: formatToolTitle(part.tool, state.title),
+      status: "running",
+      inputSummary,
+      startedAt: new Date(state.time.start).toISOString(),
+    }
+  }
+
+  if (state.status === "completed") {
+    return {
+      callId: part.callID,
+      tool: part.tool,
+      title: formatToolTitle(part.tool, state.title),
+      status: "completed",
+      inputSummary,
+      outputSummary: summarizeUnknown(state.output),
+      startedAt: new Date(state.time.start).toISOString(),
+      completedAt: new Date(state.time.end).toISOString(),
+    }
+  }
+
+  return {
+    callId: part.callID,
+    tool: part.tool,
+    title: formatToolTitle(part.tool),
+    status: "error",
+    inputSummary,
+    error: state.error,
+    startedAt: new Date(state.time.start).toISOString(),
+    completedAt: new Date(state.time.end).toISOString(),
+  }
+}
+
+function extractUserVisiblePrompt(rawText: string): string {
+  const markerIndex = rawText.indexOf(USER_MESSAGE_MARKER)
+  if (markerIndex !== -1) {
+    return rawText.slice(markerIndex + USER_MESSAGE_MARKER.length).trim()
+  }
+  return rawText.trim()
+}
+
+function formatBlueprintTreeSummary(nodes: readonly BlueprintNode[]): string {
+  if (nodes.length === 0) {
+    return "(No blueprint sections defined yet.)"
+  }
+
+  const childrenByParent = new Map<string | null, BlueprintNode[]>()
+  for (const node of nodes) {
+    const list = childrenByParent.get(node.parentId) ?? []
+    list.push(node)
+    childrenByParent.set(node.parentId, list)
+  }
+  for (const list of childrenByParent.values()) {
+    list.sort((a, b) => a.order - b.order)
+  }
+
+  const lines: string[] = []
+  const visit = (parentId: string | null, depth: number): void => {
+    const children = childrenByParent.get(parentId) ?? []
+    for (const node of children) {
+      const indent = "  ".repeat(depth)
+      const promptPreview = node.prompt.trim() ? ` — prompt: ${node.prompt.trim().replace(/\s+/g, " ")}` : ""
+      lines.push(`${indent}- [${node.id}] (${node.status}) ${node.title}${promptPreview}`)
+      visit(node.id, depth + 1)
+    }
+  }
+  visit(null, 0)
+  return lines.join("\n")
+}
+
+function formatTargetScopeSummary(target: ChatTarget): string {
+  switch (target.kind) {
+    case "article": {
+      return "Whole article"
+    }
+    case "node": {
+      return `Single Blueprint node "${target.title}" (nodeId: ${target.nodeId})`
+    }
+    case "branch": {
+      return `Blueprint branch "${target.title}" and its child subsections (root nodeId: ${target.nodeId})`
+    }
+    case "selection": {
+      return `Highlighted selection in the article:\n<<<SELECTION\n${target.text}\nSELECTION>>>`
+    }
+  }
+}
+
+/**
+ * Builds the system instructions and turn context grounding the OpenCode agent in the active
+ * article's workspace, attached context documents, blueprint tree, and target scope.
+ */
+export function buildAgentTurnPrompts(params: {
+  workspacePath: string | null
+  article: ArticleSidecarResponse
+  target: ChatTarget
+  userMessage: string
+}): { system: string; prompt: string } {
+  const { workspacePath, article, target, userMessage } = params
+  const sidecar = article.sidecar
+
+  const system = [
+    "You are Loreloom's collaborative editorial writing partner inside a local-first Markdown studio.",
+    "Follow these strict tool rules:",
+    "1. Use OpenCode's native file-read and web-search tools to inspect attached context documents, verify claims, and research facts.",
+    "2. ALWAYS use Loreloom's MCP tools (`get_blueprint`, `update_blueprint`, `get_section`, `propose_section_edit`, `propose_selection_edit`) when inspecting or modifying the article blueprint or proposing prose edits.",
+    "3. NEVER directly write, edit, or overwrite the active article Markdown file on disk with native file-editing tools. Every prose edit MUST go through `propose_section_edit` or `propose_selection_edit` so the writer can accept or reject the diff.",
+    "4. Respect parent/child hierarchy (`A -> (B, C)`): when drafting or revising a child section, stay focused on that node's scope without duplicating its parent or sibling sections.",
+    "5. Keep your chat responses concise, editorial, and grounded in the article's attached context documents.",
+  ].join("\n")
+
+  const contextSection =
+    article.resolvedContextFiles.length > 0
+      ? article.resolvedContextFiles.map(file => `- ${file}`).join("\n")
+      : "(No context files attached.)"
+
+  const prompt = [
+    "<loreloom_context>",
+    `Workspace Root: ${workspacePath ?? "(unknown)"}`,
+    `Active Article Path: ${sidecar.filePath}`,
+    `Article Title: ${article.articleTitle ?? "(untitled)"}`,
+    `Thesis: ${sidecar.thesis.trim() || "(none set)"}`,
+    `Attached Context Paths: ${sidecar.contextPaths.length > 0 ? sidecar.contextPaths.join(", ") : "(none)"}`,
+    "Resolved Context Markdown Files (use native file read tool to read these):",
+    contextSection,
+    "Blueprint Tree:",
+    formatBlueprintTreeSummary(sidecar.nodes),
+    `Active Target Scope: ${formatTargetScopeSummary(target)}`,
+    "</loreloom_context>",
+    "",
+    `${USER_MESSAGE_MARKER}${userMessage.trim()}`,
+  ].join("\n")
+
+  return { system, prompt }
+}
+
+function isNotFoundError(error: unknown): boolean {
+  const message = getErrorMessage(error).toLowerCase()
+  return message.includes("not found") || message.includes("notfound") || message.includes("404")
+}
+
+/**
+ * Manages the local OpenCode SDK lifecycle, provider/model discovery, per-article persistent
+ * sessions, context prompt assembly, SSE streaming, cancellation, and one-active-turn guards.
+ */
+export class AgentService {
+  private readonly workspaceService: WorkspaceService
+  private readonly articleStore: ArticleStore
+  private readonly proposalStore: ProposalStore
+  private readonly sseHub: SseHub
+  private readonly getMcpEndpoint: () => McpEndpointInfo | null
+  private readonly opencodeFactory: OpencodeRuntimeFactory
+  private readonly binaryResolver: () => Promise<string | null>
+  private readonly explicitOpencodeUrl: string | null
+
+  private runtime: OpencodeRuntimeHandle | null = null
+  private startPromise: Promise<void> | null = null
+  private eventStreamAbort: AbortController | null = null
+  private state: AgentStatusResponse["state"] = "unavailable"
+  private statusReason: string | null = null
+  private binaryPath: string | null = null
+  private models: AgentModelOption[] = []
+  private defaultModel: AgentModelRef | null = null
+
+  private activeWorkspacePath: string | null = null
+  private readonly threads = new Map<string, ArticleThreadState>()
+  private readonly activeTurns = new Map<string, ActiveTurnState>()
+  private readonly sessionToArticlePath = new Map<string, string>()
+  private readonly messageRoles = new Map<string, "user" | "assistant">()
+  private disposed = false
+
+  constructor(options: AgentServiceOptions) {
+    this.workspaceService = options.workspaceService
+    this.articleStore = options.articleStore
+    this.proposalStore = options.proposalStore
+    this.sseHub = options.sseHub
+    this.getMcpEndpoint = options.getMcpEndpoint
+    this.binaryResolver = options.binaryResolver ?? (() => resolveOpencodeBinary())
+    this.explicitOpencodeUrl =
+      options.opencodeUrl !== undefined ? options.opencodeUrl : (process.env.OPENCODE_URL?.trim() ?? null)
+    this.opencodeFactory = options.opencodeFactory ?? (params => this.createDefaultRuntime(params))
+  }
+
+  /**
+   * Returns current OpenCode runtime status, available providers/models, recommended default model,
+   * and active turns. Lazily starts OpenCode when installed, or returns a structured `unavailable`
+   * response with setup instructions if the binary is absent.
+   */
+  async getStatus(options: { refreshModels?: boolean } = {}): Promise<AgentStatusResponse> {
+    this.syncWorkspaceScope()
+
+    if (!this.runtime && !this.disposed) {
+      await this.ensureRuntimeSafe()
+    } else if (this.runtime && options.refreshModels) {
+      await this.refreshModelsSafe()
+    }
+
+    return {
+      state: this.state,
+      reason: this.statusReason,
+      setupInstructions: this.state === "unavailable" || this.state === "error" ? SETUP_INSTRUCTIONS : null,
+      binaryPath: this.binaryPath,
+      serverUrl: this.runtime?.serverUrl ?? null,
+      models: this.models.map(item => ({ ...item })),
+      defaultModel: this.defaultModel ? { ...this.defaultModel } : null,
+      activeTurnPaths: [...this.activeTurns.keys()],
+    }
+  }
+
+  /** Lists available OpenCode provider/model options with cheap/free flash preference marked. */
+  async listModels(): Promise<{ models: AgentModelOption[]; defaultModel: AgentModelRef | null }> {
+    const status = await this.getStatus()
+    return {
+      models: status.models,
+      defaultModel: status.defaultModel,
+    }
+  }
+
+  /**
+   * Returns the per-article chat history, persistent session ID, active turn status,
+   * and proposals for the given workspace-relative article path.
+   */
+  async getChatState(articlePath: string): Promise<AgentChatResponse> {
+    this.syncWorkspaceScope()
+    const article = await this.articleStore.getSidecar(articlePath)
+    const posixPath = article.sidecar.filePath
+    const sessionId = article.sidecar.opencodeSessionId
+    const thread = this.getOrCreateThread(posixPath, sessionId)
+
+    if (sessionId) {
+      this.sessionToArticlePath.set(sessionId, posixPath)
+    }
+
+    // Hydrate historical session messages once when reopening an article with a persisted session.
+    if (sessionId && thread.hydratedFromSessionId !== sessionId && thread.messages.length === 0) {
+      await this.ensureRuntimeSafe()
+      if (this.runtime) {
+        await this.hydrateThreadFromSession(posixPath, sessionId, thread)
+      }
+    }
+
+    const proposalKey = article.sidecar.articleId || posixPath
+    const proposals = await this.proposalStore.listProposals(proposalKey)
+    const activeTurn = this.activeTurns.get(posixPath) ?? null
+
+    return {
+      path: posixPath,
+      articleId: article.sidecar.articleId || null,
+      sessionId: thread.sessionId ?? sessionId,
+      isBusy: activeTurn !== null,
+      activeMessageId: activeTurn?.assistantMessageId ?? null,
+      messages: thread.messages.map(msg => ({ ...msg, tools: msg.tools.map(tool => ({ ...tool })) })),
+      proposals,
+    }
+  }
+
+  /**
+   * Sends a user message for an article, enforcing one active turn per article, creating and
+   * persisting `opencodeSessionId` lazily, assembling context/blueprint prompts, and streaming
+   * live deltas and tool activity over `SseHub`.
+   */
+  async sendMessage(request: SendChatRequest): Promise<SendChatResponse> {
+    this.syncWorkspaceScope()
+    const messageText = typeof request.message === "string" ? request.message.trim() : ""
+    if (!messageText) {
+      throw new WorkspaceError("Chat message cannot be empty.", 400)
+    }
+
+    const article = await this.articleStore.getSidecar(request.path)
+    const posixPath = article.sidecar.filePath
+
+    if (this.activeTurns.has(posixPath)) {
+      throw new WorkspaceError(
+        "An agent turn is already active for this article. Cancel or wait for it to finish.",
+        409
+      )
+    }
+
+    await this.ensureRuntimeSafe()
+    if (!this.runtime) {
+      throw new WorkspaceError(
+        this.statusReason ?? "OpenCode runtime is unavailable. Install and authenticate OpenCode to start chatting.",
+        503
+      )
+    }
+
+    const target: ChatTarget = request.target ?? { kind: "article" }
+    const selectedModel = request.model ?? this.defaultModel ?? undefined
+    const workspacePath = this.workspaceService.getCurrentWorkspace()?.path ?? null
+
+    // Ensure durable session ID persisted in `.loreloom/articles/<id>.json`.
+    let sessionId = article.sidecar.opencodeSessionId
+    if (!sessionId) {
+      sessionId = await this.createAndPersistSession(posixPath, workspacePath)
+    }
+
+    const thread = this.getOrCreateThread(posixPath, sessionId)
+    thread.sessionId = sessionId
+    thread.hydratedFromSessionId = sessionId
+    this.sessionToArticlePath.set(sessionId, posixPath)
+
+    const now = new Date().toISOString()
+    const userMessage: ChatMessage = {
+      id: generateLocalId("msg_u"),
+      role: "user",
+      text: messageText,
+      createdAt: now,
+      completedAt: now,
+      status: "completed",
+      model: selectedModel,
+      target,
+      tools: [],
+    }
+
+    const assistantMessageId = generateLocalId("msg_a")
+    const assistantMessage: ChatMessage = {
+      id: assistantMessageId,
+      role: "assistant",
+      text: "",
+      createdAt: now,
+      status: "streaming",
+      model: selectedModel,
+      target,
+      tools: [],
+    }
+
+    thread.messages.push(userMessage, assistantMessage)
+
+    const turn: ActiveTurnState = {
+      articlePath: posixPath,
+      sessionId,
+      assistantMessageId,
+      opencodeAssistantMessageId: null,
+      promptText: messageText,
+      textParts: new Map(),
+      cancelled: false,
+    }
+    this.activeTurns.set(posixPath, turn)
+
+    this.sseHub.broadcast("agent:message", {
+      path: posixPath,
+      sessionId,
+      message: { ...userMessage, tools: [] },
+      timestamp: now,
+    })
+    this.sseHub.broadcast("agent:message", {
+      path: posixPath,
+      sessionId,
+      message: { ...assistantMessage, tools: [] },
+      timestamp: now,
+    })
+    this.sseHub.broadcast("agent:status", {
+      path: posixPath,
+      sessionId,
+      isBusy: true,
+      messageId: assistantMessageId,
+      status: "busy",
+      timestamp: now,
+    })
+
+    const { system, prompt } = buildAgentTurnPrompts({
+      workspacePath,
+      article,
+      target,
+      userMessage: messageText,
+    })
+
+    // Dispatch asynchronously so the HTTP response returns promptly while SSE carries live streaming.
+    void this.dispatchTurnPrompt(turn, {
+      workspacePath,
+      system,
+      prompt,
+      model: selectedModel,
+    })
+
+    return {
+      path: posixPath,
+      sessionId,
+      userMessage: { ...userMessage, tools: [] },
+      assistantMessageId,
+      isBusy: true,
+    }
+  }
+
+  /** Cancels an active turn for the given article via `client.session.abort(...)`. */
+  async cancelTurn(articlePath: string): Promise<CancelChatResponse> {
+    this.syncWorkspaceScope()
+    const article = await this.articleStore.getSidecar(articlePath)
+    const posixPath = article.sidecar.filePath
+    const turn = this.activeTurns.get(posixPath)
+    if (!turn) {
+      return { path: posixPath, cancelled: false }
+    }
+
+    turn.cancelled = true
+    const workspacePath = this.workspaceService.getCurrentWorkspace()?.path ?? null
+
+    if (this.runtime) {
+      try {
+        await this.runtime.client.session.abort({
+          path: { id: turn.sessionId },
+          ...(workspacePath ? { query: { directory: workspacePath } } : {}),
+        })
+      } catch (error) {
+        console.warn("OpenCode session abort failed:", error)
+      }
+    }
+
+    this.finalizeTurn(turn, "cancelled")
+    return { path: posixPath, cancelled: true }
+  }
+
+  /** Closes the event stream and shuts down any spawned `opencode serve` child process cleanly. */
+  async close(): Promise<void> {
+    this.disposed = true
+    if (this.eventStreamAbort) {
+      this.eventStreamAbort.abort()
+      this.eventStreamAbort = null
+    }
+
+    const runtimeToClose = this.runtime
+    this.runtime = null
+    this.activeTurns.clear()
+
+    if (runtimeToClose) {
+      try {
+        await runtimeToClose.close()
+      } catch (error) {
+        console.warn("Failed to close OpenCode runtime cleanly:", error)
+      }
+    }
+  }
+
+  private syncWorkspaceScope(): void {
+    const currentPath = this.workspaceService.getCurrentWorkspace()?.path ?? null
+    if (currentPath !== this.activeWorkspacePath) {
+      this.activeWorkspacePath = currentPath
+      this.threads.clear()
+      this.activeTurns.clear()
+      this.sessionToArticlePath.clear()
+    }
+  }
+
+  private getOrCreateThread(posixPath: string, sessionId: string | null): ArticleThreadState {
+    let thread = this.threads.get(posixPath)
+    if (!thread) {
+      thread = {
+        sessionId,
+        hydratedFromSessionId: null,
+        messages: [],
+      }
+      this.threads.set(posixPath, thread)
+    }
+    return thread
+  }
+
+  private async ensureRuntimeSafe(): Promise<void> {
+    if (this.runtime || this.disposed) {
+      return
+    }
+    if (this.startPromise) {
+      await this.startPromise
+      return
+    }
+
+    this.startPromise = this.startRuntime()
+    try {
+      await this.startPromise
+    } finally {
+      this.startPromise = null
+    }
+  }
+
+  private async startRuntime(): Promise<void> {
+    this.state = "starting"
+    this.statusReason = null
+
+    try {
+      const opencodeUrl = this.explicitOpencodeUrl
+      let discoveredBin: string | null = null
+      if (!opencodeUrl) {
+        discoveredBin = await this.binaryResolver()
+        this.binaryPath = discoveredBin
+        if (!discoveredBin) {
+          this.state = "unavailable"
+          this.statusReason = "OpenCode CLI (`opencode`) was not found in PATH or ~/.opencode/bin."
+          this.models = []
+          this.defaultModel = null
+          return
+        }
+      }
+
+      const handle = await this.opencodeFactory({
+        binaryPath: discoveredBin,
+        opencodeUrl,
+        mcpEndpoint: this.getMcpEndpoint(),
+        workspacePath: this.workspaceService.getCurrentWorkspace()?.path ?? null,
+      })
+
+      if (this.disposed) {
+        await handle.close()
+        return
+      }
+
+      this.runtime = handle
+      await this.refreshModelsSafe()
+      this.state = "ready"
+      this.statusReason = null
+      this.startEventSubscription(handle.client)
+    } catch (error) {
+      this.runtime = null
+      this.state = "error"
+      this.statusReason = `Failed to start OpenCode runtime: ${getErrorMessage(error)}`
+      this.models = []
+      this.defaultModel = null
+    }
+  }
+
+  private async createDefaultRuntime(params: OpencodeRuntimeFactoryParams): Promise<OpencodeRuntimeHandle> {
+    if (params.opencodeUrl) {
+      const client = createOpencodeClient({
+        baseUrl: params.opencodeUrl,
+        ...(params.workspacePath ? { directory: params.workspacePath } : {}),
+      })
+      return {
+        client: client as unknown as OpencodeClientLike,
+        serverUrl: params.opencodeUrl,
+        close: () => undefined,
+      }
+    }
+
+    if (!params.binaryPath) {
+      throw new Error("OpenCode binary path was not resolved.")
+    }
+
+    const config: Config = {}
+    if (params.mcpEndpoint) {
+      config.mcp = {
+        loreloom: {
+          type: "remote",
+          url: params.mcpEndpoint.url,
+          enabled: true,
+          oauth: false,
+          timeout: MCP_TOOL_TIMEOUT_MS,
+          headers: {
+            Authorization: `Bearer ${params.mcpEndpoint.token}`,
+          },
+        },
+      }
+    }
+
+    const freePort = await allocateFreeLoopbackPort()
+    const binDir = path.dirname(params.binaryPath)
+    const currentPathEntries = (process.env.PATH ?? "").split(path.delimiter).filter(Boolean)
+    const augmentedPath = currentPathEntries.includes(binDir)
+      ? (process.env.PATH ?? binDir)
+      : [binDir, ...currentPathEntries].join(path.delimiter)
+
+    const proc = spawn(params.binaryPath, ["serve", "--hostname=127.0.0.1", `--port=${freePort}`], {
+      env: {
+        ...process.env,
+        PATH: augmentedPath,
+        OPENCODE_CONFIG_CONTENT: JSON.stringify(config),
+      },
+      stdio: ["ignore", "pipe", "pipe"],
+    })
+
+    const serverUrl = await new Promise<string>((resolve, reject) => {
+      let combinedOutput = ""
+      let settled = false
+
+      const timer = setTimeout(() => {
+        if (settled) {
+          return
+        }
+        settled = true
+        proc.kill("SIGTERM")
+        reject(new Error(`Timeout waiting for OpenCode server to start after ${OPENCODE_STARTUP_TIMEOUT_MS}ms`))
+      }, OPENCODE_STARTUP_TIMEOUT_MS)
+
+      const inspectChunk = (chunk: Buffer): void => {
+        if (settled) {
+          return
+        }
+        combinedOutput += chunk.toString("utf8")
+        const lines = combinedOutput.split(/\r?\n/)
+        for (const line of lines) {
+          const match = /(?:opencode\s+)?server listening on\s+(https?:\/\/[^\s]+)/i.exec(line)
+          if (match?.[1]) {
+            settled = true
+            clearTimeout(timer)
+            resolve(match[1])
+            return
+          }
+        }
+      }
+
+      proc.stdout?.on("data", inspectChunk)
+      proc.stderr?.on("data", inspectChunk)
+      proc.once("error", err => {
+        if (settled) {
+          return
+        }
+        settled = true
+        clearTimeout(timer)
+        reject(err)
+      })
+      proc.once("exit", code => {
+        if (settled) {
+          return
+        }
+        settled = true
+        clearTimeout(timer)
+        reject(new Error(`OpenCode server exited with code ${code}: ${combinedOutput.trim()}`))
+      })
+    })
+
+    const client = createOpencodeClient({
+      baseUrl: serverUrl,
+      ...(params.workspacePath ? { directory: params.workspacePath } : {}),
+    })
+
+    return {
+      client: client as unknown as OpencodeClientLike,
+      serverUrl,
+      close: async () => {
+        if (proc.exitCode !== null || proc.killed) {
+          return
+        }
+        await new Promise<void>(resolve => {
+          const killTimer = setTimeout(() => {
+            if (proc.exitCode === null) {
+              proc.kill("SIGKILL")
+            }
+            resolve()
+          }, 3000)
+          proc.once("exit", () => {
+            clearTimeout(killTimer)
+            resolve()
+          })
+          proc.kill("SIGTERM")
+        })
+      },
+    }
+  }
+
+  private async refreshModelsSafe(): Promise<void> {
+    if (!this.runtime) {
+      return
+    }
+    try {
+      const workspacePath = this.workspaceService.getCurrentWorkspace()?.path ?? null
+      const result = await this.runtime.client.config.providers(
+        workspacePath ? { query: { directory: workspacePath } } : undefined
+      )
+      const providers = result.data?.providers ?? []
+      const providerDefaults = result.data?.default ?? {}
+
+      const options: AgentModelOption[] = []
+      for (const provider of providers) {
+        const providerModels = Object.values(provider.models ?? {})
+        for (const model of providerModels) {
+          options.push({
+            providerID: provider.id,
+            modelID: model.id,
+            providerName: provider.name || provider.id,
+            name: model.name || model.id,
+            free: isFreeModel(model.id, model.cost),
+          })
+        }
+      }
+
+      options.sort((a, b) => {
+        if (a.free !== b.free) {
+          return a.free ? -1 : 1
+        }
+        const providerCompare = a.providerName.localeCompare(b.providerName, undefined, { sensitivity: "base" })
+        if (providerCompare !== 0) {
+          return providerCompare
+        }
+        return a.name.localeCompare(b.name, undefined, { sensitivity: "base" })
+      })
+
+      const recommended = selectDefaultModel(options, providerDefaults)
+      this.defaultModel = recommended
+      this.models = options.map(item => ({
+        ...item,
+        recommended: Boolean(
+          recommended && item.providerID === recommended.providerID && item.modelID === recommended.modelID
+        ),
+      }))
+    } catch (error) {
+      console.warn("Unable to list OpenCode models:", error)
+    }
+  }
+
+  private async createAndPersistSession(posixPath: string, workspacePath: string | null): Promise<string> {
+    if (!this.runtime) {
+      throw new WorkspaceError("OpenCode runtime is unavailable.", 503)
+    }
+
+    const created = await this.runtime.client.session.create({
+      body: { title: `Loreloom: ${posixPath}` },
+      ...(workspacePath ? { query: { directory: workspacePath } } : {}),
+    })
+    const sessionId = created.data?.id
+    if (!sessionId) {
+      throw new WorkspaceError(
+        `Failed to create OpenCode session: ${created.error ? getErrorMessage(created.error) : "empty response"}`,
+        502
+      )
+    }
+
+    await this.articleStore.setOpencodeSessionId(posixPath, sessionId)
+    return sessionId
+  }
+
+  private async hydrateThreadFromSession(
+    posixPath: string,
+    sessionId: string,
+    thread: ArticleThreadState
+  ): Promise<void> {
+    if (!this.runtime) {
+      return
+    }
+    thread.hydratedFromSessionId = sessionId
+
+    try {
+      const workspacePath = this.workspaceService.getCurrentWorkspace()?.path ?? null
+      const result = await this.runtime.client.session.messages({
+        path: { id: sessionId },
+        ...(workspacePath ? { query: { directory: workspacePath } } : {}),
+      })
+      if (!result.data) {
+        return
+      }
+
+      const hydrated: ChatMessage[] = []
+      for (const entry of result.data) {
+        const info = entry.info
+        const textParts = entry.parts
+          .filter((part): part is Extract<Part, { type: "text" }> => part.type === "text" && !part.synthetic)
+          .map(part => part.text)
+          .filter(text => text.length > 0)
+          .join("\n\n")
+
+        const toolParts = entry.parts
+          .filter((part): part is ToolPart => part.type === "tool")
+          .map(mapToolPartToActivity)
+
+        const createdAt = new Date(info.time.created).toISOString()
+        if (info.role === "user") {
+          hydrated.push({
+            id: info.id,
+            role: "user",
+            text: extractUserVisiblePrompt(textParts),
+            createdAt,
+            completedAt: createdAt,
+            status: "completed",
+            model: info.model,
+            tools: [],
+          })
+        } else {
+          const completedAt = info.time.completed ? new Date(info.time.completed).toISOString() : undefined
+          const errorMessage = info.error ? getErrorMessage(info.error) : undefined
+          hydrated.push({
+            id: info.id,
+            role: "assistant",
+            text: textParts,
+            createdAt,
+            completedAt,
+            status: errorMessage ? "error" : "completed",
+            ...(errorMessage ? { error: errorMessage } : {}),
+            model: { providerID: info.providerID, modelID: info.modelID },
+            tools: toolParts,
+          })
+        }
+      }
+
+      // Only populate if no newer messages were appended while awaiting hydration.
+      if (thread.messages.length === 0 && hydrated.length > 0) {
+        thread.messages = hydrated
+      }
+    } catch (error) {
+      console.warn(`Unable to hydrate OpenCode session ${sessionId} for ${posixPath}:`, error)
+    }
+  }
+
+  private async dispatchTurnPrompt(
+    turn: ActiveTurnState,
+    params: {
+      workspacePath: string | null
+      system: string
+      prompt: string
+      model?: AgentModelRef
+    }
+  ): Promise<void> {
+    if (!this.runtime) {
+      this.finalizeTurn(turn, "error", "OpenCode runtime disconnected before turn started.")
+      return
+    }
+
+    const sendWithSession = async (sessionId: string): Promise<{ syncParts?: Part[]; syncError?: string }> => {
+      if (!this.runtime) {
+        throw new Error("OpenCode runtime is unavailable.")
+      }
+      const options = {
+        path: { id: sessionId },
+        ...(params.workspacePath ? { query: { directory: params.workspacePath } } : {}),
+        body: {
+          ...(params.model ? { model: params.model } : {}),
+          system: params.system,
+          parts: [{ type: "text" as const, text: params.prompt }],
+        },
+      }
+
+      if (this.runtime.client.session.promptAsync) {
+        const res = await this.runtime.client.session.promptAsync(options)
+        if (res && "error" in res && res.error) {
+          throw new Error(getErrorMessage(res.error))
+        }
+        return {}
+      }
+
+      if (this.runtime.client.session.prompt) {
+        const res = await this.runtime.client.session.prompt(options)
+        if (res.error) {
+          throw new Error(getErrorMessage(res.error))
+        }
+        return {
+          syncParts: res.data?.parts,
+          syncError:
+            res.data?.info.role === "assistant" && res.data.info.error
+              ? getErrorMessage(res.data.info.error)
+              : undefined,
+        }
+      }
+
+      throw new Error("OpenCode client does not support prompt or promptAsync.")
+    }
+
+    try {
+      let outcome: { syncParts?: Part[]; syncError?: string } = {}
+      try {
+        outcome = await sendWithSession(turn.sessionId)
+      } catch (firstError) {
+        // Recover cleanly when a previously persisted OpenCode session no longer exists on the server.
+        if (isNotFoundError(firstError) && !turn.cancelled) {
+          const freshSessionId = await this.createAndPersistSession(turn.articlePath, params.workspacePath)
+          this.sessionToArticlePath.delete(turn.sessionId)
+          turn.sessionId = freshSessionId
+          this.sessionToArticlePath.set(freshSessionId, turn.articlePath)
+          const thread = this.threads.get(turn.articlePath)
+          if (thread) {
+            thread.sessionId = freshSessionId
+            thread.hydratedFromSessionId = freshSessionId
+          }
+          outcome = await sendWithSession(freshSessionId)
+        } else {
+          throw firstError
+        }
+      }
+
+      if (turn.cancelled) {
+        return
+      }
+
+      // If synchronous `prompt()` returned parts directly (e.g., stub client without SSE idle), apply & finalize.
+      if (outcome.syncParts) {
+        this.applySyncPartsToTurn(turn, outcome.syncParts)
+        if (outcome.syncError) {
+          this.finalizeTurn(turn, "error", outcome.syncError)
+        } else if (this.activeTurns.get(turn.articlePath) === turn) {
+          this.finalizeTurn(turn, "completed")
+        }
+      }
+    } catch (error) {
+      if (!turn.cancelled && this.activeTurns.get(turn.articlePath) === turn) {
+        this.finalizeTurn(turn, "error", getErrorMessage(error))
+      }
+    }
+  }
+
+  private applySyncPartsToTurn(turn: ActiveTurnState, parts: readonly Part[]): void {
+    const message = this.findAssistantMessage(turn)
+    if (!message) {
+      return
+    }
+    const now = new Date().toISOString()
+
+    for (const part of parts) {
+      if (part.type === "text" && !part.synthetic && !part.ignored) {
+        const previousCombined = message.text
+        turn.textParts.set(part.id, part.text)
+        const nextCombined = this.joinTurnTextParts(turn)
+        if (nextCombined !== previousCombined) {
+          const delta = nextCombined.startsWith(previousCombined)
+            ? nextCombined.slice(previousCombined.length)
+            : nextCombined
+          message.text = nextCombined
+          this.sseHub.broadcast("agent:delta", {
+            path: turn.articlePath,
+            sessionId: turn.sessionId,
+            messageId: turn.assistantMessageId,
+            delta,
+            text: message.text,
+            timestamp: now,
+          })
+        }
+      } else if (part.type === "tool") {
+        const activity = mapToolPartToActivity(part)
+        this.upsertToolActivity(message, activity)
+        this.sseHub.broadcast("agent:tool", {
+          path: turn.articlePath,
+          sessionId: turn.sessionId,
+          messageId: turn.assistantMessageId,
+          tool: activity,
+          timestamp: now,
+        })
+      }
+    }
+  }
+
+  private startEventSubscription(client: OpencodeClientLike): void {
+    if (this.eventStreamAbort) {
+      this.eventStreamAbort.abort()
+    }
+    const abortController = new AbortController()
+    this.eventStreamAbort = abortController
+
+    void this.consumeEventStream(client, abortController.signal)
+  }
+
+  private async consumeEventStream(client: OpencodeClientLike, signal: AbortSignal): Promise<void> {
+    try {
+      const workspacePath = this.workspaceService.getCurrentWorkspace()?.path ?? null
+      const subscription = client.global?.event
+        ? await client.global.event({ signal })
+        : await client.event.subscribe({
+            ...(workspacePath ? { query: { directory: workspacePath } } : {}),
+            signal,
+          })
+
+      for await (const rawEvent of subscription.stream) {
+        if (signal.aborted || this.disposed) {
+          break
+        }
+        const event: Event =
+          typeof rawEvent === "object" && rawEvent !== null && "payload" in rawEvent
+            ? (rawEvent as { payload: Event }).payload
+            : (rawEvent as Event)
+        this.handleOpencodeEvent(event)
+      }
+    } catch (error) {
+      if (!signal.aborted && !this.disposed) {
+        console.warn("OpenCode event stream ended:", error)
+      }
+    }
+  }
+
+  private handleOpencodeEvent(event: Event): void {
+    if (!event || typeof event !== "object" || !("type" in event)) {
+      return
+    }
+
+    if (event.type === "message.updated") {
+      const info = event.properties.info
+      this.messageRoles.set(info.id, info.role)
+      const turn = this.findActiveTurnBySession(info.sessionID)
+      if (!turn || info.role !== "assistant") {
+        return
+      }
+      turn.opencodeAssistantMessageId = info.id
+      if (info.error) {
+        this.finalizeTurn(turn, "error", getErrorMessage(info.error))
+      }
+      return
+    }
+
+    if (event.type === "message.part.updated") {
+      const { part, delta } = event.properties
+      const turn = this.findActiveTurnBySession(part.sessionID)
+      if (!turn || turn.cancelled) {
+        return
+      }
+
+      const knownRole = this.messageRoles.get(part.messageID)
+      if (knownRole === "user") {
+        return
+      }
+
+      const message = this.findAssistantMessage(turn)
+      if (!message) {
+        return
+      }
+
+      const now = new Date().toISOString()
+
+      if (part.type === "text") {
+        if (part.synthetic || part.ignored) {
+          return
+        }
+        // Ignore the echoed user prompt if `message.updated` hasn't arrived yet.
+        if (knownRole === undefined && part.text.includes(USER_MESSAGE_MARKER)) {
+          this.messageRoles.set(part.messageID, "user")
+          return
+        }
+
+        turn.opencodeAssistantMessageId = part.messageID
+        const previousPartText = turn.textParts.get(part.id) ?? ""
+        const nextPartText =
+          part.text.length > 0
+            ? part.text
+            : typeof delta === "string" && delta.length > 0
+              ? `${previousPartText}${delta}`
+              : previousPartText
+
+        if (nextPartText === previousPartText) {
+          return
+        }
+
+        const previousCombined = message.text
+        turn.textParts.set(part.id, nextPartText)
+        const nextCombined = this.joinTurnTextParts(turn)
+        const computedDelta =
+          typeof delta === "string" && delta.length > 0
+            ? delta
+            : nextCombined.startsWith(previousCombined)
+              ? nextCombined.slice(previousCombined.length)
+              : nextCombined
+
+        message.text = nextCombined
+        this.sseHub.broadcast("agent:delta", {
+          path: turn.articlePath,
+          sessionId: turn.sessionId,
+          messageId: turn.assistantMessageId,
+          delta: computedDelta,
+          text: message.text,
+          timestamp: now,
+        })
+        return
+      }
+
+      if (part.type === "tool") {
+        turn.opencodeAssistantMessageId = part.messageID
+        const activity = mapToolPartToActivity(part)
+        this.upsertToolActivity(message, activity)
+        this.sseHub.broadcast("agent:tool", {
+          path: turn.articlePath,
+          sessionId: turn.sessionId,
+          messageId: turn.assistantMessageId,
+          tool: activity,
+          timestamp: now,
+        })
+      }
+      return
+    }
+
+    if (event.type === "session.idle") {
+      const turn = this.findActiveTurnBySession(event.properties.sessionID)
+      if (turn) {
+        this.finalizeTurn(turn, turn.cancelled ? "cancelled" : "completed")
+      }
+      return
+    }
+
+    if (event.type === "session.status") {
+      const turn = this.findActiveTurnBySession(event.properties.sessionID)
+      if (turn && event.properties.status.type === "idle") {
+        this.finalizeTurn(turn, turn.cancelled ? "cancelled" : "completed")
+      }
+      return
+    }
+
+    if (event.type === "session.error") {
+      const sessionId = event.properties.sessionID
+      if (!sessionId) {
+        return
+      }
+      const turn = this.findActiveTurnBySession(sessionId)
+      if (turn) {
+        const errMsg = event.properties.error ? getErrorMessage(event.properties.error) : "Agent session error"
+        this.finalizeTurn(turn, turn.cancelled ? "cancelled" : "error", errMsg)
+      }
+    }
+  }
+
+  private findActiveTurnBySession(sessionId: string): ActiveTurnState | null {
+    const articlePath = this.sessionToArticlePath.get(sessionId)
+    if (articlePath) {
+      const turn = this.activeTurns.get(articlePath)
+      if (turn && turn.sessionId === sessionId) {
+        return turn
+      }
+    }
+    for (const turn of this.activeTurns.values()) {
+      if (turn.sessionId === sessionId) {
+        return turn
+      }
+    }
+    return null
+  }
+
+  private findAssistantMessage(turn: ActiveTurnState): ChatMessage | null {
+    const thread = this.threads.get(turn.articlePath)
+    if (!thread) {
+      return null
+    }
+    return thread.messages.find(msg => msg.id === turn.assistantMessageId) ?? null
+  }
+
+  private upsertToolActivity(message: ChatMessage, activity: ChatToolActivity): void {
+    const index = message.tools.findIndex(item => item.callId === activity.callId)
+    if (index === -1) {
+      message.tools.push(activity)
+    } else {
+      message.tools[index] = activity
+    }
+  }
+
+  private finalizeTurn(turn: ActiveTurnState, finalStatus: "completed" | "cancelled" | "error", error?: string): void {
+    if (this.activeTurns.get(turn.articlePath) !== turn) {
+      return
+    }
+    this.activeTurns.delete(turn.articlePath)
+
+    const now = new Date().toISOString()
+    const message = this.findAssistantMessage(turn)
+    if (message) {
+      message.status = finalStatus
+      message.completedAt = now
+      if (error) {
+        message.error = error
+      }
+      this.sseHub.broadcast("agent:message", {
+        path: turn.articlePath,
+        sessionId: turn.sessionId,
+        message: { ...message, tools: message.tools.map(tool => ({ ...tool })) },
+        timestamp: now,
+      })
+    }
+
+    this.sseHub.broadcast("agent:status", {
+      path: turn.articlePath,
+      sessionId: turn.sessionId,
+      isBusy: false,
+      messageId: turn.assistantMessageId,
+      status: finalStatus === "completed" ? "idle" : finalStatus,
+      ...(error ? { error } : {}),
+      timestamp: now,
+    })
+  }
+
+  private joinTurnTextParts(turn: ActiveTurnState): string {
+    return [...turn.textParts.values()].filter(chunk => chunk.length > 0).join("\n\n")
+  }
+}

@@ -1,0 +1,518 @@
+import { useCallback, useEffect, useRef, useState } from "react"
+import type {
+  AgentChatResponse,
+  AgentStatusResponse,
+  SseAgentDeltaPayload,
+  SseAgentMessagePayload,
+  SseAgentStatusPayload,
+  SseAgentToolPayload,
+  SseProposalCreatedPayload,
+  SseProposalUpdatedPayload,
+} from "@shared/api-contracts"
+import type { AgentModelRef, ChatMessage, ChatTarget, EditProposal } from "@shared/domain-types"
+import { loreloomApi } from "@/lib/api"
+
+const SELECTED_MODEL_STORAGE_KEY = "loreloom:selected-agent-model"
+const DEFAULT_TARGET: ChatTarget = { kind: "article" }
+
+function readStoredModel(): AgentModelRef | null {
+  try {
+    const raw = window.localStorage.getItem(SELECTED_MODEL_STORAGE_KEY)
+    if (!raw) {
+      return null
+    }
+    const parsed = JSON.parse(raw) as Partial<AgentModelRef>
+    if (typeof parsed.providerID === "string" && typeof parsed.modelID === "string") {
+      return { providerID: parsed.providerID, modelID: parsed.modelID }
+    }
+    return null
+  } catch {
+    return null
+  }
+}
+
+function writeStoredModel(model: AgentModelRef | null): void {
+  try {
+    if (!model) {
+      window.localStorage.removeItem(SELECTED_MODEL_STORAGE_KEY)
+      return
+    }
+    window.localStorage.setItem(SELECTED_MODEL_STORAGE_KEY, JSON.stringify(model))
+  } catch {
+    // Ignore storage quota / privacy mode failures.
+  }
+}
+
+function upsertMessage(messages: readonly ChatMessage[], incoming: ChatMessage): ChatMessage[] {
+  const index = messages.findIndex(item => item.id === incoming.id)
+  if (index === -1) {
+    return [...messages, incoming]
+  }
+  const next = [...messages]
+  next[index] = incoming
+  return next
+}
+
+function upsertProposal(proposals: readonly EditProposal[], incoming: EditProposal): EditProposal[] {
+  const index = proposals.findIndex(item => item.id === incoming.id)
+  if (index === -1) {
+    return [...proposals, incoming]
+  }
+  const next = [...proposals]
+  next[index] = incoming
+  return next
+}
+
+export interface AgentChatController {
+  agentStatus: AgentStatusResponse | null
+  isLoadingStatus: boolean
+  selectedModel: AgentModelRef | null
+  setSelectedModel: (model: AgentModelRef) => void
+  messages: ChatMessage[]
+  proposals: EditProposal[]
+  sessionId: string | null
+  isLoadingChat: boolean
+  isBusy: boolean
+  isSending: boolean
+  isCancelling: boolean
+  error: string | null
+  target: ChatTarget
+  setTarget: (target: ChatTarget) => void
+  resetTarget: () => void
+  refreshStatus: () => Promise<void>
+  sendMessage: (message: string) => Promise<void>
+  cancelTurn: () => Promise<void>
+  clearError: () => void
+  handleAgentDelta: (payload: SseAgentDeltaPayload) => void
+  handleAgentTool: (payload: SseAgentToolPayload) => void
+  handleAgentStatus: (payload: SseAgentStatusPayload) => void
+  handleAgentMessage: (payload: SseAgentMessagePayload) => void
+  handleProposalCreated: (payload: SseProposalCreatedPayload) => void
+  handleProposalUpdated: (payload: SseProposalUpdatedPayload) => void
+}
+
+/**
+ * Manages OpenCode runtime status, persisted model selection, per-article chat threads,
+ * active turn cancellation, pending proposals, and live SSE streaming updates.
+ */
+export function useAgentChat(activeFilePath: string | null): AgentChatController {
+  const [agentStatus, setAgentStatus] = useState<AgentStatusResponse | null>(null)
+  const [isLoadingStatus, setIsLoadingStatus] = useState(true)
+  const [storedModel, setStoredModel] = useState<AgentModelRef | null>(() => readStoredModel())
+
+  const [loadedChat, setLoadedChat] = useState<AgentChatResponse | null>(null)
+  const [loadedPath, setLoadedPath] = useState<string | null>(null)
+  const [isSending, setIsSending] = useState(false)
+  const [isCancelling, setIsCancelling] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [targetState, setTargetState] = useState<{ path: string | null; target: ChatTarget }>({
+    path: activeFilePath,
+    target: DEFAULT_TARGET,
+  })
+
+  const activeFilePathRef = useRef<string | null>(activeFilePath)
+  const chatSeqRef = useRef(0)
+
+  useEffect(() => {
+    activeFilePathRef.current = activeFilePath
+  }, [activeFilePath])
+
+  const loadStatus = useCallback(async (refresh = false, signal?: AbortSignal): Promise<void> => {
+    setIsLoadingStatus(true)
+    try {
+      const status = await loreloomApi.getAgentStatus({ refresh }, signal)
+      if (signal?.aborted) {
+        return
+      }
+      setAgentStatus(status)
+    } catch (loadError) {
+      if (signal?.aborted) {
+        return
+      }
+      setAgentStatus({
+        state: "error",
+        reason: loadError instanceof Error ? loadError.message : "Unable to query OpenCode status.",
+        setupInstructions:
+          "Ensure Loreloom server is running and OpenCode is installed (`curl -fsSL https://opencode.ai/install | bash`).",
+        binaryPath: null,
+        serverUrl: null,
+        models: [],
+        defaultModel: null,
+        activeTurnPaths: [],
+      })
+    } finally {
+      if (!signal?.aborted) {
+        setIsLoadingStatus(false)
+      }
+    }
+  }, [])
+
+  useEffect(() => {
+    const controller = new AbortController()
+    void loreloomApi
+      .getAgentStatus({ refresh: false }, controller.signal)
+      .then(status => {
+        if (!controller.signal.aborted) {
+          setAgentStatus(status)
+        }
+      })
+      .catch(loadError => {
+        if (!controller.signal.aborted) {
+          setAgentStatus({
+            state: "error",
+            reason: loadError instanceof Error ? loadError.message : "Unable to query OpenCode status.",
+            setupInstructions:
+              "Ensure Loreloom server is running and OpenCode is installed (`curl -fsSL https://opencode.ai/install | bash`).",
+            binaryPath: null,
+            serverUrl: null,
+            models: [],
+            defaultModel: null,
+            activeTurnPaths: [],
+          })
+        }
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) {
+          setIsLoadingStatus(false)
+        }
+      })
+    return () => {
+      controller.abort()
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!activeFilePath) {
+      chatSeqRef.current += 1
+      return
+    }
+    const controller = new AbortController()
+    const seq = ++chatSeqRef.current
+
+    void loreloomApi
+      .getAgentChat(activeFilePath, controller.signal)
+      .then(chat => {
+        if (controller.signal.aborted || seq !== chatSeqRef.current) {
+          return
+        }
+        setLoadedChat(chat)
+        setLoadedPath(activeFilePath)
+        setError(null)
+      })
+      .catch(loadError => {
+        if (controller.signal.aborted || seq !== chatSeqRef.current) {
+          return
+        }
+        setLoadedPath(activeFilePath)
+        setError(loadError instanceof Error ? loadError.message : "Failed to load article chat")
+      })
+
+    return () => {
+      controller.abort()
+    }
+  }, [activeFilePath])
+
+  const selectedModel = (() => {
+    const available = agentStatus?.models ?? []
+    if (storedModel) {
+      if (available.length === 0) {
+        return storedModel
+      }
+      const stillAvailable = available.some(
+        item => item.providerID === storedModel.providerID && item.modelID === storedModel.modelID
+      )
+      if (stillAvailable) {
+        return storedModel
+      }
+    }
+    return agentStatus?.defaultModel ?? null
+  })()
+
+  const setSelectedModel = useCallback((model: AgentModelRef): void => {
+    setStoredModel(model)
+    writeStoredModel(model)
+  }, [])
+
+  const target: ChatTarget = activeFilePath && targetState.path === activeFilePath ? targetState.target : DEFAULT_TARGET
+
+  const setTarget = useCallback((nextTarget: ChatTarget): void => {
+    setTargetState({ path: activeFilePathRef.current, target: nextTarget })
+  }, [])
+
+  const resetTarget = useCallback((): void => {
+    setTargetState({ path: activeFilePathRef.current, target: DEFAULT_TARGET })
+  }, [])
+
+  const refreshStatus = useCallback(async (): Promise<void> => {
+    await loadStatus(true)
+  }, [loadStatus])
+
+  const sendMessage = useCallback(
+    async (rawText: string): Promise<void> => {
+      const currentPath = activeFilePathRef.current
+      const trimmed = rawText.trim()
+      if (!currentPath || !trimmed) {
+        return
+      }
+
+      setIsSending(true)
+      setError(null)
+      try {
+        const response = await loreloomApi.sendAgentMessage({
+          path: currentPath,
+          message: trimmed,
+          ...(selectedModel ? { model: selectedModel } : {}),
+          target,
+        })
+
+        if (activeFilePathRef.current === currentPath) {
+          setLoadedChat(previous => {
+            const base: AgentChatResponse =
+              previous && previous.path === currentPath
+                ? previous
+                : {
+                    path: currentPath,
+                    articleId: null,
+                    sessionId: response.sessionId,
+                    isBusy: true,
+                    activeMessageId: response.assistantMessageId,
+                    messages: [],
+                    proposals: [],
+                  }
+
+            let nextMessages = upsertMessage(base.messages, response.userMessage)
+            if (!nextMessages.some(msg => msg.id === response.assistantMessageId)) {
+              nextMessages = [
+                ...nextMessages,
+                {
+                  id: response.assistantMessageId,
+                  role: "assistant",
+                  text: "",
+                  createdAt: response.userMessage.createdAt,
+                  status: "streaming",
+                  model: selectedModel ?? undefined,
+                  target,
+                  tools: [],
+                },
+              ]
+            }
+
+            return {
+              ...base,
+              sessionId: response.sessionId,
+              isBusy: response.isBusy,
+              activeMessageId: response.assistantMessageId,
+              messages: nextMessages,
+            }
+          })
+          setLoadedPath(currentPath)
+        }
+      } catch (sendError) {
+        const msg = sendError instanceof Error ? sendError.message : "Failed to send message"
+        setError(msg)
+        throw new Error(msg, { cause: sendError })
+      } finally {
+        setIsSending(false)
+      }
+    },
+    [selectedModel, target]
+  )
+
+  const cancelTurn = useCallback(async (): Promise<void> => {
+    const currentPath = activeFilePathRef.current
+    if (!currentPath) {
+      return
+    }
+    setIsCancelling(true)
+    try {
+      await loreloomApi.cancelAgentTurn(currentPath)
+    } catch (cancelError) {
+      setError(cancelError instanceof Error ? cancelError.message : "Failed to cancel turn")
+    } finally {
+      setIsCancelling(false)
+    }
+  }, [])
+
+  const clearError = useCallback((): void => {
+    setError(null)
+  }, [])
+
+  const handleAgentDelta = useCallback((payload: SseAgentDeltaPayload): void => {
+    if (activeFilePathRef.current !== payload.path) {
+      return
+    }
+    setLoadedChat(previous => {
+      if (!previous || previous.path !== payload.path) {
+        return previous
+      }
+      const existingIndex = previous.messages.findIndex(item => item.id === payload.messageId)
+      const nextMessages = [...previous.messages]
+      if (existingIndex === -1) {
+        nextMessages.push({
+          id: payload.messageId,
+          role: "assistant",
+          text: payload.text,
+          createdAt: payload.timestamp,
+          status: "streaming",
+          tools: [],
+        })
+      } else {
+        const current = nextMessages[existingIndex]
+        if (current) {
+          nextMessages[existingIndex] = {
+            ...current,
+            text: payload.text,
+            status: "streaming",
+          }
+        }
+      }
+      return {
+        ...previous,
+        sessionId: payload.sessionId,
+        isBusy: true,
+        activeMessageId: payload.messageId,
+        messages: nextMessages,
+      }
+    })
+  }, [])
+
+  const handleAgentTool = useCallback((payload: SseAgentToolPayload): void => {
+    if (activeFilePathRef.current !== payload.path) {
+      return
+    }
+    setLoadedChat(previous => {
+      if (!previous || previous.path !== payload.path) {
+        return previous
+      }
+      const existingIndex = previous.messages.findIndex(item => item.id === payload.messageId)
+      const nextMessages = [...previous.messages]
+      if (existingIndex === -1) {
+        nextMessages.push({
+          id: payload.messageId,
+          role: "assistant",
+          text: "",
+          createdAt: payload.timestamp,
+          status: "streaming",
+          tools: [payload.tool],
+        })
+      } else {
+        const current = nextMessages[existingIndex]
+        if (current) {
+          const toolIndex = current.tools.findIndex(tool => tool.callId === payload.tool.callId)
+          const nextTools = [...current.tools]
+          if (toolIndex === -1) {
+            nextTools.push(payload.tool)
+          } else {
+            nextTools[toolIndex] = payload.tool
+          }
+          nextMessages[existingIndex] = {
+            ...current,
+            tools: nextTools,
+          }
+        }
+      }
+      return {
+        ...previous,
+        sessionId: payload.sessionId,
+        messages: nextMessages,
+      }
+    })
+  }, [])
+
+  const handleAgentStatus = useCallback((payload: SseAgentStatusPayload): void => {
+    if (activeFilePathRef.current !== payload.path) {
+      return
+    }
+    if (payload.status === "error" && payload.error) {
+      setError(payload.error)
+    }
+    setLoadedChat(previous => {
+      if (!previous || previous.path !== payload.path) {
+        return previous
+      }
+      return {
+        ...previous,
+        sessionId: payload.sessionId ?? previous.sessionId,
+        isBusy: payload.isBusy,
+        activeMessageId: payload.isBusy ? payload.messageId : null,
+      }
+    })
+  }, [])
+
+  const handleAgentMessage = useCallback((payload: SseAgentMessagePayload): void => {
+    if (activeFilePathRef.current !== payload.path) {
+      return
+    }
+    setLoadedChat(previous => {
+      if (!previous || previous.path !== payload.path) {
+        return previous
+      }
+      return {
+        ...previous,
+        sessionId: payload.sessionId,
+        messages: upsertMessage(previous.messages, payload.message),
+      }
+    })
+  }, [])
+
+  const handleProposalCreated = useCallback((payload: SseProposalCreatedPayload): void => {
+    if (activeFilePathRef.current !== payload.filePath) {
+      return
+    }
+    setLoadedChat(previous => {
+      if (!previous || previous.path !== payload.filePath) {
+        return previous
+      }
+      return {
+        ...previous,
+        proposals: upsertProposal(previous.proposals, payload.proposal),
+      }
+    })
+  }, [])
+
+  const handleProposalUpdated = useCallback((payload: SseProposalUpdatedPayload): void => {
+    if (activeFilePathRef.current !== payload.filePath) {
+      return
+    }
+    setLoadedChat(previous => {
+      if (!previous || previous.path !== payload.filePath) {
+        return previous
+      }
+      return {
+        ...previous,
+        proposals: upsertProposal(previous.proposals, payload.proposal),
+      }
+    })
+  }, [])
+
+  const activeChat = activeFilePath && loadedChat?.path === activeFilePath ? loadedChat : null
+  const isLoadingChat = Boolean(activeFilePath && loadedPath !== activeFilePath)
+
+  return {
+    agentStatus,
+    isLoadingStatus,
+    selectedModel,
+    setSelectedModel,
+    messages: activeChat?.messages ?? [],
+    proposals: activeChat?.proposals ?? [],
+    sessionId: activeChat?.sessionId ?? null,
+    isLoadingChat,
+    isBusy: activeChat?.isBusy ?? false,
+    isSending,
+    isCancelling,
+    error: activeFilePath ? error : null,
+    target,
+    setTarget,
+    resetTarget,
+    refreshStatus,
+    sendMessage,
+    cancelTurn,
+    clearError,
+    handleAgentDelta,
+    handleAgentTool,
+    handleAgentStatus,
+    handleAgentMessage,
+    handleProposalCreated,
+    handleProposalUpdated,
+  }
+}

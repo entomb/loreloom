@@ -1,6 +1,10 @@
 import type {
+  AgentChatResponse,
+  AgentStatusResponse,
   ApiErrorResponse,
   ArticleSidecarResponse,
+  CancelChatRequest,
+  CancelChatResponse,
   CreateFileRequest,
   CreateFolderRequest,
   CreateFolderResponse,
@@ -21,10 +25,18 @@ import type {
   ReconcileArticleRequest,
   ReorderDraftRequest,
   ReorderDraftResponse,
+  SendChatRequest,
+  SendChatResponse,
+  SseAgentDeltaPayload,
+  SseAgentMessagePayload,
+  SseAgentStatusPayload,
+  SseAgentToolPayload,
   SseArticleUpdatedPayload,
   SseConnectedPayload,
   SseHeartbeatPayload,
   SseHistoryUpdatedPayload,
+  SseProposalCreatedPayload,
+  SseProposalUpdatedPayload,
   SseWorkspaceChangedPayload,
   UpdateArticleBlueprintRequest,
   UpdateArticleContextRequest,
@@ -54,6 +66,12 @@ export interface EventSubscriptionHandlers {
   onWorkspaceChanged?: (payload: SseWorkspaceChangedPayload) => void
   onArticleUpdated?: (payload: SseArticleUpdatedPayload) => void
   onHistoryUpdated?: (payload: SseHistoryUpdatedPayload) => void
+  onAgentDelta?: (payload: SseAgentDeltaPayload) => void
+  onAgentTool?: (payload: SseAgentToolPayload) => void
+  onAgentStatus?: (payload: SseAgentStatusPayload) => void
+  onAgentMessage?: (payload: SseAgentMessagePayload) => void
+  onProposalCreated?: (payload: SseProposalCreatedPayload) => void
+  onProposalUpdated?: (payload: SseProposalUpdatedPayload) => void
   onError?: (error: Event) => void
 }
 
@@ -237,6 +255,40 @@ export class LoreloomApiClient {
     })
   }
 
+  /** Fetches OpenCode runtime availability, available models, and active turn summary via GET /api/agent/status. */
+  async getAgentStatus(options: { refresh?: boolean } = {}, signal?: AbortSignal): Promise<AgentStatusResponse> {
+    const query = options.refresh ? "?refresh=1" : ""
+    return this.requestJson<AgentStatusResponse>(`/api/agent/status${query}`, {
+      method: "GET",
+      signal,
+    })
+  }
+
+  /** Loads per-article chat history, active turn state, and proposals via GET /api/agent/chat. */
+  async getAgentChat(filePath: string, signal?: AbortSignal): Promise<AgentChatResponse> {
+    return this.requestJson<AgentChatResponse>(`/api/agent/chat?path=${encodeURIComponent(filePath)}`, {
+      method: "GET",
+      signal,
+    })
+  }
+
+  /** Starts a new streaming agent turn for an article via POST /api/agent/chat. */
+  async sendAgentMessage(request: SendChatRequest): Promise<SendChatResponse> {
+    return this.requestJson<SendChatResponse>("/api/agent/chat", {
+      method: "POST",
+      body: JSON.stringify(request),
+    })
+  }
+
+  /** Cancels an active agent turn for an article via POST /api/agent/cancel. */
+  async cancelAgentTurn(filePath: string): Promise<CancelChatResponse> {
+    const body: CancelChatRequest = { path: filePath }
+    return this.requestJson<CancelChatResponse>("/api/agent/cancel", {
+      method: "POST",
+      body: JSON.stringify(body),
+    })
+  }
+
   /** Opens an EventSource connection to GET /api/events and returns a cleanup callback. */
   subscribeEvents(handlers: EventSubscriptionHandlers): () => void {
     const source = new EventSource(`${this.baseUrl}/api/events`)
@@ -286,6 +338,60 @@ export class LoreloomApiClient {
       }
     }
 
+    const handleAgentDelta = (event: MessageEvent<string>): void => {
+      try {
+        const payload = JSON.parse(event.data) as SseAgentDeltaPayload
+        handlers.onAgentDelta?.(payload)
+      } catch (error) {
+        console.warn("Malformed SSE agent:delta payload:", error)
+      }
+    }
+
+    const handleAgentTool = (event: MessageEvent<string>): void => {
+      try {
+        const payload = JSON.parse(event.data) as SseAgentToolPayload
+        handlers.onAgentTool?.(payload)
+      } catch (error) {
+        console.warn("Malformed SSE agent:tool payload:", error)
+      }
+    }
+
+    const handleAgentStatus = (event: MessageEvent<string>): void => {
+      try {
+        const payload = JSON.parse(event.data) as SseAgentStatusPayload
+        handlers.onAgentStatus?.(payload)
+      } catch (error) {
+        console.warn("Malformed SSE agent:status payload:", error)
+      }
+    }
+
+    const handleAgentMessage = (event: MessageEvent<string>): void => {
+      try {
+        const payload = JSON.parse(event.data) as SseAgentMessagePayload
+        handlers.onAgentMessage?.(payload)
+      } catch (error) {
+        console.warn("Malformed SSE agent:message payload:", error)
+      }
+    }
+
+    const handleProposalCreated = (event: MessageEvent<string>): void => {
+      try {
+        const payload = JSON.parse(event.data) as SseProposalCreatedPayload
+        handlers.onProposalCreated?.(payload)
+      } catch (error) {
+        console.warn("Malformed SSE proposal:created payload:", error)
+      }
+    }
+
+    const handleProposalUpdated = (event: MessageEvent<string>): void => {
+      try {
+        const payload = JSON.parse(event.data) as SseProposalUpdatedPayload
+        handlers.onProposalUpdated?.(payload)
+      } catch (error) {
+        console.warn("Malformed SSE proposal:updated payload:", error)
+      }
+    }
+
     const handleError = (error: Event): void => {
       handlers.onError?.(error)
     }
@@ -295,6 +401,12 @@ export class LoreloomApiClient {
     source.addEventListener("workspace:changed", handleWorkspaceChanged)
     source.addEventListener("article:updated", handleArticleUpdated)
     source.addEventListener("history:updated", handleHistoryUpdated)
+    source.addEventListener("agent:delta", handleAgentDelta)
+    source.addEventListener("agent:tool", handleAgentTool)
+    source.addEventListener("agent:status", handleAgentStatus)
+    source.addEventListener("agent:message", handleAgentMessage)
+    source.addEventListener("proposal:created", handleProposalCreated)
+    source.addEventListener("proposal:updated", handleProposalUpdated)
     source.addEventListener("error", handleError)
 
     return () => {
@@ -303,6 +415,12 @@ export class LoreloomApiClient {
       source.removeEventListener("workspace:changed", handleWorkspaceChanged)
       source.removeEventListener("article:updated", handleArticleUpdated)
       source.removeEventListener("history:updated", handleHistoryUpdated)
+      source.removeEventListener("agent:delta", handleAgentDelta)
+      source.removeEventListener("agent:tool", handleAgentTool)
+      source.removeEventListener("agent:status", handleAgentStatus)
+      source.removeEventListener("agent:message", handleAgentMessage)
+      source.removeEventListener("proposal:created", handleProposalCreated)
+      source.removeEventListener("proposal:updated", handleProposalUpdated)
       source.removeEventListener("error", handleError)
       source.close()
     }
