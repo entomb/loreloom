@@ -1,0 +1,21 @@
+# Archived POC and local orchestrator scratch/tasks
+poc/
+.poc/
+.local/
+
+# Dependencies and build outputs
+node_modules/
+out/
+dist/
+build/
+coverage/
+.cache/
+
+# App workspace metadata if created inside repo
+.loreloom/
+
+# Logs and OS artifacts
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db
