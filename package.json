@@ -69,6 +69,7 @@
   "devDependencies": {
     "@shikijs/themes": "^4.6.0",
     "@tailwindcss/vite": "^4.3.5",
+    "@testing-library/react": "^16.3.3",
     "@types/diff": "^7.0.2",
     "@types/express": "^5.0.3",
     "@types/node": "^22.15.0",
@@ -77,6 +78,7 @@
     "@vitejs/plugin-react": "^5.2.0",
     "electron": "^45.6.0",
     "electron-builder": "^26.18.0",
+    "happy-dom": "^21.0.4",
     "oxfmt": "^0.81.0",
     "oxlint": "^1.96.0",
     "release-it": "^21.1.3",
