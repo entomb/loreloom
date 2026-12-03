@@ -798,12 +798,33 @@ export function IdeShell() {
     [activeTab, setActiveTab, workspaceController]
   )
 
+  const activeChatTarget = agentChatController.target
+
+  const handleToggleChatTargetNode = useCallback(
+    (node: BlueprintNode): void => {
+      const isAlreadyTargeted =
+        (activeChatTarget.kind === "node" || activeChatTarget.kind === "branch") && activeChatTarget.nodeId === node.id
+      if (isAlreadyTargeted) {
+        handleResetChatTarget()
+        return
+      }
+      handleSetChatTarget({ kind: "node", nodeId: node.id, title: node.title || "Untitled section" })
+    },
+    [activeChatTarget, handleResetChatTarget, handleSetChatTarget]
+  )
+
   const handleTargetNodeInChat = useCallback(
     (node: BlueprintNode): void => {
+      const isAlreadyTargeted =
+        (activeChatTarget.kind === "node" || activeChatTarget.kind === "branch") && activeChatTarget.nodeId === node.id
+      if (isAlreadyTargeted) {
+        handleResetChatTarget()
+        return
+      }
       handleSetChatTarget({ kind: "node", nodeId: node.id, title: node.title || "Untitled section" })
       focusChatComposer()
     },
-    [focusChatComposer, handleSetChatTarget]
+    [activeChatTarget, focusChatComposer, handleResetChatTarget, handleSetChatTarget]
   )
 
   const handleTargetSelection = useCallback(
@@ -1154,7 +1175,7 @@ export function IdeShell() {
       <div className="relative flex h-screen w-screen flex-col overflow-hidden bg-background text-foreground">
         {/* Top IDE Titlebar (hidden in Zen Focus Mode for distraction-free drafting) */}
         {!isZenMode ? (
-          <header className="flex h-10 shrink-0 items-center justify-between border-b border-border bg-panel px-3 select-none">
+          <header className="flex h-10 shrink-0 items-center justify-between border-b border-border/60 bg-chrome-titlebar px-3 select-none">
             <div className="flex min-w-0 items-center gap-2">
               <div className="flex items-center gap-2">
                 <span
@@ -1163,9 +1184,9 @@ export function IdeShell() {
                 >
                   L
                 </span>
-                <span className="text-xs font-semibold tracking-tight text-foreground">Loreloom</span>
+                <span className="text-[13px] font-semibold tracking-tight text-foreground">Loreloom</span>
               </div>
-              <span className="text-border-strong">/</span>
+              <span className="text-border-strong/70">/</span>
 
               <Tooltip
                 content={
@@ -1177,7 +1198,7 @@ export function IdeShell() {
                 <button
                   type="button"
                   onClick={() => setPickerOpen(true)}
-                  className="flex max-w-52 items-center gap-1.5 rounded-md border border-transparent px-1.5 py-1 font-mono text-[11px] text-muted-foreground transition-colors hover:border-border hover:bg-surface-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                  className="flex max-w-52 items-center gap-1.5 rounded-md border border-transparent px-1.5 py-1 font-mono text-[11px] text-muted-foreground/85 transition-colors hover:border-border/60 hover:bg-surface-hover/70 hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
                 >
                   <FolderOpen className="size-3 shrink-0 text-accent-warm" />
                   <span className="truncate">
@@ -1191,19 +1212,19 @@ export function IdeShell() {
             <button
               type="button"
               onClick={() => openCommandPalette("files")}
-              className="hidden h-7 w-72 items-center justify-between rounded-md border border-border bg-background/70 px-2.5 text-xs text-muted-foreground transition-colors hover:border-border-strong hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring md:flex"
+              className="hidden h-7 w-72 items-center justify-between rounded-md border border-border/60 bg-background/55 px-2.5 text-xs text-muted-foreground/85 transition-colors hover:border-border-strong hover:bg-background/80 hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring md:flex"
             >
               <span className="flex items-center gap-1.5">
                 <CommandIcon className="size-3" />
                 <span>Go to file or command...</span>
               </span>
               <span className="flex items-center gap-1">
-                <kbd className="rounded border border-border bg-muted px-1 py-0.5 font-mono text-[10px]">⌘P</kbd>
-                <kbd className="rounded border border-border bg-muted px-1 py-0.5 font-mono text-[10px]">⌘K</kbd>
+                <kbd className="rounded border border-border/60 bg-muted/80 px-1 py-0.5 font-mono text-[10px]">⌘P</kbd>
+                <kbd className="rounded border border-border/60 bg-muted/80 px-1 py-0.5 font-mono text-[10px]">⌘K</kbd>
               </span>
             </button>
 
-            <div className="flex items-center gap-1">
+            <div className="flex items-center gap-1 text-muted-foreground/75">
               <Tooltip content={isExplorerCollapsed ? "Show Left Sidebar (⌘B)" : "Hide Left Sidebar (⌘B)"}>
                 <Button
                   variant="ghost"
@@ -1211,7 +1232,7 @@ export function IdeShell() {
                   aria-label="Toggle Left sidebar"
                   aria-pressed={!isExplorerCollapsed}
                   onClick={toggleExplorer}
-                  className={cn(!isExplorerCollapsed && "bg-surface-hover/70 text-foreground")}
+                  className={cn(!isExplorerCollapsed && "bg-surface-hover/55 text-foreground")}
                 >
                   <PanelLeft className="size-3.5" />
                 </Button>
@@ -1224,7 +1245,7 @@ export function IdeShell() {
                   aria-label="Toggle Chat panel"
                   aria-pressed={!isChatCollapsed}
                   onClick={toggleChat}
-                  className={cn(!isChatCollapsed && "bg-surface-hover/70 text-foreground")}
+                  className={cn(!isChatCollapsed && "bg-surface-hover/55 text-foreground")}
                 >
                   <PanelRight className="size-3.5" />
                 </Button>
@@ -1367,6 +1388,7 @@ export function IdeShell() {
                   proposalError={agentChatController.proposalError}
                   isAgentReady={agentChatController.agentStatus?.state === "ready"}
                   isAgentBusy={agentChatController.isBusy || agentChatController.isSending}
+                  activeChatTarget={activeChatTarget}
                   externalJumpTarget={externalJumpTarget}
                   onSelectTab={filePath => void handleSelectFile(filePath)}
                   onCloseTab={handleCloseTab}
@@ -1390,6 +1412,8 @@ export function IdeShell() {
                   onReviseProposal={handleReviseProposal}
                   onClearProposalError={handleClearProposalError}
                   onTargetNodeInChat={handleTargetNodeInChat}
+                  onToggleChatTargetNode={handleToggleChatTargetNode}
+                  onResetChatTarget={handleResetChatTarget}
                   onGenerateSection={handleGenerateSection}
                   onGenerateBranch={handleGenerateBranch}
                   onGenerateAll={handleGenerateAll}
@@ -1515,7 +1539,7 @@ export function IdeShell() {
 
         {/* Interactive Bottom Status Bar */}
         {!isZenMode ? (
-          <footer className="flex h-7 shrink-0 items-center justify-between gap-2 border-t border-border bg-panel px-2.5 font-mono text-[10px] text-muted-foreground select-none">
+          <footer className="flex h-7 shrink-0 items-center justify-between gap-2 border-t border-border/60 bg-chrome-titlebar px-2.5 font-mono text-[10px] text-muted-foreground/85 select-none">
             {/* Left Group: Connection, Host Runtime, Workspace & Git History */}
             <div className="flex min-w-0 items-center gap-2">
               <Tooltip content={`Local studio · 127.0.0.1${health ? ` · v${health.version}` : ""}`} side="top">

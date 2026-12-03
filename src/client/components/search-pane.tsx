@@ -200,8 +200,8 @@ export function SearchPane({
   return (
     <aside className="flex h-full flex-col bg-panel text-foreground select-none">
       {/* Search Header */}
-      <div className="flex h-9 shrink-0 items-center justify-between gap-1 border-b border-border px-2.5">
-        <span className="truncate pl-0.5 text-[11px] font-semibold tracking-[0.08em] text-muted-foreground uppercase">
+      <div className="flex h-9 shrink-0 items-center justify-between gap-1 border-b border-border/60 px-2.5">
+        <span className="truncate pl-0.5 text-[11px] font-semibold tracking-[0.08em] text-muted-foreground/85 uppercase">
           Search
         </span>
 
@@ -248,8 +248,8 @@ export function SearchPane({
       ) : (
         <>
           {/* Search Input & Case Toggle */}
-          <div className="shrink-0 border-b border-border p-2.5">
-            <div className="flex items-center gap-1 rounded-md border border-border bg-background/80 px-2 py-1 focus-within:border-accent-warm/60 focus-within:ring-1 focus-within:ring-ring/40">
+          <div className="shrink-0 border-b border-border/60 p-2.5">
+            <div className="flex items-center gap-1 rounded-md border border-border/60 bg-background/75 px-2 py-1 focus-within:border-accent-warm/60 focus-within:ring-1 focus-within:ring-ring/40">
               {isSearching ? (
                 <Loader2 className="size-3.5 shrink-0 animate-spin text-accent-warm" />
               ) : (

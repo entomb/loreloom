@@ -123,7 +123,7 @@ export function EditorTabs({
   const isAlreadyAttached = (tabPath: string): boolean => attachedContextPaths.includes(tabPath)
 
   return (
-    <div className="relative flex h-9 shrink-0 items-stretch border-b border-border bg-panel select-none">
+    <div className="relative flex h-9 shrink-0 items-stretch border-b border-border/60 bg-chrome-tabs select-none">
       {/* Scrollable Tab Strip */}
       <div
         role="tablist"
@@ -157,10 +157,10 @@ export function EditorTabs({
                 setContextMenuState({ path: tabPath, x: event.clientX, y: event.clientY })
               }}
               className={cn(
-                "group relative flex max-w-56 shrink-0 items-center border-r border-border transition-colors",
+                "group relative flex max-w-56 shrink-0 items-center border-r border-border/55 transition-colors",
                 isActive
-                  ? "bg-background text-foreground"
-                  : "bg-panel text-muted-foreground hover:bg-surface-hover/65 hover:text-foreground"
+                  ? "bg-background font-medium text-foreground shadow-xs"
+                  : "bg-chrome-tabs font-normal text-muted-foreground/80 hover:bg-surface-hover/55 hover:text-foreground"
               )}
             >
               {isActive ? (
@@ -230,7 +230,7 @@ export function EditorTabs({
       </div>
 
       {/* Right-Edge Overflow Switcher & Tab Actions Menu */}
-      <div className="flex shrink-0 items-center border-l border-border bg-panel px-1">
+      <div className="flex shrink-0 items-center border-l border-border/60 bg-chrome-tabs px-1">
         <Menu>
           <Tooltip content="Open Tabs & Tab Actions" side="bottom">
             <MenuTrigger

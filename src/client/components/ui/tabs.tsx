@@ -10,7 +10,7 @@ export function TabsList({ className, ...props }: ComponentProps<typeof BaseTabs
   return (
     <BaseTabs.List
       className={cn(
-        "relative inline-flex items-center gap-0.5 rounded-md bg-muted/80 p-0.5 border border-border/80",
+        "relative inline-flex items-center gap-0.5 rounded-md border border-border/60 bg-panel/90 p-0.5",
         className
       )}
       {...props}
@@ -22,9 +22,9 @@ export function TabsTrigger({ className, ...props }: ComponentProps<typeof BaseT
   return (
     <BaseTabs.Tab
       className={cn(
-        "inline-flex items-center justify-center gap-1.5 rounded-[5px] px-2.5 py-1 text-xs font-medium text-muted-foreground transition-colors outline-none",
+        "inline-flex items-center justify-center gap-1.5 rounded-[5px] border border-transparent px-2.5 py-1 text-xs font-medium text-muted-foreground/85 transition-colors outline-none",
         "hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring",
-        "data-[active]:bg-surface data-[active]:text-foreground data-[active]:shadow-xs",
+        "data-[active]:border-border/60 data-[active]:bg-surface data-[active]:text-foreground data-[active]:shadow-xs",
         className
       )}
       {...props}

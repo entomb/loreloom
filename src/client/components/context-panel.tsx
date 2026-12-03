@@ -164,10 +164,10 @@ export function ContextPanel({
 
   return (
     <section aria-label="Attached context" className="shrink-0 px-3 pb-3 pt-2">
-      <Separator className="mb-2.5" />
+      <Separator className="mb-2.5 bg-border/60" />
 
       <div className="mb-1.5 flex items-center justify-between gap-1">
-        <span className="flex min-w-0 items-center gap-1.5 text-[11px] font-semibold tracking-[0.08em] text-muted-foreground uppercase">
+        <span className="flex min-w-0 items-center gap-1.5 text-[11px] font-semibold tracking-[0.08em] text-muted-foreground/85 uppercase">
           <BookMarked className="size-3 shrink-0 text-accent-warm" />
           <span className="truncate">Attached Context</span>
         </span>
@@ -266,7 +266,7 @@ export function ContextPanel({
                       ? `${entryPath}/ — ${count} Markdown ${count === 1 ? "file" : "files"}`
                       : entryPath
                 }
-                className="group flex items-center justify-between gap-1.5 rounded-md border border-border/80 bg-background/60 px-2 py-1 text-[11px] transition-colors hover:border-border-strong hover:bg-surface-hover/60"
+                className="group flex items-center justify-between gap-1.5 rounded-md border border-border/55 bg-background/45 px-2 py-1 text-[11px] transition-colors hover:border-border-strong hover:bg-surface-hover/60"
               >
                 <span className="flex min-w-0 items-center gap-1.5">
                   {kind === "missing" ? (

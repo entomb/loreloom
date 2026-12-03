@@ -1,16 +1,9 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react"
-import type { DragEvent } from "react"
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
+import type { DragEvent, TextareaHTMLAttributes } from "react"
 import Markdown from "react-markdown"
 import remarkGfm from "remark-gfm"
-import {
-  dragAndDropFeature,
-  expandAllFeature,
-  hotkeysCoreFeature,
-  isOrderedDragTarget,
-  selectionFeature,
-  syncDataLoaderFeature,
-} from "@headless-tree/core"
-import type { DragTarget, ItemInstance } from "@headless-tree/core"
+import { expandAllFeature, hotkeysCoreFeature, selectionFeature, syncDataLoaderFeature } from "@headless-tree/core"
+import type { ItemInstance } from "@headless-tree/core"
 import { useTree } from "@headless-tree/react"
 import {
   AlertTriangle,
@@ -18,6 +11,7 @@ import {
   ArrowLeftToLine,
   ArrowRightToLine,
   ArrowUpRight,
+  Check,
   ChevronDown,
   ChevronRight,
   ChevronsDownUp,
@@ -38,6 +32,7 @@ import {
   RefreshCw,
   RotateCcw,
   Sparkles,
+  Target,
   Trash2,
   Wand2,
   X,
@@ -45,6 +40,7 @@ import {
 import type { ArticleSidecarResponse, ReorderDraftResponse, WorkspaceFileResponse } from "@shared/api-contracts"
 import type {
   BlueprintNode,
+  ChatTarget,
   EditProposal,
   NodeStatus,
   ParsedMarkdownSection,
@@ -52,16 +48,39 @@ import type {
 } from "@shared/domain-types"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { Menu, MenuContent, MenuItem, MenuTrigger } from "@/components/ui/menu"
+import {
+  Menu,
+  MenuContent,
+  MenuGroup,
+  MenuGroupLabel,
+  MenuItem,
+  MenuSeparator,
+  MenuTrigger,
+} from "@/components/ui/menu"
 import { Tooltip } from "@/components/ui/tooltip"
+import {
+  MAX_BLUEPRINT_DEPTH,
+  applyBlueprintDropIntent,
+  buildBlueprintChildrenMap,
+  canDropAtBlueprintRoot,
+  computeBlueprintDropIntent,
+  countBlueprintDescendants,
+  getBlueprintNodeDepth,
+  getBlueprintSubtreeHeight,
+  isBlueprintDescendant,
+  moveBlueprintNodes,
+  normalizeBlueprintTree,
+} from "@/lib/blueprint-dnd"
+import type { BlueprintDropIntent } from "@/lib/blueprint-dnd"
 import { cn } from "@/lib/utils"
 
 const ROOT_ITEM_ID = "__blueprint_root__"
-// Depth 0 maps to H2; depth 4 maps to H6.
-const MAX_TREE_DEPTH = 4
 const TREE_INDENT_PX = 24
 const TREE_RAIL_OFFSET_PX = 10
 const TEXT_SAVE_DEBOUNCE_MS = 550
+const AUTO_EXPAND_HOVER_MS = 450
+const JUMP_HIGHLIGHT_MS = 1600
+const DRAG_DATA_MIME = "application/x-loreloom-blueprint-node"
 
 type BlueprintStatusFilter = "all" | "empty" | "stale" | "synced" | "unlinked" | "draft"
 
@@ -78,6 +97,7 @@ export interface BlueprintTreeProps {
   isReconciling: boolean
   error: string | null
   focusedNodeId?: string | null
+  activeChatTarget?: ChatTarget
   pendingProposals?: EditProposal[]
   isAgentReady?: boolean
   isAgentBusy?: boolean
@@ -88,6 +108,8 @@ export interface BlueprintTreeProps {
   onDraftReordered: (file: WorkspaceFileResponse) => void
   onJumpToDraftSection: (item: SectionGutterItem) => void
   onTargetNodeInChat?: (node: BlueprintNode) => void
+  onToggleChatTargetNode?: (node: BlueprintNode) => void
+  onResetChatTarget?: () => void
   onGenerateSection?: (node: BlueprintNode, headingLevel: number) => Promise<void>
   onGenerateBranch?: (rootNode: BlueprintNode, branchNodes: BlueprintGenerationNode[]) => Promise<void>
   onGenerateAll?: (targetNodes: BlueprintGenerationNode[]) => Promise<void>
@@ -109,12 +131,12 @@ const STATUS_STYLE: Record<NodeStatus, { label: string; className: string; title
   },
   draft: {
     label: "draft",
-    className: "border-border bg-surface text-foreground",
+    className: "border-border/70 bg-background/70 text-foreground",
     title: "Draft prose in progress",
   },
   empty: {
     label: "empty",
-    className: "border-border/80 bg-muted text-muted-foreground",
+    className: "border-border/60 bg-muted/70 text-muted-foreground",
     title: "Planned section with no prose yet",
   },
   stale: {
@@ -127,6 +149,140 @@ const STATUS_STYLE: Record<NodeStatus, { label: string; className: string; title
     className: "border-destructive/40 bg-destructive/10 text-destructive",
     title: "Heading missing from Markdown — prompt preserved",
   },
+}
+
+interface AutoGrowTextareaProps extends Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, "rows"> {
+  value: string
+  minRows?: number
+}
+
+/**
+ * Flush auto-growing textarea that tracks exact scrollHeight across mount, value edits,
+ * card expand transitions, and container width resizes without inner scrollbars.
+ */
+function AutoGrowTextarea({ value, minRows = 1, className, ...props }: AutoGrowTextareaProps) {
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null)
+
+  const syncHeight = useCallback(() => {
+    const el = textareaRef.current
+    if (!el) {
+      return
+    }
+    el.style.height = "auto"
+    el.style.height = `${el.scrollHeight}px`
+  }, [])
+
+  useLayoutEffect(() => {
+    const el = textareaRef.current
+    if (!el) {
+      return
+    }
+    // Re-measure whenever the controlled string value updates.
+    if (el.value !== value) {
+      el.value = value
+    }
+    el.style.height = "auto"
+    el.style.height = `${el.scrollHeight}px`
+  }, [value])
+
+  useEffect(() => {
+    const el = textareaRef.current
+    if (!el || typeof ResizeObserver === "undefined") {
+      return
+    }
+    const observer = new ResizeObserver(() => {
+      syncHeight()
+    })
+    observer.observe(el)
+    return () => {
+      observer.disconnect()
+    }
+  }, [syncHeight])
+
+  return (
+    <textarea
+      ref={textareaRef}
+      rows={minRows}
+      value={value}
+      className={cn(
+        "block w-full resize-none overflow-hidden border-0 bg-transparent p-0 shadow-none focus:ring-0 focus:outline-none",
+        className
+      )}
+      {...props}
+    />
+  )
+}
+
+/**
+ * Builds an off-screen full-card drag ghost styled with active theme CSS custom properties
+ * so dragging a handle previews a sleek section card rectangle instead of a tiny grip icon.
+ */
+function createBlueprintDragGhost(params: {
+  headingLevel: number
+  title: string
+  descendantCount: number
+  cardWidth: number
+}): HTMLDivElement {
+  const { headingLevel, title, descendantCount, cardWidth } = params
+  const ghost = document.createElement("div")
+  const clampedWidth = Math.max(220, Math.min(Math.round(cardWidth), 420))
+
+  ghost.style.position = "fixed"
+  ghost.style.top = "-1000px"
+  ghost.style.left = "-1000px"
+  ghost.style.width = `${clampedWidth}px`
+  ghost.style.pointerEvents = "none"
+  ghost.style.zIndex = "9999"
+  ghost.style.display = "flex"
+  ghost.style.alignItems = "center"
+  ghost.style.gap = "8px"
+  ghost.style.padding = "10px 12px"
+  ghost.style.borderRadius = "8px"
+  ghost.style.border = "1.5px solid var(--accent-warm)"
+  ghost.style.backgroundColor = "var(--surface)"
+  ghost.style.color = "var(--foreground)"
+  ghost.style.boxShadow = "var(--shadow-elevated)"
+  ghost.style.fontFamily = "var(--font-sans)"
+
+  const levelBadge = document.createElement("span")
+  levelBadge.textContent = `H${headingLevel}`
+  levelBadge.style.flexShrink = "0"
+  levelBadge.style.padding = "2px 6px"
+  levelBadge.style.borderRadius = "4px"
+  levelBadge.style.border = "1px solid var(--border-strong)"
+  levelBadge.style.backgroundColor = "var(--muted)"
+  levelBadge.style.color = "var(--muted-foreground)"
+  levelBadge.style.fontFamily = "var(--font-mono)"
+  levelBadge.style.fontSize = "10px"
+  levelBadge.style.fontWeight = "600"
+  ghost.append(levelBadge)
+
+  const titleEl = document.createElement("span")
+  titleEl.textContent = title.trim() || "Untitled section"
+  titleEl.style.flex = "1"
+  titleEl.style.minWidth = "0"
+  titleEl.style.overflow = "hidden"
+  titleEl.style.textOverflow = "ellipsis"
+  titleEl.style.whiteSpace = "nowrap"
+  titleEl.style.fontSize = "13px"
+  titleEl.style.fontWeight = "500"
+  ghost.append(titleEl)
+
+  if (descendantCount > 0) {
+    const nestedPill = document.createElement("span")
+    nestedPill.textContent = `+${descendantCount} nested`
+    nestedPill.style.flexShrink = "0"
+    nestedPill.style.padding = "2px 6px"
+    nestedPill.style.borderRadius = "9999px"
+    nestedPill.style.backgroundColor = "var(--accent-warm-soft)"
+    nestedPill.style.color = "var(--accent-warm)"
+    nestedPill.style.fontFamily = "var(--font-mono)"
+    nestedPill.style.fontSize = "10px"
+    nestedPill.style.fontWeight = "600"
+    ghost.append(nestedPill)
+  }
+
+  return ghost
 }
 
 function countWords(text: string): number {
@@ -217,191 +373,44 @@ function createNodeId(): string {
 }
 
 function buildTreeIndex(nodes: readonly BlueprintNode[]): Map<string, TreeNodeRecord> {
-  const validIds = new Set(nodes.map(node => node.id))
-  const byParent = new Map<string | null, BlueprintNode[]>()
-
-  for (const node of nodes) {
-    const parentId = node.parentId !== null && validIds.has(node.parentId) ? node.parentId : null
-    const list = byParent.get(parentId) ?? []
-    list.push(node)
-    byParent.set(parentId, list)
-  }
-
-  for (const list of byParent.values()) {
-    list.sort((a, b) => a.order - b.order)
-  }
-
+  const childrenMap = buildBlueprintChildrenMap(nodes)
   const map = new Map<string, TreeNodeRecord>()
   map.set(ROOT_ITEM_ID, {
     id: ROOT_ITEM_ID,
     node: null,
-    childrenIds: (byParent.get(null) ?? []).map(node => node.id),
+    childrenIds: childrenMap.get(null) ?? [],
   })
 
   for (const node of nodes) {
     map.set(node.id, {
       id: node.id,
       node,
-      childrenIds: (byParent.get(node.id) ?? []).map(child => child.id),
+      childrenIds: childrenMap.get(node.id) ?? [],
     })
   }
 
   return map
 }
 
-function normalizeBlueprintTree(nodes: readonly BlueprintNode[]): BlueprintNode[] {
-  const validIds = new Set(nodes.map(node => node.id))
-  const byParent = new Map<string | null, BlueprintNode[]>()
-
-  for (const node of nodes) {
-    const parentId = node.parentId !== null && validIds.has(node.parentId) ? node.parentId : null
-    const list = byParent.get(parentId) ?? []
-    list.push(node)
-    byParent.set(parentId, list)
+function isSameDropIntent(a: BlueprintDropIntent | null, b: BlueprintDropIntent | null): boolean {
+  if (a === b) {
+    return true
   }
-
-  for (const list of byParent.values()) {
-    list.sort((a, b) => a.order - b.order)
+  if (!a || !b) {
+    return false
   }
-
-  const result: BlueprintNode[] = []
-  const visited = new Set<string>()
-
-  const visit = (parentId: string | null): void => {
-    const siblings = byParent.get(parentId) ?? []
-    siblings.forEach((node, index) => {
-      if (visited.has(node.id)) {
-        return
-      }
-      visited.add(node.id)
-      result.push({
-        ...node,
-        parentId,
-        order: index,
-      })
-      visit(node.id)
-    })
-  }
-
-  visit(null)
-  return result
-}
-
-function isDescendant(
-  candidateId: string | null,
-  ancestorId: string,
-  byId: ReadonlyMap<string, BlueprintNode>
-): boolean {
-  let cursor = candidateId
-  const seen = new Set<string>()
-  while (cursor !== null) {
-    if (cursor === ancestorId) {
-      return true
-    }
-    if (seen.has(cursor)) {
-      break
-    }
-    seen.add(cursor)
-    cursor = byId.get(cursor)?.parentId ?? null
-  }
-  return false
-}
-
-function getNodeDepth(nodeId: string | null, byId: ReadonlyMap<string, BlueprintNode>): number {
-  if (nodeId === null) {
-    return -1
-  }
-  let depth = 0
-  let cursor = byId.get(nodeId)?.parentId ?? null
-  const seen = new Set<string>([nodeId])
-  while (cursor !== null && byId.has(cursor) && !seen.has(cursor)) {
-    seen.add(cursor)
-    depth += 1
-    cursor = byId.get(cursor)?.parentId ?? null
-  }
-  return depth
-}
-
-function getSubtreeHeight(nodeId: string, indexMap: ReadonlyMap<string, TreeNodeRecord>): number {
-  const children = indexMap.get(nodeId)?.childrenIds ?? []
-  if (children.length === 0) {
-    return 0
-  }
-  let maxChildHeight = 0
-  for (const childId of children) {
-    maxChildHeight = Math.max(maxChildHeight, 1 + getSubtreeHeight(childId, indexMap))
-  }
-  return maxChildHeight
-}
-
-function moveNodesInTree(params: {
-  nodes: readonly BlueprintNode[]
-  movedIds: readonly string[]
-  targetParentId: string | null
-  insertionIndex?: number
-}): BlueprintNode[] {
-  const { nodes, movedIds, targetParentId, insertionIndex } = params
-  const movedSet = new Set(movedIds)
-  const byId = new Map(nodes.map(node => [node.id, node]))
-
-  const orderedMoved = movedIds.map(id => byId.get(id)).filter((node): node is BlueprintNode => node !== undefined)
-
-  if (orderedMoved.length === 0) {
-    return [...nodes]
-  }
-
-  // Group all remaining (unmoved) siblings by parentId in current order.
-  const siblingsByParent = new Map<string | null, BlueprintNode[]>()
-  for (const node of normalizeBlueprintTree(nodes)) {
-    if (movedSet.has(node.id)) {
-      continue
-    }
-    const list = siblingsByParent.get(node.parentId) ?? []
-    list.push(node)
-    siblingsByParent.set(node.parentId, list)
-  }
-
-  const targetSiblings = [...(siblingsByParent.get(targetParentId) ?? [])]
-
-  // When reordering within the same parent, adjust insertionIndex for items removed before it.
-  let adjustedIndex = insertionIndex === undefined ? targetSiblings.length : insertionIndex
-  if (insertionIndex !== undefined) {
-    const originalTargetSiblings = normalizeBlueprintTree(nodes).filter(node => node.parentId === targetParentId)
-    let removedBefore = 0
-    for (let idx = 0; idx < Math.min(insertionIndex, originalTargetSiblings.length); idx += 1) {
-      const sibling = originalTargetSiblings[idx]
-      if (sibling && movedSet.has(sibling.id)) {
-        removedBefore += 1
-      }
-    }
-    adjustedIndex = Math.max(0, Math.min(targetSiblings.length, insertionIndex - removedBefore))
-  }
-
-  const reparentedMoved = orderedMoved.map(node => ({
-    ...node,
-    parentId: targetParentId,
-  }))
-  targetSiblings.splice(adjustedIndex, 0, ...reparentedMoved)
-  siblingsByParent.set(targetParentId, targetSiblings)
-
-  const updated: BlueprintNode[] = []
-  for (const [parentId, siblings] of siblingsByParent.entries()) {
-    siblings.forEach((node, index) => {
-      updated.push({
-        ...node,
-        parentId,
-        order: index,
-      })
-    })
-  }
-
-  return normalizeBlueprintTree(updated)
+  return (
+    a.targetNodeId === b.targetNodeId &&
+    a.position === b.position &&
+    a.targetParentId === b.targetParentId &&
+    a.insertionIndex === b.insertionIndex
+  )
 }
 
 /**
- * Interactive Blueprint Tree built on @headless-tree/react with drag-and-drop sibling reordering
- * and nesting/unnesting (`A -> (B, C)`), keyboard navigation, inline title & prompt editing,
- * thesis editing, deterministic Draft order sync, and `unlinked` auto-recovery controls.
+ * Interactive Blueprint Tree built on @headless-tree/react with a full-card drag-ghost sorter,
+ * unambiguous target/diff border grammar, flush auto-growing prompt fields, double-click handle
+ * collapse/expand, ghost "Add section" footer card, and deterministic Draft order sync.
  */
 export function BlueprintTree({
   article,
@@ -411,6 +420,7 @@ export function BlueprintTree({
   isReconciling,
   error,
   focusedNodeId,
+  activeChatTarget,
   pendingProposals = [],
   isAgentReady = false,
   isAgentBusy = false,
@@ -421,6 +431,8 @@ export function BlueprintTree({
   onDraftReordered,
   onJumpToDraftSection,
   onTargetNodeInChat,
+  onToggleChatTargetNode,
+  onResetChatTarget,
   onGenerateSection,
   onGenerateBranch,
   onGenerateAll,
@@ -432,13 +444,20 @@ export function BlueprintTree({
   const [collapsedPrompts, setCollapsedPrompts] = useState<Set<string>>(() => new Set())
   const [expandedProsePreviews, setExpandedProsePreviews] = useState<Set<string>>(() => new Set())
   const [statusFilter, setStatusFilter] = useState<BlueprintStatusFilter>("all")
-  const [pendingFocusTitleId, setPendingFocusTitleId] = useState<string | null>(null)
+  const [clearedJumpNodeId, setClearedJumpNodeId] = useState<string | null>(null)
+  const [draggingNodeId, setDraggingNodeId] = useState<string | null>(null)
+  const [dropIntent, setDropIntent] = useState<BlueprintDropIntent | null>(null)
   const [isRootDropOver, setIsRootDropOver] = useState(false)
   const [hasUnsavedText, setHasUnsavedText] = useState(false)
 
   const localNodesRef = useRef(localNodes)
   const localThesisRef = useRef(localThesis)
   const isFilteredRef = useRef(false)
+  const pendingFocusTitleIdRef = useRef<string | null>(null)
+  const draggingNodeIdRef = useRef<string | null>(null)
+  const dropIntentRef = useRef<BlueprintDropIntent | null>(null)
+  const dragGhostRef = useRef<HTMLDivElement | null>(null)
+  const autoExpandTimerRef = useRef<number | null>(null)
   const articleFilePathRef = useRef(article.sidecar.filePath)
   const saveTimerRef = useRef<number | null>(null)
   const pendingTextSaveRef = useRef(false)
@@ -453,6 +472,14 @@ export function BlueprintTree({
     isFilteredRef.current = isFiltered
   }, [isFiltered, localNodes, localThesis])
 
+  useEffect(() => {
+    draggingNodeIdRef.current = draggingNodeId
+  }, [draggingNodeId])
+
+  useEffect(() => {
+    dropIntentRef.current = dropIntent
+  }, [dropIntent])
+
   const clearSaveTimer = useCallback(() => {
     if (saveTimerRef.current !== null) {
       window.clearTimeout(saveTimerRef.current)
@@ -460,11 +487,36 @@ export function BlueprintTree({
     }
   }, [])
 
+  const clearAutoExpandTimer = useCallback(() => {
+    if (autoExpandTimerRef.current !== null) {
+      window.clearTimeout(autoExpandTimerRef.current)
+      autoExpandTimerRef.current = null
+    }
+  }, [])
+
+  const cleanupDragGhost = useCallback(() => {
+    if (dragGhostRef.current) {
+      dragGhostRef.current.remove()
+      dragGhostRef.current = null
+    }
+  }, [])
+
+  const resetDragState = useCallback(() => {
+    clearAutoExpandTimer()
+    cleanupDragGhost()
+    draggingNodeIdRef.current = null
+    dropIntentRef.current = null
+    setDraggingNodeId(null)
+    setDropIntent(null)
+    setIsRootDropOver(false)
+  }, [cleanupDragGhost, clearAutoExpandTimer])
+
   // Sync local blueprint state when switching articles or receiving fresh server reconciliation updates.
   useEffect(() => {
     const switchedArticle = article.sidecar.filePath !== articleFilePathRef.current
     if (switchedArticle) {
       clearSaveTimer()
+      resetDragState()
       pendingTextSaveRef.current = false
       articleFilePathRef.current = article.sidecar.filePath
       setHasUnsavedText(false)
@@ -482,10 +534,17 @@ export function BlueprintTree({
 
     setLocalNodes(normalizeBlueprintTree(article.sidecar.nodes))
     setLocalThesis(article.sidecar.thesis)
-  }, [article.sidecar.filePath, article.sidecar.nodes, article.sidecar.thesis, clearSaveTimer])
+  }, [article.sidecar.filePath, article.sidecar.nodes, article.sidecar.thesis, clearSaveTimer, resetDragState])
 
-  // Clear pending debounce timers on unmount.
-  useEffect(() => clearSaveTimer, [clearSaveTimer])
+  // Clean up debounce timers and transient drag DOM artifacts on unmount.
+  useEffect(
+    () => () => {
+      clearSaveTimer()
+      clearAutoExpandTimer()
+      cleanupDragGhost()
+    },
+    [cleanupDragGhost, clearAutoExpandTimer, clearSaveTimer]
+  )
 
   const persistNow = useCallback(
     async (nodesToSave: BlueprintNode[], thesisToSave: string): Promise<void> => {
@@ -518,6 +577,7 @@ export function BlueprintTree({
     void persistNow(localNodesRef.current, localThesisRef.current)
   }, [persistNow])
 
+  const childrenById = useMemo(() => buildBlueprintChildrenMap(localNodes), [localNodes])
   const indexMap = useMemo(() => buildTreeIndex(localNodes), [localNodes])
   const nodeById = useMemo(() => new Map(localNodes.map(node => [node.id, node])), [localNodes])
   const gutterByNodeId = useMemo(
@@ -536,7 +596,7 @@ export function BlueprintTree({
 
   const collectBranchEntries = useCallback((rootId: string): BlueprintGenerationNode[] => {
     const currentNodes = normalizeBlueprintTree(localNodesRef.current)
-    const currentIndex = buildTreeIndex(currentNodes)
+    const currentChildren = buildBlueprintChildrenMap(currentNodes)
     const currentById = new Map(currentNodes.map(node => [node.id, node]))
     const entries: BlueprintGenerationNode[] = []
 
@@ -545,9 +605,9 @@ export function BlueprintTree({
       if (!node) {
         return
       }
-      const depth = Math.max(0, getNodeDepth(id, currentById))
+      const depth = Math.max(0, getBlueprintNodeDepth(id, currentById))
       entries.push({ node, headingLevel: Math.min(6, depth + 2) })
-      for (const childId of currentIndex.get(id)?.childrenIds ?? []) {
+      for (const childId of currentChildren.get(id) ?? []) {
         visit(childId)
       }
     }
@@ -604,7 +664,7 @@ export function BlueprintTree({
       .filter(node => node.status === "empty" || node.status === "stale" || node.status === "unlinked")
       .map(node => ({
         node,
-        headingLevel: Math.min(6, Math.max(0, getNodeDepth(node.id, byId)) + 2),
+        headingLevel: Math.min(6, Math.max(0, getBlueprintNodeDepth(node.id, byId)) + 2),
       }))
     if (candidates.length === 0) {
       return
@@ -623,66 +683,13 @@ export function BlueprintTree({
     const byId = new Map(ordered.map(node => [node.id, node]))
     const entries: BlueprintGenerationNode[] = ordered.map(node => ({
       node,
-      headingLevel: Math.min(6, Math.max(0, getNodeDepth(node.id, byId)) + 2),
+      headingLevel: Math.min(6, Math.max(0, getBlueprintNodeDepth(node.id, byId)) + 2),
     }))
     if (entries.length < 2) {
       return
     }
     await onSmoothTransitions(entries)
   }, [onSmoothTransitions, persistNow])
-
-  const canDropItems = useCallback(
-    (items: ItemInstance<TreeNodeRecord>[], target: DragTarget<TreeNodeRecord>): boolean => {
-      if (isFilteredRef.current || items.length === 0) {
-        return false
-      }
-      const targetId = target.item.getId()
-      const targetParentId = targetId === ROOT_ITEM_ID ? null : targetId
-      const targetParentDepth = getNodeDepth(targetParentId, nodeById)
-
-      return items.every(item => {
-        const draggedId = item.getId()
-        if (draggedId === ROOT_ITEM_ID || draggedId === targetParentId) {
-          return false
-        }
-        if (isDescendant(targetParentId, draggedId, nodeById)) {
-          return false
-        }
-        const subtreeHeight = getSubtreeHeight(draggedId, indexMap)
-        const nextDepth = targetParentDepth + 1
-        return nextDepth + subtreeHeight <= MAX_TREE_DEPTH
-      })
-    },
-    [indexMap, nodeById]
-  )
-
-  const handleDrop = useCallback(
-    async (items: ItemInstance<TreeNodeRecord>[], target: DragTarget<TreeNodeRecord>) => {
-      if (!canDropItems(items, target)) {
-        return
-      }
-      const draggedIds = items.map(item => item.getId())
-      const targetId = target.item.getId()
-      const targetParentId = targetId === ROOT_ITEM_ID ? null : targetId
-      const insertionIndex = isOrderedDragTarget(target) ? target.insertionIndex : undefined
-
-      const nextNodes = moveNodesInTree({
-        nodes: localNodesRef.current,
-        movedIds: draggedIds,
-        targetParentId,
-        insertionIndex,
-      })
-      localNodesRef.current = nextNodes
-      setLocalNodes(nextNodes)
-
-      if (!isOrderedDragTarget(target) && targetId !== ROOT_ITEM_ID && !target.item.isExpanded()) {
-        target.item.expand()
-      }
-
-      await persistNow(nextNodes, localThesisRef.current)
-    },
-    [canDropItems, persistNow]
-  )
 
   const tree = useTree<TreeNodeRecord>({
     rootItemId: ROOT_ITEM_ID,
@@ -698,15 +705,8 @@ export function BlueprintTree({
     getItemName: item => item.getItemData().node?.title ?? "Untitled section",
     // Every blueprint node can host nested child subsections (`A -> (B, C)`).
     isItemFolder: () => true,
-    canReorder: true,
-    reorderAreaPercentage: 0.28,
-    seperateDragHandle: true,
-    openOnDropDelay: 400,
-    canDrag: items => !isFilteredRef.current && items.length > 0 && items.every(item => item.getId() !== ROOT_ITEM_ID),
-    canDrop: canDropItems,
-    onDrop: handleDrop,
     indent: TREE_INDENT_PX,
-    features: [syncDataLoaderFeature, selectionFeature, hotkeysCoreFeature, dragAndDropFeature, expandAllFeature],
+    features: [syncDataLoaderFeature, selectionFeature, hotkeysCoreFeature, expandAllFeature],
   })
 
   // Rebuild headless-tree whenever the blueprint node hierarchy changes and keep parent sections expanded by default.
@@ -721,20 +721,15 @@ export function BlueprintTree({
     }
   }, [article.sidecar.filePath, indexMap, localNodes.length, tree])
 
-  // Auto-focus newly added node titles cleanly.
-  useEffect(() => {
-    if (!pendingFocusTitleId) {
-      return
+  const items = tree.getItems()
+  const visibleItems = useMemo(() => {
+    if (!isFiltered) {
+      return items
     }
-    const input = titleInputRefs.current.get(pendingFocusTitleId)
-    if (input) {
-      input.focus()
-      input.select()
-      setPendingFocusTitleId(null)
-    }
-  }, [pendingFocusTitleId])
+    return items.filter(item => item.getItemData().node?.status === statusFilter)
+  }, [isFiltered, items, statusFilter])
 
-  // Scroll to and highlight a node when jumping from the Draft section gutter.
+  // Scroll to and briefly highlight a node when jumping from the Draft section gutter without leaving a stuck border.
   useEffect(() => {
     if (!focusedNodeId) {
       return
@@ -743,13 +738,37 @@ export function BlueprintTree({
     if (card) {
       card.scrollIntoView({ behavior: "smooth", block: "center" })
     }
+    const timer = window.setTimeout(() => {
+      setClearedJumpNodeId(focusedNodeId)
+    }, JUMP_HIGHLIGHT_MS)
+    return () => {
+      window.clearTimeout(timer)
+    }
   }, [focusedNodeId])
+
+  // Auto-expand collapsed target parent after hovering the middle nest zone briefly during drag.
+  useEffect(() => {
+    clearAutoExpandTimer()
+    if (!dropIntent || dropIntent.position !== "inside") {
+      return
+    }
+    const targetItem = tree.getItemInstance(dropIntent.targetNodeId)
+    const hasChildren = (childrenById.get(dropIntent.targetNodeId)?.length ?? 0) > 0
+    if (!targetItem || !hasChildren || targetItem.isExpanded()) {
+      return
+    }
+    autoExpandTimerRef.current = window.setTimeout(() => {
+      autoExpandTimerRef.current = null
+      targetItem.expand()
+    }, AUTO_EXPAND_HOVER_MS)
+    return clearAutoExpandTimer
+  }, [childrenById, clearAutoExpandTimer, dropIntent, tree])
 
   const handleAddSection = useCallback(
     (parentId: string | null) => {
       if (parentId !== null) {
-        const parentDepth = getNodeDepth(parentId, nodeById)
-        if (parentDepth + 1 > MAX_TREE_DEPTH) {
+        const parentDepth = getBlueprintNodeDepth(parentId, nodeById)
+        if (parentDepth + 1 > MAX_BLUEPRINT_DEPTH) {
           return
         }
         const parentItem = tree.getItemInstance(parentId)
@@ -771,9 +790,9 @@ export function BlueprintTree({
 
       const nextNodes = normalizeBlueprintTree([...localNodesRef.current, newNode])
       localNodesRef.current = nextNodes
+      pendingFocusTitleIdRef.current = newNode.id
       setLocalNodes(nextNodes)
       setStatusFilter("all")
-      setPendingFocusTitleId(newNode.id)
       void persistNow(nextNodes, localThesisRef.current)
     },
     [nodeById, persistNow, tree]
@@ -858,13 +877,13 @@ export function BlueprintTree({
       if (!prevSibling) {
         return
       }
-      const nextDepth = getNodeDepth(prevSibling.id, nodeById) + 1
-      const subtreeHeight = getSubtreeHeight(nodeId, indexMap)
-      if (nextDepth + subtreeHeight > MAX_TREE_DEPTH) {
+      const nextDepth = getBlueprintNodeDepth(prevSibling.id, nodeById) + 1
+      const subtreeHeight = getBlueprintSubtreeHeight(nodeId, childrenById)
+      if (nextDepth + subtreeHeight > MAX_BLUEPRINT_DEPTH) {
         return
       }
 
-      const nextNodes = moveNodesInTree({
+      const nextNodes = moveBlueprintNodes({
         nodes: localNodesRef.current,
         movedIds: [nodeId],
         targetParentId: prevSibling.id,
@@ -877,7 +896,7 @@ export function BlueprintTree({
       }
       void persistNow(nextNodes, localThesisRef.current)
     },
-    [indexMap, nodeById, persistNow, tree]
+    [childrenById, nodeById, persistNow, tree]
   )
 
   const handleOutdentNode = useCallback(
@@ -892,7 +911,7 @@ export function BlueprintTree({
         item => item.parentId === grandParentId
       )
       const parentIdx = parent ? grandSiblings.findIndex(item => item.id === parent.id) : grandSiblings.length - 1
-      const nextNodes = moveNodesInTree({
+      const nextNodes = moveBlueprintNodes({
         nodes: localNodesRef.current,
         movedIds: [nodeId],
         targetParentId: grandParentId,
@@ -942,6 +961,50 @@ export function BlueprintTree({
     })
   }, [])
 
+  const handleToggleCollapseSection = useCallback(
+    (nodeId: string, item: ItemInstance<TreeNodeRecord>, hasChildren: boolean) => {
+      const isPromptHidden = collapsedPrompts.has(nodeId)
+      const areChildrenCollapsed = !hasChildren || !item.isExpanded()
+      const isSectionCollapsed = isPromptHidden && areChildrenCollapsed
+
+      if (isSectionCollapsed) {
+        setCollapsedPrompts(prev => {
+          if (!prev.has(nodeId)) {
+            return prev
+          }
+          const next = new Set(prev)
+          next.delete(nodeId)
+          return next
+        })
+        if (hasChildren && !item.isExpanded()) {
+          item.expand()
+        }
+        return
+      }
+
+      setCollapsedPrompts(prev => {
+        if (prev.has(nodeId)) {
+          return prev
+        }
+        const next = new Set(prev)
+        next.add(nodeId)
+        return next
+      })
+      setExpandedProsePreviews(prev => {
+        if (!prev.has(nodeId)) {
+          return prev
+        }
+        const next = new Set(prev)
+        next.delete(nodeId)
+        return next
+      })
+      if (hasChildren && item.isExpanded()) {
+        item.collapse()
+      }
+    },
+    [collapsedPrompts]
+  )
+
   const toggleProsePreview = useCallback((nodeId: string) => {
     setExpandedProsePreviews(prev => {
       const next = new Set(prev)
@@ -965,52 +1028,169 @@ export function BlueprintTree({
     [tree]
   )
 
+  // Card-level drag-and-drop initiation with a full-card themed rectangle ghost.
+  const handleCardDragStart = useCallback(
+    (event: DragEvent<HTMLButtonElement>, node: BlueprintNode, headingLevel: number): void => {
+      if (isFilteredRef.current) {
+        event.preventDefault()
+        return
+      }
+      event.stopPropagation()
+
+      const cardWidth = cardRefs.current.get(node.id)?.getBoundingClientRect().width ?? 340
+      const descendantCount = countBlueprintDescendants(node.id, childrenById)
+      cleanupDragGhost()
+      const ghost = createBlueprintDragGhost({
+        headingLevel,
+        title: node.title,
+        descendantCount,
+        cardWidth,
+      })
+      document.body.append(ghost)
+      dragGhostRef.current = ghost
+
+      event.dataTransfer.effectAllowed = "move"
+      event.dataTransfer.setData(DRAG_DATA_MIME, node.id)
+      event.dataTransfer.setData("text/plain", node.id)
+      event.dataTransfer.setDragImage(ghost, 24, 20)
+
+      // Remove the off-screen ghost node on the next frame after the browser snapshots it.
+      window.requestAnimationFrame(() => {
+        cleanupDragGhost()
+      })
+
+      draggingNodeIdRef.current = node.id
+      setDraggingNodeId(node.id)
+      setDropIntent(null)
+      setIsRootDropOver(false)
+    },
+    [childrenById, cleanupDragGhost]
+  )
+
+  const handleCardDragOver = useCallback((event: DragEvent<HTMLDivElement>, targetNodeId: string): void => {
+    if (isFilteredRef.current) {
+      return
+    }
+    const activeDragId = draggingNodeIdRef.current
+    if (!activeDragId) {
+      return
+    }
+
+    const rect = event.currentTarget.getBoundingClientRect()
+    const nextIntent = computeBlueprintDropIntent({
+      pointerY: event.clientY,
+      rectTop: rect.top,
+      rectHeight: rect.height,
+      draggedNodeId: activeDragId,
+      targetNodeId,
+      nodes: localNodesRef.current,
+    })
+
+    if (!nextIntent) {
+      if (dropIntentRef.current?.targetNodeId === targetNodeId) {
+        dropIntentRef.current = null
+        setDropIntent(null)
+      }
+      return
+    }
+
+    event.preventDefault()
+    event.stopPropagation()
+    event.dataTransfer.dropEffect = "move"
+    setIsRootDropOver(false)
+
+    if (!isSameDropIntent(dropIntentRef.current, nextIntent)) {
+      dropIntentRef.current = nextIntent
+      setDropIntent(nextIntent)
+    }
+  }, [])
+
+  const handleCardDrop = useCallback(
+    async (event: DragEvent<HTMLDivElement>, targetNodeId: string, item: ItemInstance<TreeNodeRecord>) => {
+      event.preventDefault()
+      event.stopPropagation()
+
+      if (isFilteredRef.current) {
+        resetDragState()
+        return
+      }
+
+      const activeDragId = draggingNodeIdRef.current ?? event.dataTransfer.getData(DRAG_DATA_MIME)
+      if (!activeDragId) {
+        resetDragState()
+        return
+      }
+
+      const rect = event.currentTarget.getBoundingClientRect()
+      const resolvedIntent =
+        dropIntentRef.current?.targetNodeId === targetNodeId
+          ? dropIntentRef.current
+          : computeBlueprintDropIntent({
+              pointerY: event.clientY,
+              rectTop: rect.top,
+              rectHeight: rect.height,
+              draggedNodeId: activeDragId,
+              targetNodeId,
+              nodes: localNodesRef.current,
+            })
+
+      resetDragState()
+      if (!resolvedIntent) {
+        return
+      }
+
+      const result = applyBlueprintDropIntent(localNodesRef.current, activeDragId, resolvedIntent)
+      if (resolvedIntent.position === "inside" && !item.isExpanded()) {
+        item.expand()
+      }
+      if (!result.changed) {
+        return
+      }
+
+      localNodesRef.current = result.nodes
+      setLocalNodes(result.nodes)
+      await persistNow(result.nodes, localThesisRef.current)
+    },
+    [persistNow, resetDragState]
+  )
+
   // Root drop zone lets writers drag nested subsections back to top-level H2 cleanly.
   const handleRootDragOver = (event: DragEvent<HTMLDivElement>): void => {
     if (isFilteredRef.current) {
       return
     }
-    const draggedItems = tree.getState().dnd?.draggedItems
-    if (!draggedItems || draggedItems.length === 0) {
+    const activeDragId = draggingNodeIdRef.current
+    if (!activeDragId || !canDropAtBlueprintRoot(localNodesRef.current, activeDragId)) {
       return
     }
-    if (draggedItems.some(item => (item.getItemData().node?.parentId ?? null) !== null)) {
-      event.preventDefault()
-      setIsRootDropOver(true)
+    event.preventDefault()
+    event.dataTransfer.dropEffect = "move"
+    if (dropIntentRef.current !== null) {
+      dropIntentRef.current = null
+      setDropIntent(null)
     }
+    setIsRootDropOver(true)
   }
 
   const handleRootDrop = async (event: DragEvent<HTMLDivElement>): Promise<void> => {
     event.preventDefault()
-    setIsRootDropOver(false)
-    if (isFilteredRef.current) {
+    event.stopPropagation()
+
+    const activeDragId = draggingNodeIdRef.current ?? event.dataTransfer.getData(DRAG_DATA_MIME)
+    resetDragState()
+    if (isFilteredRef.current || !activeDragId || !canDropAtBlueprintRoot(localNodesRef.current, activeDragId)) {
       return
     }
-    const draggedItems = tree.getState().dnd?.draggedItems
-    if (!draggedItems || draggedItems.length === 0) {
-      return
-    }
-    const draggedIds = draggedItems.map(item => item.getId()).filter(id => id !== ROOT_ITEM_ID)
-    if (draggedIds.length === 0) {
-      return
-    }
-    const nextNodes = moveNodesInTree({
+
+    const nextNodes = moveBlueprintNodes({
       nodes: localNodesRef.current,
-      movedIds: draggedIds,
+      movedIds: [activeDragId],
       targetParentId: null,
     })
     localNodesRef.current = nextNodes
     setLocalNodes(nextNodes)
     await persistNow(nextNodes, localThesisRef.current)
   }
-
-  const items = tree.getItems()
-  const visibleItems = useMemo(() => {
-    if (!isFiltered) {
-      return items
-    }
-    return items.filter(item => item.getItemData().node?.status === statusFilter)
-  }, [isFiltered, items, statusFilter])
 
   const connectorById = useMemo(
     () => (isFiltered ? new Map<string, TreeConnectorGeometry>() : computeTreeConnectors(visibleItems)),
@@ -1059,27 +1239,25 @@ export function BlueprintTree({
     return base
   }, [statusCounts])
 
-  const dragTarget = tree.getDragTarget()
-  const showDragLine = !isFiltered && dragTarget !== null && isOrderedDragTarget(dragTarget)
-  const unlinkedCount = statusCounts.unlinked
-  const staleCount = statusCounts.stale
   const generatableCount = statusCounts.empty + statusCounts.stale + statusCounts.unlinked
   const linkedSectionCount = article.sectionGutter.filter(item => item.startLine !== null).length
   const canRunAgentActions = isAgentReady && !isAgentBusy
   const agentDisabledReason = !isAgentReady
     ? "Connect OpenCode in the Chat pane to run AI generation"
     : "Wait for the current AI turn to finish"
+  const activeTargetNodeId =
+    activeChatTarget?.kind === "node" || activeChatTarget?.kind === "branch" ? activeChatTarget.nodeId : null
+  const showOrderSyncAction = !article.orderMatchesDraft && localNodes.length > 0
+  const activeFilterMeta = filterPills.find(pill => pill.id === statusFilter) ?? null
+  const showRootUnnestZone =
+    !isFiltered && draggingNodeId !== null && canDropAtBlueprintRoot(localNodes, draggingNodeId)
 
   return (
     <div className="@container flex min-h-0 flex-1 flex-col overflow-hidden bg-background">
-      {/* Blueprint Toolbar */}
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-1.5 border-b border-border/80 bg-panel/40 px-2.5 py-1.5 @[480px]:gap-2 @[480px]:px-3">
-        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-          <Button variant="secondary" size="xs" onClick={() => handleAddSection(null)}>
-            <Plus className="size-3" />
-            <span>Add section</span>
-          </Button>
-
+      {/* Unified Single-Row Blueprint Toolbar (Authoring Actions Left · Sync + Filter + Tree Utilities Right) */}
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-1.5 border-b border-border/60 bg-background px-2.5 py-1.5 @[480px]:gap-2 @[480px]:px-3">
+        {/* Left: Primary & Authoring Text+Icon Actions */}
+        <div className="flex min-w-0 flex-wrap items-center gap-1">
           {onGenerateAll ? (
             <Tooltip
               content={
@@ -1093,19 +1271,25 @@ export function BlueprintTree({
             >
               <Button
                 variant={generatableCount > 0 && canRunAgentActions ? "accent" : "ghost"}
-                size="xs"
+                size="sm"
                 disabled={!canRunAgentActions || generatableCount === 0}
                 onClick={() => void handleTriggerGenerateAll()}
+                className="h-7 px-2.5 text-xs font-medium"
               >
-                {isAgentBusy ? <Loader2 className="size-3 animate-spin" /> : <Sparkles className="size-3" />}
+                {isAgentBusy ? <Loader2 className="size-3.5 animate-spin" /> : <Sparkles className="size-3.5" />}
                 <span>Generate all{generatableCount > 0 ? ` (${generatableCount})` : ""}</span>
               </Button>
             </Tooltip>
           ) : null}
 
-          {/* Secondary actions inline at >= 480px */}
-          <div className="hidden items-center gap-1.5 @[480px]:flex">
-            {onSmoothTransitions ? (
+          <Button variant="ghost" size="xs" onClick={() => handleAddSection(null)}>
+            <Plus className="size-3" />
+            <span>Add section</span>
+          </Button>
+
+          {/* Secondary AI transition action inline at >= 480px */}
+          {onSmoothTransitions ? (
+            <div className="hidden items-center @[480px]:flex">
               <Tooltip
                 content={
                   !canRunAgentActions
@@ -1126,54 +1310,36 @@ export function BlueprintTree({
                   <span>Smooth transitions</span>
                 </Button>
               </Tooltip>
-            ) : null}
+            </div>
+          ) : null}
 
+          {/* Show Sync order to Draft ONLY when Blueprint order diverges from Draft */}
+          {showOrderSyncAction ? (
             <Tooltip
-              content={
-                article.orderMatchesDraft
-                  ? "Blueprint section order and heading levels match Draft"
-                  : "Deterministically reorder Markdown headings & adjust levels to match Blueprint without changing prose"
-              }
+              content="Deterministically reorder Markdown headings & adjust levels to match Blueprint without changing prose"
               side="bottom"
             >
-              <Button
-                variant={article.orderMatchesDraft ? "ghost" : "accent"}
-                size="xs"
-                disabled={article.orderMatchesDraft || isReordering || localNodes.length === 0}
-                onClick={() => void handleSyncOrderToDraft()}
-              >
+              <Button variant="accent" size="xs" disabled={isReordering} onClick={() => void handleSyncOrderToDraft()}>
                 {isReordering ? <Loader2 className="size-3 animate-spin" /> : <ArrowDownUp className="size-3" />}
                 <span>Sync order to Draft</span>
               </Button>
             </Tooltip>
+          ) : null}
 
-            <Tooltip content="Re-parse Markdown headings and reconcile Blueprint nodes from Draft" side="bottom">
-              <Button variant="ghost" size="xs" disabled={isReconciling} onClick={() => void handleResyncFromDraft()}>
-                <RefreshCw className={cn("size-3", isReconciling && "animate-spin")} />
-                <span>Re-sync from Draft</span>
-              </Button>
-            </Tooltip>
-          </div>
+          {/* Compact overflow menu for Smooth transitions below 480px */}
+          {onSmoothTransitions ? (
+            <div className="inline-flex items-center @[480px]:hidden">
+              <Menu>
+                <Tooltip content="More Blueprint actions" side="bottom">
+                  <MenuTrigger
+                    aria-label="More blueprint actions"
+                    className="inline-flex h-6 w-6 items-center justify-center rounded-md border border-transparent text-muted-foreground/80 transition-colors outline-none hover:bg-surface-hover hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring"
+                  >
+                    <MoreHorizontal className="size-3.5" />
+                  </MenuTrigger>
+                </Tooltip>
 
-          {/* Compact overflow menu for secondary toolbar actions below 480px */}
-          <div className="inline-flex items-center @[480px]:hidden">
-            <Menu>
-              <Tooltip content="More Blueprint actions" side="bottom">
-                <MenuTrigger
-                  aria-label="More blueprint actions"
-                  className={cn(
-                    "relative inline-flex h-6 w-6 items-center justify-center rounded-md border border-transparent text-muted-foreground transition-colors outline-none hover:bg-surface-hover hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring",
-                    !article.orderMatchesDraft &&
-                      localNodes.length > 0 &&
-                      "border-accent-warm/35 bg-accent-warm-soft text-accent-warm"
-                  )}
-                >
-                  <MoreHorizontal className="size-3.5" />
-                </MenuTrigger>
-              </Tooltip>
-
-              <MenuContent align="start" className="w-52">
-                {onSmoothTransitions ? (
+                <MenuContent align="start" className="w-48">
                   <MenuItem
                     disabled={!canRunAgentActions || linkedSectionCount < 2}
                     onClick={() => void handleTriggerSmoothTransitions()}
@@ -1183,55 +1349,125 @@ export function BlueprintTree({
                       <span>Smooth transitions</span>
                     </span>
                   </MenuItem>
-                ) : null}
-
-                <MenuItem
-                  disabled={article.orderMatchesDraft || isReordering || localNodes.length === 0}
-                  onClick={() => void handleSyncOrderToDraft()}
-                >
-                  <span className="flex items-center gap-2">
-                    {isReordering ? (
-                      <Loader2 className="size-3.5 animate-spin text-accent-warm" />
-                    ) : (
-                      <ArrowDownUp className="size-3.5 text-accent-warm" />
-                    )}
-                    <span>Sync order to Draft</span>
-                  </span>
-                </MenuItem>
-
-                <MenuItem disabled={isReconciling} onClick={() => void handleResyncFromDraft()}>
-                  <span className="flex items-center gap-2">
-                    <RefreshCw className={cn("size-3.5 text-muted-foreground", isReconciling && "animate-spin")} />
-                    <span>Re-sync from Draft</span>
-                  </span>
-                </MenuItem>
-              </MenuContent>
-            </Menu>
-          </div>
+                </MenuContent>
+              </Menu>
+            </div>
+          ) : null}
         </div>
 
-        <div className="flex shrink-0 items-center gap-1.5">
-          {unlinkedCount > 0 ? (
-            <Badge
-              variant="outline"
-              className="hidden border-destructive/40 bg-destructive/10 font-mono text-destructive @[480px]:inline-flex"
+        {/* Right: Sync Status + Re-sync + Compact Filter Popover + Expand/Collapse Icons */}
+        <div className="flex shrink-0 items-center gap-1">
+          {/* Sync Status Grouped Directly Beside Re-sync */}
+          <div className="flex items-center gap-1">
+            {isSaving || hasUnsavedText ? (
+              <span className="inline-flex items-center gap-1 font-mono text-[10px] text-muted-foreground">
+                <Loader2 className="size-2.5 animate-spin" />
+                <span>Saving…</span>
+              </span>
+            ) : showOrderSyncAction ? (
+              <span className="hidden items-center gap-1 font-mono text-[10px] text-accent-warm @[480px]:inline-flex">
+                <span className="size-1.5 rounded-full bg-accent-warm" />
+                <span>Order changed</span>
+              </span>
+            ) : (
+              <span className="hidden items-center gap-1 font-mono text-[10px] text-status-ok/90 @[480px]:inline-flex">
+                <span className="size-1.5 rounded-full bg-status-ok" />
+                <span>Synced</span>
+              </span>
+            )}
+
+            <Tooltip content="Re-sync Blueprint headings from Draft" side="bottom">
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                aria-label="Re-sync from Draft"
+                disabled={isReconciling}
+                onClick={() => void handleResyncFromDraft()}
+              >
+                <RefreshCw className={cn("size-3.5", isReconciling && "animate-spin")} />
+              </Button>
+            </Tooltip>
+          </div>
+
+          <span aria-hidden="true" className="mx-0.5 h-3.5 w-px bg-border/60" />
+
+          {/* Active Filter Quick-Clear Pill (only visible when filtered) */}
+          {isFiltered && activeFilterMeta ? (
+            <button
+              type="button"
+              onClick={() => handleSelectStatusFilter("all")}
+              title="Clear active status filter"
+              className="inline-flex h-6 shrink-0 items-center gap-1 rounded-full border border-accent-warm/40 bg-accent-warm-soft px-2 font-mono text-[10px] font-medium text-accent-warm transition-colors hover:bg-accent-warm/20"
             >
-              {unlinkedCount} unlinked
-            </Badge>
-          ) : null}
-          {staleCount > 0 ? (
-            <Badge variant="warm" className="hidden font-mono @[480px]:inline-flex">
-              {staleCount} stale
-            </Badge>
-          ) : null}
-          {isSaving || hasUnsavedText ? (
-            <span className="inline-flex items-center gap-1 font-mono text-[10px] text-muted-foreground">
-              <Loader2 className="size-2.5 animate-spin" />
-              <span>Saving...</span>
-            </span>
+              <span>
+                {activeFilterMeta.label} ({visibleItems.length})
+              </span>
+              <X className="size-2.5" />
+            </button>
           ) : null}
 
-          <div className="flex items-center gap-0.5 @[480px]:ml-1">
+          {/* Compact Filter Icon Button + Dropdown Popover */}
+          {localNodes.length > 0 ? (
+            <Menu>
+              <Tooltip
+                content={
+                  isFiltered && activeFilterMeta
+                    ? `Filtered: ${activeFilterMeta.label} (${visibleItems.length}/${localNodes.length}) · drag-reorder paused`
+                    : "Filter sections by status"
+                }
+                side="bottom"
+              >
+                <MenuTrigger
+                  aria-label="Filter blueprint sections by status"
+                  className={cn(
+                    "relative inline-flex size-6 items-center justify-center rounded-md transition-colors outline-none focus-visible:ring-1 focus-visible:ring-ring",
+                    isFiltered
+                      ? "bg-accent-warm-soft text-accent-warm hover:bg-accent-warm/20"
+                      : "text-muted-foreground/85 hover:bg-surface-hover/80 hover:text-foreground"
+                  )}
+                >
+                  <Filter className="size-3.5" />
+                  {isFiltered ? (
+                    <span
+                      aria-hidden="true"
+                      className="absolute top-0.5 right-0.5 size-1.5 rounded-full bg-accent-warm"
+                    />
+                  ) : null}
+                </MenuTrigger>
+              </Tooltip>
+
+              <MenuContent align="end" className="w-48">
+                <MenuGroup>
+                  <MenuGroupLabel>Filter by status</MenuGroupLabel>
+                  {filterPills.map(pill => {
+                    const isSelected = statusFilter === pill.id
+                    return (
+                      <MenuItem key={pill.id} onClick={() => handleSelectStatusFilter(pill.id)}>
+                        <span className="flex items-center gap-2">
+                          <Check className={cn("size-3 text-accent-warm", !isSelected && "opacity-0")} />
+                          <span className={cn(isSelected && "font-medium text-foreground")}>{pill.label}</span>
+                        </span>
+                        <span className="font-mono text-[10px] text-muted-foreground tabular-nums">{pill.count}</span>
+                      </MenuItem>
+                    )
+                  })}
+                </MenuGroup>
+                {isFiltered ? (
+                  <>
+                    <MenuSeparator />
+                    <MenuItem onClick={() => handleSelectStatusFilter("all")}>
+                      <span className="flex items-center gap-2 text-accent-warm">
+                        <X className="size-3" />
+                        <span>Clear filter</span>
+                      </span>
+                    </MenuItem>
+                  </>
+                ) : null}
+              </MenuContent>
+            </Menu>
+          ) : null}
+
+          <div className="flex items-center gap-0.5">
             <Tooltip content="Expand all sections" side="bottom">
               <Button variant="ghost" size="icon-sm" aria-label="Expand all sections" onClick={() => tree.expandAll()}>
                 <ChevronsUpDown className="size-3.5" />
@@ -1252,63 +1488,6 @@ export function BlueprintTree({
         </div>
       </div>
 
-      {/* Status Filter Pills Strip */}
-      {localNodes.length > 0 ? (
-        <div className="flex shrink-0 flex-wrap items-center justify-between gap-1.5 border-b border-border/70 bg-panel/25 px-2.5 py-1.5 @[480px]:gap-2 @[480px]:px-3">
-          <div
-            className="flex min-w-0 flex-nowrap items-center gap-1 overflow-x-auto @[480px]:flex-wrap @[480px]:overflow-visible"
-            role="group"
-            aria-label="Filter blueprint sections by status"
-          >
-            <Filter className="mr-0.5 size-3 shrink-0 text-muted-foreground" />
-            {filterPills.map(pill => {
-              const isSelected = statusFilter === pill.id
-              return (
-                <button
-                  key={pill.id}
-                  type="button"
-                  aria-pressed={isSelected}
-                  onClick={() => handleSelectStatusFilter(pill.id)}
-                  className={cn(
-                    "inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border px-1.5 py-0.5 text-[10px] transition-colors outline-none focus-visible:ring-1 focus-visible:ring-ring @[480px]:px-2",
-                    isSelected
-                      ? "border-accent-warm/50 bg-accent-warm-soft font-medium text-accent-warm"
-                      : "border-border/80 bg-surface/70 text-muted-foreground hover:border-border-strong hover:text-foreground"
-                  )}
-                >
-                  <span>{pill.label}</span>
-                  <span
-                    className={cn(
-                      "rounded-full px-1 font-mono text-[9px]",
-                      isSelected ? "bg-accent-warm/20 text-accent-warm" : "bg-muted text-muted-foreground"
-                    )}
-                  >
-                    {pill.count}
-                  </span>
-                </button>
-              )
-            })}
-
-            {isFiltered ? (
-              <button
-                type="button"
-                onClick={() => handleSelectStatusFilter("all")}
-                className="ml-0.5 inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-border-strong bg-surface px-2 py-0.5 text-[10px] font-medium text-foreground transition-colors hover:bg-surface-hover"
-              >
-                <X className="size-2.5" />
-                <span>Clear filter</span>
-              </button>
-            ) : null}
-          </div>
-
-          {isFiltered ? (
-            <span className="font-mono text-[10px] text-muted-foreground">
-              Showing {visibleItems.length} of {localNodes.length} · drag-reorder paused
-            </span>
-          ) : null}
-        </div>
-      ) : null}
-
       {/* Error Banner */}
       {error ? (
         <div
@@ -1327,12 +1506,12 @@ export function BlueprintTree({
         </div>
       ) : null}
 
-      {/* Scrollable Blueprint Workspace */}
+      {/* Scrollable Blueprint Canvas (Tier 2 primary canvas + Tier 3 elevated cards) */}
       <div className="min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto flex w-full max-w-3xl flex-col gap-3 px-3 py-3.5 @[480px]:gap-4 @[480px]:px-5 @[480px]:py-5">
           {/* Article Title & Thesis Card */}
-          <div className="rounded-md border border-border bg-surface/75 px-3.5 py-3">
-            <div className="mb-1.5 flex items-center justify-between gap-2">
+          <div className="elevation-card rounded-md border border-border/55 bg-surface px-3.5 py-3 transition-colors focus-within:border-border-strong">
+            <div className="mb-2 flex items-center justify-between gap-2">
               <label
                 htmlFor="blueprint-thesis-input"
                 className="font-mono text-[10px] font-semibold uppercase tracking-[0.08em] text-muted-foreground"
@@ -1345,20 +1524,20 @@ export function BlueprintTree({
                 </span>
               ) : null}
             </div>
-            <textarea
+            <AutoGrowTextarea
               id="blueprint-thesis-input"
-              rows={2}
+              minRows={2}
               value={localThesis}
               onChange={event => handleThesisChange(event.target.value)}
               onBlur={flushTextPersist}
               placeholder="Core thesis, target reader, or argument arc for this article..."
-              className="w-full resize-none rounded border border-border/70 bg-background/70 px-2.5 py-1.5 text-xs leading-relaxed text-foreground placeholder:text-muted-foreground/75 focus:border-accent-warm focus:outline-none"
+              className="min-h-[2.25rem] text-xs leading-relaxed text-foreground placeholder:text-muted-foreground/60"
             />
           </div>
 
           {/* Pending Order Sync Callout */}
           {!article.orderMatchesDraft && localNodes.length > 0 ? (
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-accent-warm/35 bg-accent-warm-soft px-3.5 py-2 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-accent-warm/35 bg-accent-warm-soft px-3.5 py-2 text-xs shadow-xs">
               <span className="text-foreground">
                 Blueprint order or nesting differs from{" "}
                 <code className="font-mono text-[11px]">{article.sidecar.filePath}</code>. Syncing reorders headings
@@ -1374,10 +1553,10 @@ export function BlueprintTree({
           {/* Headless Tree Container */}
           <div
             {...tree.getContainerProps("Blueprint sections")}
-            className="relative flex flex-col gap-2 pb-4 focus:outline-none"
+            className="relative flex flex-col gap-2.5 pb-6 focus:outline-none"
           >
             {localNodes.length === 0 ? (
-              <div className="rounded-md border border-dashed border-border-strong bg-surface/50 px-6 py-10 text-center">
+              <div className="rounded-md border border-dashed border-border/75 bg-surface/50 px-6 py-10 text-center">
                 <p className="text-sm font-medium text-foreground">No sections outlined yet</p>
                 <p className="mx-auto mt-1 max-w-md text-xs leading-relaxed text-muted-foreground">
                   Add Blueprint section cards here to plan your hierarchy (H2 → H3 → H4), or add{" "}
@@ -1392,7 +1571,7 @@ export function BlueprintTree({
                 </div>
               </div>
             ) : visibleItems.length === 0 ? (
-              <div className="rounded-md border border-dashed border-border-strong bg-surface/50 px-6 py-8 text-center">
+              <div className="rounded-md border border-dashed border-border/75 bg-surface/50 px-6 py-8 text-center">
                 <p className="text-xs font-medium text-foreground">No {statusFilter} sections in this article</p>
                 <p className="mt-1 text-[11px] text-muted-foreground">
                   Clear the active status filter to view and reorder all {localNodes.length}{" "}
@@ -1427,16 +1606,28 @@ export function BlueprintTree({
                   const sectionWordCount = countWords(sectionBody)
                   const hasDraftedProse = sectionBody.length > 0
                   const pendingProposal = pendingProposalByNodeId.get(node.id) ?? null
+                  const hasPendingDiff = Boolean(pendingProposal)
                   const isLinkedToDraft = gutterItem?.startLine !== null && gutterItem?.startLine !== undefined
-                  const isNestTarget = !isFiltered && item.isUnorderedDragTarget()
-                  const isHighlighted = focusedNodeId === node.id
+                  const isActiveChatTarget = activeTargetNodeId === node.id
+                  const isTransientJump = Boolean(
+                    focusedNodeId && focusedNodeId === node.id && clearedJumpNodeId !== node.id
+                  )
+                  const isBeingDragged =
+                    draggingNodeId !== null &&
+                    (draggingNodeId === node.id || isBlueprintDescendant(node.id, draggingNodeId, nodeById))
+                  const isDropBefore =
+                    !isFiltered && dropIntent?.targetNodeId === node.id && dropIntent.position === "before"
+                  const isDropAfter =
+                    !isFiltered && dropIntent?.targetNodeId === node.id && dropIntent.position === "after"
+                  const isDropInside =
+                    !isFiltered && dropIntent?.targetNodeId === node.id && dropIntent.position === "inside"
                   const itemProps = item.getProps()
-                  const canAddChild = level < MAX_TREE_DEPTH
+                  const canAddChild = level < MAX_BLUEPRINT_DEPTH
                   const canOutdent = !isFiltered && node.parentId !== null
                   const canIndent =
                     !isFiltered &&
                     item.getItemMeta().posInSet > 0 &&
-                    level + getSubtreeHeight(node.id, indexMap) < MAX_TREE_DEPTH
+                    level + getBlueprintSubtreeHeight(node.id, childrenById) < MAX_BLUEPRINT_DEPTH
                   const connector = connectorById.get(node.id)
                   const parentNode = node.parentId ? (nodeById.get(node.parentId) ?? null) : null
 
@@ -1452,16 +1643,67 @@ export function BlueprintTree({
                           cardRefs.current.delete(node.id)
                         }
                       }}
+                      onClick={event => {
+                        itemProps.onClick?.(event)
+                        onToggleChatTargetNode?.(node)
+                      }}
+                      onDragOver={event => handleCardDragOver(event, node.id)}
+                      onDragLeave={event => {
+                        // Clear indicator only when leaving the card bounds, not moving across inner children.
+                        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+                          if (dropIntentRef.current?.targetNodeId === node.id) {
+                            dropIntentRef.current = null
+                            setDropIntent(null)
+                          }
+                        }
+                      }}
+                      onDrop={event => void handleCardDrop(event, node.id, item)}
                       style={{ marginLeft: isFiltered ? "0px" : `${level * TREE_INDENT_PX}px` }}
                       className={cn(
-                        "group relative rounded-md border border-border bg-surface/90 transition-colors outline-none",
-                        !isFiltered && level > 0 && "border-l-2 border-l-accent-warm/55",
-                        item.isFocused() && "border-border-strong ring-1 ring-ring/40",
-                        isHighlighted && "border-accent-warm ring-2 ring-accent-warm/45",
-                        isNestTarget && "border-accent-warm bg-accent-warm-soft/45 ring-2 ring-accent-warm/60",
-                        node.status === "unlinked" && "border-destructive/40"
+                        "group relative rounded-md border bg-surface transition-[border-color,background-color,box-shadow,transform,opacity] duration-150 outline-none focus-visible:ring-1 focus-visible:ring-ring/60",
+                        isDropInside
+                          ? "border-accent-warm bg-accent-warm-soft/55 ring-2 ring-accent-warm/50 shadow-sm"
+                          : isActiveChatTarget
+                            ? "elevation-active border-accent-warm bg-accent-warm/[0.06] ring-1 ring-accent-warm/35"
+                            : "elevation-card border-border/55 hover:border-border-strong",
+                        hasPendingDiff && "border-l-2 border-l-status-warn",
+                        isTransientJump && !isActiveChatTarget && !isDropInside && "ring-1 ring-accent-warm/50",
+                        isBeingDragged && "scale-[0.99] opacity-40"
                       )}
                     >
+                      {/* Crisp Top Insertion Bar + Leading Dot */}
+                      {isDropBefore ? (
+                        <div
+                          aria-hidden="true"
+                          className="pointer-events-none absolute -top-[6px] right-0 left-0 z-20 flex items-center"
+                        >
+                          <span className="size-2 shrink-0 rounded-full bg-accent-warm ring-2 ring-background" />
+                          <span className="h-[2px] flex-1 rounded-full bg-accent-warm" />
+                        </div>
+                      ) : null}
+
+                      {/* Crisp Bottom Insertion Bar + Leading Dot */}
+                      {isDropAfter ? (
+                        <div
+                          aria-hidden="true"
+                          className="pointer-events-none absolute right-0 -bottom-[6px] left-0 z-20 flex items-center"
+                        >
+                          <span className="size-2 shrink-0 rounded-full bg-accent-warm ring-2 ring-background" />
+                          <span className="h-[2px] flex-1 rounded-full bg-accent-warm" />
+                        </div>
+                      ) : null}
+
+                      {/* Nest-Inside Drop Hint Pill */}
+                      {isDropInside ? (
+                        <div
+                          aria-hidden="true"
+                          className="pointer-events-none absolute top-2 right-2.5 z-20 inline-flex items-center gap-1 rounded-full border border-accent-warm/50 bg-surface px-2 py-0.5 font-mono text-[10px] font-medium text-accent-warm shadow-xs"
+                        >
+                          <CornerDownRight className="size-2.5 shrink-0" />
+                          <span className="max-w-44 truncate">Nest inside {node.title || "Untitled section"}</span>
+                        </div>
+                      ) : null}
+
                       {/* Visual Nesting Tree Connector Lines (`A -> (B, C)`) */}
                       {!isFiltered && level > 0 && connector ? (
                         <>
@@ -1472,7 +1714,7 @@ export function BlueprintTree({
                               style={{
                                 left: `${-((level - ancestorDepth) * TREE_INDENT_PX - TREE_RAIL_OFFSET_PX)}px`,
                               }}
-                              className="pointer-events-none absolute -top-2.5 bottom-[-1px] w-px bg-border-strong/75"
+                              className="pointer-events-none absolute -top-3 bottom-[-1px] w-px bg-border-strong/60"
                             />
                           ))}
                           {connector.isLastSibling ? (
@@ -1482,7 +1724,7 @@ export function BlueprintTree({
                                 left: `${-(TREE_INDENT_PX - TREE_RAIL_OFFSET_PX)}px`,
                                 width: `${TREE_INDENT_PX - TREE_RAIL_OFFSET_PX}px`,
                               }}
-                              className="pointer-events-none absolute -top-2.5 h-[29px] rounded-bl-md border-b border-l border-border-strong"
+                              className="pointer-events-none absolute -top-3 h-[31px] rounded-bl-md border-b border-l border-border-strong/75"
                             />
                           ) : (
                             <>
@@ -1491,7 +1733,7 @@ export function BlueprintTree({
                                 style={{
                                   left: `${-(TREE_INDENT_PX - TREE_RAIL_OFFSET_PX)}px`,
                                 }}
-                                className="pointer-events-none absolute -top-2.5 bottom-[-1px] w-px bg-border-strong"
+                                className="pointer-events-none absolute -top-3 bottom-[-1px] w-px bg-border-strong/75"
                               />
                               <span
                                 aria-hidden="true"
@@ -1499,7 +1741,7 @@ export function BlueprintTree({
                                   left: `${-(TREE_INDENT_PX - TREE_RAIL_OFFSET_PX)}px`,
                                   width: `${TREE_INDENT_PX - TREE_RAIL_OFFSET_PX}px`,
                                 }}
-                                className="pointer-events-none absolute top-[9px] h-[10px] rounded-bl-md border-b border-l border-border-strong"
+                                className="pointer-events-none absolute top-[9px] h-[10px] rounded-bl-md border-b border-l border-border-strong/75"
                               />
                             </>
                           )}
@@ -1508,7 +1750,7 @@ export function BlueprintTree({
 
                       {/* Filtered Parent Context Breadcrumb */}
                       {isFiltered && parentNode ? (
-                        <div className="flex items-center gap-1 border-b border-border/60 bg-panel/45 px-3 py-1 font-mono text-[10px] text-muted-foreground">
+                        <div className="flex items-center gap-1 border-b border-border/50 bg-panel/45 px-3 py-1 font-mono text-[10px] text-muted-foreground">
                           <CornerDownRight className="size-2.5 shrink-0 text-accent-warm" />
                           <span className="truncate">Under: {parentNode.title || "Untitled section"}</span>
                         </div>
@@ -1516,24 +1758,33 @@ export function BlueprintTree({
 
                       {/* Card Header: 2 clean rows below 480px container width, single row at >= 480px */}
                       <div className="flex flex-col gap-1.5 px-2.5 py-2 @[480px]:flex-row @[480px]:items-center">
-                        {/* Row 1: drag handle, collapse toggle, heading level, title input, Diff chip, status pill */}
+                        {/* Row 1: drag handle, collapse toggle, heading level, title input, Target pill, Diff chip, status pill */}
                         <div className="flex min-w-0 flex-1 items-center gap-1.5">
-                          {/* Dedicated Drag Handle so inputs/textareas stay selectable */}
+                          {/* Dedicated Drag Handle with full-card ghost + double-click collapse/expand */}
                           <button
                             type="button"
-                            {...(isFiltered ? {} : item.getDragHandleProps())}
-                            disabled={isFiltered}
-                            aria-label={isFiltered ? `Drag disabled while filtered` : `Drag ${node.title}`}
+                            draggable={!isFiltered}
+                            onDragStart={event => handleCardDragStart(event, node, headingLevel)}
+                            onDragEnd={resetDragState}
+                            onDoubleClick={event => {
+                              event.stopPropagation()
+                              handleToggleCollapseSection(node.id, item, hasChildren)
+                            }}
+                            onClick={event => event.stopPropagation()}
+                            aria-label={
+                              isFiltered
+                                ? `Collapse or expand ${node.title}`
+                                : `Drag ${node.title} to reorder or double-click to collapse or expand`
+                            }
                             title={
                               isFiltered
-                                ? "Clear status filter to drag-reorder sections"
-                                : "Drag to reorder or nest under another section"
+                                ? "Clear status filter to drag-reorder · Double-click to collapse/expand"
+                                : "Drag to reorder · Double-click to collapse/expand"
                             }
-                            onClick={event => event.stopPropagation()}
                             className={cn(
-                              "flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground/70 transition-colors",
+                              "flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground/65 transition-colors",
                               isFiltered
-                                ? "cursor-not-allowed opacity-35"
+                                ? "cursor-pointer hover:bg-surface-hover hover:text-foreground"
                                 : "cursor-grab hover:bg-surface-hover hover:text-foreground active:cursor-grabbing"
                             )}
                           >
@@ -1568,13 +1819,13 @@ export function BlueprintTree({
                               {level > 0 ? (
                                 <CornerDownRight className="size-3" />
                               ) : (
-                                <span className="size-1.5 rounded-full bg-border-strong" />
+                                <span className="size-1.5 rounded-full bg-border-strong/80" />
                               )}
                             </span>
                           )}
 
                           {/* Heading Level Pill */}
-                          <span className="shrink-0 rounded border border-border bg-muted/80 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-muted-foreground">
+                          <span className="shrink-0 rounded border border-border/60 bg-muted/75 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-muted-foreground">
                             H{headingLevel}
                           </span>
 
@@ -1583,6 +1834,12 @@ export function BlueprintTree({
                             ref={el => {
                               if (el) {
                                 titleInputRefs.current.set(node.id, el)
+                                if (pendingFocusTitleIdRef.current === node.id) {
+                                  pendingFocusTitleIdRef.current = null
+                                  el.scrollIntoView({ behavior: "smooth", block: "nearest" })
+                                  el.focus()
+                                  el.select()
+                                }
                               } else {
                                 titleInputRefs.current.delete(node.id)
                               }
@@ -1601,10 +1858,27 @@ export function BlueprintTree({
                             }}
                             aria-label={`Section title for ${node.title || "untitled section"}`}
                             placeholder="Section heading..."
-                            className="min-w-0 flex-1 rounded bg-transparent px-1.5 py-0.5 text-sm font-medium text-foreground placeholder:text-muted-foreground/60 hover:bg-background/50 focus:bg-background focus:ring-1 focus:ring-ring focus:outline-none"
+                            className="min-w-0 flex-1 rounded bg-transparent px-1.5 py-0.5 text-sm font-medium text-foreground placeholder:text-muted-foreground/55 hover:bg-background/50 focus:bg-background focus:ring-1 focus:ring-ring focus:outline-none"
                           />
 
-                          {/* Pending Proposal Chip */}
+                          {/* Active Chat Target Pill */}
+                          {isActiveChatTarget ? (
+                            <Tooltip content="Targeted in Chat · click to clear" side="top">
+                              <button
+                                type="button"
+                                onClick={event => {
+                                  event.stopPropagation()
+                                  onResetChatTarget?.()
+                                }}
+                                className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-accent-warm/45 bg-accent-warm-soft px-1.5 py-0.5 font-mono text-[10px] font-semibold text-accent-warm transition-colors hover:bg-accent-warm/20"
+                              >
+                                <Target className="size-2.5" />
+                                <span>Target</span>
+                              </button>
+                            </Tooltip>
+                          ) : null}
+
+                          {/* Pending Proposal Diff Chip */}
                           {pendingProposal && onReviewProposal ? (
                             <Tooltip content="Review pending AI diff for this section" side="top">
                               <button
@@ -1613,7 +1887,7 @@ export function BlueprintTree({
                                   event.stopPropagation()
                                   onReviewProposal(pendingProposal.id)
                                 }}
-                                className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded border border-accent-warm/45 bg-accent-warm-soft px-1.5 py-0.5 font-mono text-[10px] font-medium text-accent-warm transition-colors hover:bg-accent-warm/20"
+                                className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded border border-status-warn/45 bg-status-warn/12 px-1.5 py-0.5 font-mono text-[10px] font-medium text-status-warn transition-colors hover:bg-status-warn/20"
                               >
                                 <FileDiff className="size-2.5" />
                                 <span>Diff</span>
@@ -1633,7 +1907,7 @@ export function BlueprintTree({
 
                         {/* Row 2 on narrow (<480px): wrapped compact action strip; inline right on wide (>=480px) */}
                         <div
-                          className="flex flex-wrap items-center gap-0.5 border-t border-border/50 pt-1.5 @[480px]:shrink-0 @[480px]:flex-nowrap @[480px]:border-t-0 @[480px]:pt-0"
+                          className="flex flex-wrap items-center gap-0.5 border-t border-border/40 pt-1.5 @[480px]:shrink-0 @[480px]:flex-nowrap @[480px]:border-t-0 @[480px]:pt-0"
                           onClick={event => event.stopPropagation()}
                         >
                           {onGenerateSection ? (
@@ -1679,12 +1953,25 @@ export function BlueprintTree({
                           ) : null}
 
                           {onTargetNodeInChat ? (
-                            <Tooltip content="Target section in Chat" side="top">
+                            <Tooltip
+                              content={isActiveChatTarget ? "Clear Chat target" : "Target section in Chat"}
+                              side="top"
+                            >
                               <button
                                 type="button"
-                                aria-label={`Target ${node.title} in Chat`}
+                                aria-label={
+                                  isActiveChatTarget
+                                    ? `Clear ${node.title} as Chat target`
+                                    : `Target ${node.title} in Chat`
+                                }
+                                aria-pressed={isActiveChatTarget}
                                 onClick={() => onTargetNodeInChat(node)}
-                                className="rounded p-1 text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground"
+                                className={cn(
+                                  "rounded p-1 transition-colors",
+                                  isActiveChatTarget
+                                    ? "bg-accent-warm-soft text-accent-warm hover:bg-accent-warm/20"
+                                    : "text-muted-foreground/80 hover:bg-surface-hover hover:text-foreground"
+                                )}
                               >
                                 <MessageSquarePlus className="size-3.5" />
                               </button>
@@ -1700,7 +1987,7 @@ export function BlueprintTree({
                               aria-label={isPromptCollapsed ? "Show prompt" : "Hide prompt"}
                               onClick={() => togglePromptCollapsed(node.id)}
                               className={cn(
-                                "rounded p-1 text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground",
+                                "rounded p-1 text-muted-foreground/80 transition-colors hover:bg-surface-hover hover:text-foreground",
                                 !isPromptCollapsed && node.prompt.trim().length > 0 && "text-accent-warm"
                               )}
                             >
@@ -1714,7 +2001,7 @@ export function BlueprintTree({
                                 type="button"
                                 aria-label={`Jump to Draft section ${node.title}`}
                                 onClick={() => onJumpToDraftSection(gutterItem)}
-                                className="rounded p-1 text-muted-foreground transition-colors hover:bg-surface-hover hover:text-accent-warm"
+                                className="rounded p-1 text-muted-foreground/80 transition-colors hover:bg-surface-hover hover:text-accent-warm"
                               >
                                 <ArrowUpRight className="size-3.5" />
                               </button>
@@ -1727,7 +2014,7 @@ export function BlueprintTree({
                                 type="button"
                                 aria-label={`Add child section under ${node.title}`}
                                 onClick={() => handleAddSection(node.id)}
-                                className="rounded p-1 text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground"
+                                className="rounded p-1 text-muted-foreground/80 transition-colors hover:bg-surface-hover hover:text-foreground"
                               >
                                 <Plus className="size-3.5" />
                               </button>
@@ -1740,7 +2027,7 @@ export function BlueprintTree({
                                 type="button"
                                 aria-label={`Outdent ${node.title}`}
                                 onClick={() => handleOutdentNode(node.id)}
-                                className="inline-flex rounded p-1 text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground"
+                                className="inline-flex rounded p-1 text-muted-foreground/80 transition-colors hover:bg-surface-hover hover:text-foreground"
                               >
                                 <ArrowLeftToLine className="size-3.5" />
                               </button>
@@ -1753,7 +2040,7 @@ export function BlueprintTree({
                                 type="button"
                                 aria-label={`Indent ${node.title}`}
                                 onClick={() => handleIndentNode(node.id)}
-                                className="inline-flex rounded p-1 text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground"
+                                className="inline-flex rounded p-1 text-muted-foreground/80 transition-colors hover:bg-surface-hover hover:text-foreground"
                               >
                                 <ArrowRightToLine className="size-3.5" />
                               </button>
@@ -1772,7 +2059,7 @@ export function BlueprintTree({
                               type="button"
                               aria-label={`Delete section ${node.title}`}
                               onClick={() => handleDeleteNode(node.id)}
-                              className="rounded p-1 text-muted-foreground transition-colors hover:bg-destructive/15 hover:text-destructive"
+                              className="rounded p-1 text-muted-foreground/80 transition-colors hover:bg-destructive/15 hover:text-destructive"
                             >
                               <Trash2 className="size-3.5" />
                             </button>
@@ -1819,14 +2106,14 @@ export function BlueprintTree({
                         </div>
                       ) : null}
 
-                      {/* Inline Editable Writing Prompt */}
+                      {/* Flush Native-Feeling Auto-Growing Writing Prompt */}
                       {!isPromptCollapsed ? (
                         <div
                           onClick={event => event.stopPropagation()}
-                          className="border-t border-border/60 bg-background/35 px-3 py-2"
+                          className="border-t border-border/40 px-3.5 py-2.5"
                         >
-                          <textarea
-                            rows={2}
+                          <AutoGrowTextarea
+                            minRows={1}
                             value={node.prompt}
                             onChange={event => handlePromptChange(node.id, event.target.value)}
                             onBlur={flushTextPersist}
@@ -1836,7 +2123,7 @@ export function BlueprintTree({
                             }}
                             aria-label={`Writing prompt for ${node.title}`}
                             placeholder="Bullet points, angle, or instructions for this section..."
-                            className="w-full resize-y rounded border border-transparent bg-transparent px-1.5 py-1 text-xs leading-relaxed text-foreground/90 placeholder:text-muted-foreground/65 hover:border-border/70 focus:border-accent-warm/70 focus:bg-background focus:outline-none"
+                            className="min-h-[1.75rem] text-xs leading-relaxed text-foreground/90 placeholder:text-muted-foreground/55"
                           />
                         </div>
                       ) : null}
@@ -1845,20 +2132,17 @@ export function BlueprintTree({
                       {isProsePreviewOpen && hasDraftedProse ? (
                         <div
                           onClick={event => event.stopPropagation()}
-                          className="border-t border-border/60 bg-panel/45 px-3 py-2"
+                          className="border-t border-border/45 bg-panel/35 px-3.5 py-2"
                         >
                           <div className="mb-1 font-mono text-[10px] text-muted-foreground">Draft prose preview</div>
-                          <div className="loreloom-chat-md max-h-28 overflow-y-auto rounded border border-border/60 bg-background/70 px-2.5 py-2 text-xs leading-relaxed text-foreground/90">
+                          <div className="loreloom-chat-md max-h-28 overflow-y-auto rounded border border-border/50 bg-background/65 px-2.5 py-2 text-xs leading-relaxed text-foreground/90">
                             <Markdown remarkPlugins={[remarkGfm]}>{sectionBody}</Markdown>
                           </div>
                         </div>
                       ) : null}
 
                       {/* Card Metadata Footer: Per-Section Word Count, Prose Preview Toggle & Draft Link */}
-                      <div
-                        onClick={event => event.stopPropagation()}
-                        className="flex flex-wrap items-center justify-between gap-2 border-t border-border/60 bg-panel/30 px-3 py-1.5 text-[10px] text-muted-foreground"
-                      >
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/40 bg-panel/25 px-3 py-1.5 text-[10px] text-muted-foreground/85">
                         <span className="inline-flex items-center gap-1.5 font-mono">
                           <FileText className="size-2.5 shrink-0" />
                           <span>
@@ -1874,7 +2158,7 @@ export function BlueprintTree({
                           </span>
                         </span>
 
-                        <div className="flex items-center gap-2.5">
+                        <div className="flex items-center gap-2.5" onClick={event => event.stopPropagation()}>
                           {hasDraftedProse ? (
                             <button
                               type="button"
@@ -1906,28 +2190,37 @@ export function BlueprintTree({
                   )
                 })}
 
-                {/* Ordered Drag-and-Drop Insertion Indicator Line */}
-                {showDragLine ? (
-                  <div
-                    style={tree.getDragLineStyle(-1, 0)}
-                    className="pointer-events-none z-20 h-0.5 rounded-full bg-accent-warm shadow-xs"
-                  />
-                ) : null}
-
-                {/* Root Drop Zone to Unnest Subsections back to Top-Level H2 */}
-                {!isFiltered ? (
+                {/* Root Drop Zone to Unnest Subsections back to Top-Level H2 (appears while dragging a nested node) */}
+                {showRootUnnestZone ? (
                   <div
                     onDragOver={handleRootDragOver}
                     onDragLeave={() => setIsRootDropOver(false)}
                     onDrop={event => void handleRootDrop(event)}
                     className={cn(
-                      "mt-1 flex min-h-8 items-center justify-center rounded-md border border-dashed border-transparent px-3 text-[11px] text-muted-foreground transition-colors",
-                      isRootDropOver && "border-accent-warm bg-accent-warm-soft/60 text-foreground"
+                      "flex min-h-9 items-center justify-center rounded-md border border-dashed px-3 text-[11px] transition-colors",
+                      isRootDropOver
+                        ? "border-accent-warm bg-accent-warm-soft/65 font-medium text-accent-warm"
+                        : "border-border/70 bg-panel/30 text-muted-foreground"
                     )}
                   >
-                    {isRootDropOver ? "Drop here to move section to top level (H2)" : null}
+                    Drop here to move section to top level (H2)
                   </div>
                 ) : null}
+
+                {/* Ghost "Add section" Card at the End of Blueprint */}
+                <button
+                  type="button"
+                  onClick={() => handleAddSection(null)}
+                  className="group/add mt-0.5 flex w-full items-center justify-between gap-2 rounded-md border border-dashed border-border/70 bg-transparent px-3.5 py-2.5 text-left transition-colors hover:border-accent-warm/60 hover:bg-surface-hover/50 focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
+                >
+                  <span className="flex items-center gap-2 text-xs font-medium text-muted-foreground transition-colors group-hover/add:text-foreground">
+                    <Plus className="size-3.5 text-muted-foreground/80 transition-colors group-hover/add:text-accent-warm" />
+                    <span>Add section</span>
+                  </span>
+                  <span className="text-[11px] text-muted-foreground/70 transition-colors group-hover/add:text-muted-foreground">
+                    Click to append a new section
+                  </span>
+                </button>
               </>
             )}
           </div>

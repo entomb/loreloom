@@ -42,8 +42,8 @@ function RailIconButton({ label, tooltip, active = false, disabled = false, onCl
         className={cn(
           "relative flex size-9 items-center justify-center rounded-md transition-colors outline-none focus-visible:ring-1 focus-visible:ring-ring",
           active
-            ? "bg-surface-hover/85 text-foreground"
-            : "text-muted-foreground hover:bg-surface-hover/60 hover:text-foreground",
+            ? "bg-surface-hover/70 text-foreground"
+            : "text-muted-foreground/75 hover:bg-surface-hover/55 hover:text-foreground",
           disabled && "pointer-events-none opacity-35"
         )}
       >
@@ -80,7 +80,7 @@ export function ActivityRail({
   return (
     <nav
       aria-label="Workspace Activity Rail"
-      className="flex w-11 shrink-0 flex-col items-center justify-between border-r border-border bg-panel py-2 select-none"
+      className="flex w-11 shrink-0 flex-col items-center justify-between border-r border-border/60 bg-chrome-rail py-2 select-none"
     >
       {/* Top Primary Views */}
       <div className="flex flex-col items-center gap-1">
@@ -133,7 +133,7 @@ export function ActivityRail({
           side="right"
           align="end"
           triggerLabel="Switch color theme"
-          triggerClassName="relative flex size-9 items-center justify-center rounded-md text-muted-foreground transition-colors outline-none hover:bg-surface-hover/60 hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring"
+          triggerClassName="relative flex size-9 items-center justify-center rounded-md text-muted-foreground/75 transition-colors outline-none hover:bg-surface-hover/55 hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring"
         >
           {themeDef.mode === "dark" ? (
             <Moon className="size-[17px]" />
@@ -142,7 +142,7 @@ export function ActivityRail({
           )}
           <span
             aria-hidden="true"
-            className="absolute right-1.5 bottom-1.5 size-1.5 rounded-full ring-1 ring-panel"
+            className="absolute right-1.5 bottom-1.5 size-1.5 rounded-full ring-1 ring-chrome-rail"
             style={{ backgroundColor: themeDef.swatches.accent }}
           />
         </ThemeQuickPicker>

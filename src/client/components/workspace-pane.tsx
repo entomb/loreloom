@@ -19,6 +19,7 @@ import type { ArticleSidecarResponse, ReorderDraftResponse, WorkspaceFileRespons
 import type {
   AutosaveDelayMs,
   BlueprintNode,
+  ChatTarget,
   DefaultDiffLayout,
   EditProposal,
   SectionGutterItem,
@@ -63,6 +64,7 @@ export interface WorkspacePaneProps {
   proposalError: string | null
   isAgentReady: boolean
   isAgentBusy: boolean
+  activeChatTarget: ChatTarget
   externalJumpTarget?: DraftJumpTarget | null
   onSelectTab: (filePath: string) => void
   onCloseTab: (filePath: string) => void
@@ -86,6 +88,8 @@ export interface WorkspacePaneProps {
   onReviseProposal: (proposal: EditProposal, targetLabel: string) => void
   onClearProposalError: () => void
   onTargetNodeInChat: (node: BlueprintNode) => void
+  onToggleChatTargetNode?: (node: BlueprintNode) => void
+  onResetChatTarget?: () => void
   onGenerateSection: (node: BlueprintNode, headingLevel: number) => Promise<void>
   onGenerateBranch: (rootNode: BlueprintNode, branchNodes: BlueprintGenerationNode[]) => Promise<void>
   onGenerateAll: (targetNodes: BlueprintGenerationNode[]) => Promise<void>
@@ -126,6 +130,7 @@ export function WorkspacePane({
   proposalError,
   isAgentReady,
   isAgentBusy,
+  activeChatTarget,
   externalJumpTarget = null,
   onSelectTab,
   onCloseTab,
@@ -149,6 +154,8 @@ export function WorkspacePane({
   onReviseProposal,
   onClearProposalError,
   onTargetNodeInChat,
+  onToggleChatTargetNode,
+  onResetChatTarget,
   onGenerateSection,
   onGenerateBranch,
   onGenerateAll,
@@ -267,6 +274,7 @@ export function WorkspacePane({
         isReconciling={isReconcilingArticle}
         error={articleError}
         focusedNodeId={focusedNodeId}
+        activeChatTarget={activeChatTarget}
         pendingProposals={pendingProposals}
         isAgentReady={isAgentReady}
         isAgentBusy={isAgentBusy}
@@ -277,6 +285,8 @@ export function WorkspacePane({
         onDraftReordered={onAcceptDiskFile}
         onJumpToDraftSection={handleJumpToDraftSection}
         onTargetNodeInChat={onTargetNodeInChat}
+        onToggleChatTargetNode={onToggleChatTargetNode}
+        onResetChatTarget={onResetChatTarget}
         onGenerateSection={onGenerateSection}
         onGenerateBranch={onGenerateBranch}
         onGenerateAll={onGenerateAll}
@@ -381,7 +391,7 @@ export function WorkspacePane({
         }}
         className="flex min-h-0 flex-1 flex-col"
       >
-        <div className="flex h-9 shrink-0 items-center justify-between gap-3 border-b border-border bg-panel/60 px-3">
+        <div className="flex h-9 shrink-0 items-center justify-between gap-3 border-b border-border/60 bg-background px-3">
           <div className="flex min-w-0 items-center gap-3">
             <TabsList aria-label="Workspace view">
               <TabsTrigger value="blueprint">
@@ -400,7 +410,7 @@ export function WorkspacePane({
 
             <span
               title={activeFile?.path ?? undefined}
-              className="hidden truncate font-mono text-[11px] text-muted-foreground sm:inline"
+              className="hidden truncate font-mono text-[11px] text-muted-foreground/80 sm:inline"
             >
               {activeFile ? activeFile.path : "No active article"}
             </span>
@@ -427,13 +437,13 @@ export function WorkspacePane({
               </Tooltip>
             ) : null}
 
-            {activeFile && article && !article.orderMatchesDraft ? (
+            {activeFile && activeTab === "draft" && article && !article.orderMatchesDraft ? (
               <Badge variant="warm" className="hidden font-mono text-[10px] md:inline-flex">
                 Order out of sync
               </Badge>
             ) : null}
 
-            {activeFile && lastSyncedAt ? (
+            {activeFile && activeTab === "draft" && lastSyncedAt ? (
               <span className="hidden items-center gap-1 font-mono text-[10px] text-status-ok lg:inline-flex">
                 <RefreshCw className="size-2.5" />
                 <span>Synced</span>
@@ -442,15 +452,15 @@ export function WorkspacePane({
 
             {activeFile ? (
               <>
-                <Badge variant="muted" className="hidden font-mono text-[10px] xl:inline-flex">
+                <span className="hidden px-1 font-mono text-[10px] text-muted-foreground/80 xl:inline">
                   {wordCount} {wordCount === 1 ? "word" : "words"}
-                </Badge>
+                </span>
 
                 <Menu>
                   <Tooltip content="Export Article (Markdown, HTML, Download)" side="bottom">
                     <MenuTrigger
                       aria-label="Export article"
-                      className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-xs font-medium text-muted-foreground transition-colors outline-none hover:bg-surface-hover hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring"
+                      className="inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-xs font-medium text-muted-foreground/85 transition-colors outline-none hover:bg-surface-hover/80 hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring"
                     >
                       <Share className="size-3.5" />
                       <span className="hidden sm:inline">Export</span>

@@ -80,12 +80,12 @@ export function ExplorerPane({
   return (
     <aside className="flex h-full flex-col bg-panel text-foreground select-none">
       {/* Explorer Header */}
-      <div className="flex h-9 shrink-0 items-center justify-between gap-1 border-b border-border px-2.5">
-        <span className="truncate pl-0.5 text-[11px] font-semibold tracking-[0.08em] text-muted-foreground uppercase">
+      <div className="flex h-9 shrink-0 items-center justify-between gap-1 border-b border-border/60 px-2.5">
+        <span className="truncate pl-0.5 text-[11px] font-semibold tracking-[0.08em] text-muted-foreground/85 uppercase">
           {workspace ? workspace.name : "Explorer"}
         </span>
 
-        <div className="flex items-center gap-0.5">
+        <div className="flex items-center gap-0.5 text-muted-foreground/75">
           {workspace ? (
             <>
               <Tooltip content="New Markdown File" side="bottom">

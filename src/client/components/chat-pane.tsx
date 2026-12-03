@@ -743,19 +743,19 @@ export function ChatPane({
   return (
     <aside className="flex h-full flex-col bg-panel text-foreground">
       {/* Pane Header */}
-      <div className="flex h-9 shrink-0 items-center justify-between border-b border-border px-3">
+      <div className="flex h-9 shrink-0 items-center justify-between border-b border-border/60 px-3">
         <div className="flex min-w-0 items-center gap-2">
-          <span className="text-[11px] font-semibold tracking-[0.08em] text-muted-foreground uppercase">
+          <span className="text-[11px] font-semibold tracking-[0.08em] text-muted-foreground/85 uppercase">
             Article Chat
           </span>
           <Tooltip content={statusTitle} side="bottom">
-            <span className="flex items-center gap-1 rounded border border-border bg-surface px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+            <span className="flex items-center gap-1 rounded border border-border/60 bg-background/55 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
               <span className={cn("size-1.5 rounded-full", statusDotClass)} />
               <span>OpenCode</span>
             </span>
           </Tooltip>
         </div>
-        <div className="flex items-center gap-0.5">
+        <div className="flex items-center gap-0.5 text-muted-foreground/75">
           <Tooltip
             content={
               isBusy
@@ -826,8 +826,8 @@ export function ChatPane({
       ) : null}
 
       {/* Searchable Model & Provider Picker Bar */}
-      <div className="flex shrink-0 items-center gap-2 border-b border-border/80 bg-panel px-3 py-1.5">
-        <span className="shrink-0 font-mono text-[10px] text-muted-foreground">Model</span>
+      <div className="flex shrink-0 items-center gap-2 border-b border-border/60 bg-panel px-3 py-1.5">
+        <span className="shrink-0 font-mono text-[10px] text-muted-foreground/80">Model</span>
         <ModelPicker
           models={agentStatus?.models ?? []}
           selectedModel={selectedModel}
@@ -844,7 +844,7 @@ export function ChatPane({
 
       {/* Active Context Grounding Strip */}
       {activeFilePath ? (
-        <div className="shrink-0 border-b border-border/70 bg-panel/75">
+        <div className="shrink-0 border-b border-border/60 bg-panel/75">
           <div className="flex items-center gap-1.5 overflow-x-auto px-3 py-1.5">
             <button
               type="button"
@@ -853,10 +853,10 @@ export function ChatPane({
               className={cn(
                 "inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 font-mono text-[10px] transition-colors",
                 activeExpandedStrip === "context"
-                  ? "border-accent-warm/50 bg-accent-warm-soft text-accent-warm"
+                  ? "border-accent-warm/45 bg-accent-warm-soft text-accent-warm"
                   : contextCount > 0
-                    ? "border-border bg-surface text-foreground hover:border-border-strong hover:bg-surface-hover"
-                    : "border-border/80 bg-surface/60 text-muted-foreground hover:border-border-strong hover:text-foreground"
+                    ? "border-border/60 bg-background/55 text-foreground/90 hover:border-border-strong hover:bg-surface-hover/65"
+                    : "border-transparent bg-transparent text-muted-foreground/80 hover:border-border/60 hover:bg-surface-hover/50 hover:text-foreground"
               )}
             >
               <BookMarked className={cn("size-2.5 shrink-0", contextCount > 0 && "text-accent-warm")} />
@@ -879,10 +879,10 @@ export function ChatPane({
               className={cn(
                 "inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 font-mono text-[10px] transition-colors",
                 activeExpandedStrip === "blueprint"
-                  ? "border-accent-warm/50 bg-accent-warm-soft text-accent-warm"
+                  ? "border-accent-warm/45 bg-accent-warm-soft text-accent-warm"
                   : nodeCount > 0
-                    ? "border-border bg-surface text-foreground hover:border-border-strong hover:bg-surface-hover"
-                    : "border-border/80 bg-surface/60 text-muted-foreground hover:border-border-strong hover:text-foreground"
+                    ? "border-border/60 bg-background/55 text-foreground/90 hover:border-border-strong hover:bg-surface-hover/65"
+                    : "border-transparent bg-transparent text-muted-foreground/80 hover:border-border/60 hover:bg-surface-hover/50 hover:text-foreground"
               )}
             >
               <GitBranch className={cn("size-2.5 shrink-0", nodeCount > 0 && "text-accent-warm")} />
@@ -1158,8 +1158,8 @@ export function ChatPane({
       ) : null}
 
       {/* Composer */}
-      <div className="shrink-0 border-t border-border p-3">
-        <div className="rounded-md border border-border bg-surface p-2.5 focus-within:border-accent-warm/70">
+      <div className="shrink-0 border-t border-border/60 p-3">
+        <div className="elevation-card rounded-md border border-border/70 bg-surface p-2.5 transition-shadow focus-within:border-accent-warm/70 focus-within:shadow-sm">
           <div className="mb-2 flex items-center justify-between gap-2">
             <div className="flex min-w-0 items-center gap-1">
               <Badge variant="warm" className="max-w-full gap-1 truncate font-mono text-[10px]">
@@ -1214,7 +1214,7 @@ export function ChatPane({
             ) : (
               <Tooltip content="Send message (⌘↵)" side="top">
                 <Button
-                  variant="secondary"
+                  variant={canSubmit ? "default" : "ghost"}
                   size="icon-sm"
                   disabled={!canSubmit}
                   aria-label="Send message"
