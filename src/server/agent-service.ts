@@ -23,6 +23,7 @@ import type {
   ChatToolActivity,
 } from "../shared/domain-types.js"
 import type { ArticleStore } from "./article-store.js"
+import { OpencodeV2Client } from "./opencode-v2-client.js"
 import type { ProposalStore } from "./proposal-store.js"
 import type { SectionReconciler } from "./section-reconciler.js"
 import type { SseHub } from "./sse-hub.js"
@@ -150,22 +151,133 @@ function generateLocalId(prefix: string): string {
   return `${prefix}_${crypto.randomBytes(6).toString("hex")}`
 }
 
-function getErrorMessage(error: unknown): string {
+const MAX_ERROR_MESSAGE_LENGTH = 500
+const SENSITIVE_ERROR_KEY_PATTERN = /auth|token|secret|password|api[-_]?key|credential|cookie|bearer/i
+
+function sanitizeErrorText(raw: string, maxLength = MAX_ERROR_MESSAGE_LENGTH): string {
+  const redacted = raw
+    .replace(/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]+/gi, "$1 [REDACTED]")
+    .replace(/(server\s+password\s+)[^\s]+/gi, "$1[REDACTED]")
+    .replace(/\s+/g, " ")
+    .trim()
+  if (redacted.length <= maxLength) {
+    return redacted
+  }
+  return `${redacted.slice(0, maxLength - 1)}…`
+}
+
+function safeJsonStringifyError(value: unknown): string | null {
+  const seen = new WeakSet<object>()
+  try {
+    const serialized = JSON.stringify(value, (key, nested: unknown) => {
+      if (key && SENSITIVE_ERROR_KEY_PATTERN.test(key)) {
+        return "[REDACTED]"
+      }
+      if (typeof nested === "bigint") {
+        return nested.toString()
+      }
+      if (typeof nested === "object" && nested !== null) {
+        if (seen.has(nested)) {
+          return "[Circular]"
+        }
+        seen.add(nested)
+      }
+      return nested
+    })
+    if (!serialized || serialized === "{}" || serialized === "[]") {
+      return null
+    }
+    return serialized
+  } catch {
+    return null
+  }
+}
+
+function readNonEmptyString(value: unknown): string | null {
+  if (typeof value === "string") {
+    const trimmed = value.trim()
+    return trimmed.length > 0 ? trimmed : null
+  }
+  return null
+}
+
+/**
+ * Extracts a concise, credential-safe error message from arbitrary OpenCode SDK, HTTP,
+ * or structured error values without falling back to `"[object Object]"`.
+ */
+export function formatAgentErrorMessage(error: unknown, depth = 0): string {
+  if (error === null || error === undefined) {
+    return "Unknown agent error"
+  }
   if (error instanceof Error) {
-    return error.message
+    const text = readNonEmptyString(error.message) ?? readNonEmptyString(error.name) ?? "Agent error"
+    return sanitizeErrorText(text)
   }
-  if (typeof error === "object" && error !== null) {
-    if ("data" in error && typeof (error as { data?: { message?: unknown } }).data?.message === "string") {
-      return (error as { data: { message: string } }).data.message
-    }
-    if ("message" in error && typeof (error as { message?: unknown }).message === "string") {
-      return (error as { message: string }).message
-    }
-    if ("name" in error && typeof (error as { name?: unknown }).name === "string") {
-      return (error as { name: string }).name
-    }
+  if (typeof error === "string") {
+    return sanitizeErrorText(error) || "Unknown agent error"
   }
-  return String(error)
+  if (typeof error === "number" || typeof error === "boolean" || typeof error === "bigint") {
+    return String(error)
+  }
+  if (typeof error === "object" && depth < 4) {
+    const record = error as Record<string, unknown>
+
+    if (typeof record.data === "object" && record.data !== null) {
+      const dataMessage = readNonEmptyString((record.data as Record<string, unknown>).message)
+      if (dataMessage) {
+        return sanitizeErrorText(dataMessage)
+      }
+    }
+
+    if (record.error !== undefined && record.error !== error) {
+      const nestedErrorStr = readNonEmptyString(record.error)
+      if (nestedErrorStr) {
+        return sanitizeErrorText(nestedErrorStr)
+      }
+      if (typeof record.error === "object" && record.error !== null) {
+        const nestedFormatted = formatAgentErrorMessage(record.error, depth + 1)
+        if (nestedFormatted && nestedFormatted !== "Unexpected agent error") {
+          return nestedFormatted
+        }
+      }
+    }
+
+    const directMessage =
+      readNonEmptyString(record.message) ?? readNonEmptyString(record.detail) ?? readNonEmptyString(record.reason)
+    if (directMessage) {
+      return sanitizeErrorText(directMessage)
+    }
+
+    if (typeof record.response === "object" && record.response !== null) {
+      const bodyText = readNonEmptyString((record.response as Record<string, unknown>).body)
+      if (bodyText) {
+        return sanitizeErrorText(bodyText)
+      }
+    }
+
+    const tagOrName =
+      readNonEmptyString(record["_tag"]) ?? readNonEmptyString(record.type) ?? readNonEmptyString(record.name)
+    if (tagOrName) {
+      const status = typeof record.status === "number" ? ` (${record.status})` : ""
+      return sanitizeErrorText(`${tagOrName}${status}`)
+    }
+
+    const serialized = safeJsonStringifyError(record)
+    if (serialized) {
+      return sanitizeErrorText(serialized)
+    }
+    return "Unexpected agent error"
+  }
+
+  return "Unexpected agent error"
+}
+
+function getErrorMessage(error: unknown): string {
+  return formatAgentErrorMessage(error)
+}
+
+function isOpencodeV2Version(version: string | null): boolean {
+  return Boolean(version && /(?:^|\s)v?2\./i.test(version))
 }
 
 async function isExecutableFile(candidatePath: string): Promise<boolean> {
@@ -232,9 +344,9 @@ async function allocateFreeLoopbackPort(): Promise<number> {
 
 /**
  * Searches `OPENCODE_BIN`, `PATH`, and common user bin directories (`~/.opencode/bin`,
- * `~/.local/bin`, `~/.bun/bin`, and `~/.nvm/versions/node/<ver>/bin`) for a compatible
- * `opencode` binary. When OpenCode v2 is installed alongside `opencode-v1`, prefers
- * `opencode-v1` so `@opencode-ai/sdk` v1 HTTP routes work seamlessly.
+ * `~/.local/bin`, `~/.bun/bin`, and `~/.nvm/versions/node/<ver>/bin`) for an `opencode`
+ * binary. Prefers the primary `opencode` installation (v2 or v1) and falls back to
+ * `opencode-v1` when `opencode` is absent.
  */
 export async function resolveOpencodeBinary(env: NodeJS.ProcessEnv = process.env): Promise<string | null> {
   const explicitBin = env.OPENCODE_BIN?.trim()
@@ -242,8 +354,8 @@ export async function resolveOpencodeBinary(env: NodeJS.ProcessEnv = process.env
     return explicitBin
   }
 
-  const binaryNames =
-    process.platform === "win32" ? ["opencode.exe", "opencode.cmd", "opencode"] : ["opencode", "opencode-v1"]
+  const primaryNames = process.platform === "win32" ? ["opencode.exe", "opencode.cmd", "opencode"] : ["opencode"]
+  const fallbackNames = process.platform === "win32" ? [] : ["opencode-v1"]
   const candidateDirs: string[] = []
 
   const pathEntries = (env.PATH ?? "").split(path.delimiter).filter(Boolean)
@@ -269,7 +381,7 @@ export async function resolveOpencodeBinary(env: NodeJS.ProcessEnv = process.env
   }
 
   const seenDirs = new Set<string>()
-  let v2Fallback: string | null = null
+  let legacyFallback: string | null = null
 
   for (const dir of candidateDirs) {
     const normalized = path.resolve(dir)
@@ -277,28 +389,26 @@ export async function resolveOpencodeBinary(env: NodeJS.ProcessEnv = process.env
       continue
     }
     seenDirs.add(normalized)
-    for (const binName of binaryNames) {
+
+    for (const binName of primaryNames) {
       const candidate = path.join(normalized, binName)
-      if (!(await isExecutableFile(candidate))) {
-        continue
-      }
-      if (binName === "opencode-v1") {
+      if (await isExecutableFile(candidate)) {
         return candidate
       }
-      const version = await readBinaryVersion(candidate)
-      /*
-       * OpenCode v2 (`opencode v2.x`) uses a different HTTP API surface than `@opencode-ai/sdk` v1;
-       * keep looking in this and other dirs for a v1 binary (`opencode-v1`) before falling back.
-       */
-      if (version && /(?:^|\s)v?2\./i.test(version)) {
-        v2Fallback ??= candidate
-        continue
+    }
+
+    if (!legacyFallback) {
+      for (const binName of fallbackNames) {
+        const candidate = path.join(normalized, binName)
+        if (await isExecutableFile(candidate)) {
+          legacyFallback = candidate
+          break
+        }
       }
-      return candidate
     }
   }
 
-  return v2Fallback
+  return legacyFallback
 }
 
 function isFreeModel(modelId: string, cost?: { input?: number; output?: number }): boolean {
@@ -616,6 +726,7 @@ export class AgentService {
   private defaultModel: AgentModelRef | null = null
 
   private activeWorkspacePath: string | null = null
+  private workspaceModelsStale = false
   private readonly threads = new Map<string, ArticleThreadState>()
   private readonly activeTurns = new Map<string, ActiveTurnState>()
   private readonly sessionToArticlePath = new Map<string, string>()
@@ -644,7 +755,8 @@ export class AgentService {
 
     if (!this.runtime && !this.disposed) {
       await this.ensureRuntimeSafe()
-    } else if (this.runtime && options.refreshModels) {
+    } else if (this.runtime && (options.refreshModels || this.workspaceModelsStale)) {
+      this.workspaceModelsStale = false
       await this.refreshModelsSafe()
     }
 
@@ -891,6 +1003,9 @@ export class AgentService {
       this.threads.clear()
       this.activeTurns.clear()
       this.sessionToArticlePath.clear()
+      if (this.runtime && currentPath) {
+        this.workspaceModelsStale = true
+      }
     }
   }
 
@@ -971,6 +1086,21 @@ export class AgentService {
 
   private async createDefaultRuntime(params: OpencodeRuntimeFactoryParams): Promise<OpencodeRuntimeHandle> {
     if (params.opencodeUrl) {
+      const externalPassword = process.env.OPENCODE_SERVER_PASSWORD?.trim() ?? null
+      if (externalPassword) {
+        const v2Client = new OpencodeV2Client({
+          baseUrl: params.opencodeUrl,
+          password: externalPassword,
+          mcpEndpoint: params.mcpEndpoint,
+          mcpTimeoutMs: MCP_TOOL_TIMEOUT_MS,
+        })
+        return {
+          client: v2Client,
+          serverUrl: params.opencodeUrl,
+          close: () => undefined,
+        }
+      }
+
       const client = createOpencodeClient({
         baseUrl: params.opencodeUrl,
         ...(params.workspacePath ? { directory: params.workspacePath } : {}),
@@ -986,21 +1116,8 @@ export class AgentService {
       throw new Error("OpenCode binary path was not resolved.")
     }
 
-    const config: Config = {}
-    if (params.mcpEndpoint) {
-      config.mcp = {
-        loreloom: {
-          type: "remote",
-          url: params.mcpEndpoint.url,
-          enabled: true,
-          oauth: false,
-          timeout: MCP_TOOL_TIMEOUT_MS,
-          headers: {
-            Authorization: `Bearer ${params.mcpEndpoint.token}`,
-          },
-        },
-      }
-    }
+    const version = await readBinaryVersion(params.binaryPath)
+    const expectV2 = isOpencodeV2Version(version)
 
     const freePort = await allocateFreeLoopbackPort()
     const binDir = path.dirname(params.binaryPath)
@@ -1009,18 +1126,44 @@ export class AgentService {
       ? (process.env.PATH ?? binDir)
       : [binDir, ...currentPathEntries].join(path.delimiter)
 
+    const childEnv: NodeJS.ProcessEnv = {
+      ...process.env,
+      PATH: augmentedPath,
+    }
+
+    if (expectV2) {
+      // Let private `opencode serve` v2 generate a fresh ephemeral server password; MCP registers via HTTP API.
+      delete childEnv.OPENCODE_SERVER_PASSWORD
+      delete childEnv.OPENCODE_CONFIG_CONTENT
+    } else {
+      const config: Config = {}
+      if (params.mcpEndpoint) {
+        config.mcp = {
+          loreloom: {
+            type: "remote",
+            url: params.mcpEndpoint.url,
+            enabled: true,
+            oauth: false,
+            timeout: MCP_TOOL_TIMEOUT_MS,
+            headers: {
+              Authorization: `Bearer ${params.mcpEndpoint.token}`,
+            },
+          },
+        }
+      }
+      childEnv.OPENCODE_CONFIG_CONTENT = JSON.stringify(config)
+    }
+
     const proc = spawn(params.binaryPath, ["serve", "--hostname=127.0.0.1", `--port=${freePort}`], {
-      env: {
-        ...process.env,
-        PATH: augmentedPath,
-        OPENCODE_CONFIG_CONTENT: JSON.stringify(config),
-      },
+      env: childEnv,
       stdio: ["ignore", "pipe", "pipe"],
     })
 
-    const serverUrl = await new Promise<string>((resolve, reject) => {
+    const startup = await new Promise<{ serverUrl: string; serverPassword: string | null }>((resolve, reject) => {
       let combinedOutput = ""
       let settled = false
+      let detectedUrl: string | null = null
+      let detectedPassword: string | null = null
 
       const timer = setTimeout(() => {
         if (settled) {
@@ -1031,6 +1174,18 @@ export class AgentService {
         reject(new Error(`Timeout waiting for OpenCode server to start after ${OPENCODE_STARTUP_TIMEOUT_MS}ms`))
       }, OPENCODE_STARTUP_TIMEOUT_MS)
 
+      const maybeResolve = (): void => {
+        if (settled || !detectedUrl) {
+          return
+        }
+        if (expectV2 && !detectedPassword) {
+          return
+        }
+        settled = true
+        clearTimeout(timer)
+        resolve({ serverUrl: detectedUrl, serverPassword: detectedPassword })
+      }
+
       const inspectChunk = (chunk: Buffer): void => {
         if (settled) {
           return
@@ -1038,14 +1193,20 @@ export class AgentService {
         combinedOutput += chunk.toString("utf8")
         const lines = combinedOutput.split(/\r?\n/)
         for (const line of lines) {
-          const match = /(?:opencode\s+)?server listening on\s+(https?:\/\/[^\s]+)/i.exec(line)
-          if (match?.[1]) {
-            settled = true
-            clearTimeout(timer)
-            resolve(match[1])
-            return
+          if (!detectedUrl) {
+            const urlMatch = /(?:opencode\s+)?server listening on\s+(https?:\/\/[^\s]+)/i.exec(line)
+            if (urlMatch?.[1]) {
+              detectedUrl = urlMatch[1]
+            }
+          }
+          if (!detectedPassword) {
+            const passwordMatch = /server password\s+([^\s]+)/i.exec(line)
+            if (passwordMatch?.[1]) {
+              detectedPassword = passwordMatch[1]
+            }
           }
         }
+        maybeResolve()
       }
 
       proc.stdout?.on("data", inspectChunk)
@@ -1064,18 +1225,26 @@ export class AgentService {
         }
         settled = true
         clearTimeout(timer)
-        reject(new Error(`OpenCode server exited with code ${code}: ${combinedOutput.trim()}`))
+        reject(new Error(`OpenCode server exited with code ${code}: ${sanitizeErrorText(combinedOutput)}`))
       })
     })
 
-    const client = createOpencodeClient({
-      baseUrl: serverUrl,
-      ...(params.workspacePath ? { directory: params.workspacePath } : {}),
-    })
+    const client: OpencodeClientLike =
+      expectV2 || startup.serverPassword
+        ? new OpencodeV2Client({
+            baseUrl: startup.serverUrl,
+            password: startup.serverPassword,
+            mcpEndpoint: params.mcpEndpoint,
+            mcpTimeoutMs: MCP_TOOL_TIMEOUT_MS,
+          })
+        : (createOpencodeClient({
+            baseUrl: startup.serverUrl,
+            ...(params.workspacePath ? { directory: params.workspacePath } : {}),
+          }) as unknown as OpencodeClientLike)
 
     return {
-      client: client as unknown as OpencodeClientLike,
-      serverUrl,
+      client,
+      serverUrl: startup.serverUrl,
       close: async () => {
         if (proc.exitCode !== null || proc.killed) {
           return

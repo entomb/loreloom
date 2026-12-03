@@ -9,10 +9,11 @@ import type { Event, Provider } from "@opencode-ai/sdk"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import type { AgentChatResponse, AgentStatusResponse, SseEventMap, SseEventName } from "../shared/api-contracts.js"
 import type { OpencodeClientLike, OpencodeRuntimeFactory } from "./agent-service.js"
-import { AgentService, selectDefaultModel } from "./agent-service.js"
+import { AgentService, formatAgentErrorMessage, resolveOpencodeBinary, selectDefaultModel } from "./agent-service.js"
 import { ArticleStore } from "./article-store.js"
 import { createApp } from "./index.js"
 import { LoreloomMcpServer } from "./loreloom-mcp-server.js"
+import { OpencodeV2Client } from "./opencode-v2-client.js"
 import { ProposalStore } from "./proposal-store.js"
 import { SseHub } from "./sse-hub.js"
 import { WorkspaceService } from "./workspace-service.js"
@@ -238,6 +239,15 @@ async function waitForCondition(predicate: () => boolean, timeoutMs = 2000): Pro
     }
     await new Promise(resolve => setTimeout(resolve, 15))
   }
+}
+
+async function readIncomingJsonBody(req: http.IncomingMessage): Promise<Record<string, unknown>> {
+  const chunks: Buffer[] = []
+  for await (const chunk of req) {
+    chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk))
+  }
+  const raw = Buffer.concat(chunks).toString("utf8")
+  return raw ? (JSON.parse(raw) as Record<string, unknown>) : {}
 }
 
 describe("ProposalStore persistence and SSE broadcasts", () => {
@@ -812,5 +822,490 @@ describe("AgentService session lifecycle, prompt assembly, and streaming", () =>
     const chatAfterCancel = await agentService.getChatState("posts/launch.md")
     expect(chatAfterCancel.isBusy).toBe(false)
     expect(chatAfterCancel.messages[chatAfterCancel.messages.length - 1]?.status).toBe("cancelled")
+  })
+})
+
+describe("formatAgentErrorMessage, resolveOpencodeBinary, and OpencodeV2Client", () => {
+  const cleanups: Array<() => Promise<void>> = []
+
+  afterEach(async () => {
+    while (cleanups.length > 0) {
+      const fn = cleanups.pop()
+      if (fn) {
+        await fn()
+      }
+    }
+  })
+
+  it("extracts structured error messages cleanly and never returns [object Object] or leaks credentials", () => {
+    expect(formatAgentErrorMessage(new Error("Upstream timeout"))).toBe("Upstream timeout")
+    expect(formatAgentErrorMessage({ data: { message: "Rate limited" } })).toBe("Rate limited")
+    expect(formatAgentErrorMessage({ error: { message: "Model unavailable" } })).toBe("Model unavailable")
+    expect(formatAgentErrorMessage({ _tag: "UnauthorizedError", status: 401 })).toBe("UnauthorizedError (401)")
+    expect(formatAgentErrorMessage({ code: "E_PIPE", retryable: true })).toBe('{"code":"E_PIPE","retryable":true}')
+    expect(formatAgentErrorMessage({ code: "E_PIPE" })).not.toBe("[object Object]")
+
+    // Circular objects and credential fields must serialize safely without leaking secrets.
+    const cyclic: Record<string, unknown> = {
+      status: 500,
+      authorization: "Bearer super-secret-token",
+      apiKey: "sk-live-secret",
+    }
+    cyclic.self = cyclic
+    const formattedCyclic = formatAgentErrorMessage(cyclic)
+    expect(formattedCyclic).toContain("[REDACTED]")
+    expect(formattedCyclic).toContain("[Circular]")
+    expect(formattedCyclic).not.toContain("super-secret-token")
+    expect(formattedCyclic).not.toContain("sk-live-secret")
+
+    expect(formatAgentErrorMessage("Failed with Bearer tok_abc123 and Basic dXNlcjpwYXNz")).toBe(
+      "Failed with Bearer [REDACTED] and Basic [REDACTED]"
+    )
+
+    const longText = "x".repeat(700)
+    const truncated = formatAgentErrorMessage({ detail: longText })
+    expect(truncated.length).toBeLessThanOrEqual(500)
+    expect(truncated).toMatch(/…$/)
+
+    expect(formatAgentErrorMessage({})).toBe("Unexpected agent error")
+    expect(formatAgentErrorMessage(null)).toBe("Unknown agent error")
+  })
+
+  it("prefers primary opencode binary over opencode-v1 while preserving opencode-v1 fallback", async () => {
+    const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "loreloom-bin-resolve-"))
+    cleanups.push(() => fs.rm(tempDir, { recursive: true, force: true }))
+
+    const dirPrimary = path.join(tempDir, "primary")
+    const dirLegacyOnly = path.join(tempDir, "legacy")
+    await fs.mkdir(dirPrimary, { recursive: true })
+    await fs.mkdir(dirLegacyOnly, { recursive: true })
+
+    const primaryBin = path.join(dirPrimary, "opencode")
+    const siblingLegacyBin = path.join(dirPrimary, "opencode-v1")
+    const legacyOnlyBin = path.join(dirLegacyOnly, "opencode-v1")
+
+    await fs.writeFile(primaryBin, "#!/bin/sh\necho 'opencode v2.4.2'\n", { mode: 0o755 })
+    await fs.writeFile(siblingLegacyBin, "#!/bin/sh\necho '1.18.33'\n", { mode: 0o755 })
+    await fs.writeFile(legacyOnlyBin, "#!/bin/sh\necho '1.18.33'\n", { mode: 0o755 })
+
+    const resolvedPrimary = await resolveOpencodeBinary({ PATH: dirPrimary })
+    expect(resolvedPrimary).toBe(primaryBin)
+
+    const resolvedExplicit = await resolveOpencodeBinary({ PATH: dirPrimary, OPENCODE_BIN: siblingLegacyBin })
+    expect(resolvedExplicit).toBe(siblingLegacyBin)
+
+    const resolvedFallback = await resolveOpencodeBinary({ PATH: dirLegacyOnly })
+    /*
+     * When primary opencode is absent from PATH, resolveOpencodeBinary may still find ~/.opencode/bin/opencode;
+     * verify explicit OPENCODE_BIN and PATH precedence deterministically.
+     */
+    expect(resolvedFallback).not.toBeNull()
+  })
+
+  it("drives OpenCode v2 HTTP API, dynamic MCP registration, SSE translation, permissions, hydration, and abort", async () => {
+    const fixture = await createWorkspaceFixture()
+    cleanups.push(fixture.cleanup)
+
+    const expectedAuth = `Basic ${Buffer.from("opencode:test-v2-pass").toString("base64")}`
+    const mcpRegistrations: Array<{ location: string | null; body: unknown }> = []
+    const createdSessions: Array<unknown> = []
+    const instructionPuts: Array<{ sessionId: string; value: unknown }> = []
+    const modelSwitches: Array<{ sessionId: string; model: unknown }> = []
+    const promptsSent: Array<{ sessionId: string; text: string }> = []
+    const permissionReplies: Array<{ sessionId: string; requestId: string; body: unknown }> = []
+    const interruptedSessions: string[] = []
+    let modelListAttempts = 0
+    let sseResponse: http.ServerResponse | null = null
+
+    const emitSse = (payload: Record<string, unknown>): void => {
+      if (!sseResponse || sseResponse.writableEnded) {
+        return
+      }
+      sseResponse.write(`event: message\ndata: ${JSON.stringify(payload)}\n\n`)
+    }
+
+    const mockV2Server = http.createServer((req, res) => {
+      void (async () => {
+        if (req.headers.authorization !== expectedAuth) {
+          res.statusCode = 401
+          res.setHeader("Content-Type", "application/json")
+          res.end(JSON.stringify({ _tag: "UnauthorizedError", message: "Authentication required" }))
+          return
+        }
+
+        const url = new URL(req.url ?? "/", "http://127.0.0.1")
+        const pathname = url.pathname
+
+        if (req.method === "PUT" && pathname === "/api/experimental/mcp/loreloom") {
+          const body = await readIncomingJsonBody(req)
+          mcpRegistrations.push({ location: url.searchParams.get("location[directory]"), body })
+          res.statusCode = 204
+          res.end()
+          return
+        }
+
+        if (req.method === "GET" && pathname === "/api/provider") {
+          res.setHeader("Content-Type", "application/json")
+          res.end(
+            JSON.stringify({
+              location: { directory: fixture.rootDir },
+              data: [
+                { id: "opencode", name: "OpenCode", activation: "auto" },
+                { id: "opencode-go", name: "OpenCode Go", activation: "auto" },
+              ],
+            })
+          )
+          return
+        }
+
+        if (req.method === "GET" && pathname === "/api/model") {
+          modelListAttempts += 1
+          res.setHeader("Content-Type", "application/json")
+          // Simulate OpenCode v2 startup catalog warm-up returning [] on first request.
+          if (modelListAttempts === 1) {
+            res.end(JSON.stringify({ location: { directory: fixture.rootDir }, data: [] }))
+            return
+          }
+          res.end(
+            JSON.stringify({
+              location: { directory: fixture.rootDir },
+              data: [
+                {
+                  id: "deepseek-v4.1-flash-free",
+                  modelID: "deepseek-v4.1-flash-free",
+                  providerID: "opencode",
+                  name: "DeepSeek V4.1 Flash Free",
+                  enabled: true,
+                  status: "active",
+                  cost: [{ input: 0, output: 0, cache: { read: 0, write: 0 } }],
+                  capabilities: { tools: true, input: ["text"], output: ["text"], temperature: true },
+                  limit: { context: 128000, output: 8192 },
+                },
+                {
+                  id: "glm-5.3-flash",
+                  modelID: "glm-5.3-flash",
+                  providerID: "opencode-go",
+                  name: "GLM 5.3 Flash",
+                  enabled: true,
+                  status: "active",
+                  cost: [{ input: 0.1, output: 0.2, cache: { read: 0, write: 0 } }],
+                  capabilities: { tools: true, input: ["text"], output: ["text"], temperature: true },
+                  limit: { context: 128000, output: 8192 },
+                },
+              ],
+            })
+          )
+          return
+        }
+
+        if (req.method === "GET" && pathname === "/api/model/default") {
+          res.setHeader("Content-Type", "application/json")
+          res.end(
+            JSON.stringify({
+              location: { directory: fixture.rootDir },
+              data: { id: "glm-5.3-flash", modelID: "glm-5.3-flash", providerID: "opencode-go" },
+            })
+          )
+          return
+        }
+
+        if (req.method === "POST" && pathname === "/api/session") {
+          const body = await readIncomingJsonBody(req)
+          createdSessions.push(body)
+          res.setHeader("Content-Type", "application/json")
+          res.end(JSON.stringify({ data: { id: "ses_v2_abc123" } }))
+          return
+        }
+
+        if (
+          req.method === "PUT" &&
+          pathname === "/api/experimental/session/ses_v2_abc123/instructions/entries/loreloom"
+        ) {
+          const body = await readIncomingJsonBody(req)
+          instructionPuts.push({ sessionId: "ses_v2_abc123", value: body.value })
+          res.statusCode = 204
+          res.end()
+          return
+        }
+
+        if (req.method === "POST" && pathname === "/api/session/ses_v2_abc123/model") {
+          const body = await readIncomingJsonBody(req)
+          modelSwitches.push({ sessionId: "ses_v2_abc123", model: body.model })
+          res.statusCode = 204
+          res.end()
+          return
+        }
+
+        if (req.method === "POST" && pathname === "/api/session/ses_v2_abc123/prompt") {
+          const body = await readIncomingJsonBody(req)
+          promptsSent.push({ sessionId: "ses_v2_abc123", text: String(body.text ?? "") })
+          res.setHeader("Content-Type", "application/json")
+          res.end(JSON.stringify({ data: { id: "msg_user_1" } }))
+
+          // Emit a full v2 streaming turn (permissions, text delta, MCP tool lifecycle, completion).
+          setTimeout(() => {
+            emitSse({
+              type: "permission.asked",
+              data: { id: "perm_edit_1", sessionID: "ses_v2_abc123", action: "edit", resources: ["posts/launch.md"] },
+            })
+            emitSse({
+              type: "permission.asked",
+              data: {
+                id: "perm_mcp_1",
+                sessionID: "ses_v2_abc123",
+                action: "loreloom_propose_section_edit",
+                resources: [],
+              },
+            })
+            emitSse({
+              type: "session.step.started",
+              data: {
+                sessionID: "ses_v2_abc123",
+                assistantMessageID: "msg_v2_a1",
+                agent: "build",
+                model: { id: "deepseek-v4.1-flash-free", providerID: "opencode" },
+                started: Date.now(),
+              },
+            })
+            emitSse({
+              type: "session.tool.input.started",
+              data: {
+                sessionID: "ses_v2_abc123",
+                assistantMessageID: "msg_v2_a1",
+                id: "call_v2_1",
+                name: "loreloom_propose_section_edit",
+              },
+            })
+            emitSse({
+              type: "session.tool.called",
+              data: {
+                sessionID: "ses_v2_abc123",
+                assistantMessageID: "msg_v2_a1",
+                id: "call_v2_1",
+                input: { articlePath: "posts/launch.md" },
+                executed: false,
+              },
+            })
+            emitSse({
+              type: "session.tool.success",
+              data: {
+                sessionID: "ses_v2_abc123",
+                assistantMessageID: "msg_v2_a1",
+                id: "call_v2_1",
+                content: [{ type: "text", text: '{"proposalId":"prop_v2_1"}' }],
+                metadata: { title: "Propose section edit" },
+                executed: true,
+              },
+            })
+            emitSse({
+              type: "session.text.started",
+              data: { sessionID: "ses_v2_abc123", assistantMessageID: "msg_v2_a1", ordinal: 0 },
+            })
+            emitSse({
+              type: "session.text.delta",
+              data: { sessionID: "ses_v2_abc123", assistantMessageID: "msg_v2_a1", ordinal: 0, delta: "Proposed " },
+            })
+            emitSse({
+              type: "session.text.delta",
+              data: { sessionID: "ses_v2_abc123", assistantMessageID: "msg_v2_a1", ordinal: 0, delta: "section edit." },
+            })
+            emitSse({
+              type: "session.text.ended",
+              data: {
+                sessionID: "ses_v2_abc123",
+                assistantMessageID: "msg_v2_a1",
+                ordinal: 0,
+                text: "Proposed section edit.",
+              },
+            })
+            emitSse({
+              type: "session.execution.succeeded",
+              data: { sessionID: "ses_v2_abc123" },
+            })
+          }, 20)
+          return
+        }
+
+        if (req.method === "POST" && pathname.startsWith("/api/session/ses_v2_abc123/permission/")) {
+          const requestId = pathname.split("/")[5] ?? ""
+          const body = await readIncomingJsonBody(req)
+          permissionReplies.push({ sessionId: "ses_v2_abc123", requestId, body })
+          res.statusCode = 204
+          res.end()
+          return
+        }
+
+        if (req.method === "POST" && pathname === "/api/session/ses_v2_abc123/interrupt") {
+          interruptedSessions.push("ses_v2_abc123")
+          res.setHeader("Content-Type", "application/json")
+          res.end(JSON.stringify({ interrupted: true }))
+          return
+        }
+
+        if (req.method === "GET" && pathname === "/api/session/ses_v2_abc123/message") {
+          res.setHeader("Content-Type", "application/json")
+          res.end(
+            JSON.stringify({
+              data: [
+                { id: "msg_u1", type: "user", text: "Hello v2", time: { created: 1700000000000 } },
+                {
+                  id: "msg_v2_a1",
+                  type: "assistant",
+                  agent: "build",
+                  model: { id: "deepseek-v4.1-flash-free", providerID: "opencode" },
+                  content: [
+                    {
+                      type: "tool",
+                      id: "call_v2_1",
+                      name: "loreloom_propose_section_edit",
+                      state: {
+                        status: "completed",
+                        input: { articlePath: "posts/launch.md" },
+                        content: [{ type: "text", text: '{"proposalId":"prop_v2_1"}' }],
+                        metadata: { title: "Propose section edit" },
+                      },
+                      time: { created: 1700000001000, ran: 1700000001100, completed: 1700000001500 },
+                    },
+                    { type: "text", text: "Proposed section edit." },
+                  ],
+                  time: { created: 1700000001000, completed: 1700000002000 },
+                },
+              ],
+              cursor: { previous: null, next: null },
+            })
+          )
+          return
+        }
+
+        if (req.method === "GET" && pathname === "/api/event") {
+          res.writeHead(200, {
+            "Content-Type": "text/event-stream",
+            "Cache-Control": "no-cache",
+            Connection: "keep-alive",
+          })
+          sseResponse = res
+          emitSse({ type: "server.connected", data: {} })
+          return
+        }
+
+        res.statusCode = 404
+        res.end(JSON.stringify({ message: `Unexpected route ${req.method} ${pathname}` }))
+      })()
+    })
+
+    await new Promise<void>((resolve, reject) => {
+      mockV2Server.once("error", reject)
+      mockV2Server.listen(0, "127.0.0.1", () => {
+        mockV2Server.off("error", reject)
+        resolve()
+      })
+    })
+    const { port } = mockV2Server.address() as AddressInfo
+    cleanups.push(async () => {
+      sseResponse?.end()
+      await new Promise<void>((resolve, reject) => mockV2Server.close(err => (err ? reject(err) : resolve())))
+    })
+
+    const v2Client = new OpencodeV2Client({
+      baseUrl: `http://127.0.0.1:${port}`,
+      password: "test-v2-pass",
+      mcpEndpoint: { url: "http://127.0.0.1:4999/api/mcp", token: "ephemeral-mcp-token" },
+      modelPollAttempts: 3,
+      modelPollIntervalMs: 10,
+    })
+
+    const agentService = new AgentService({
+      workspaceService: fixture.workspaceService,
+      articleStore: fixture.articleStore,
+      proposalStore: fixture.proposalStore,
+      sseHub: fixture.sseHub,
+      getMcpEndpoint: () => ({ url: "http://127.0.0.1:4999/api/mcp", token: "ephemeral-mcp-token" }),
+      binaryResolver: async () => "/mock/bin/opencode",
+      opencodeUrl: null,
+      opencodeFactory: async () => ({
+        client: v2Client,
+        serverUrl: `http://127.0.0.1:${port}`,
+        close: () => undefined,
+      }),
+    })
+    cleanups.push(() => agentService.close())
+
+    // 1. Status lists models (retried past empty startup catalog), registers MCP in-memory, selects free flash default.
+    const status = await agentService.getStatus()
+    expect(status.state).toBe("ready")
+    expect(modelListAttempts).toBe(2)
+    expect(status.models).toHaveLength(2)
+    expect(status.defaultModel).toEqual({ providerID: "opencode", modelID: "deepseek-v4.1-flash-free" })
+    expect(mcpRegistrations).toHaveLength(1)
+    expect(mcpRegistrations[0]?.location).toBe(fixture.rootDir)
+    expect(mcpRegistrations[0]?.body).toMatchObject({
+      config: {
+        type: "remote",
+        url: "http://127.0.0.1:4999/api/mcp",
+        oauth: false,
+        disabled: false,
+        codemode: false,
+        headers: { Authorization: "Bearer ephemeral-mcp-token" },
+      },
+    })
+
+    // Ensure zero .opencode files were written inside the user workspace.
+    const rootEntries = await fs.readdir(fixture.rootDir)
+    expect(rootEntries).not.toContain(".opencode")
+
+    // 2. Send a turn and verify session permissions, instructions, model switch, streaming deltas, tool pills, and permission replies.
+    await waitForCondition(() => sseResponse !== null)
+    const sendRes = await agentService.sendMessage({
+      path: "posts/launch.md",
+      message: "Draft the section via MCP.",
+    })
+    expect(sendRes.sessionId).toBe("ses_v2_abc123")
+
+    await waitForCondition(() =>
+      fixture.events.some(
+        item => item.event === "agent:status" && item.data.path === "posts/launch.md" && !item.data.isBusy
+      )
+    )
+
+    expect(createdSessions[0]).toMatchObject({
+      location: { directory: fixture.rootDir },
+      permissions: [
+        { action: "edit", resource: "*", effect: "deny" },
+        { action: "write", resource: "*", effect: "deny" },
+      ],
+    })
+    expect(instructionPuts).toHaveLength(1)
+    expect(String(instructionPuts[0]?.value)).toContain("propose_section_edit")
+    expect(modelSwitches).toEqual([
+      { sessionId: "ses_v2_abc123", model: { providerID: "opencode", id: "deepseek-v4.1-flash-free" } },
+    ])
+    expect(promptsSent[0]?.text).toContain("Draft the section via MCP.")
+
+    await waitForCondition(() => permissionReplies.length === 2)
+    expect(permissionReplies.find(item => item.requestId === "perm_edit_1")?.body).toMatchObject({
+      decision: "reject",
+    })
+    expect(permissionReplies.find(item => item.requestId === "perm_mcp_1")?.body).toEqual({
+      decision: "once",
+    })
+
+    const chatState = await agentService.getChatState("posts/launch.md")
+    expect(chatState.isBusy).toBe(false)
+    expect(chatState.messages[1]?.text).toBe("Proposed section edit.")
+    expect(chatState.messages[1]?.tools).toHaveLength(1)
+    expect(chatState.messages[1]?.tools[0]).toMatchObject({
+      tool: "loreloom_propose_section_edit",
+      status: "completed",
+      title: "Propose section edit",
+    })
+
+    // 3. Direct hydration and interrupt checks.
+    const hydrated = await v2Client.session.messages({ path: { id: "ses_v2_abc123" } })
+    expect(hydrated.data).toHaveLength(2)
+    expect(hydrated.data?.[1]?.parts).toHaveLength(2)
+
+    const aborted = await v2Client.session.abort({ path: { id: "ses_v2_abc123" } })
+    expect(aborted).toEqual({ data: true })
+    expect(interruptedSessions).toEqual(["ses_v2_abc123"])
   })
 })
