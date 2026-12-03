@@ -94,13 +94,27 @@ jobs:
             COMMITS="- Maintenance release."
           fi
 
+          BASE_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}"
+          MAC_DMG="Loreloom-${VERSION}-mac-arm64.dmg"
+          WIN_SETUP="Loreloom-${VERSION}-win-x64-setup.exe"
+          WIN_PORTABLE="Loreloom-${VERSION}-win-x64-portable.exe"
+          LINUX_DEB_AMD64="Loreloom-${VERSION}-linux-amd64.deb"
+          LINUX_DEB_ARM64="Loreloom-${VERSION}-linux-arm64.deb"
+          LINUX_APPIMAGE="Loreloom-${VERSION}-linux-x86_64.AppImage"
+
           {
-            echo "${HEADING}"
-            echo ""
-            echo "${COMMITS}"
+            printf '## Downloads\n\n'
+            printf '| Platform | Download | Notes |\n'
+            printf '| --- | --- | --- |\n'
+            printf '| macOS (Apple Silicon) | [%s](%s/%s) | Disk image for M-series Macs (`arm64`) |\n' "${MAC_DMG}" "${BASE_URL}" "${MAC_DMG}"
+            printf '| Windows (Installer) | [%s](%s/%s) | Standard x64 installer with Start Menu & Desktop shortcuts |\n' "${WIN_SETUP}" "${BASE_URL}" "${WIN_SETUP}"
+            printf '| Windows (Portable) | [%s](%s/%s) | Standalone x64 executable, no installation required |\n' "${WIN_PORTABLE}" "${BASE_URL}" "${WIN_PORTABLE}"
+            printf '| Linux (Debian / Ubuntu x64) | [%s](%s/%s) | `.deb` package for 64-bit x86 (`amd64`) |\n' "${LINUX_DEB_AMD64}" "${BASE_URL}" "${LINUX_DEB_AMD64}"
+            printf '| Linux (Debian / Ubuntu ARM64) | [%s](%s/%s) | `.deb` package for 64-bit ARM (`arm64`) |\n' "${LINUX_DEB_ARM64}" "${BASE_URL}" "${LINUX_DEB_ARM64}"
+            printf '| Linux (Universal x64) | [%s](%s/%s) | Portable AppImage for any x86_64 Linux distro |\n' "${LINUX_APPIMAGE}" "${BASE_URL}" "${LINUX_APPIMAGE}"
+            printf '\n%s\n\n%s\n' "${HEADING}" "${COMMITS}"
             if [[ -n "${PREV_TAG}" ]]; then
-              echo ""
-              echo "**Full Changelog**: https://github.com/${GITHUB_REPOSITORY}/compare/${PREV_TAG}...${TAG}"
+              printf '\n**Full Changelog**: https://github.com/%s/compare/%s...%s\n' "${GITHUB_REPOSITORY}" "${PREV_TAG}" "${TAG}"
             fi
           } > release-notes.md
 
@@ -127,22 +141,20 @@ jobs:
             platform: win
             dist_cmd: npm run dist:win
             artifact_paths: |
-              release/*Setup*.exe
-              release/Loreloom*.exe
-              release/*.blockmap
+              release/Loreloom-*-win-x64-setup.exe
+              release/Loreloom-*-win-x64-portable.exe
           - os: macos-latest
             platform: mac
             dist_cmd: npm run dist:mac
             artifact_paths: |
-              release/*.dmg
-              release/*.zip
-              release/*.blockmap
+              release/Loreloom-*-mac-arm64.dmg
           - os: ubuntu-latest
             platform: linux
             dist_cmd: npm run dist:linux
             artifact_paths: |
-              release/*.AppImage
-              release/*.deb
+              release/Loreloom-*-linux-x86_64.AppImage
+              release/Loreloom-*-linux-amd64.deb
+              release/Loreloom-*-linux-arm64.deb
 
     steps:
       - name: Preserve LF line endings on Windows
@@ -210,6 +222,28 @@ jobs:
         with:
           name: release-notes
           path: release-notes
+
+      - name: Verify expected release assets
+        shell: bash
+        env:
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          EXPECTED=(
+            "Loreloom-${RELEASE_VERSION}-mac-arm64.dmg"
+            "Loreloom-${RELEASE_VERSION}-win-x64-setup.exe"
+            "Loreloom-${RELEASE_VERSION}-win-x64-portable.exe"
+            "Loreloom-${RELEASE_VERSION}-linux-amd64.deb"
+            "Loreloom-${RELEASE_VERSION}-linux-arm64.deb"
+            "Loreloom-${RELEASE_VERSION}-linux-x86_64.AppImage"
+          )
+          for asset in "${EXPECTED[@]}"; do
+            if [[ ! -f "release-artifacts/${asset}" ]]; then
+              echo "::error::Missing expected release artifact: ${asset}"
+              ls -la release-artifacts
+              exit 1
+            fi
+          done
 
       - name: Publish release assets
         uses: softprops/action-gh-release@v2
