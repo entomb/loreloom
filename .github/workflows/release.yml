@@ -5,13 +5,119 @@ on:
     tags:
       - "v*"
   workflow_dispatch:
+    inputs:
+      version:
+        type: string
+        required: true
+        description: "Semver release version (e.g. 0.2.0 or v0.2.0)"
+      prerelease:
+        type: boolean
+        required: false
+        default: false
+        description: "Mark GitHub Release as a pre-release"
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
+  prepare:
+    name: Prepare release metadata
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      tag: ${{ steps.meta.outputs.tag }}
+      prerelease: ${{ steps.meta.outputs.prerelease }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Resolve version, validate tag, and generate changelog
+        id: meta
+        shell: bash
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_PRERELEASE: ${{ inputs.prerelease }}
+        run: |
+          set -euo pipefail
+
+          if [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" ]]; then
+            RAW_VERSION="${INPUT_VERSION}"
+          else
+            RAW_VERSION="${GITHUB_REF_NAME}"
+          fi
+
+          VERSION="${RAW_VERSION#v}"
+          SEMVER_RE='^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'
+          if [[ ! "${VERSION}" =~ ${SEMVER_RE} ]]; then
+            echo "::error::Invalid semver version '${RAW_VERSION}'. Expected X.Y.Z or X.Y.Z-prerelease (optional leading v)."
+            exit 1
+          fi
+
+          TAG="v${VERSION}"
+
+          if [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" ]]; then
+            if git ls-remote --exit-code --tags origin "refs/tags/${TAG}" >/dev/null 2>&1; then
+              echo "::error::Tag '${TAG}' already exists on origin."
+              exit 1
+            fi
+            PRERELEASE="${INPUT_PRERELEASE:-false}"
+          else
+            if [[ "${VERSION}" == *-* ]]; then
+              PRERELEASE="true"
+            else
+              PRERELEASE="false"
+            fi
+          fi
+
+          PREV_TAG=""
+          if [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" ]]; then
+            PREV_TAG="$(git describe --tags --abbrev=0 --match "v*" HEAD 2>/dev/null || true)"
+          else
+            PREV_TAG="$(git describe --tags --abbrev=0 --match "v*" "${TAG}^" 2>/dev/null || true)"
+          fi
+
+          if [[ -n "${PREV_TAG}" ]]; then
+            RANGE="${PREV_TAG}..HEAD"
+            HEADING="## Changes since ${PREV_TAG}"
+          else
+            RANGE="HEAD"
+            HEADING="## Changes"
+          fi
+
+          COMMITS="$(git log "${RANGE}" --no-merges --pretty=format:"- %s (%h)")"
+          if [[ -z "${COMMITS}" ]]; then
+            COMMITS="$(git log "${RANGE}" --pretty=format:"- %s (%h)")"
+          fi
+          if [[ -z "${COMMITS}" ]]; then
+            COMMITS="- Maintenance release."
+          fi
+
+          {
+            echo "${HEADING}"
+            echo ""
+            echo "${COMMITS}"
+            if [[ -n "${PREV_TAG}" ]]; then
+              echo ""
+              echo "**Full Changelog**: https://github.com/${GITHUB_REPOSITORY}/compare/${PREV_TAG}...${TAG}"
+            fi
+          } > release-notes.md
+
+          echo "version=${VERSION}" >> "${GITHUB_OUTPUT}"
+          echo "tag=${TAG}" >> "${GITHUB_OUTPUT}"
+          echo "prerelease=${PRERELEASE}" >> "${GITHUB_OUTPUT}"
+
+      - name: Upload release notes
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-notes
+          path: release-notes.md
+          if-no-files-found: error
+
   build:
     name: Build (${{ matrix.os }})
+    needs: prepare
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -20,14 +126,30 @@ jobs:
           - os: windows-latest
             platform: win
             dist_cmd: npm run dist:win
+            artifact_paths: |
+              release/*Setup*.exe
+              release/Loreloom*.exe
+              release/*.blockmap
           - os: macos-latest
             platform: mac
             dist_cmd: npm run dist:mac
+            artifact_paths: |
+              release/*.dmg
+              release/*.zip
+              release/*.blockmap
           - os: ubuntu-latest
             platform: linux
             dist_cmd: npm run dist:linux
+            artifact_paths: |
+              release/*.AppImage
+              release/*.deb
 
     steps:
+      - name: Preserve LF line endings on Windows
+        if: runner.os == 'Windows'
+        shell: bash
+        run: git config --global core.autocrlf false
+
       - name: Checkout repository
         uses: actions/checkout@v4
 
@@ -40,12 +162,21 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Lint and test
+      - name: Check formatting, lint, and tests
+        shell: bash
         run: |
+          npm run format:check
           npm run lint
           npm test
 
+      - name: Stamp release version
+        shell: bash
+        env:
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+        run: npm version "${RELEASE_VERSION}" --no-git-tag-version --allow-same-version
+
       - name: Package Electron app
+        shell: bash
         run: ${{ matrix.dist_cmd }}
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: false
@@ -54,29 +185,38 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: loreloom-${{ matrix.platform }}
-          path: |
-            release/*.exe
-            release/*.dmg
-            release/*.zip
-            release/*.AppImage
-            release/*.deb
-            release/*.blockmap
+          path: ${{ matrix.artifact_paths }}
           if-no-files-found: error
 
   publish:
     name: Publish GitHub Release
-    needs: build
-    if: startsWith(github.ref, 'refs/tags/v')
+    needs:
+      - prepare
+      - build
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
+    permissions:
+      contents: write
     runs-on: ubuntu-latest
     steps:
-      - name: Download all artifacts
+      - name: Download build artifacts
         uses: actions/download-artifact@v4
         with:
+          pattern: loreloom-*
           path: release-artifacts
           merge-multiple: true
+
+      - name: Download release notes
+        uses: actions/download-artifact@v4
+        with:
+          name: release-notes
+          path: release-notes
 
       - name: Publish release assets
         uses: softprops/action-gh-release@v2
         with:
-          generate_release_notes: true
+          tag_name: ${{ needs.prepare.outputs.tag }}
+          target_commitish: ${{ github.sha }}
+          name: Loreloom ${{ needs.prepare.outputs.tag }}
+          body_path: release-notes/release-notes.md
+          prerelease: ${{ needs.prepare.outputs.prerelease == 'true' }}
           files: release-artifacts/*

@@ -14,6 +14,10 @@ coverage/
 # App workspace metadata if created inside repo
 .loreloom/
 
+# Local environment files
+.env
+.env.*
+
 # Logs and OS artifacts
 *.log
 npm-debug.log*

@@ -1,92 +1,55 @@
 # Loreloom
 
-Local-first AI writing studio built around a **Blueprint -> Draft -> Polish** loop on plain local Markdown folders. Your `.md` files remain clean and portable while studio state, Blueprint sidecars, and isolated Git snapshots live in `<workspace>/.loreloom/`.
+Local-first AI writing studio built around a **Blueprint → Draft → Polish** loop on plain Markdown folders.
 
-## Requirements
+## Highlights
 
-- **Node.js** `>= 22`
-- **Git** (for isolated per-article history in `.loreloom/history.git`)
-- **OpenCode CLI** (optional, for AI writing assistance and proposal diffs)
+- **Plain Markdown workspaces**: Open any local folder. Your `.md` files stay free of mandatory frontmatter while blueprints, context links, and metadata live in `<workspace>/.loreloom/`.
+- **Blueprint Tree ↔ Draft reconciliation**: Organize sections in a nested outline mapped 1:1 to Markdown headings, with deterministic reordering and auto-recovery when headings change externally.
+- **Multi-provider AI & diff review**: Connects to OpenCode for multi-provider models and registers 6 Loreloom MCP tools so every prose rewrite opens as an explicit accept/reject diff.
+- **Isolated Git history**: Stores per-article snapshots in `GIT_DIR=.loreloom/history.git` with diff preview and one-click restore, without colliding with a workspace's `.git` repo.
+- **23 themes & Agent Skills**: Includes 2 editorial themes and 21 `@shikijs/themes` workbench palettes, plus auto-discovered `SKILL.md` instructions and `skills.sh` installs.
+- **Desktop app with Windows Local / WSL switching**: Packages via Electron for Windows, macOS, and Linux, and lets Windows users switch between a native local backend and any installed WSL distribution.
 
-## Local Development
+## Quick Start
 
-Install dependencies:
+**Requirements:** Node.js 22+, Git, and optionally the [OpenCode CLI](https://opencode.ai) for AI chat and diff proposals.
 
 ```bash
+git clone https://github.com/entomb/loreloom.git
+cd loreloom
 npm install
 ```
 
-Run the browser dev studio (Express + Vite HMR on `http://127.0.0.1:3141`):
+Run the browser dev studio (`http://127.0.0.1:3141`):
 
 ```bash
 npm run dev
 ```
 
-Run the Electron desktop shell locally:
+Or build and launch the Electron desktop app locally:
 
 ```bash
 npm run electron:dev
 ```
 
-## Windows Local vs. WSL Backend Switching
+## Desktop Builds & Releases
 
-Inside the Electron desktop app on Windows, Loreloom can run its local backend either natively on Windows or inside any installed WSL distribution:
+Prebuilt desktop installers for Windows (NSIS + Portable `.exe`), macOS (`.dmg` + `.zip` for `arm64` and `x64`), and Linux (`.AppImage` + `.deb`) are published on [GitHub Releases](https://github.com/entomb/loreloom/releases).
 
-1. Open the **Backend Host Switcher** in the **Status Bar** (bottom-left) or the **Workspace Picker** modal header.
-2. Choose **Local (Windows)** to browse native Windows folders (with the **Browse OS Folder…** OS dialog) and use Windows OpenCode.
-3. Choose **WSL (`<distro>`)** to launch Loreloom's unpacked Node.js server inside that WSL distribution, browse Linux paths directly, and connect to OpenCode installed inside WSL.
-
-> **WSL requirement:** The selected WSL distribution must have **Node.js 22+** available in PATH (standard installs, `nvm`, `fnm`, and `volta` are detected automatically). Loreloom remembers your last selected host in Electron's `userData/desktop-state.json` and falls back to Local mode if the saved WSL distro is unavailable on startup.
-
-## Packaging Desktop Installers
-
-### Windows (`.exe` NSIS Installer + Portable)
-
-Run from **Windows PowerShell** (not inside WSL) so `electron-builder` packages native Windows binaries:
-
-```powershell
-npm ci
-npm run dist:win
-```
-
-Output installers are written to `release/`.
-
-### Linux (`.AppImage` + `.deb`)
+To package locally into `release/`:
 
 ```bash
-npm ci
-npm run dist:linux
+npm run dist:win    # Windows (run from Windows PowerShell, not WSL)
+npm run dist:mac    # macOS (arm64 + x64)
+npm run dist:linux  # Linux (x64)
+npm run dist:dir    # Unpacked smoke build
 ```
 
-To smoke-test an unpacked desktop bundle without creating installers:
+Maintainers can cut multi-platform releases via the **Release Desktop App** GitHub Actions workflow (`.github/workflows/release.yml`), either manually through `workflow_dispatch` with a semver version or by pushing a `v*` tag.
 
-```bash
-npm run dist:dir
-```
+## Docs & License
 
-### macOS (`.dmg` + `.zip` for `arm64` + `x64`)
-
-On macOS:
-
-```bash
-npm ci
-npm run dist:mac
-```
-
-Or trigger the multi-platform **Release Desktop App** workflow (`.github/workflows/release.yml`) on GitHub Actions via `workflow_dispatch` or by pushing a `v*` git tag (for example `git tag v0.1.0 && git push origin v0.1.0`).
-
-## Quality & Verification Commands
-
-| Command                  | Purpose                                                              |
-| ------------------------ | -------------------------------------------------------------------- |
-| `npm run dev`            | Start Express + Vite HMR dev server on `127.0.0.1`                   |
-| `npm run electron:dev`   | Build client, server, and Electron shell, then launch desktop window |
-| `npm run build`          | Build client (`dist/client/`), server (`dist/server/`), and Electron |
-| `npm run build:electron` | Compile `src/electron/` (ESM main + CommonJS `preload.cjs`)          |
-| `npm run dist:dir`       | Build unpacked desktop app into `release/` for local smoke testing   |
-| `npm run dist:win`       | Build Windows NSIS installer and portable `.exe`                     |
-| `npm run dist:mac`       | Build macOS `.dmg` and `.zip` (`arm64` + `x64`)                      |
-| `npm run dist:linux`     | Build Linux `.AppImage` and `.deb` (`x64`)                           |
-| `npm run lint`           | Run `tsc --noEmit && oxlint .`                                       |
-| `npm run format:check`   | Verify formatting with `oxfmt`                                       |
-| `npm test`               | Run the Vitest test suite                                            |
+- [AGENTS.md](AGENTS.md) — codebase map, architecture decisions, and contributor conventions
+- [PRD.md](PRD.md) — product specification and domain data contracts
+- [LICENSE](LICENSE) — MIT License

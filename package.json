@@ -3,7 +3,16 @@
   "version": "0.1.0",
   "private": true,
   "description": "Local-first AI writing studio for plain Markdown folders",
-  "author": "Loreloom",
+  "homepage": "https://github.com/entomb/loreloom#readme",
+  "bugs": {
+    "url": "https://github.com/entomb/loreloom/issues"
+  },
+  "license": "MIT",
+  "author": "Jonathan Tavares",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/entomb/loreloom.git"
+  },
   "type": "module",
   "main": "dist/electron/main.js",
   "scripts": {
