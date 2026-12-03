@@ -1,7 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import type { DragEvent, TextareaHTMLAttributes } from "react"
-import Markdown from "react-markdown"
-import remarkGfm from "remark-gfm"
 import { expandAllFeature, hotkeysCoreFeature, selectionFeature, syncDataLoaderFeature } from "@headless-tree/core"
 import type { ItemInstance } from "@headless-tree/core"
 import { useTree } from "@headless-tree/react"
@@ -45,6 +43,7 @@ import type {
   ParsedMarkdownSection,
   SectionGutterItem,
 } from "@shared/domain-types"
+import { SafeMarkdown } from "@/components/safe-markdown"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -2133,7 +2132,7 @@ export function BlueprintTree({
                         >
                           <div className="mb-1 font-mono text-[10px] text-foreground-subtle/70">Draft preview</div>
                           <div className="loreloom-chat-md max-h-28 overflow-y-auto rounded border border-border/50 bg-background/65 px-2.5 py-2 text-xs leading-relaxed text-foreground/90">
-                            <Markdown remarkPlugins={[remarkGfm]}>{sectionBody}</Markdown>
+                            <SafeMarkdown>{sectionBody}</SafeMarkdown>
                           </div>
                         </div>
                       ) : null}

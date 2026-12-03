@@ -1,11 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import type { FormEvent } from "react"
 import type { Editor, JSONContent } from "@tiptap/core"
-import { Placeholder } from "@tiptap/extension-placeholder"
-import { Markdown } from "@tiptap/markdown"
 import { EditorContent, useEditor, useEditorState } from "@tiptap/react"
 import { BubbleMenu } from "@tiptap/react/menus"
-import { StarterKit } from "@tiptap/starter-kit"
 import {
   AlertTriangle,
   Bold,
@@ -41,9 +38,23 @@ import { Button } from "@/components/ui/button"
 import { Tooltip } from "@/components/ui/tooltip"
 import type { WriteFileApiOptions } from "@/lib/api"
 import { FileConflictApiError } from "@/lib/api"
+import type { UnsupportedMarkdownConstruct } from "@/lib/markdown-schema"
+import {
+  checkMarkdownRichCompatibility,
+  createMarkdownEditorExtensions,
+  formatUnsupportedConstructList,
+  sanitizeMarkdownLinkUrl,
+} from "@/lib/markdown-schema"
 import { cn } from "@/lib/utils"
 
 type EditorMode = "rich" | "source"
+
+type ModeOverride = { filePath: string; mode: "source" } | { filePath: string; fileHash: string; mode: "rich" }
+
+interface PendingRichSwitchState {
+  filePath: string
+  reasons: UnsupportedMarkdownConstruct[]
+}
 
 const DEFAULT_AUTOSAVE_DEBOUNCE_MS: AutosaveDelayMs = 1200
 
@@ -150,7 +161,10 @@ export function DraftEditor({
   onAcceptDiskFile,
   onDraftContentChange,
 }: DraftEditorProps) {
-  const [mode, setMode] = useState<EditorMode>("rich")
+  const fileCompatibility = useMemo(() => checkMarkdownRichCompatibility(file.content), [file.content])
+  const [trackedFilePath, setTrackedFilePath] = useState(file.path)
+  const [modeOverride, setModeOverride] = useState<ModeOverride | null>(null)
+  const [pendingRichSwitch, setPendingRichSwitch] = useState<PendingRichSwitchState | null>(null)
   const [draftContent, setDraftContent] = useState(file.content)
   const [baseContent, setBaseContent] = useState(file.content)
   const [baseHash, setBaseHash] = useState(file.hash)
@@ -159,9 +173,34 @@ export function DraftEditor({
   const [conflictFile, setConflictFile] = useState<WorkspaceFileResponse | null>(null)
   const [linkBarOpen, setLinkBarOpen] = useState(false)
   const [linkUrlInput, setLinkUrlInput] = useState("")
+  const [linkError, setLinkError] = useState<string | null>(null)
   const [gutterOpen, setGutterOpen] = useState(defaultGutterOpen)
   const [activeGutterNodeId, setActiveGutterNodeId] = useState<string | null>(null)
   const [sourceSelection, setSourceSelection] = useState("")
+
+  // Reset per-file mode overrides on file switch so revisiting a lossy file always re-engages Source mode.
+  if (trackedFilePath !== file.path) {
+    setTrackedFilePath(file.path)
+    setModeOverride(null)
+    setPendingRichSwitch(null)
+    setLinkError(null)
+  }
+
+  // Derive active editor mode from file compatibility plus any explicit per-file user override.
+  // Lossy files always open in Source mode unless the user confirmed Rich view for this exact disk revision.
+  const mode: EditorMode =
+    modeOverride && modeOverride.filePath === file.path
+      ? modeOverride.mode === "rich"
+        ? !fileCompatibility.lossless && modeOverride.fileHash !== file.hash
+          ? "source"
+          : "rich"
+        : "source"
+      : fileCompatibility.lossless
+        ? "rich"
+        : "source"
+
+  const pendingRichSwitchReasons = pendingRichSwitch?.filePath === file.path ? pendingRichSwitch.reasons : null
+  const sourceGuardReasons = !fileCompatibility.lossless ? fileCompatibility.reasons : []
 
   const prevDefaultGutterOpenRef = useRef(defaultGutterOpen)
   useEffect(() => {
@@ -172,6 +211,7 @@ export function DraftEditor({
   }, [defaultGutterOpen])
 
   const filePathRef = useRef(file.path)
+  const modeRef = useRef<EditorMode>(mode)
   const draftContentRef = useRef(draftContent)
   const baseContentRef = useRef(baseContent)
   const baseHashRef = useRef(baseHash)
@@ -189,6 +229,7 @@ export function DraftEditor({
   const isDirty = draftContent !== baseContent
 
   useEffect(() => {
+    modeRef.current = mode
     draftContentRef.current = draftContent
     baseContentRef.current = baseContent
     baseHashRef.current = baseHash
@@ -196,36 +237,13 @@ export function DraftEditor({
     conflictFileRef.current = conflictFile
     onDraftContentChangeRef.current = onDraftContentChange
     onSaveFileRef.current = onSaveFile
-  }, [baseContent, baseHash, conflictFile, draftContent, isSaving, onDraftContentChange, onSaveFile])
+  }, [baseContent, baseHash, conflictFile, draftContent, isSaving, mode, onDraftContentChange, onSaveFile])
 
-  const extensions = useMemo(
-    () => [
-      StarterKit.configure({
-        heading: { levels: [1, 2, 3, 4, 5, 6] },
-        link: {
-          openOnClick: false,
-          autolink: true,
-          HTMLAttributes: {
-            rel: "noopener noreferrer",
-            target: "_blank",
-          },
-        },
-        // Standard Markdown has no native underline token; keep serialization clean without HTML <u>.
-        underline: false,
-      }),
-      Placeholder.configure({
-        placeholder: "Start writing...",
-      }),
-      Markdown.configure({
-        indentation: { style: "space", size: 2 },
-      }),
-    ],
-    []
-  )
+  const extensions = useMemo(() => createMarkdownEditorExtensions({ placeholder: "Start writing..." }), [])
 
   const editor = useEditor({
     extensions,
-    content: file.content,
+    content: fileCompatibility.lossless ? file.content : "",
     contentType: "markdown",
     editorProps: {
       attributes: {
@@ -234,7 +252,7 @@ export function DraftEditor({
       },
     },
     onUpdate: ({ editor: currentEditor }) => {
-      if (isSyncingFromExternalRef.current) {
+      if (isSyncingFromExternalRef.current || modeRef.current !== "rich") {
         return
       }
       const serialized = formatSerializedMarkdown(currentEditor.getMarkdown())
@@ -317,7 +335,10 @@ export function DraftEditor({
       setConflictFile(null)
       setSaveError(null)
       setLinkBarOpen(false)
-      syncEditorMarkdown(file.content)
+      // Only sync into TipTap when the incoming file is lossless; lossy files open in Source mode untouched.
+      if (fileCompatibility.lossless) {
+        syncEditorMarkdown(file.content)
+      }
       onDraftContentChangeRef.current?.(file.content)
       return
     }
@@ -355,9 +376,11 @@ export function DraftEditor({
     setBaseHash(file.hash)
     setConflictFile(null)
     setSaveError(null)
-    syncEditorMarkdown(file.content)
+    if (fileCompatibility.lossless && mode === "rich") {
+      syncEditorMarkdown(file.content)
+    }
     onDraftContentChangeRef.current?.(file.content)
-  }, [clearAutosaveTimer, file, forceSyncNonce, syncEditorMarkdown])
+  }, [clearAutosaveTimer, file, fileCompatibility.lossless, forceSyncNonce, mode, syncEditorMarkdown])
 
   const performSave = useCallback(
     async (options: { force?: boolean; saveSource?: "manual" | "autosave" } = {}): Promise<void> => {
@@ -510,16 +533,46 @@ export function DraftEditor({
     }
   }, [linkBarOpen])
 
+  const enterRichMode = (): void => {
+    setPendingRichSwitch(null)
+    syncEditorMarkdown(draftContentRef.current)
+    setLinkBarOpen(false)
+    setLinkError(null)
+    setSourceSelection("")
+    modeRef.current = "rich"
+    setModeOverride({ filePath: file.path, fileHash: file.hash, mode: "rich" })
+  }
+
   const handleModeSwitch = (nextMode: EditorMode): void => {
     if (nextMode === mode) {
+      if (nextMode === "source") {
+        setPendingRichSwitch(null)
+      }
       return
     }
     if (nextMode === "rich") {
-      syncEditorMarkdown(draftContentRef.current)
+      const compatibility = checkMarkdownRichCompatibility(draftContentRef.current)
+      if (!compatibility.lossless) {
+        setPendingRichSwitch({ filePath: file.path, reasons: compatibility.reasons })
+        return
+      }
+      enterRichMode()
+      return
     }
+    setPendingRichSwitch(null)
     setLinkBarOpen(false)
+    setLinkError(null)
     setSourceSelection("")
-    setMode(nextMode)
+    modeRef.current = "source"
+    setModeOverride({ filePath: file.path, mode: "source" })
+  }
+
+  const handleConfirmRichSwitch = (): void => {
+    enterRichMode()
+  }
+
+  const handleCancelRichSwitch = (): void => {
+    setPendingRichSwitch(null)
   }
 
   const syncSourceSelection = (): void => {
@@ -553,6 +606,7 @@ export function DraftEditor({
     draftContentRef.current = nextContent
     setDraftContent(nextContent)
     setSaveError(null)
+    setPendingRichSwitch(null)
     onDraftContentChangeRef.current?.(nextContent)
   }
 
@@ -572,7 +626,15 @@ export function DraftEditor({
     setBaseHash(latest.hash)
     setConflictFile(null)
     setSaveError(null)
-    syncEditorMarkdown(latest.content)
+    setPendingRichSwitch(null)
+
+    const compatibility = checkMarkdownRichCompatibility(latest.content)
+    if (!compatibility.lossless) {
+      modeRef.current = "source"
+      setModeOverride(null)
+    } else {
+      syncEditorMarkdown(latest.content)
+    }
     onAcceptDiskFile(latest)
     onDraftContentChangeRef.current?.(latest.content)
   }
@@ -584,6 +646,7 @@ export function DraftEditor({
   const handleOpenLinkBar = (): void => {
     const existingHref = (editor.getAttributes("link").href as string | undefined) ?? ""
     setLinkUrlInput(existingHref)
+    setLinkError(null)
     setLinkBarOpen(open => !open)
   }
 
@@ -592,19 +655,23 @@ export function DraftEditor({
     const trimmed = linkUrlInput.trim()
     if (!trimmed) {
       editor.chain().focus().extendMarkRange("link").unsetLink().run()
+      setLinkError(null)
       setLinkBarOpen(false)
       return
     }
-    const normalizedUrl =
-      /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed) || trimmed.startsWith("/") || trimmed.startsWith("#")
-        ? trimmed
-        : `https://${trimmed}`
-    editor.chain().focus().extendMarkRange("link").setLink({ href: normalizedUrl }).run()
+    const sanitizedUrl = sanitizeMarkdownLinkUrl(trimmed)
+    if (!sanitizedUrl) {
+      setLinkError("Only http, https, mailto, relative paths (/), and # anchors are allowed.")
+      return
+    }
+    editor.chain().focus().extendMarkRange("link").setLink({ href: sanitizedUrl }).run()
+    setLinkError(null)
     setLinkBarOpen(false)
   }
 
   const handleRemoveLink = (): void => {
     editor.chain().focus().extendMarkRange("link").unsetLink().run()
+    setLinkError(null)
     setLinkBarOpen(false)
   }
 
@@ -1063,43 +1130,100 @@ export function DraftEditor({
       {mode === "rich" && linkBarOpen ? (
         <form
           onSubmit={handleApplyLink}
-          className="flex shrink-0 items-center gap-2 border-b border-border bg-surface/90 px-3 py-1.5"
+          className="flex shrink-0 flex-col gap-1 border-b border-border bg-surface/90 px-3 py-1.5"
         >
-          <Link2 className="size-3.5 shrink-0 text-muted-foreground" />
-          <input
-            ref={linkInputRef}
-            type="text"
-            value={linkUrlInput}
-            onChange={event => setLinkUrlInput(event.target.value)}
-            onKeyDown={event => {
-              if (event.key === "Escape") {
-                setLinkBarOpen(false)
-                editor.commands.focus()
-              }
-            }}
-            placeholder="https://example.com"
-            aria-label="Link URL"
-            className="h-6 min-w-0 flex-1 rounded border border-border bg-background px-2 font-mono text-xs text-foreground placeholder:text-foreground-subtle/50 outline-none focus:border-ring"
-          />
-          <Button type="submit" variant="default" size="xs">
-            Apply
-          </Button>
-          {toolbarState.link ? (
-            <Button type="button" variant="ghost" size="xs" onClick={handleRemoveLink}>
-              <Unlink className="size-3" />
-              <span>Unlink</span>
+          <div className="flex items-center gap-2">
+            <Link2 className="size-3.5 shrink-0 text-muted-foreground" />
+            <input
+              ref={linkInputRef}
+              type="text"
+              value={linkUrlInput}
+              onChange={event => {
+                setLinkUrlInput(event.target.value)
+                if (linkError) {
+                  setLinkError(null)
+                }
+              }}
+              onKeyDown={event => {
+                if (event.key === "Escape") {
+                  setLinkError(null)
+                  setLinkBarOpen(false)
+                  editor.commands.focus()
+                }
+              }}
+              placeholder="https://example.com"
+              aria-label="Link URL"
+              aria-invalid={Boolean(linkError)}
+              className={cn(
+                "h-6 min-w-0 flex-1 rounded border bg-background px-2 font-mono text-xs text-foreground placeholder:text-foreground-subtle/50 outline-none focus:border-ring",
+                linkError ? "border-destructive" : "border-border"
+              )}
+            />
+            <Button type="submit" variant="default" size="xs">
+              Apply
             </Button>
+            {toolbarState.link ? (
+              <Button type="button" variant="ghost" size="xs" onClick={handleRemoveLink}>
+                <Unlink className="size-3" />
+                <span>Unlink</span>
+              </Button>
+            ) : null}
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              aria-label="Close link editor"
+              onClick={() => {
+                setLinkError(null)
+                setLinkBarOpen(false)
+              }}
+            >
+              <X className="size-3" />
+            </Button>
+          </div>
+          {linkError ? (
+            <p role="alert" className="pl-5 text-[11px] text-destructive">
+              {linkError}
+            </p>
           ) : null}
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            aria-label="Close link editor"
-            onClick={() => setLinkBarOpen(false)}
-          >
-            <X className="size-3" />
-          </Button>
         </form>
+      ) : null}
+
+      {/* Explicit Confirmation Bar Before Switching Lossy Markdown Into Rich View */}
+      {mode === "source" && pendingRichSwitchReasons !== null ? (
+        <div
+          role="alert"
+          className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-status-warn/40 bg-accent-warm-soft px-4 py-2 text-xs text-foreground"
+        >
+          <div className="flex min-w-0 items-center gap-2">
+            <AlertTriangle className="size-4 shrink-0 text-status-warn" />
+            <span className="leading-snug">
+              Rich view can&apos;t preserve {formatUnsupportedConstructList(pendingRichSwitchReasons)} yet. Switching
+              may alter or drop those elements when you edit.
+            </span>
+          </div>
+          <div className="flex shrink-0 items-center gap-1.5">
+            <Button variant="secondary" size="xs" onClick={handleCancelRichSwitch}>
+              Stay in Source
+            </Button>
+            <Button variant="outline" size="xs" onClick={handleConfirmRichSwitch}>
+              Switch to Rich anyway
+            </Button>
+          </div>
+        </div>
+      ) : null}
+
+      {/* Quiet Source-Mode Compatibility Hint */}
+      {mode === "source" && sourceGuardReasons.length > 0 && pendingRichSwitchReasons === null ? (
+        <div
+          role="status"
+          className="flex shrink-0 items-center justify-between gap-2 border-b border-border/60 bg-panel/30 px-4 py-1.5 text-[11px] text-foreground-subtle/75"
+        >
+          <span className="leading-snug">
+            Opened in Source mode — this file uses Markdown ({formatUnsupportedConstructList(sourceGuardReasons)}) that
+            Rich view can&apos;t preserve yet.
+          </span>
+        </div>
       ) : null}
 
       {/* Non-Destructive External Edit Conflict Banner */}

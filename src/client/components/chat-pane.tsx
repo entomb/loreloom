@@ -1,6 +1,4 @@
 import { useEffect, useMemo, useRef, useState } from "react"
-import Markdown from "react-markdown"
-import remarkGfm from "remark-gfm"
 import {
   AlertCircle,
   Check,
@@ -47,6 +45,7 @@ import { ChatComposer } from "@/components/chat-composer"
 import type { ChatComposerHandle, ChatComposerSubmission, ComposerPrefillRequest } from "@/components/chat-composer"
 import { ModelPicker } from "@/components/model-picker"
 import { resolveProposalTargetLabel } from "@/components/proposal-diff-review"
+import { SafeMarkdown } from "@/components/safe-markdown"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Tooltip } from "@/components/ui/tooltip"
@@ -501,7 +500,7 @@ function ChatMessageRow({
 
       {message.text ? (
         <div className="loreloom-chat-md text-xs leading-relaxed text-foreground">
-          <Markdown remarkPlugins={[remarkGfm]}>{message.text}</Markdown>
+          <SafeMarkdown>{message.text}</SafeMarkdown>
         </div>
       ) : message.status === "streaming" ? (
         <div className="flex items-center gap-1.5 text-xs text-muted-foreground">

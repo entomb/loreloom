@@ -1,25 +1,4 @@
-import { MarkdownManager } from "@tiptap/markdown"
-import { generateHTML } from "@tiptap/react"
-import { StarterKit } from "@tiptap/starter-kit"
-
-const EXPORT_EXTENSIONS = [
-  StarterKit.configure({
-    heading: { levels: [1, 2, 3, 4, 5, 6] },
-    underline: false,
-  }),
-]
-
-let cachedMarkdownManager: MarkdownManager | null = null
-
-function getMarkdownManager(): MarkdownManager {
-  if (!cachedMarkdownManager) {
-    cachedMarkdownManager = new MarkdownManager({
-      extensions: EXPORT_EXTENSIONS,
-      indentation: { style: "space", size: 2 },
-    })
-  }
-  return cachedMarkdownManager
-}
+import { renderMarkdownToHtml as renderCanonicalMarkdownToHtml } from "@/lib/markdown-schema"
 
 /** Copies plain text to the system clipboard with a textarea fallback for non-secure contexts. */
 export async function copyTextToClipboard(text: string): Promise<void> {
@@ -51,11 +30,9 @@ export async function copyCleanMarkdown(markdown: string): Promise<void> {
   await copyTextToClipboard(markdown)
 }
 
-/** Renders Markdown into clean semantic HTML using the same TipTap StarterKit schema as the Draft editor. */
+/** Renders Markdown into sanitized semantic HTML using the shared canonical TipTap schema. */
 export function renderMarkdownToHtml(markdown: string): string {
-  const manager = getMarkdownManager()
-  const parsed = manager.parse(markdown)
-  return generateHTML(parsed, EXPORT_EXTENSIONS)
+  return renderCanonicalMarkdownToHtml(markdown)
 }
 
 /** Copies rendered semantic HTML to the clipboard (both rich HTML and plain HTML text when supported). */
