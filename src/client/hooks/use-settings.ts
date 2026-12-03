@@ -286,7 +286,7 @@ export function useSettings(options: UseSettingsOptions = {}): SettingsControlle
 
   const toggleThemeMode = useCallback(async (): Promise<void> => {
     const currentDef = getThemeDefinition(settingsRef.current.theme)
-    const nextTheme: ThemeId = currentDef.mode === "dark" ? "warm-paper" : "obsidian"
+    const nextTheme: ThemeId = currentDef.mode === "dark" ? "loreloom-light" : "nord"
     await updateSettings({ theme: nextTheme })
   }, [updateSettings])
 

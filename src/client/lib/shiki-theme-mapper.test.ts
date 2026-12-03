@@ -79,6 +79,7 @@ describe("shiki-theme-mapper & curated theme catalog", () => {
     }
 
     expect(DARK_THEMES.length + LIGHT_THEMES.length).toBe(THEME_DEFINITIONS.length)
+    expect(THEME_BY_ID["loreloom-light"].source).toBe("editorial")
     expect(THEME_BY_ID.obsidian.source).toBe("editorial")
     expect(THEME_BY_ID["warm-paper"].source).toBe("editorial")
     expect(THEME_BY_ID["catppuccin-mocha"].source).toBe("shiki")

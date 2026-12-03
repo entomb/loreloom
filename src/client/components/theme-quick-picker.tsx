@@ -28,9 +28,9 @@ function ThemeSwatchStrip({ theme }: { theme: ThemeDefinition }) {
       className="inline-flex h-3.5 w-9 shrink-0 overflow-hidden rounded-[3px] border"
       style={{ borderColor: theme.swatches.border }}
     >
-      <span className="h-full flex-1" style={{ backgroundColor: theme.swatches.rail }} />
-      <span className="h-full flex-1" style={{ backgroundColor: theme.swatches.panel }} />
       <span className="h-full flex-1" style={{ backgroundColor: theme.swatches.bg }} />
+      <span className="h-full flex-1" style={{ backgroundColor: theme.tokens["--surface-elevated"] }} />
+      <span className="h-full flex-1" style={{ backgroundColor: theme.tokens["--border-strong"] }} />
       <span className="h-full flex-1" style={{ backgroundColor: theme.swatches.accent }} />
       <span className="h-full flex-1" style={{ backgroundColor: theme.swatches.text }} />
     </span>

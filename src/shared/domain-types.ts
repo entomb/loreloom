@@ -182,6 +182,7 @@ export interface AgentStatus {
 
 /** Canonical list of supported Loreloom IDE color theme identifiers (Editorial + `@shikijs/themes`). */
 export const THEME_IDS = [
+  "loreloom-light",
   "obsidian",
   "warm-paper",
   "catppuccin-mocha",

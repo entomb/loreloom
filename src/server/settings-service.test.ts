@@ -255,7 +255,7 @@ describe("SettingsService & Slice 10 Settings/Agent integration", () => {
 
     const result = await fixture.settingsService.getSettings()
     expect(result.settings).toEqual(createDefaultStudioSettings())
-    expect(result.settings.theme).toBe("obsidian")
+    expect(result.settings.theme).toBe("nord")
     expect(result.settings.editor).toEqual({
       fontFamily: "serif",
       fontSize: 16,
@@ -810,7 +810,7 @@ describe("SettingsService & Slice 10 Settings/Agent integration", () => {
     const getRes = await fetch(`${baseUrl}/api/settings`)
     expect(getRes.status).toBe(200)
     const getPayload = (await getRes.json()) as SettingsResponse
-    expect(getPayload.settings.theme).toBe("obsidian")
+    expect(getPayload.settings.theme).toBe("nord")
 
     // PUT /api/settings with validation error -> 400
     const invalidRes = await fetch(`${baseUrl}/api/settings`, {

@@ -29,13 +29,57 @@ export interface ThemeDefinition {
   swatches: ThemeSwatchPalette
 }
 
-export const DEFAULT_THEME_ID: ThemeId = "obsidian"
+export const DEFAULT_THEME_ID: ThemeId = "nord"
 
 export const SETTINGS_CACHE_STORAGE_KEY = "loreloom-settings-cache"
 export const THEME_VARS_CACHE_STORAGE_KEY = "loreloom-theme-vars-cache"
 export const LEGACY_THEME_STORAGE_KEY = "loreloom-theme"
 
-/** Curated Editorial dark signature palette (Loreloom default). */
+/** Curated Editorial light signature palette (Loreloom Light: crisp linen paper with deep indigo ink, terracotta & sage). */
+const LORELOOM_LIGHT_TOKENS: ResolvedThemeTokens = {
+  "--chrome-rail": "#e6dfd4",
+  "--chrome-titlebar": "#ede7dd",
+  "--chrome-tabs": "#f0ebe2",
+  "--panel": "#f2ede4",
+  "--background": "#fbf9f5",
+  "--surface": "#ffffff",
+  "--surface-elevated": "#ffffff",
+  "--surface-hover": "#ede7dc",
+  "--foreground": "#1d2436",
+  "--foreground-muted": "#556078",
+  "--foreground-subtle": "#727d94",
+  "--muted": "#eee9e0",
+  "--muted-foreground": "#556078",
+  "--border": "#dcd4c8",
+  "--border-strong": "#c4baa9",
+  "--primary": "#1d2436",
+  "--primary-foreground": "#fbf9f5",
+  "--secondary": "#ebe5da",
+  "--secondary-foreground": "#1d2436",
+  "--accent": "#e7e1d6",
+  "--accent-foreground": "#1d2436",
+  "--accent-warm": "#cf4e2b",
+  "--accent-warm-fg": "#ffffff",
+  "--accent-warm-soft": "rgba(207, 78, 43, 0.13)",
+  "--destructive": "#c43e33",
+  "--destructive-foreground": "#ffffff",
+  "--ring": "#cf4e2b",
+  "--status-ok": "#2f8f63",
+  "--status-warn": "#c98512",
+  "--status-error": "#c43e33",
+  "--diff-add-bg": "rgba(47, 143, 99, 0.12)",
+  "--diff-add-highlight": "rgba(47, 143, 99, 0.25)",
+  "--diff-remove-bg": "rgba(196, 62, 51, 0.12)",
+  "--diff-remove-highlight": "rgba(196, 62, 51, 0.25)",
+  "--code-bg": "#f2ede4",
+  "--selection-bg": "rgba(207, 78, 43, 0.22)",
+  "--scrollbar-thumb": "rgba(29, 36, 54, 0.20)",
+  "--scrollbar-thumb-hover": "rgba(29, 36, 54, 0.38)",
+  "--shadow-card": "0 1px 2px rgba(29, 36, 54, 0.06)",
+  "--shadow-elevated": "0 6px 16px -4px rgba(29, 36, 54, 0.12), 0 1px 3px rgba(29, 36, 54, 0.06)",
+}
+
+/** Curated Editorial dark charcoal palette. */
 const OBSIDIAN_TOKENS: ResolvedThemeTokens = {
   "--chrome-rail": "#09090c",
   "--chrome-titlebar": "#0d0d11",
@@ -279,6 +323,15 @@ function buildShikiThemeDefinition(spec: ShikiThemeCatalogSpec): ThemeDefinition
 }
 
 export const THEME_DEFINITIONS: readonly ThemeDefinition[] = [
+  {
+    id: "loreloom-light",
+    name: "Loreloom Light",
+    mode: "light",
+    source: "editorial",
+    description: "Warm woven linen with slate-indigo ink, terracotta & sage",
+    tokens: LORELOOM_LIGHT_TOKENS,
+    swatches: buildSwatchesFromTokens(LORELOOM_LIGHT_TOKENS),
+  },
   {
     id: "obsidian",
     name: "Obsidian",

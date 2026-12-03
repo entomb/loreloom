@@ -6,6 +6,8 @@ import {
   Check,
   ChevronRight,
   Download,
+  ExternalLink,
+  Info,
   Keyboard,
   Loader2,
   Minus,
@@ -43,7 +45,7 @@ import type { ThemeDefinition } from "@/lib/themes"
 import { DARK_THEMES, LIGHT_THEMES, THEME_DEFINITIONS } from "@/lib/themes"
 import { cn } from "@/lib/utils"
 
-export type SettingsSection = "appearance" | "editor" | "ai" | "skills" | "updates" | "shortcuts"
+export type SettingsSection = "appearance" | "editor" | "ai" | "skills" | "updates" | "shortcuts" | "about"
 
 export interface SettingsModalProps {
   open: boolean
@@ -214,6 +216,12 @@ const NAV_ITEMS: ReadonlyArray<{
     label: "Keyboard Shortcuts",
     subtitle: "Studio hotkeys",
     icon: Keyboard,
+  },
+  {
+    id: "about",
+    label: "About",
+    subtitle: "Credits, license, and links",
+    icon: Info,
   },
 ]
 
@@ -815,9 +823,7 @@ function SettingsModalBody({
       <aside className="flex w-52 shrink-0 flex-col justify-between border-r border-border bg-panel/80 p-3 select-none">
         <div>
           <div className="mb-3 flex items-center gap-2 px-2 py-1">
-            <span className="flex size-5 items-center justify-center rounded-[5px] border border-accent-warm/40 bg-accent-warm-soft font-serif text-xs font-semibold text-accent-warm">
-              L
-            </span>
+            <img src="/logo.png" alt="" aria-hidden="true" className="size-5 shrink-0 rounded-full" />
             <div className="min-w-0">
               <div className="text-xs font-semibold text-foreground">Studio Settings</div>
               <div className="font-mono text-[10px] text-foreground-subtle/70">⌘, to toggle</div>
@@ -1758,6 +1764,94 @@ function SettingsModalBody({
                 <kbd className="rounded border border-border bg-muted px-1 font-mono text-[10px]">Ctrl</kbd> in place of{" "}
                 <kbd className="rounded border border-border bg-muted px-1 font-mono text-[10px]">⌘</kbd>.
               </p>
+            </div>
+          ) : null}
+
+          {section === "about" ? (
+            <div className="space-y-5">
+              <div className="flex items-center gap-4 rounded-lg border border-border bg-panel/60 p-4">
+                <img src="/logo.png" alt="Loreloom" className="size-14 shrink-0 rounded-full" />
+                <div className="min-w-0 space-y-1">
+                  <div className="flex items-center gap-2">
+                    <h3 className="text-sm font-semibold text-foreground">Loreloom</h3>
+                    <Badge variant="outline" className="font-mono text-[10px]">
+                      {appVersion ? `v${appVersion.replace(/^v/i, "")}` : "v0.1.0"}
+                    </Badge>
+                  </div>
+                  <p className="text-xs text-muted-foreground">
+                    Local-first AI writing studio for plain Markdown folders.
+                  </p>
+                </div>
+              </div>
+
+              <section className="overflow-hidden rounded-lg border border-border bg-panel/50">
+                <div className="border-b border-border/70 bg-muted/40 px-3.5 py-1.5 text-[10px] font-semibold uppercase tracking-[0.06em] text-muted-foreground">
+                  Links
+                </div>
+                <div className="divide-y divide-border/50">
+                  {[
+                    {
+                      label: "GitHub Repository",
+                      detail: "github.com/entomb/loreloom",
+                      href: "https://github.com/entomb/loreloom",
+                    },
+                    {
+                      label: "Report an Issue",
+                      detail: "github.com/entomb/loreloom/issues",
+                      href: "https://github.com/entomb/loreloom/issues",
+                    },
+                    {
+                      label: "Releases & Downloads",
+                      detail: "github.com/entomb/loreloom/releases",
+                      href: "https://github.com/entomb/loreloom/releases",
+                    },
+                  ].map(link => (
+                    <a
+                      key={link.href}
+                      href={link.href}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="flex items-center justify-between gap-3 px-3.5 py-2.5 text-xs transition-colors hover:bg-surface-hover/60"
+                    >
+                      <div className="min-w-0">
+                        <div className="font-medium text-foreground">{link.label}</div>
+                        <div className="truncate font-mono text-[10px] text-foreground-subtle/75">{link.detail}</div>
+                      </div>
+                      <ExternalLink className="size-3.5 shrink-0 text-muted-foreground" />
+                    </a>
+                  ))}
+                </div>
+              </section>
+
+              <section className="overflow-hidden rounded-lg border border-border bg-panel/50">
+                <div className="border-b border-border/70 bg-muted/40 px-3.5 py-1.5 text-[10px] font-semibold uppercase tracking-[0.06em] text-muted-foreground">
+                  Credits & License
+                </div>
+                <div className="divide-y divide-border/50 text-xs">
+                  <div className="flex items-center justify-between gap-3 px-3.5 py-2.5">
+                    <span className="text-muted-foreground">Author</span>
+                    <span className="font-medium text-foreground">Jonathan Tavares</span>
+                  </div>
+                  <div className="flex items-center justify-between gap-3 px-3.5 py-2.5">
+                    <span className="text-muted-foreground">License</span>
+                    <a
+                      href="https://github.com/entomb/loreloom/blob/main/LICENSE"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 font-medium text-foreground hover:text-accent-warm"
+                    >
+                      <span>MIT License</span>
+                      <ExternalLink className="size-3 text-muted-foreground" />
+                    </a>
+                  </div>
+                  <div className="px-3.5 py-2.5">
+                    <div className="text-muted-foreground">Built with</div>
+                    <p className="mt-1 text-[11px] leading-relaxed text-foreground-subtle/80">
+                      React, TipTap, OpenCode, Model Context Protocol, Base UI, Lucide, Shiki, and Electron.
+                    </p>
+                  </div>
+                </div>
+              </section>
             </div>
           ) : null}
         </div>

@@ -1,8 +1,9 @@
 <!doctype html>
-<html lang="en" class="dark" data-theme="obsidian" data-mode="dark" data-density="comfortable">
+<html lang="en" class="dark" data-theme="nord" data-mode="dark" data-density="comfortable">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="icon" type="image/png" href="/favicon.png" />
     <title>Loreloom — Local Writing Studio</title>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -13,6 +14,7 @@
     <script>
       ;(function () {
         var LIGHT_THEMES = {
+          "loreloom-light": true,
           "warm-paper": true,
           "catppuccin-latte": true,
           "rose-pine-dawn": true,
@@ -22,6 +24,7 @@
           "everforest-light": true,
         }
         var VALID_THEMES = {
+          "loreloom-light": true,
           obsidian: true,
           "warm-paper": true,
           "catppuccin-mocha": true,
@@ -51,7 +54,8 @@
 
         try {
           var root = document.documentElement
-          var theme = "obsidian"
+          var prefersLight = window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches
+          var theme = prefersLight ? "loreloom-light" : "nord"
           var density = "comfortable"
           var fontFamily = "serif"
           var fontSize = 16
@@ -80,7 +84,7 @@
           } else {
             var legacy = localStorage.getItem("loreloom-theme")
             if (legacy === "light") {
-              theme = "warm-paper"
+              theme = "loreloom-light"
             } else if (VALID_THEMES[legacy]) {
               theme = legacy
             }

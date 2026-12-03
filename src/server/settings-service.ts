@@ -55,7 +55,7 @@ export interface SettingsServiceOptions {
 /** Returns a fresh deep copy of Loreloom's default StudioSettings. */
 export function createDefaultStudioSettings(): StudioSettings {
   return {
-    theme: "obsidian",
+    theme: "nord",
     editor: {
       fontFamily: "serif",
       fontSize: 16,
