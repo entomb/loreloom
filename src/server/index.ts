@@ -3,10 +3,26 @@ import http from "node:http"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 import express from "express"
-import type { Express, Request, Response } from "express"
-import type { ApiErrorResponse, HealthResponse, ServerMode } from "../shared/api-contracts.js"
+import type { Express, NextFunction, Request, Response } from "express"
+import type {
+  ApiErrorResponse,
+  CreateFileRequest,
+  CreateFolderRequest,
+  CreateFolderResponse,
+  DeleteEntryResponse,
+  DirectoryBrowseResponse,
+  HealthResponse,
+  MoveEntryRequest,
+  MoveEntryResponse,
+  OpenWorkspaceRequest,
+  ServerMode,
+  WorkspaceFileResponse,
+  WorkspaceStateResponse,
+  WriteFileRequest,
+} from "../shared/api-contracts.js"
 import { HostGuard } from "./host-guard.js"
 import { SseHub } from "./sse-hub.js"
+import { WorkspaceError, WorkspaceService } from "./workspace-service.js"
 
 const APP_VERSION = "0.1.0"
 const LOOPBACK_HOST = "127.0.0.1"
@@ -18,11 +34,13 @@ export interface CreateAppOptions {
   heartbeatIntervalMs?: number
   hostGuard?: HostGuard
   sseHub?: SseHub
+  workspaceService?: WorkspaceService
 }
 
 export interface LoreloomAppInstance {
   app: Express
   sseHub: SseHub
+  workspaceService: WorkspaceService
   mode: ServerMode
   clientDistDir: string
 }
@@ -31,6 +49,7 @@ export interface RunningServer {
   server: http.Server
   app: Express
   sseHub: SseHub
+  workspaceService: WorkspaceService
   host: string
   port: number
   close: () => Promise<void>
@@ -53,15 +72,31 @@ function resolveMode(explicit?: ServerMode): ServerMode {
   return process.env.NODE_ENV === "production" ? "production" : "development"
 }
 
+function readQueryString(value: unknown): string | undefined {
+  if (typeof value === "string") {
+    return value
+  }
+  return undefined
+}
+
+function asyncRoute<ResBody>(
+  handler: (req: Request, res: Response<ResBody>) => Promise<void>
+): (req: Request, res: Response<ResBody>, next: NextFunction) => void {
+  return (req, res, next) => {
+    void handler(req, res).catch(next)
+  }
+}
+
 /**
  * Builds the core Express application with loopback Host/Origin protection,
- * health diagnostics, and SSE event streaming.
+ * health diagnostics, workspace filesystem routes, and SSE event streaming.
  */
 export function createApp(options: CreateAppOptions = {}): LoreloomAppInstance {
   const mode = resolveMode(options.mode)
   const clientDistDir = options.clientDistDir ?? resolveDefaultClientDistDir()
   const hostGuard = options.hostGuard ?? new HostGuard()
   const sseHub = options.sseHub ?? new SseHub({ heartbeatIntervalMs: options.heartbeatIntervalMs })
+  const workspaceService = options.workspaceService ?? new WorkspaceService({ sseHub })
   const startedAtMs = Date.now()
 
   const app = express()
@@ -84,12 +119,112 @@ export function createApp(options: CreateAppOptions = {}): LoreloomAppInstance {
     sseHub.handleConnection(req, res)
   })
 
+  app.get(
+    "/api/fs/browse",
+    asyncRoute<DirectoryBrowseResponse>(async (req, res) => {
+      const dirPath = readQueryString(req.query.path)
+      const result = await workspaceService.browseDirectory(dirPath)
+      res.status(200).json(result)
+    })
+  )
+
+  app.get(
+    "/api/workspace",
+    asyncRoute<WorkspaceStateResponse>(async (_req, res) => {
+      const state = await workspaceService.getState()
+      res.status(200).json(state)
+    })
+  )
+
+  app.post(
+    "/api/workspace/open",
+    asyncRoute<WorkspaceStateResponse>(async (req, res) => {
+      const body = (req.body ?? {}) as Partial<OpenWorkspaceRequest>
+      const state = await workspaceService.openWorkspace(body.path ?? "")
+      res.status(200).json(state)
+    })
+  )
+
+  app.get(
+    "/api/workspace/file",
+    asyncRoute<WorkspaceFileResponse>(async (req, res) => {
+      const filePath = readQueryString(req.query.path) ?? ""
+      const file = await workspaceService.readFile(filePath)
+      res.status(200).json(file)
+    })
+  )
+
+  app.put(
+    "/api/workspace/file",
+    asyncRoute<WorkspaceFileResponse>(async (req, res) => {
+      const body = (req.body ?? {}) as Partial<WriteFileRequest>
+      const file = await workspaceService.writeFile(body.path ?? "", body.content as string)
+      res.status(200).json(file)
+    })
+  )
+
+  app.post(
+    "/api/workspace/files",
+    asyncRoute<WorkspaceFileResponse>(async (req, res) => {
+      const body = (req.body ?? {}) as Partial<CreateFileRequest>
+      const file = await workspaceService.createFile(body.path ?? "", body.content ?? "")
+      res.status(201).json(file)
+    })
+  )
+
+  app.post(
+    "/api/workspace/folders",
+    asyncRoute<CreateFolderResponse>(async (req, res) => {
+      const body = (req.body ?? {}) as Partial<CreateFolderRequest>
+      const folder = await workspaceService.createFolder(body.path ?? "")
+      res.status(201).json(folder)
+    })
+  )
+
+  app.post(
+    "/api/workspace/move",
+    asyncRoute<MoveEntryResponse>(async (req, res) => {
+      const body = (req.body ?? {}) as Partial<MoveEntryRequest>
+      const moved = await workspaceService.moveEntry(body.from ?? "", body.to ?? "")
+      res.status(200).json(moved)
+    })
+  )
+
+  app.delete(
+    "/api/workspace/entry",
+    asyncRoute<DeleteEntryResponse>(async (req, res) => {
+      const entryPath = readQueryString(req.query.path) ?? ""
+      const deleted = await workspaceService.deleteEntry(entryPath)
+      res.status(200).json(deleted)
+    })
+  )
+
   // Any unmatched /api path must return JSON 404 rather than falling through to SPA HTML.
   app.use("/api", (_req: Request, res: Response<ApiErrorResponse>) => {
     res.status(404).json({ error: "API route not found" })
   })
 
-  return { app, sseHub, mode, clientDistDir }
+  // Express requires 4-parameter signatures to recognize error-handling middleware.
+  // oxlint-disable-next-line eslint/max-params
+  app.use("/api", (error: unknown, _req: Request, res: Response<ApiErrorResponse>, _next: NextFunction) => {
+    if (error instanceof WorkspaceError) {
+      res.status(error.statusCode).json({ error: error.message })
+      return
+    }
+    if (
+      typeof error === "object" &&
+      error !== null &&
+      "status" in error &&
+      (error as { status?: number }).status === 400
+    ) {
+      res.status(400).json({ error: "Invalid request payload" })
+      return
+    }
+    const message = error instanceof Error ? error.message : "Internal server error"
+    res.status(500).json({ error: message })
+  })
+
+  return { app, sseHub, workspaceService, mode, clientDistDir }
 }
 
 /**
@@ -98,7 +233,7 @@ export function createApp(options: CreateAppOptions = {}): LoreloomAppInstance {
  */
 export async function startServer(options: CreateAppOptions & { port?: number } = {}): Promise<RunningServer> {
   const instance = createApp(options)
-  const { app, sseHub, mode, clientDistDir } = instance
+  const { app, sseHub, workspaceService, mode, clientDistDir } = instance
   const requestedPort = options.port ?? parsePortEnv(process.env.PORT)
 
   let closeVite: (() => Promise<void>) | null = null
@@ -128,6 +263,7 @@ export async function startServer(options: CreateAppOptions & { port?: number } 
   const boundPort = typeof address === "object" && address ? address.port : requestedPort
 
   const close = async (): Promise<void> => {
+    await workspaceService.close()
     sseHub.closeAll()
     if (closeVite) {
       await closeVite()
@@ -147,6 +283,7 @@ export async function startServer(options: CreateAppOptions & { port?: number } 
     server,
     app,
     sseHub,
+    workspaceService,
     host: LOOPBACK_HOST,
     port: boundPort,
     close,

@@ -1,15 +1,17 @@
 import { useCallback, useEffect, useState } from "react"
-import { Command as CommandIcon, Moon, PanelLeft, PanelRight, Sun } from "lucide-react"
+import { ChevronDown, Command as CommandIcon, FolderOpen, Moon, PanelLeft, PanelRight, Sun } from "lucide-react"
 import { Group, Panel, Separator, useGroupRef, usePanelRef } from "react-resizable-panels"
 import { ChatPane } from "@/components/chat-pane"
 import { CommandPalette } from "@/components/command-palette"
 import { ExplorerPane } from "@/components/explorer-pane"
 import { WorkspacePane } from "@/components/workspace-pane"
 import type { WorkspaceTab } from "@/components/workspace-pane"
+import { WorkspacePickerModal } from "@/components/workspace-picker-modal"
 import { Button } from "@/components/ui/button"
 import { Tooltip, TooltipProvider } from "@/components/ui/tooltip"
 import { useServerStatus } from "@/hooks/use-server-status"
 import { useTheme } from "@/hooks/use-theme"
+import { useWorkspace } from "@/hooks/use-workspace"
 import { cn } from "@/lib/utils"
 
 const DEFAULT_LAYOUT = {
@@ -18,13 +20,17 @@ const DEFAULT_LAYOUT = {
   chat: 25,
 }
 
-/** Top-level 3-pane IDE studio frame with collapsible sidebars, theme switcher, and shortcuts. */
+/** Top-level 3-pane IDE studio frame with workspace picker, file explorer, theme switcher, and shortcuts. */
 export function IdeShell() {
   const { theme, toggleTheme } = useTheme()
-  const { connection, health } = useServerStatus()
+  const workspaceController = useWorkspace()
+  const { connection, health } = useServerStatus({
+    onWorkspaceChanged: workspaceController.handleWorkspaceChanged,
+  })
 
-  const [activeTab, setActiveTab] = useState<WorkspaceTab>("blueprint")
+  const [activeTab, setActiveTab] = useState<WorkspaceTab>("draft")
   const [paletteOpen, setPaletteOpen] = useState(false)
+  const [pickerOpen, setPickerOpen] = useState(false)
   const [isExplorerCollapsed, setIsExplorerCollapsed] = useState(false)
   const [isChatCollapsed, setIsChatCollapsed] = useState(false)
 
@@ -60,6 +66,31 @@ export function IdeShell() {
     groupRef.current?.setLayout(DEFAULT_LAYOUT)
   }, [groupRef])
 
+  const {
+    clearError: handleClearError,
+    openWorkspace: handleOpenWorkspace,
+    createFolder: handleCreateFolder,
+    renameEntry: handleRenameEntry,
+    moveEntry: handleMoveEntry,
+    deleteEntry: handleDeleteEntry,
+  } = workspaceController
+
+  const handleSelectFile = useCallback(
+    async (filePath: string): Promise<void> => {
+      setActiveTab("draft")
+      await workspaceController.selectFile(filePath)
+    },
+    [workspaceController]
+  )
+
+  const handleCreateFile = useCallback(
+    async (filePath: string): Promise<void> => {
+      await workspaceController.createFile(filePath)
+      setActiveTab("draft")
+    },
+    [workspaceController]
+  )
+
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent): void => {
       if (!(event.metaKey || event.ctrlKey) || event.altKey) {
@@ -70,6 +101,12 @@ export function IdeShell() {
       if (key === "k") {
         event.preventDefault()
         setPaletteOpen(open => !open)
+        return
+      }
+
+      if (key === "o") {
+        event.preventDefault()
+        setPickerOpen(true)
         return
       }
 
@@ -106,7 +143,7 @@ export function IdeShell() {
       <div className="flex h-screen w-screen flex-col overflow-hidden bg-background text-foreground">
         {/* Top IDE Titlebar */}
         <header className="flex h-10 shrink-0 items-center justify-between border-b border-border bg-panel px-3 select-none">
-          <div className="flex min-w-0 items-center gap-2.5">
+          <div className="flex min-w-0 items-center gap-2">
             <div className="flex items-center gap-2">
               <span
                 aria-hidden="true"
@@ -117,7 +154,26 @@ export function IdeShell() {
               <span className="text-xs font-semibold tracking-tight text-foreground">Loreloom</span>
             </div>
             <span className="text-border-strong">/</span>
-            <span className="truncate font-mono text-[11px] text-muted-foreground">no-workspace</span>
+
+            <Tooltip
+              content={
+                workspaceController.workspace
+                  ? `${workspaceController.workspace.path} (Click to switch)`
+                  : "Open a local workspace folder (⌘O)"
+              }
+            >
+              <button
+                type="button"
+                onClick={() => setPickerOpen(true)}
+                className="flex max-w-52 items-center gap-1.5 rounded-md border border-transparent px-1.5 py-1 font-mono text-[11px] text-muted-foreground transition-colors hover:border-border hover:bg-surface-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+              >
+                <FolderOpen className="size-3 shrink-0 text-accent-warm" />
+                <span className="truncate">
+                  {workspaceController.workspace ? workspaceController.workspace.name : "Open workspace..."}
+                </span>
+                <ChevronDown className="size-3 shrink-0 opacity-70" />
+              </button>
+            </Tooltip>
           </div>
 
           <button
@@ -182,13 +238,36 @@ export function IdeShell() {
                 setIsExplorerCollapsed(size.asPercentage <= 0.1)
               }}
             >
-              <ExplorerPane onCollapse={toggleExplorer} onOpenCommandPalette={() => setPaletteOpen(true)} />
+              <ExplorerPane
+                workspace={workspaceController.workspace}
+                tree={workspaceController.tree}
+                recents={workspaceController.recents}
+                activeFilePath={workspaceController.activeFilePath}
+                isLoadingWorkspace={workspaceController.isLoadingWorkspace}
+                error={workspaceController.error}
+                onClearError={handleClearError}
+                onCollapse={toggleExplorer}
+                onOpenWorkspacePicker={() => setPickerOpen(true)}
+                onOpenRecentWorkspace={handleOpenWorkspace}
+                onSelectFile={handleSelectFile}
+                onCreateFile={handleCreateFile}
+                onCreateFolder={handleCreateFolder}
+                onRenameEntry={handleRenameEntry}
+                onMoveEntry={handleMoveEntry}
+                onDeleteEntry={handleDeleteEntry}
+              />
             </Panel>
 
             <Separator className="ide-resize-handle" aria-label="Resize Explorer sidebar" />
 
             <Panel id="workspace" defaultSize="55%" minSize="35%">
-              <WorkspacePane activeTab={activeTab} onTabChange={setActiveTab} />
+              <WorkspacePane
+                activeTab={activeTab}
+                onTabChange={setActiveTab}
+                activeFile={workspaceController.activeFile}
+                isLoadingFile={workspaceController.isLoadingFile}
+                lastSyncedAt={workspaceController.lastSyncedAt}
+              />
             </Panel>
 
             <Separator className="ide-resize-handle" aria-label="Resize Chat panel" />
@@ -212,17 +291,23 @@ export function IdeShell() {
 
         {/* Bottom Status Bar */}
         <footer className="flex h-6 shrink-0 items-center justify-between border-t border-border bg-panel px-3 font-mono text-[10px] text-muted-foreground select-none">
-          <div className="flex items-center gap-3">
-            <span className="flex items-center gap-1.5">
+          <div className="flex min-w-0 items-center gap-3">
+            <span className="flex shrink-0 items-center gap-1.5">
               <span className={cn("size-1.5 rounded-full", connectionDotClass)} />
               <span>{connectionLabel}</span>
             </span>
             <span className="hidden text-border-strong sm:inline">|</span>
-            <span className="hidden sm:inline">127.0.0.1</span>
-            {health ? <span className="hidden sm:inline">v{health.version}</span> : null}
+            <span className="hidden shrink-0 sm:inline">127.0.0.1</span>
+            {health ? <span className="hidden shrink-0 sm:inline">v{health.version}</span> : null}
+            {workspaceController.workspace ? (
+              <>
+                <span className="hidden text-border-strong lg:inline">|</span>
+                <span className="hidden truncate lg:inline">{workspaceController.workspace.path}</span>
+              </>
+            ) : null}
           </div>
 
-          <div className="flex items-center gap-3">
+          <div className="flex shrink-0 items-center gap-3">
             <span className="capitalize">{activeTab}</span>
             <span className="text-border-strong">|</span>
             <span className="capitalize">{theme}</span>
@@ -237,6 +322,14 @@ export function IdeShell() {
           </div>
         </footer>
 
+        <WorkspacePickerModal
+          open={pickerOpen}
+          onOpenChange={setPickerOpen}
+          currentWorkspace={workspaceController.workspace}
+          recents={workspaceController.recents}
+          onOpenWorkspace={handleOpenWorkspace}
+        />
+
         <CommandPalette
           open={paletteOpen}
           onOpenChange={setPaletteOpen}
@@ -244,11 +337,16 @@ export function IdeShell() {
           isExplorerCollapsed={isExplorerCollapsed}
           isChatCollapsed={isChatCollapsed}
           activeTab={activeTab}
+          tree={workspaceController.tree}
+          recents={workspaceController.recents}
           onSelectTab={setActiveTab}
           onToggleExplorer={toggleExplorer}
           onToggleChat={toggleChat}
           onResetLayout={resetLayout}
           onToggleTheme={toggleTheme}
+          onOpenWorkspacePicker={() => setPickerOpen(true)}
+          onOpenRecentWorkspace={handleOpenWorkspace}
+          onSelectFile={handleSelectFile}
         />
       </div>
     </TooltipProvider>

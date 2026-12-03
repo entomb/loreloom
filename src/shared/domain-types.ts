@@ -44,3 +44,42 @@ export interface EditProposal {
   status: "pending" | "accepted" | "rejected"
   createdAt: string
 }
+
+/** Kind of visible node inside the local workspace Explorer tree. */
+export type WorkspaceEntryKind = "folder" | "file"
+
+/** Folder or Markdown file node in the workspace Explorer hierarchy. */
+export interface WorkspaceTreeNode {
+  /** Workspace-relative POSIX path, e.g. "posts/launch-post.md" or "posts". */
+  path: string
+  /** Entry basename, e.g. "launch-post.md" or "posts". */
+  name: string
+  kind: WorkspaceEntryKind
+  /** Workspace-relative POSIX path of parent folder, or null for top-level entries. */
+  parentPath: string | null
+  /** Sorted child nodes for folders (folders before files, alphabetical). */
+  children?: WorkspaceTreeNode[]
+}
+
+/** Studio metadata persisted at <workspace>/.loreloom/workspace.json. */
+export interface WorkspaceConfigFile {
+  version: 1
+  createdAt: string
+  updatedAt: string
+  /** Workspace-relative POSIX file path -> stable article ID mapping. */
+  articles: Record<string, string>
+}
+
+/** Summary metadata describing the currently open local workspace folder. */
+export interface WorkspaceInfo {
+  path: string
+  name: string
+  openedAt: string
+}
+
+/** Entry stored in the local recent-workspaces list. */
+export interface RecentWorkspace {
+  path: string
+  name: string
+  lastOpenedAt: string
+}

@@ -1,5 +1,18 @@
+import { useMemo } from "react"
 import { Command } from "cmdk"
-import { FileText, FolderOpen, GitBranch, LayoutGrid, Moon, PanelLeft, PanelRight, Search, Sun } from "lucide-react"
+import {
+  Clock,
+  FileText,
+  FolderOpen,
+  GitBranch,
+  LayoutGrid,
+  Moon,
+  PanelLeft,
+  PanelRight,
+  Search,
+  Sun,
+} from "lucide-react"
+import type { RecentWorkspace, WorkspaceTreeNode } from "@shared/domain-types"
 import type { WorkspaceTab } from "@/components/workspace-pane"
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog"
 import type { ThemeMode } from "@/hooks/use-theme"
@@ -11,15 +24,38 @@ export interface CommandPaletteProps {
   isExplorerCollapsed: boolean
   isChatCollapsed: boolean
   activeTab: WorkspaceTab
+  tree: WorkspaceTreeNode[]
+  recents: RecentWorkspace[]
   onSelectTab: (tab: WorkspaceTab) => void
   onToggleExplorer: () => void
   onToggleChat: () => void
   onResetLayout: () => void
   onToggleTheme: () => void
+  onOpenWorkspacePicker: () => void
+  onOpenRecentWorkspace: (dirPath: string) => Promise<void>
+  onSelectFile: (filePath: string) => Promise<void>
 }
 
 const ITEM_CLASS =
   "flex cursor-pointer items-center justify-between gap-2 rounded-md px-2.5 py-2 text-xs text-foreground outline-none transition-colors data-[selected=true]:bg-surface-hover data-[disabled=true]:pointer-events-none data-[disabled=true]:opacity-45"
+
+const GROUP_CLASS =
+  "mt-1 [&_[cmdk-group-heading]]:px-2.5 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-[10px] [&_[cmdk-group-heading]]:font-semibold [&_[cmdk-group-heading]]:tracking-[0.08em] [&_[cmdk-group-heading]]:text-muted-foreground [&_[cmdk-group-heading]]:uppercase"
+
+function flattenMarkdownFiles(nodes: WorkspaceTreeNode[]): WorkspaceTreeNode[] {
+  const files: WorkspaceTreeNode[] = []
+  const visit = (list: WorkspaceTreeNode[]): void => {
+    for (const node of list) {
+      if (node.kind === "file") {
+        files.push(node)
+      } else if (node.children) {
+        visit(node.children)
+      }
+    }
+  }
+  visit(nodes)
+  return files
+}
 
 /** Keyboard-first Cmd/Ctrl+K command palette powered by cmdk inside a Base UI Dialog. */
 export function CommandPalette({
@@ -29,12 +65,19 @@ export function CommandPalette({
   isExplorerCollapsed,
   isChatCollapsed,
   activeTab,
+  tree,
+  recents,
   onSelectTab,
   onToggleExplorer,
   onToggleChat,
   onResetLayout,
   onToggleTheme,
+  onOpenWorkspacePicker,
+  onOpenRecentWorkspace,
+  onSelectFile,
 }: CommandPaletteProps) {
+  const files = useMemo(() => flattenMarkdownFiles(tree), [tree])
+
   const runAndClose = (action: () => void): void => {
     action()
     onOpenChange(false)
@@ -45,7 +88,7 @@ export function CommandPalette({
       <DialogContent className="p-0" aria-label="Command palette">
         <DialogTitle className="sr-only">Command palette</DialogTitle>
         <DialogDescription className="sr-only">
-          Search studio navigation, layout, and appearance commands.
+          Search files, workspaces, navigation, layout, and appearance commands.
         </DialogDescription>
 
         <Command className="flex flex-col bg-surface text-foreground">
@@ -53,7 +96,7 @@ export function CommandPalette({
             <Search className="size-3.5 shrink-0 text-muted-foreground" />
             <Command.Input
               autoFocus
-              placeholder="Type a command or jump to a view..."
+              placeholder="Type a command, file name, or workspace..."
               className="h-10 w-full bg-transparent text-xs text-foreground placeholder:text-muted-foreground focus:outline-none"
             />
             <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
@@ -61,15 +104,65 @@ export function CommandPalette({
             </kbd>
           </div>
 
-          <Command.List className="max-h-72 overflow-y-auto p-1.5">
+          <Command.List className="max-h-80 overflow-y-auto p-1.5">
             <Command.Empty className="py-8 text-center text-xs text-muted-foreground">
               No matching commands.
             </Command.Empty>
 
             <Command.Group
-              heading="Views"
+              heading="Workspace"
               className="[&_[cmdk-group-heading]]:px-2.5 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-[10px] [&_[cmdk-group-heading]]:font-semibold [&_[cmdk-group-heading]]:tracking-[0.08em] [&_[cmdk-group-heading]]:text-muted-foreground [&_[cmdk-group-heading]]:uppercase"
             >
+              <Command.Item
+                value="open local workspace folder picker switch"
+                onSelect={() => runAndClose(onOpenWorkspacePicker)}
+                className={ITEM_CLASS}
+              >
+                <span className="flex items-center gap-2">
+                  <FolderOpen className="size-3.5 text-accent-warm" />
+                  <span>Open Workspace Folder...</span>
+                </span>
+                <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+                  ⌘O
+                </kbd>
+              </Command.Item>
+
+              {recents.slice(0, 4).map(recent => (
+                <Command.Item
+                  key={recent.path}
+                  value={`recent workspace ${recent.name} ${recent.path}`}
+                  onSelect={() => runAndClose(() => void onOpenRecentWorkspace(recent.path))}
+                  className={ITEM_CLASS}
+                >
+                  <span className="flex min-w-0 items-center gap-2">
+                    <Clock className="size-3.5 shrink-0 text-muted-foreground" />
+                    <span className="truncate">Switch to {recent.name}</span>
+                  </span>
+                  <span className="max-w-44 truncate font-mono text-[10px] text-muted-foreground">{recent.path}</span>
+                </Command.Item>
+              ))}
+            </Command.Group>
+
+            {files.length > 0 ? (
+              <Command.Group heading="Files" className={GROUP_CLASS}>
+                {files.slice(0, 20).map(file => (
+                  <Command.Item
+                    key={file.path}
+                    value={`file open ${file.name} ${file.path}`}
+                    onSelect={() => runAndClose(() => void onSelectFile(file.path))}
+                    className={ITEM_CLASS}
+                  >
+                    <span className="flex min-w-0 items-center gap-2">
+                      <FileText className="size-3.5 shrink-0 text-muted-foreground" />
+                      <span className="truncate">{file.name}</span>
+                    </span>
+                    <span className="max-w-48 truncate font-mono text-[10px] text-muted-foreground">{file.path}</span>
+                  </Command.Item>
+                ))}
+              </Command.Group>
+            ) : null}
+
+            <Command.Group heading="Views" className={GROUP_CLASS}>
               <Command.Item
                 value="blueprint view outline tree"
                 onSelect={() => runAndClose(() => onSelectTab("blueprint"))}
@@ -97,10 +190,7 @@ export function CommandPalette({
               </Command.Item>
             </Command.Group>
 
-            <Command.Group
-              heading="Layout"
-              className="mt-1 [&_[cmdk-group-heading]]:px-2.5 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-[10px] [&_[cmdk-group-heading]]:font-semibold [&_[cmdk-group-heading]]:tracking-[0.08em] [&_[cmdk-group-heading]]:text-muted-foreground [&_[cmdk-group-heading]]:uppercase"
-            >
+            <Command.Group heading="Layout" className={GROUP_CLASS}>
               <Command.Item
                 value="toggle explorer sidebar left pane"
                 onSelect={() => runAndClose(onToggleExplorer)}
@@ -141,10 +231,7 @@ export function CommandPalette({
               </Command.Item>
             </Command.Group>
 
-            <Command.Group
-              heading="Appearance"
-              className="mt-1 [&_[cmdk-group-heading]]:px-2.5 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-[10px] [&_[cmdk-group-heading]]:font-semibold [&_[cmdk-group-heading]]:tracking-[0.08em] [&_[cmdk-group-heading]]:text-muted-foreground [&_[cmdk-group-heading]]:uppercase"
-            >
+            <Command.Group heading="Appearance" className={GROUP_CLASS}>
               <Command.Item
                 value="toggle dark light theme appearance"
                 onSelect={() => runAndClose(onToggleTheme)}
@@ -159,19 +246,6 @@ export function CommandPalette({
                   <span>{theme === "dark" ? "Switch to Light Theme" : "Switch to Dark Theme"}</span>
                 </span>
                 <span className="font-mono text-[10px] text-muted-foreground capitalize">{theme}</span>
-              </Command.Item>
-            </Command.Group>
-
-            <Command.Group
-              heading="Workspace"
-              className="mt-1 [&_[cmdk-group-heading]]:px-2.5 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-[10px] [&_[cmdk-group-heading]]:font-semibold [&_[cmdk-group-heading]]:tracking-[0.08em] [&_[cmdk-group-heading]]:text-muted-foreground [&_[cmdk-group-heading]]:uppercase"
-            >
-              <Command.Item value="open local workspace folder" disabled className={ITEM_CLASS}>
-                <span className="flex items-center gap-2">
-                  <FolderOpen className="size-3.5 text-muted-foreground" />
-                  <span>Open Workspace Folder</span>
-                </span>
-                <span className="font-mono text-[10px] text-muted-foreground">Slice 02</span>
               </Command.Item>
             </Command.Group>
           </Command.List>
