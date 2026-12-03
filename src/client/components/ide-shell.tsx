@@ -1,16 +1,18 @@
 import { useCallback, useEffect, useState } from "react"
 import { ChevronDown, Command as CommandIcon, FolderOpen, Moon, PanelLeft, PanelRight, Sun } from "lucide-react"
 import { Group, Panel, Separator, useGroupRef, usePanelRef } from "react-resizable-panels"
-import type { SseWorkspaceChangedPayload } from "@shared/api-contracts"
+import type { HistoryRestoreResponse, SseWorkspaceChangedPayload } from "@shared/api-contracts"
 import { ChatPane } from "@/components/chat-pane"
 import { CommandPalette } from "@/components/command-palette"
 import { ExplorerPane } from "@/components/explorer-pane"
+import { HistoryDrawer } from "@/components/history-drawer"
 import { WorkspacePane } from "@/components/workspace-pane"
 import type { WorkspaceTab } from "@/components/workspace-pane"
 import { WorkspacePickerModal } from "@/components/workspace-picker-modal"
 import { Button } from "@/components/ui/button"
 import { Tooltip, TooltipProvider } from "@/components/ui/tooltip"
 import { useArticle } from "@/hooks/use-article"
+import { useHistory } from "@/hooks/use-history"
 import { useServerStatus } from "@/hooks/use-server-status"
 import { useTheme } from "@/hooks/use-theme"
 import { useWorkspace } from "@/hooks/use-workspace"
@@ -69,16 +71,77 @@ export function IdeShell() {
     [handleRefreshArticle, handleWorkspaceSseChanged]
   )
 
-  const { connection, health } = useServerStatus({
-    onWorkspaceChanged: handleWorkspaceChanged,
-    onArticleUpdated: handleArticleUpdated,
-  })
-
   const [activeTab, setActiveTab] = useState<WorkspaceTab>("draft")
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [pickerOpen, setPickerOpen] = useState(false)
+  const [historyOpen, setHistoryOpen] = useState(false)
+  const [forceSyncNonce, setForceSyncNonce] = useState(0)
+  const [draftBuffer, setDraftBuffer] = useState<{ path: string; content: string } | null>(null)
   const [isExplorerCollapsed, setIsExplorerCollapsed] = useState(false)
   const [isChatCollapsed, setIsChatCollapsed] = useState(false)
+
+  const handleHistoryRestored = useCallback(
+    (response: HistoryRestoreResponse): void => {
+      setDraftBuffer({ path: response.file.path, content: response.file.content })
+      setForceSyncNonce(nonce => nonce + 1)
+      handleAcceptDiskFile(response.file)
+      void handleRefreshArticle()
+    },
+    [handleAcceptDiskFile, handleRefreshArticle]
+  )
+
+  const historyController = useHistory({
+    activeFilePath: workspaceController.activeFilePath,
+    isOpen: historyOpen,
+    onRestored: handleHistoryRestored,
+  })
+  const {
+    selectSha: handleSelectHistorySha,
+    setAgainst: handleChangeHistoryAgainst,
+    clearError: handleClearHistoryError,
+    clearStatusMessage: handleClearHistoryStatusMessage,
+    handleHistoryUpdated,
+  } = historyController
+
+  const { connection, health } = useServerStatus({
+    onWorkspaceChanged: handleWorkspaceChanged,
+    onArticleUpdated: handleArticleUpdated,
+    onHistoryUpdated: handleHistoryUpdated,
+  })
+
+  const activeFile = workspaceController.activeFile
+  const isDraftDirty = Boolean(
+    activeFile && draftBuffer?.path === activeFile.path && draftBuffer.content !== activeFile.content
+  )
+
+  const handleDraftContentReport = useCallback((path: string, content: string): void => {
+    setDraftBuffer({ path, content })
+  }, [])
+
+  const handleSaveCheckpoint = useCallback(
+    async (message?: string): Promise<void> => {
+      const currentFile = workspaceController.activeFile
+      if (!currentFile) {
+        return
+      }
+      if (draftBuffer?.path === currentFile.path && draftBuffer.content !== currentFile.content) {
+        await handleSaveFileAndRefresh(currentFile.path, draftBuffer.content, { expectedHash: currentFile.hash })
+      }
+      await historyController.createCheckpoint(message)
+    },
+    [draftBuffer, handleSaveFileAndRefresh, historyController, workspaceController.activeFile]
+  )
+
+  const handleRestoreRevision = useCallback(
+    async (sha: string): Promise<void> => {
+      await historyController.restoreRevision(sha)
+    },
+    [historyController]
+  )
+
+  const toggleHistory = useCallback(() => {
+    setHistoryOpen(open => !open)
+  }, [])
 
   const groupRef = useGroupRef()
   const explorerPanelRef = usePanelRef()
@@ -166,6 +229,12 @@ export function IdeShell() {
       if (key === "j") {
         event.preventDefault()
         toggleChat()
+        return
+      }
+
+      if (key === "h" && workspaceController.activeFilePath) {
+        event.preventDefault()
+        toggleHistory()
       }
     }
 
@@ -173,7 +242,7 @@ export function IdeShell() {
     return () => {
       window.removeEventListener("keydown", handleKeyDown)
     }
-  }, [toggleChat, toggleExplorer])
+  }, [toggleChat, toggleExplorer, toggleHistory, workspaceController.activeFilePath])
 
   const connectionDotClass =
     connection === "connected" ? "bg-status-ok" : connection === "connecting" ? "bg-status-warn" : "bg-status-error"
@@ -332,6 +401,10 @@ export function IdeShell() {
                 onReconcileArticle={handleReconcileArticle}
                 onSaveFile={handleSaveFileAndRefresh}
                 onAcceptDiskFile={handleAcceptDiskFile}
+                isHistoryOpen={historyOpen}
+                forceSyncNonce={forceSyncNonce}
+                onToggleHistory={toggleHistory}
+                onDraftContentReport={handleDraftContentReport}
               />
             </Panel>
 
@@ -401,17 +474,43 @@ export function IdeShell() {
           theme={theme}
           isExplorerCollapsed={isExplorerCollapsed}
           isChatCollapsed={isChatCollapsed}
+          isHistoryOpen={historyOpen}
+          hasActiveFile={Boolean(workspaceController.activeFilePath)}
           activeTab={activeTab}
           tree={workspaceController.tree}
           recents={workspaceController.recents}
           onSelectTab={setActiveTab}
           onToggleExplorer={toggleExplorer}
           onToggleChat={toggleChat}
+          onToggleHistory={toggleHistory}
           onResetLayout={resetLayout}
           onToggleTheme={toggleTheme}
           onOpenWorkspacePicker={() => setPickerOpen(true)}
           onOpenRecentWorkspace={handleOpenWorkspace}
           onSelectFile={handleSelectFile}
+        />
+
+        <HistoryDrawer
+          open={historyOpen}
+          onOpenChange={setHistoryOpen}
+          activeFilePath={workspaceController.activeFilePath}
+          isDraftDirty={isDraftDirty}
+          entries={historyController.entries}
+          selectedSha={historyController.selectedSha}
+          against={historyController.against}
+          diff={historyController.diff}
+          isLoadingList={historyController.isLoadingList}
+          isLoadingDiff={historyController.isLoadingDiff}
+          isCreatingCheckpoint={historyController.isCreatingCheckpoint}
+          isRestoring={historyController.isRestoring}
+          error={historyController.error}
+          statusMessage={historyController.statusMessage}
+          onSelectSha={handleSelectHistorySha}
+          onChangeAgainst={handleChangeHistoryAgainst}
+          onSaveCheckpoint={handleSaveCheckpoint}
+          onRestoreRevision={handleRestoreRevision}
+          onClearError={handleClearHistoryError}
+          onClearStatusMessage={handleClearHistoryStatusMessage}
         />
       </div>
     </TooltipProvider>

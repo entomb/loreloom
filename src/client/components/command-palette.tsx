@@ -6,6 +6,7 @@ import {
   FileText,
   FolderOpen,
   GitBranch,
+  History,
   LayoutGrid,
   Moon,
   PanelLeft,
@@ -24,12 +25,15 @@ export interface CommandPaletteProps {
   theme: ThemeMode
   isExplorerCollapsed: boolean
   isChatCollapsed: boolean
+  isHistoryOpen: boolean
+  hasActiveFile: boolean
   activeTab: WorkspaceTab
   tree: WorkspaceTreeNode[]
   recents: RecentWorkspace[]
   onSelectTab: (tab: WorkspaceTab) => void
   onToggleExplorer: () => void
   onToggleChat: () => void
+  onToggleHistory: () => void
   onResetLayout: () => void
   onToggleTheme: () => void
   onOpenWorkspacePicker: () => void
@@ -65,12 +69,15 @@ export function CommandPalette({
   theme,
   isExplorerCollapsed,
   isChatCollapsed,
+  isHistoryOpen,
+  hasActiveFile,
   activeTab,
   tree,
   recents,
   onSelectTab,
   onToggleExplorer,
   onToggleChat,
+  onToggleHistory,
   onResetLayout,
   onToggleTheme,
   onOpenWorkspacePicker,
@@ -200,6 +207,21 @@ export function CommandPalette({
                   <span>Switch to Draft View</span>
                 </span>
                 {activeTab === "draft" ? <span className="font-mono text-[10px] text-accent-warm">Active</span> : null}
+              </Command.Item>
+
+              <Command.Item
+                value="toggle article history timeline snapshots versions diff restore"
+                disabled={!hasActiveFile}
+                onSelect={() => runAndClose(onToggleHistory)}
+                className={ITEM_CLASS}
+              >
+                <span className="flex items-center gap-2">
+                  <History className="size-3.5 text-accent-warm" />
+                  <span>{isHistoryOpen ? "Close Article History" : "Toggle Article History"}</span>
+                </span>
+                <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+                  ⌘H
+                </kbd>
               </Command.Item>
             </Command.Group>
 

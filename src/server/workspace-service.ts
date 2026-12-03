@@ -168,6 +168,11 @@ export class WorkspaceService {
     return this.currentWorkspace
   }
 
+  /** Returns the canonical (realpath) root of the active workspace, or null if none is open. */
+  getRealRoot(): string | null {
+    return this.realRoot
+  }
+
   /** Returns the full current workspace state including tree and recent workspaces. */
   async getState(): Promise<WorkspaceStateResponse> {
     const [tree, recents] = await Promise.all([this.listTree(), this.listRecents()])

@@ -64,6 +64,8 @@ export interface DraftEditorProps {
   file: WorkspaceFileResponse
   sectionGutter?: SectionGutterItem[]
   jumpTarget?: DraftJumpTarget | null
+  /** Incremented after an explicit history restore so the editor adopts restored disk content cleanly. */
+  forceSyncNonce?: number
   onJumpToBlueprintNode?: (nodeId: string) => void
   onSaveFile: (filePath: string, content: string, options?: WriteFileApiOptions) => Promise<WorkspaceFileResponse>
   onAcceptDiskFile: (file: WorkspaceFileResponse) => void
@@ -85,6 +87,7 @@ export function DraftEditor({
   file,
   sectionGutter = [],
   jumpTarget = null,
+  forceSyncNonce = 0,
   onJumpToBlueprintNode,
   onSaveFile,
   onAcceptDiskFile,
@@ -114,6 +117,7 @@ export function DraftEditor({
   const sourceTextareaRef = useRef<HTMLTextAreaElement | null>(null)
   const onDraftContentChangeRef = useRef(onDraftContentChange)
   const onSaveFileRef = useRef(onSaveFile)
+  const lastForceSyncNonceRef = useRef(forceSyncNonce)
 
   const isDirty = draftContent !== baseContent
 
@@ -248,17 +252,27 @@ export function DraftEditor({
       return
     }
 
-    if (file.hash === baseHashRef.current) {
+    const forcedSync = forceSyncNonce !== lastForceSyncNonceRef.current
+    if (forcedSync) {
+      lastForceSyncNonceRef.current = forceSyncNonce
+    }
+
+    if (!forcedSync && file.hash === baseHashRef.current) {
       return
     }
 
-    const currentlyDirty = draftContentRef.current !== baseContentRef.current
+    const currentlyDirty =
+      !forcedSync && draftContentRef.current !== baseContentRef.current && file.content !== draftContentRef.current
     if (currentlyDirty) {
       // Never clobber unsaved edits; pause autosave and let the writer resolve explicitly.
       clearAutosaveTimer()
       conflictFileRef.current = file
       setConflictFile(file)
       return
+    }
+
+    if (forcedSync) {
+      clearAutosaveTimer()
     }
 
     draftContentRef.current = file.content
@@ -273,7 +287,7 @@ export function DraftEditor({
     setSaveError(null)
     syncEditorMarkdown(file.content)
     onDraftContentChangeRef.current?.(file.content)
-  }, [clearAutosaveTimer, file, syncEditorMarkdown])
+  }, [clearAutosaveTimer, file, forceSyncNonce, syncEditorMarkdown])
 
   const performSave = useCallback(
     async (options: { force?: boolean } = {}): Promise<void> => {

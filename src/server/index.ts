@@ -14,6 +14,13 @@ import type {
   DirectoryBrowseResponse,
   FileConflictResponse,
   HealthResponse,
+  HistoryCheckpointRequest,
+  HistoryCheckpointResponse,
+  HistoryDiffAgainst,
+  HistoryDiffResponse,
+  HistoryListResponse,
+  HistoryRestoreRequest,
+  HistoryRestoreResponse,
   MoveEntryRequest,
   MoveEntryResponse,
   OpenWorkspaceRequest,
@@ -29,6 +36,7 @@ import type {
 } from "../shared/api-contracts.js"
 import type { BlueprintNode } from "../shared/domain-types.js"
 import { ArticleStore } from "./article-store.js"
+import { HistoryService } from "./history-service.js"
 import { HostGuard } from "./host-guard.js"
 import { SseHub } from "./sse-hub.js"
 import { FileConflictError, WorkspaceError, WorkspaceService } from "./workspace-service.js"
@@ -45,6 +53,7 @@ export interface CreateAppOptions {
   sseHub?: SseHub
   workspaceService?: WorkspaceService
   articleStore?: ArticleStore
+  historyService?: HistoryService
 }
 
 export interface LoreloomAppInstance {
@@ -52,6 +61,7 @@ export interface LoreloomAppInstance {
   sseHub: SseHub
   workspaceService: WorkspaceService
   articleStore: ArticleStore
+  historyService: HistoryService
   mode: ServerMode
   clientDistDir: string
 }
@@ -62,6 +72,7 @@ export interface RunningServer {
   sseHub: SseHub
   workspaceService: WorkspaceService
   articleStore: ArticleStore
+  historyService: HistoryService
   host: string
   port: number
   close: () => Promise<void>
@@ -110,6 +121,7 @@ export function createApp(options: CreateAppOptions = {}): LoreloomAppInstance {
   const sseHub = options.sseHub ?? new SseHub({ heartbeatIntervalMs: options.heartbeatIntervalMs })
   const workspaceService = options.workspaceService ?? new WorkspaceService({ sseHub })
   const articleStore = options.articleStore ?? new ArticleStore({ workspaceService, sseHub })
+  const historyService = options.historyService ?? new HistoryService({ workspaceService, articleStore, sseHub })
   const startedAtMs = Date.now()
 
   const app = express()
@@ -246,6 +258,9 @@ export function createApp(options: CreateAppOptions = {}): LoreloomAppInstance {
       const body = (req.body ?? {}) as Partial<ReorderDraftRequest>
       const expectedHash = typeof body.expectedHash === "string" ? body.expectedHash : undefined
       const response = await articleStore.reorderDraft(body.path ?? "", { expectedHash })
+      if (response.changed) {
+        await historyService.commitFile(response.file.path, `Reorder sections in ${response.file.path}`)
+      }
       res.status(200).json(response)
     })
   )
@@ -256,6 +271,46 @@ export function createApp(options: CreateAppOptions = {}): LoreloomAppInstance {
       const body = (req.body ?? {}) as Partial<ReconcileArticleRequest>
       const adoptDraftOrder = typeof body.adoptDraftOrder === "boolean" ? body.adoptDraftOrder : undefined
       const response = await articleStore.reconcileArticle(body.path ?? "", { adoptDraftOrder })
+      res.status(200).json(response)
+    })
+  )
+
+  app.get(
+    "/api/history",
+    asyncRoute<HistoryListResponse>(async (req, res) => {
+      const filePath = readQueryString(req.query.path) ?? ""
+      const rawLimit = readQueryString(req.query.limit)
+      const parsedLimit = rawLimit !== undefined ? Number(rawLimit) : undefined
+      const response = await historyService.listHistory(filePath, parsedLimit)
+      res.status(200).json(response)
+    })
+  )
+
+  app.post(
+    "/api/history/checkpoint",
+    asyncRoute<HistoryCheckpointResponse>(async (req, res) => {
+      const body = (req.body ?? {}) as Partial<HistoryCheckpointRequest>
+      const response = await historyService.commitFile(body.path ?? "", body.message)
+      res.status(200).json(response)
+    })
+  )
+
+  app.get(
+    "/api/history/diff",
+    asyncRoute<HistoryDiffResponse>(async (req, res) => {
+      const filePath = readQueryString(req.query.path) ?? ""
+      const sha = readQueryString(req.query.sha) ?? ""
+      const against = readQueryString(req.query.against) as HistoryDiffAgainst | undefined
+      const response = await historyService.getRevisionDiff(filePath, sha, against)
+      res.status(200).json(response)
+    })
+  )
+
+  app.post(
+    "/api/history/restore",
+    asyncRoute<HistoryRestoreResponse>(async (req, res) => {
+      const body = (req.body ?? {}) as Partial<HistoryRestoreRequest>
+      const response = await historyService.restoreRevision(body.path ?? "", body.sha ?? "")
       res.status(200).json(response)
     })
   )
@@ -296,7 +351,7 @@ export function createApp(options: CreateAppOptions = {}): LoreloomAppInstance {
     }
   )
 
-  return { app, sseHub, workspaceService, articleStore, mode, clientDistDir }
+  return { app, sseHub, workspaceService, articleStore, historyService, mode, clientDistDir }
 }
 
 /**
@@ -305,7 +360,7 @@ export function createApp(options: CreateAppOptions = {}): LoreloomAppInstance {
  */
 export async function startServer(options: CreateAppOptions & { port?: number } = {}): Promise<RunningServer> {
   const instance = createApp(options)
-  const { app, sseHub, workspaceService, articleStore, mode, clientDistDir } = instance
+  const { app, sseHub, workspaceService, articleStore, historyService, mode, clientDistDir } = instance
   const requestedPort = options.port ?? parsePortEnv(process.env.PORT)
 
   let closeVite: (() => Promise<void>) | null = null
@@ -358,6 +413,7 @@ export async function startServer(options: CreateAppOptions & { port?: number } 
     sseHub,
     workspaceService,
     articleStore,
+    historyService,
     host: LOOPBACK_HOST,
     port: boundPort,
     close,

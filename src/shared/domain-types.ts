@@ -122,3 +122,12 @@ export interface RecentWorkspace {
   name: string
   lastOpenedAt: string
 }
+
+/** Single commit entry in an article's isolated `.loreloom/history.git` timeline. */
+export interface HistoryEntry {
+  sha: string
+  shortSha: string
+  message: string
+  timestamp: string
+  author: string
+}

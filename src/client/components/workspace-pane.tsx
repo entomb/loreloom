@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useRef, useState } from "react"
-import { Columns2, FileText, GitBranch, Loader2, RefreshCw, Sparkles } from "lucide-react"
+import { Columns2, FileText, GitBranch, History, Loader2, RefreshCw, Sparkles } from "lucide-react"
 import { Group, Panel, Separator } from "react-resizable-panels"
 import type { ArticleSidecarResponse, ReorderDraftResponse, WorkspaceFileResponse } from "@shared/api-contracts"
 import type { BlueprintNode, SectionGutterItem } from "@shared/domain-types"
@@ -7,9 +7,12 @@ import { BlueprintTree } from "@/components/blueprint-tree"
 import { DraftEditor } from "@/components/draft-editor"
 import type { DraftJumpTarget } from "@/components/draft-editor"
 import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { Tooltip } from "@/components/ui/tooltip"
 import type { ReconcileArticleClientOptions } from "@/hooks/use-article"
 import type { WriteFileApiOptions } from "@/lib/api"
+import { cn } from "@/lib/utils"
 
 export type WorkspaceTab = "blueprint" | "draft" | "split"
 
@@ -31,6 +34,10 @@ export interface WorkspacePaneProps {
   onReconcileArticle: (options?: ReconcileArticleClientOptions) => Promise<ArticleSidecarResponse | null>
   onSaveFile: (filePath: string, content: string, options?: WriteFileApiOptions) => Promise<WorkspaceFileResponse>
   onAcceptDiskFile: (file: WorkspaceFileResponse) => void
+  isHistoryOpen: boolean
+  forceSyncNonce: number
+  onToggleHistory: () => void
+  onDraftContentReport?: (path: string, content: string) => void
 }
 
 function countWords(text: string): number {
@@ -60,6 +67,10 @@ export function WorkspacePane({
   onReconcileArticle,
   onSaveFile,
   onAcceptDiskFile,
+  isHistoryOpen,
+  forceSyncNonce,
+  onToggleHistory,
+  onDraftContentReport,
 }: WorkspacePaneProps) {
   const [draftOverride, setDraftOverride] = useState<{ path: string; content: string } | null>(null)
   const [jumpTarget, setJumpTarget] = useState<DraftJumpTarget | null>(null)
@@ -73,8 +84,9 @@ export function WorkspacePane({
         return
       }
       setDraftOverride({ path: activeFilePath, content })
+      onDraftContentReport?.(activeFilePath, content)
     },
-    [activeFilePath]
+    [activeFilePath, onDraftContentReport]
   )
 
   const handleJumpToDraftSection = useCallback(
@@ -216,6 +228,7 @@ export function WorkspacePane({
         file={activeFile}
         sectionGutter={article?.sectionGutter ?? []}
         jumpTarget={jumpTarget}
+        forceSyncNonce={forceSyncNonce}
         onJumpToBlueprintNode={handleJumpToBlueprintNode}
         onSaveFile={onSaveFile}
         onAcceptDiskFile={onAcceptDiskFile}
@@ -275,9 +288,24 @@ export function WorkspacePane({
             ) : null}
 
             {activeFile ? (
-              <Badge variant="muted" className="font-mono text-[10px]">
-                {wordCount} {wordCount === 1 ? "word" : "words"}
-              </Badge>
+              <>
+                <Badge variant="muted" className="font-mono text-[10px]">
+                  {wordCount} {wordCount === 1 ? "word" : "words"}
+                </Badge>
+                <Tooltip content="Article History (⌘H)">
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    aria-label="Toggle Article History"
+                    aria-pressed={isHistoryOpen}
+                    onClick={onToggleHistory}
+                    className={cn("h-7 gap-1.5 px-2 text-xs", isHistoryOpen && "bg-surface-hover text-foreground")}
+                  >
+                    <History className="size-3.5 text-accent-warm" />
+                    <span className="hidden sm:inline">History</span>
+                  </Button>
+                </Tooltip>
+              </>
             ) : (
               <Badge variant="muted" className="font-mono text-[10px]">
                 Workspace

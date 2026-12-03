@@ -1,6 +1,7 @@
 import type {
   ArticleSidecar,
   BlueprintNode,
+  HistoryEntry,
   ParsedMarkdownSection,
   RecentWorkspace,
   SectionGutterItem,
@@ -202,6 +203,54 @@ export interface SseWorkspaceChangedPayload {
   timestamp: string
 }
 
+/** Comparison target when inspecting a historical revision diff. */
+export type HistoryDiffAgainst = "parent" | "current"
+
+/** Response returned by GET /api/history. */
+export interface HistoryListResponse {
+  path: string
+  entries: HistoryEntry[]
+}
+
+/** Request payload for POST /api/history/checkpoint. */
+export interface HistoryCheckpointRequest {
+  path: string
+  message?: string
+}
+
+/** Response returned by POST /api/history/checkpoint. */
+export interface HistoryCheckpointResponse {
+  path: string
+  committed: boolean
+  sha: string | null
+  entry: HistoryEntry | null
+}
+
+/** Response returned by GET /api/history/diff. */
+export interface HistoryDiffResponse {
+  sha: string
+  shortSha: string
+  relPath: string
+  against: HistoryDiffAgainst
+  revisionContent: string
+  compareContent: string
+  unifiedDiff: string
+}
+
+/** Request payload for POST /api/history/restore. */
+export interface HistoryRestoreRequest {
+  path: string
+  sha: string
+}
+
+/** Response returned by POST /api/history/restore. */
+export interface HistoryRestoreResponse {
+  file: WorkspaceFileResponse
+  article: ArticleSidecarResponse
+  restoredFromSha: string
+  entry: HistoryEntry | null
+}
+
 /** Notification emitted over GET /api/events when an article sidecar is persisted or remapped. */
 export interface SseArticleUpdatedPayload {
   articleId: string
@@ -209,11 +258,20 @@ export interface SseArticleUpdatedPayload {
   updatedAt: string
 }
 
+/** Notification emitted over GET /api/events when a commit is recorded in `.loreloom/history.git`. */
+export interface SseHistoryUpdatedPayload {
+  path: string
+  sha: string
+  message: string
+  timestamp: string
+}
+
 export type SseEventMap = {
   connected: SseConnectedPayload
   heartbeat: SseHeartbeatPayload
   "workspace:changed": SseWorkspaceChangedPayload
   "article:updated": SseArticleUpdatedPayload
+  "history:updated": SseHistoryUpdatedPayload
 }
 
 export type SseEventName = keyof SseEventMap

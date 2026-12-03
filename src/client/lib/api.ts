@@ -8,6 +8,13 @@ import type {
   DirectoryBrowseResponse,
   FileConflictResponse,
   HealthResponse,
+  HistoryCheckpointRequest,
+  HistoryCheckpointResponse,
+  HistoryDiffAgainst,
+  HistoryDiffResponse,
+  HistoryListResponse,
+  HistoryRestoreRequest,
+  HistoryRestoreResponse,
   MoveEntryRequest,
   MoveEntryResponse,
   OpenWorkspaceRequest,
@@ -17,6 +24,7 @@ import type {
   SseArticleUpdatedPayload,
   SseConnectedPayload,
   SseHeartbeatPayload,
+  SseHistoryUpdatedPayload,
   SseWorkspaceChangedPayload,
   UpdateArticleBlueprintRequest,
   UpdateArticleContextRequest,
@@ -45,6 +53,7 @@ export interface EventSubscriptionHandlers {
   onHeartbeat?: (payload: SseHeartbeatPayload) => void
   onWorkspaceChanged?: (payload: SseWorkspaceChangedPayload) => void
   onArticleUpdated?: (payload: SseArticleUpdatedPayload) => void
+  onHistoryUpdated?: (payload: SseHistoryUpdatedPayload) => void
   onError?: (error: Event) => void
 }
 
@@ -184,6 +193,50 @@ export class LoreloomApiClient {
     })
   }
 
+  /** Lists isolated Git history commits for a Markdown article via GET /api/history. */
+  async listHistory(filePath: string, limit?: number, signal?: AbortSignal): Promise<HistoryListResponse> {
+    const params = new URLSearchParams({ path: filePath })
+    if (limit !== undefined) {
+      params.set("limit", String(limit))
+    }
+    return this.requestJson<HistoryListResponse>(`/api/history?${params.toString()}`, {
+      method: "GET",
+      signal,
+    })
+  }
+
+  /** Saves a manual checkpoint commit for a Markdown article via POST /api/history/checkpoint. */
+  async createHistoryCheckpoint(request: HistoryCheckpointRequest): Promise<HistoryCheckpointResponse> {
+    return this.requestJson<HistoryCheckpointResponse>("/api/history/checkpoint", {
+      method: "POST",
+      body: JSON.stringify(request),
+    })
+  }
+
+  /** Fetches a revision diff against its parent or the current working file via GET /api/history/diff. */
+  async getHistoryDiff(
+    request: { path: string; sha: string; against?: HistoryDiffAgainst },
+    signal?: AbortSignal
+  ): Promise<HistoryDiffResponse> {
+    const params = new URLSearchParams({
+      path: request.path,
+      sha: request.sha,
+      against: request.against ?? "parent",
+    })
+    return this.requestJson<HistoryDiffResponse>(`/api/history/diff?${params.toString()}`, {
+      method: "GET",
+      signal,
+    })
+  }
+
+  /** Non-destructively restores an article to a historical revision via POST /api/history/restore. */
+  async restoreHistoryRevision(request: HistoryRestoreRequest): Promise<HistoryRestoreResponse> {
+    return this.requestJson<HistoryRestoreResponse>("/api/history/restore", {
+      method: "POST",
+      body: JSON.stringify(request),
+    })
+  }
+
   /** Opens an EventSource connection to GET /api/events and returns a cleanup callback. */
   subscribeEvents(handlers: EventSubscriptionHandlers): () => void {
     const source = new EventSource(`${this.baseUrl}/api/events`)
@@ -224,6 +277,15 @@ export class LoreloomApiClient {
       }
     }
 
+    const handleHistoryUpdated = (event: MessageEvent<string>): void => {
+      try {
+        const payload = JSON.parse(event.data) as SseHistoryUpdatedPayload
+        handlers.onHistoryUpdated?.(payload)
+      } catch (error) {
+        console.warn("Malformed SSE history:updated payload:", error)
+      }
+    }
+
     const handleError = (error: Event): void => {
       handlers.onError?.(error)
     }
@@ -232,6 +294,7 @@ export class LoreloomApiClient {
     source.addEventListener("heartbeat", handleHeartbeat)
     source.addEventListener("workspace:changed", handleWorkspaceChanged)
     source.addEventListener("article:updated", handleArticleUpdated)
+    source.addEventListener("history:updated", handleHistoryUpdated)
     source.addEventListener("error", handleError)
 
     return () => {
@@ -239,6 +302,7 @@ export class LoreloomApiClient {
       source.removeEventListener("heartbeat", handleHeartbeat)
       source.removeEventListener("workspace:changed", handleWorkspaceChanged)
       source.removeEventListener("article:updated", handleArticleUpdated)
+      source.removeEventListener("history:updated", handleHistoryUpdated)
       source.removeEventListener("error", handleError)
       source.close()
     }
