@@ -4,83 +4,40 @@ import path from "node:path"
 import { fileURLToPath } from "node:url"
 import express from "express"
 import type { Express, NextFunction, Request, Response } from "express"
-import type {
-  AcceptProposalResponse,
-  AgentChatResponse,
-  AgentStatusResponse,
-  ApiErrorResponse,
-  ArticleSidecarResponse,
-  CancelChatRequest,
-  CancelChatResponse,
-  CreateFileRequest,
-  CreateFolderRequest,
-  CreateFolderResponse,
-  DeleteEntryResponse,
-  DirectoryBrowseResponse,
-  FileConflictResponse,
-  HealthResponse,
-  HistoryCheckpointRequest,
-  HistoryCheckpointResponse,
-  HistoryDiffAgainst,
-  HistoryDiffResponse,
-  HistoryListResponse,
-  HistoryRestoreRequest,
-  HistoryRestoreResponse,
-  InstallSkillRequest,
-  InstallSkillResponse,
-  MoveEntryRequest,
-  MoveEntryResponse,
-  OpenWorkspaceRequest,
-  ProposalListResponse,
-  ReconcileArticleRequest,
-  RejectProposalResponse,
-  RemoveSkillResponse,
-  ReorderDraftRequest,
-  ReorderDraftResponse,
-  ResetChatRequest,
-  ResetChatResponse,
-  ResetSettingsRequest,
-  SendChatRequest,
-  SendChatResponse,
-  ServerMode,
-  SettingsResponse,
-  SkillContentResponse,
-  SkillsListResponse,
-  SkillsSearchResponse,
-  UpdateArticleBlueprintRequest,
-  UpdateArticleContextRequest,
-  UpdateCheckResponse,
-  UpdateSettingsRequest,
-  WorkspaceFileResponse,
-  WorkspaceSearchResponse,
-  WorkspaceStateResponse,
-  WriteFileRequest,
-} from "../shared/api-contracts.js"
-import type { BlueprintNode, EditProposal } from "../shared/domain-types.js"
+import { ZodError } from "zod"
+import type { ApiErrorResponse, FileConflictResponse, ServerMode } from "../shared/api-contracts.js"
 import type { McpEndpointInfo } from "./agent-service.js"
 import { AgentService } from "./agent-service.js"
 import { ArticleStore } from "./article-store.js"
 import { HistoryService } from "./history-service.js"
 import { HostGuard } from "./host-guard.js"
+import { AppError, FileConflictError } from "./lib/app-error.js"
+import type { Logger } from "./lib/logger.js"
+import { defaultLogger } from "./lib/logger.js"
 import { LoreloomMcpServer } from "./loreloom-mcp-server.js"
 import { ModelCatalogService } from "./model-catalog-service.js"
 import { ProposalStore } from "./proposal-store.js"
+import { createAgentRoutes } from "./routes/agent-routes.js"
+import { createArticleRoutes } from "./routes/article-routes.js"
+import { createSettingsSkillsRoutes } from "./routes/settings-skills-routes.js"
+import { createSystemRoutes } from "./routes/system-routes.js"
+import { createWorkspaceRoutes } from "./routes/workspace-routes.js"
 import { SettingsService } from "./settings-service.js"
 import { SkillsService } from "./skills-service.js"
 import { SseHub } from "./sse-hub.js"
 import { readPackageVersion, UpdateService } from "./update-service.js"
-import { FileConflictError, WorkspaceError, WorkspaceService } from "./workspace-service.js"
+import { WorkspaceService } from "./workspace-service.js"
 
 const APP_VERSION = readPackageVersion()
 const LOOPBACK_HOST = "127.0.0.1"
 const DEFAULT_PORT = 3141
-const MAX_CHAT_TURN_SKILL_IDS = 20
 
 export interface CreateAppOptions {
   mode?: ServerMode
   clientDistDir?: string
   heartbeatIntervalMs?: number
   hostGuard?: HostGuard
+  logger?: Logger
   sseHub?: SseHub
   workspaceService?: WorkspaceService
   articleStore?: ArticleStore
@@ -140,20 +97,6 @@ export interface ServerCliOptions {
 }
 
 const ALLOWED_BIND_HOSTS = new Set(["127.0.0.1", "localhost", "::1"])
-
-function resolveRuntimeInfo(env: NodeJS.ProcessEnv = process.env): {
-  platform: string
-  isWsl: boolean
-  wslDistro: string | null
-} {
-  const rawDistro = env.WSL_DISTRO_NAME?.trim() || null
-  const isWsl = Boolean(rawDistro || env.WSL_INTEROP?.trim())
-  return {
-    platform: process.platform,
-    isWsl,
-    wslDistro: rawDistro,
-  }
-}
 
 function parsePortValue(rawPort: string, sourceLabel: string): number {
   const parsed = Number(rawPort)
@@ -228,58 +171,37 @@ function resolveMode(explicit?: ServerMode): ServerMode {
   return process.env.NODE_ENV === "production" ? "production" : "development"
 }
 
-function readQueryString(value: unknown): string | undefined {
-  if (typeof value === "string") {
-    return value
+function formatZodValidationMessage(error: ZodError): string {
+  const firstIssue = error.issues[0]
+  if (!firstIssue) {
+    return "Invalid request payload"
   }
-  return undefined
+  const pathPrefix = firstIssue.path.length > 0 ? `${firstIssue.path.join(".")}: ` : ""
+  return `Invalid request (${pathPrefix}${firstIssue.message})`
 }
 
-function parseOptionalTurnSkillIds(raw: unknown): string[] | undefined {
-  if (raw === undefined) {
-    return undefined
+function getHttpErrorMetadata(error: unknown): { status: number | null; type: string | null } {
+  if (typeof error !== "object" || error === null) {
+    return { status: null, type: null }
   }
-  if (!Array.isArray(raw)) {
-    throw new WorkspaceError("Invalid skillIds: expected an array.", 400)
-  }
-
-  const deduped: string[] = []
-  const seen = new Set<string>()
-  for (const item of raw) {
-    if (typeof item !== "string" || item.includes("\0")) {
-      throw new WorkspaceError("Invalid skillIds[]: expected a non-empty string.", 400)
-    }
-    const trimmed = item.trim()
-    if (!trimmed) {
-      throw new WorkspaceError("Invalid skillIds[]: expected a non-empty string.", 400)
-    }
-    if (!seen.has(trimmed)) {
-      seen.add(trimmed)
-      deduped.push(trimmed)
-      if (deduped.length >= MAX_CHAT_TURN_SKILL_IDS) {
-        break
-      }
-    }
-  }
-  return deduped
-}
-
-function asyncRoute<ResBody>(
-  handler: (req: Request, res: Response<ResBody>) => Promise<void>
-): (req: Request, res: Response<ResBody>, next: NextFunction) => void {
-  return (req, res, next) => {
-    void handler(req, res).catch(next)
-  }
+  const record = error as { status?: unknown; statusCode?: unknown; type?: unknown }
+  const status =
+    typeof record.status === "number" ? record.status : typeof record.statusCode === "number" ? record.statusCode : null
+  const type = typeof record.type === "string" ? record.type : null
+  return { status, type }
 }
 
 /**
  * Builds the core Express application with loopback Host/Origin protection,
- * health diagnostics, workspace filesystem routes, and SSE event streaming.
+ * validated modular route handlers, and SSE event streaming.
  */
 export function createApp(options: CreateAppOptions = {}): LoreloomAppInstance {
   const mode = resolveMode(options.mode)
   const clientDistDir = options.clientDistDir ?? resolveDefaultClientDistDir()
-  const hostGuard = options.hostGuard ?? new HostGuard()
+  const logger = options.logger ?? defaultLogger.child("http")
+
+  let boundPort: number | null = null
+  const hostGuard = options.hostGuard ?? new HostGuard({ getBoundPort: () => boundPort })
   const sseHub = options.sseHub ?? new SseHub({ heartbeatIntervalMs: options.heartbeatIntervalMs })
   const workspaceService = options.workspaceService ?? new WorkspaceService({ sseHub })
   const articleStore = options.articleStore ?? new ArticleStore({ workspaceService, sseHub })
@@ -312,7 +234,6 @@ export function createApp(options: CreateAppOptions = {}): LoreloomAppInstance {
       sseHub,
     })
 
-  let boundPort: number | null = null
   const resolveMcpEndpoint =
     options.getMcpEndpoint ??
     ((): McpEndpointInfo | null => {
@@ -342,437 +263,58 @@ export function createApp(options: CreateAppOptions = {}): LoreloomAppInstance {
 
   const app = express()
   app.disable("x-powered-by")
+  // Keep HostGuard active as the very first middleware on every route.
   app.use(hostGuard.createMiddleware())
   app.use(express.json({ limit: "2mb" }))
 
-  app.get("/api/health", (_req: Request, res: Response<HealthResponse>) => {
-    const runtime = resolveRuntimeInfo()
-    res.status(200).json({
-      status: "ok",
-      app: "loreloom",
-      version: updateService.getCurrentVersion(),
+  app.use(
+    createSystemRoutes({
       mode,
-      uptimeSeconds: Math.floor((Date.now() - startedAtMs) / 1000),
-      timestamp: new Date().toISOString(),
-      platform: runtime.platform,
-      isWsl: runtime.isWsl,
-      wslDistro: runtime.wslDistro,
-    })
-  })
-
-  app.get(
-    "/api/updates/check",
-    asyncRoute<UpdateCheckResponse>(async (req, res) => {
-      const rawForce = readQueryString(req.query.force)
-      const force = rawForce === "1" || rawForce === "true"
-
-      const rawIncludePrereleases = readQueryString(req.query.includePrereleases)
-      let includePrereleases = false
-      if (rawIncludePrereleases !== undefined && rawIncludePrereleases !== "") {
-        includePrereleases = rawIncludePrereleases === "1" || rawIncludePrereleases === "true"
-      } else {
-        const currentSettings = await settingsService.getSettings().catch(() => null)
-        includePrereleases = currentSettings?.settings.updates.includePrereleases ?? false
-      }
-
-      const platform = readQueryString(req.query.platform)
-      const arch = readQueryString(req.query.arch)
-
-      const response = await updateService.checkForUpdates({
-        force,
-        includePrereleases,
-        ...(platform ? { platform } : {}),
-        ...(arch ? { arch } : {}),
-      })
-      res.status(200).json(response)
+      startedAtMs,
+      sseHub,
+      settingsService,
+      updateService,
     })
   )
-
-  app.get("/api/events", (req: Request, res: Response) => {
-    sseHub.handleConnection(req, res)
-  })
-
-  app.get(
-    "/api/fs/browse",
-    asyncRoute<DirectoryBrowseResponse>(async (req, res) => {
-      const dirPath = readQueryString(req.query.path)
-      const result = await workspaceService.browseDirectory(dirPath)
-      res.status(200).json(result)
+  app.use(
+    createWorkspaceRoutes({
+      workspaceService,
+      settingsService,
+      historyService,
+      agentService,
     })
   )
-
-  app.get(
-    "/api/workspace",
-    asyncRoute<WorkspaceStateResponse>(async (_req, res) => {
-      const state = await workspaceService.getState()
-      res.status(200).json(state)
+  app.use(
+    createArticleRoutes({
+      workspaceService,
+      articleStore,
+      historyService,
+      proposalStore,
     })
   )
-
-  app.post(
-    "/api/workspace/open",
-    asyncRoute<WorkspaceStateResponse>(async (req, res) => {
-      const body = (req.body ?? {}) as Partial<OpenWorkspaceRequest>
-      const previousRealRoot = workspaceService.getRealRoot()
-      const state = await workspaceService.openWorkspace(body.path ?? "")
-      const nextRealRoot = workspaceService.getRealRoot()
-      if (previousRealRoot !== nextRealRoot) {
-        await agentService.handleWorkspaceSwitch()
-      }
-      res.status(200).json(state)
+  app.use(
+    createSettingsSkillsRoutes({
+      settingsService,
+      skillsService,
     })
   )
-
-  app.get(
-    "/api/workspace/file",
-    asyncRoute<WorkspaceFileResponse>(async (req, res) => {
-      const filePath = readQueryString(req.query.path) ?? ""
-      const file = await workspaceService.readFile(filePath)
-      res.status(200).json(file)
-    })
-  )
-
-  app.get(
-    "/api/workspace/search",
-    asyncRoute<WorkspaceSearchResponse>(async (req, res) => {
-      const query = readQueryString(req.query.q) ?? ""
-      const rawCaseSensitive = readQueryString(req.query.caseSensitive)
-      const caseSensitive = rawCaseSensitive === "true" || rawCaseSensitive === "1"
-      const rawMaxResults = readQueryString(req.query.maxResults)
-      const parsedMaxResults = rawMaxResults !== undefined && rawMaxResults !== "" ? Number(rawMaxResults) : undefined
-      const result = await workspaceService.searchWorkspace(query, {
-        caseSensitive,
-        ...(parsedMaxResults !== undefined ? { maxResults: parsedMaxResults } : {}),
-      })
-      res.status(200).json(result)
-    })
-  )
-
-  app.put(
-    "/api/workspace/file",
-    asyncRoute<WorkspaceFileResponse>(async (req, res) => {
-      const body = (req.body ?? {}) as Partial<WriteFileRequest>
-      const expectedHash = typeof body.expectedHash === "string" ? body.expectedHash : undefined
-      const file = await workspaceService.writeFile(body.path ?? "", body.content as string, { expectedHash })
-      if (body.saveSource !== "autosave") {
-        const currentSettings = await settingsService.getSettings().catch(() => null)
-        if (currentSettings?.settings.editor.autoCheckpointOnSave) {
-          await historyService.commitFile(file.path, `Auto-checkpoint on save: ${file.path}`)
-        }
-      }
-      res.status(200).json(file)
-    })
-  )
-
-  app.post(
-    "/api/workspace/files",
-    asyncRoute<WorkspaceFileResponse>(async (req, res) => {
-      const body = (req.body ?? {}) as Partial<CreateFileRequest>
-      const file = await workspaceService.createFile(body.path ?? "", body.content ?? "")
-      res.status(201).json(file)
-    })
-  )
-
-  app.post(
-    "/api/workspace/folders",
-    asyncRoute<CreateFolderResponse>(async (req, res) => {
-      const body = (req.body ?? {}) as Partial<CreateFolderRequest>
-      const folder = await workspaceService.createFolder(body.path ?? "")
-      res.status(201).json(folder)
-    })
-  )
-
-  app.post(
-    "/api/workspace/move",
-    asyncRoute<MoveEntryResponse>(async (req, res) => {
-      const body = (req.body ?? {}) as Partial<MoveEntryRequest>
-      const moved = await workspaceService.moveEntry(body.from ?? "", body.to ?? "")
-      res.status(200).json(moved)
-    })
-  )
-
-  app.delete(
-    "/api/workspace/entry",
-    asyncRoute<DeleteEntryResponse>(async (req, res) => {
-      const entryPath = readQueryString(req.query.path) ?? ""
-      const deleted = await workspaceService.deleteEntry(entryPath)
-      res.status(200).json(deleted)
-    })
-  )
-
-  app.get(
-    "/api/article",
-    asyncRoute<ArticleSidecarResponse>(async (req, res) => {
-      const articlePath = readQueryString(req.query.path) ?? ""
-      const response = await articleStore.getSidecar(articlePath)
-      res.status(200).json(response)
-    })
-  )
-
-  app.put(
-    "/api/article/context",
-    asyncRoute<ArticleSidecarResponse>(async (req, res) => {
-      const body = (req.body ?? {}) as Partial<UpdateArticleContextRequest>
-      const response = await articleStore.updateContext(body.path ?? "", body.contextPaths as string[], body.thesis)
-      res.status(200).json(response)
-    })
-  )
-
-  app.put(
-    "/api/article/blueprint",
-    asyncRoute<ArticleSidecarResponse>(async (req, res) => {
-      const body = (req.body ?? {}) as Partial<UpdateArticleBlueprintRequest>
-      const response = await articleStore.updateBlueprint(body.path ?? "", body.nodes as BlueprintNode[], body.thesis)
-      res.status(200).json(response)
-    })
-  )
-
-  app.post(
-    "/api/article/reorder-draft",
-    asyncRoute<ReorderDraftResponse>(async (req, res) => {
-      const body = (req.body ?? {}) as Partial<ReorderDraftRequest>
-      const expectedHash = typeof body.expectedHash === "string" ? body.expectedHash : undefined
-      const response = await articleStore.reorderDraft(body.path ?? "", { expectedHash })
-      if (response.changed) {
-        await historyService.commitFile(response.file.path, `Reorder sections in ${response.file.path}`)
-      }
-      res.status(200).json(response)
-    })
-  )
-
-  app.post(
-    "/api/article/reconcile",
-    asyncRoute<ArticleSidecarResponse>(async (req, res) => {
-      const body = (req.body ?? {}) as Partial<ReconcileArticleRequest>
-      const adoptDraftOrder = typeof body.adoptDraftOrder === "boolean" ? body.adoptDraftOrder : undefined
-      const response = await articleStore.reconcileArticle(body.path ?? "", { adoptDraftOrder })
-      res.status(200).json(response)
-    })
-  )
-
-  app.get(
-    "/api/history",
-    asyncRoute<HistoryListResponse>(async (req, res) => {
-      const filePath = readQueryString(req.query.path) ?? ""
-      const rawLimit = readQueryString(req.query.limit)
-      const parsedLimit = rawLimit !== undefined ? Number(rawLimit) : undefined
-      const response = await historyService.listHistory(filePath, parsedLimit)
-      res.status(200).json(response)
-    })
-  )
-
-  app.post(
-    "/api/history/checkpoint",
-    asyncRoute<HistoryCheckpointResponse>(async (req, res) => {
-      const body = (req.body ?? {}) as Partial<HistoryCheckpointRequest>
-      const response = await historyService.commitFile(body.path ?? "", body.message)
-      res.status(200).json(response)
-    })
-  )
-
-  app.get(
-    "/api/history/diff",
-    asyncRoute<HistoryDiffResponse>(async (req, res) => {
-      const filePath = readQueryString(req.query.path) ?? ""
-      const sha = readQueryString(req.query.sha) ?? ""
-      const against = readQueryString(req.query.against) as HistoryDiffAgainst | undefined
-      const response = await historyService.getRevisionDiff(filePath, sha, against)
-      res.status(200).json(response)
-    })
-  )
-
-  app.post(
-    "/api/history/restore",
-    asyncRoute<HistoryRestoreResponse>(async (req, res) => {
-      const body = (req.body ?? {}) as Partial<HistoryRestoreRequest>
-      const response = await historyService.restoreRevision(body.path ?? "", body.sha ?? "")
-      res.status(200).json(response)
-    })
-  )
-
-  app.get(
-    "/api/settings",
-    asyncRoute<SettingsResponse>(async (_req, res) => {
-      const response = await settingsService.getSettings()
-      res.status(200).json(response)
-    })
-  )
-
-  app.put(
-    "/api/settings",
-    asyncRoute<SettingsResponse>(async (req, res) => {
-      const body = (req.body ?? {}) as UpdateSettingsRequest
-      const response = await settingsService.updateSettings(body)
-      res.status(200).json(response)
-    })
-  )
-
-  app.post(
-    "/api/settings/reset",
-    asyncRoute<SettingsResponse>(async (req, res) => {
-      const body = (req.body ?? {}) as Partial<ResetSettingsRequest>
-      const response = await settingsService.resetSettings(body.scope)
-      res.status(200).json(response)
-    })
-  )
-
-  app.get(
-    "/api/skills",
-    asyncRoute<SkillsListResponse>(async (_req, res) => {
-      const response = await skillsService.listSkills()
-      res.status(200).json(response)
-    })
-  )
-
-  app.get(
-    "/api/skills/search",
-    asyncRoute<SkillsSearchResponse>(async (req, res) => {
-      const query = readQueryString(req.query.q) ?? ""
-      const response = await skillsService.searchRemoteSkills(query)
-      res.status(200).json(response)
-    })
-  )
-
-  app.post(
-    "/api/skills/install",
-    asyncRoute<InstallSkillResponse>(async (req, res) => {
-      const body = (req.body ?? {}) as Partial<InstallSkillRequest>
-      const enable = typeof body.enable === "boolean" ? body.enable : true
-      const response = await skillsService.installRemoteSkill(body.packageRef ?? "", enable)
-      res.status(201).json(response)
-    })
-  )
-
-  app.get(
-    "/api/skills/:id/content",
-    asyncRoute<SkillContentResponse>(async (req, res) => {
-      const skillId = Array.isArray(req.params.id) ? (req.params.id[0] ?? "") : (req.params.id ?? "")
-      const response = await skillsService.readSkill(skillId)
-      res.status(200).json(response)
-    })
-  )
-
-  app.delete(
-    "/api/skills/:id",
-    asyncRoute<RemoveSkillResponse>(async (req, res) => {
-      const skillId = Array.isArray(req.params.id) ? (req.params.id[0] ?? "") : (req.params.id ?? "")
-      const response = await skillsService.removeSkill(skillId)
-      res.status(200).json(response)
-    })
-  )
-
-  app.all("/api/mcp", mcpServer.createExpressHandler())
-
-  app.get(
-    "/api/agent/status",
-    asyncRoute<AgentStatusResponse>(async (req, res) => {
-      const refresh = readQueryString(req.query.refresh) === "1" || readQueryString(req.query.refresh) === "true"
-      const status = await agentService.getStatus({ refreshModels: refresh })
-      res.status(200).json(status)
-    })
-  )
-
-  app.post(
-    "/api/agent/reconnect",
-    asyncRoute<AgentStatusResponse>(async (_req, res) => {
-      const status = await agentService.reconnect()
-      res.status(200).json(status)
-    })
-  )
-
-  app.get(
-    "/api/agent/chat",
-    asyncRoute<AgentChatResponse>(async (req, res) => {
-      const articlePath = readQueryString(req.query.path) ?? ""
-      const chat = await agentService.getChatState(articlePath)
-      res.status(200).json(chat)
-    })
-  )
-
-  app.post(
-    "/api/agent/chat",
-    asyncRoute<SendChatResponse>(async (req, res) => {
-      const body = (req.body ?? {}) as Partial<SendChatRequest>
-      const skillIds = parseOptionalTurnSkillIds(body.skillIds)
-      const response = await agentService.sendMessage({
-        path: body.path ?? "",
-        message: body.message ?? "",
-        ...(body.model ? { model: body.model } : {}),
-        ...(body.target ? { target: body.target } : {}),
-        ...(body.action ? { action: body.action } : {}),
-        ...(skillIds && skillIds.length > 0 ? { skillIds } : {}),
-      })
-      res.status(202).json(response)
-    })
-  )
-
-  app.post(
-    "/api/agent/cancel",
-    asyncRoute<CancelChatResponse>(async (req, res) => {
-      const body = (req.body ?? {}) as Partial<CancelChatRequest>
-      const response = await agentService.cancelTurn(body.path ?? "")
-      res.status(200).json(response)
-    })
-  )
-
-  app.post(
-    "/api/agent/reset",
-    asyncRoute<ResetChatResponse>(async (req, res) => {
-      const body = (req.body ?? {}) as Partial<ResetChatRequest>
-      const response = await agentService.resetSession(body.path ?? "")
-      res.status(200).json(response)
-    })
-  )
-
-  app.get(
-    "/api/proposals",
-    asyncRoute<ProposalListResponse>(async (req, res) => {
-      const rawPath = readQueryString(req.query.path) ?? ""
-      if (!rawPath.trim()) {
-        throw new WorkspaceError("Article path is required.", 400)
-      }
-      const posixPath = await workspaceService.normalizeRelativePath(rawPath)
-      const rawStatus = readQueryString(req.query.status)
-      let status: EditProposal["status"] | undefined = undefined
-      if (rawStatus !== undefined && rawStatus !== "") {
-        if (rawStatus !== "pending" && rawStatus !== "accepted" && rawStatus !== "rejected") {
-          throw new WorkspaceError(`Invalid proposal status filter: ${rawStatus}`, 400)
-        }
-        status = rawStatus
-      }
-      const proposals = await proposalStore.listProposals(posixPath, status ? { status } : undefined)
-      res.status(200).json({ path: posixPath, proposals })
-    })
-  )
-
-  app.post(
-    "/api/proposals/:id/accept",
-    asyncRoute<AcceptProposalResponse>(async (req, res) => {
-      const proposalId = Array.isArray(req.params.id) ? (req.params.id[0] ?? "") : (req.params.id ?? "")
-      const response = await proposalStore.acceptProposal(proposalId)
-      res.status(200).json(response)
-    })
-  )
-
-  app.post(
-    "/api/proposals/:id/reject",
-    asyncRoute<RejectProposalResponse>(async (req, res) => {
-      const proposalId = Array.isArray(req.params.id) ? (req.params.id[0] ?? "") : (req.params.id ?? "")
-      const response = await proposalStore.rejectProposal(proposalId)
-      res.status(200).json(response)
+  app.use(
+    createAgentRoutes({
+      agentService,
+      mcpServer,
     })
   )
 
   // Any unmatched /api path must return JSON 404 rather than falling through to SPA HTML.
   app.use("/api", (_req: Request, res: Response<ApiErrorResponse>) => {
-    res.status(404).json({ error: "API route not found" })
+    res.status(404).json({ error: "API route not found", code: "NOT_FOUND" })
   })
 
   // Express requires 4-parameter signatures to recognize error-handling middleware.
   app.use(
     "/api",
     // oxlint-disable-next-line eslint/max-params
-    (error: unknown, _req: Request, res: Response<ApiErrorResponse | FileConflictResponse>, _next: NextFunction) => {
+    (error: unknown, req: Request, res: Response<ApiErrorResponse | FileConflictResponse>, _next: NextFunction) => {
       if (error instanceof FileConflictError) {
         res.status(409).json({
           error: error.message,
@@ -781,21 +323,48 @@ export function createApp(options: CreateAppOptions = {}): LoreloomAppInstance {
         })
         return
       }
-      if (error instanceof WorkspaceError) {
-        res.status(error.statusCode).json({ error: error.message })
+      if (error instanceof ZodError) {
+        res.status(400).json({
+          error: formatZodValidationMessage(error),
+          code: "VALIDATION_ERROR",
+        })
         return
       }
-      if (
-        typeof error === "object" &&
-        error !== null &&
-        "status" in error &&
-        (error as { status?: number }).status === 400
-      ) {
-        res.status(400).json({ error: "Invalid request payload" })
+      if (error instanceof AppError) {
+        const code = error.code && error.code !== "FILE_CONFLICT" ? error.code : undefined
+        res.status(error.statusCode).json({
+          error: error.message,
+          ...(code ? { code } : {}),
+        })
         return
       }
-      const message = error instanceof Error ? error.message : "Internal server error"
-      res.status(500).json({ error: message })
+
+      const httpMeta = getHttpErrorMetadata(error)
+      if (httpMeta.status === 413 || httpMeta.type === "entity.too.large") {
+        res.status(413).json({
+          error: "Request payload exceeds the 2 MB limit.",
+          code: "PAYLOAD_TOO_LARGE",
+        })
+        return
+      }
+      if (httpMeta.status === 400 || httpMeta.type === "entity.parse.failed") {
+        res.status(400).json({
+          error: "Invalid request payload",
+          code: "VALIDATION_ERROR",
+        })
+        return
+      }
+
+      logger.error("Unhandled API error", {
+        method: req.method,
+        path: req.path,
+        error:
+          error instanceof Error ? { name: error.name, message: error.message, stack: error.stack } : String(error),
+      })
+      res.status(500).json({
+        error: "Internal server error",
+        code: "INTERNAL_ERROR",
+      })
     }
   )
 
@@ -894,6 +463,9 @@ export async function startServer(
         }
         resolve()
       })
+      // Tear down idle keep-alive sockets immediately so shutdown completes inside Electron's grace window.
+      server.closeIdleConnections()
+      server.closeAllConnections()
     })
   }
 

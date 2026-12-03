@@ -972,8 +972,11 @@ describe("SettingsService & Slice 10 Settings/Agent integration", () => {
     const { port } = server.address() as AddressInfo
     const baseUrl = `http://127.0.0.1:${port}`
 
+    const clientHeaders = { "X-Loreloom-Client": "1" }
+    const jsonHeaders = { "Content-Type": "application/json", ...clientHeaders }
+
     // GET /api/settings
-    const getRes = await fetch(`${baseUrl}/api/settings`)
+    const getRes = await fetch(`${baseUrl}/api/settings`, { headers: clientHeaders })
     expect(getRes.status).toBe(200)
     const getPayload = (await getRes.json()) as SettingsResponse
     expect(getPayload.settings.theme).toBe("nord")
@@ -981,7 +984,7 @@ describe("SettingsService & Slice 10 Settings/Agent integration", () => {
     // PUT /api/settings with validation error -> 400
     const invalidRes = await fetch(`${baseUrl}/api/settings`, {
       method: "PUT",
-      headers: { "Content-Type": "application/json" },
+      headers: jsonHeaders,
       body: JSON.stringify({ theme: "not-a-theme" }),
     })
     expect(invalidRes.status).toBe(400)
@@ -989,7 +992,7 @@ describe("SettingsService & Slice 10 Settings/Agent integration", () => {
     // PUT /api/settings enabling autoCheckpointOnSave + theme + clamped fontSize
     const putRes = await fetch(`${baseUrl}/api/settings`, {
       method: "PUT",
-      headers: { "Content-Type": "application/json" },
+      headers: jsonHeaders,
       body: JSON.stringify({
         theme: "rose-pine",
         editor: { fontSize: 99, autoCheckpointOnSave: true },
@@ -1008,7 +1011,7 @@ describe("SettingsService & Slice 10 Settings/Agent integration", () => {
     // Autosave should NOT create an isolated git checkpoint
     const autosaveRes = await fetch(`${baseUrl}/api/workspace/file`, {
       method: "PUT",
-      headers: { "Content-Type": "application/json" },
+      headers: jsonHeaders,
       body: JSON.stringify({
         path: "posts/essay.md",
         content: "# Test Essay\n\n## Intro\n\nAutosaved draft.\n",
@@ -1017,14 +1020,16 @@ describe("SettingsService & Slice 10 Settings/Agent integration", () => {
     })
     expect(autosaveRes.status).toBe(200)
 
-    const historyAfterAutosaveRes = await fetch(`${baseUrl}/api/history?path=${encodeURIComponent("posts/essay.md")}`)
+    const historyAfterAutosaveRes = await fetch(`${baseUrl}/api/history?path=${encodeURIComponent("posts/essay.md")}`, {
+      headers: clientHeaders,
+    })
     const historyAfterAutosave = (await historyAfterAutosaveRes.json()) as HistoryListResponse
     expect(historyAfterAutosave.entries).toHaveLength(0)
 
     // Manual save SHOULD auto-checkpoint into .loreloom/history.git
     const manualSaveRes = await fetch(`${baseUrl}/api/workspace/file`, {
       method: "PUT",
-      headers: { "Content-Type": "application/json" },
+      headers: jsonHeaders,
       body: JSON.stringify({
         path: "posts/essay.md",
         content: "# Test Essay\n\n## Intro\n\nManually saved draft.\n",
@@ -1033,13 +1038,19 @@ describe("SettingsService & Slice 10 Settings/Agent integration", () => {
     })
     expect(manualSaveRes.status).toBe(200)
 
-    const historyAfterManualSaveRes = await fetch(`${baseUrl}/api/history?path=${encodeURIComponent("posts/essay.md")}`)
+    const historyAfterManualSaveRes = await fetch(
+      `${baseUrl}/api/history?path=${encodeURIComponent("posts/essay.md")}`,
+      { headers: clientHeaders }
+    )
     const historyAfterManualSave = (await historyAfterManualSaveRes.json()) as HistoryListResponse
     expect(historyAfterManualSave.entries).toHaveLength(1)
     expect(historyAfterManualSave.entries[0]?.message).toContain("Auto-checkpoint on save")
 
     // POST /api/agent/reconnect
-    const reconnectRes = await fetch(`${baseUrl}/api/agent/reconnect`, { method: "POST" })
+    const reconnectRes = await fetch(`${baseUrl}/api/agent/reconnect`, {
+      method: "POST",
+      headers: clientHeaders,
+    })
     expect(reconnectRes.status).toBe(200)
     const reconnectPayload = (await reconnectRes.json()) as AgentStatusResponse
     expect(reconnectPayload.state).toBe("ready")
@@ -1050,7 +1061,7 @@ describe("SettingsService & Slice 10 Settings/Agent integration", () => {
     // POST /api/settings/reset
     const resetRes = await fetch(`${baseUrl}/api/settings/reset`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: jsonHeaders,
       body: JSON.stringify({ scope: "all" }),
     })
     expect(resetRes.status).toBe(200)

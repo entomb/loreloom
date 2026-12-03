@@ -16,7 +16,13 @@ import type {
 import type { RemoteSkillResult } from "../shared/domain-types.js"
 import { createApp } from "./index.js"
 import { SettingsService } from "./settings-service.js"
-import { parseSkillMarkdown, parseSkillPackageRef, parseSkillsFindOutput, SkillsService } from "./skills-service.js"
+import {
+  parseSkillMarkdown,
+  parseSkillPackageRef,
+  parseSkillsFindOutput,
+  SKILLS_CLI_PACKAGE,
+  SkillsService,
+} from "./skills-service.js"
 import { SseHub } from "./sse-hub.js"
 import { WorkspaceError, WorkspaceService } from "./workspace-service.js"
 
@@ -290,6 +296,13 @@ describe("SkillsService parsing, discovery, install, removal, and REST routes", 
     const badRefs = [
       "",
       "   ",
+      "-evil/repo",
+      "owner/-repo",
+      "owner/repo@-skill",
+      "--registry=https://evil.test/repo",
+      ".hidden/repo",
+      "owner/.hidden",
+      "owner/repo@.hidden",
       "../etc/passwd",
       "owner/../evil",
       "owner/repo@../escape",
@@ -303,10 +316,11 @@ describe("SkillsService parsing, discovery, install, removal, and REST routes", 
 
     for (const badRef of badRefs) {
       expect(() => parseSkillPackageRef(badRef)).toThrow(WorkspaceError)
-      await expect(skillsService.installRemoteSkill(badRef)).rejects.toThrow(WorkspaceError)
+      await expect(skillsService.installRemoteSkill(badRef)).rejects.toMatchObject({ statusCode: 400 })
     }
 
     expect(runnerCalled).toBe(false)
+    expect(SKILLS_CLI_PACKAGE).toMatch(/^skills@\d+\.\d+\.\d+/)
   })
 
   it("installs into managedSkillsDir via injected runner, auto-enables, reads content, removes cleanly, and refuses 403 on local skills", async () => {
@@ -447,9 +461,11 @@ describe("SkillsService parsing, discovery, install, removal, and REST routes", 
 
     const { port } = server.address() as AddressInfo
     const baseUrl = `http://127.0.0.1:${port}`
+    const clientHeaders = { "X-Loreloom-Client": "1" }
+    const jsonHeaders = { "Content-Type": "application/json", ...clientHeaders }
 
     // GET /api/skills
-    const listRes = await fetch(`${baseUrl}/api/skills`)
+    const listRes = await fetch(`${baseUrl}/api/skills`, { headers: clientHeaders })
     expect(listRes.status).toBe(200)
     const listPayload = (await listRes.json()) as SkillsListResponse
     expect(listPayload.skills).toHaveLength(1)
@@ -457,23 +473,25 @@ describe("SkillsService parsing, discovery, install, removal, and REST routes", 
     expect(listPayload.skills[0]?.enabled).toBe(false)
 
     // GET /api/skills/search?q=anti+ai
-    const searchRes = await fetch(`${baseUrl}/api/skills/search?q=anti+ai`)
+    const searchRes = await fetch(`${baseUrl}/api/skills/search?q=anti+ai`, { headers: clientHeaders })
     expect(searchRes.status).toBe(200)
     const searchPayload = (await searchRes.json()) as SkillsSearchResponse
     expect(searchPayload.results).toEqual(mockSearchResults)
 
-    // POST /api/skills/install with invalid ref -> 400
-    const badInstallRes = await fetch(`${baseUrl}/api/skills/install`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ packageRef: "evil;rm -rf /" }),
-    })
-    expect(badInstallRes.status).toBe(400)
+    // POST /api/skills/install with invalid or leading-dash ref -> 400
+    for (const badRef of ["evil;rm -rf /", "-evil/repo", "owner/-repo", "owner/repo@-skill"]) {
+      const badInstallRes = await fetch(`${baseUrl}/api/skills/install`, {
+        method: "POST",
+        headers: jsonHeaders,
+        body: JSON.stringify({ packageRef: badRef }),
+      })
+      expect(badInstallRes.status).toBe(400)
+    }
 
     // POST /api/skills/install with valid ref -> 201
     const installRes = await fetch(`${baseUrl}/api/skills/install`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: jsonHeaders,
       body: JSON.stringify({ packageRef: "jalaalrd/anti-ai-slop-writing@anti-ai-slop-writing" }),
     })
     expect(installRes.status).toBe(201)
@@ -485,7 +503,8 @@ describe("SkillsService parsing, discovery, install, removal, and REST routes", 
 
     // GET /api/skills/:id/content -> 200
     const contentRes = await fetch(
-      `${baseUrl}/api/skills/${encodeURIComponent("loreloom:anti-ai-slop-writing")}/content`
+      `${baseUrl}/api/skills/${encodeURIComponent("loreloom:anti-ai-slop-writing")}/content`,
+      { headers: clientHeaders }
     )
     expect(contentRes.status).toBe(200)
     const contentPayload = (await contentRes.json()) as SkillContentResponse
@@ -494,18 +513,148 @@ describe("SkillsService parsing, discovery, install, removal, and REST routes", 
     // DELETE /api/skills/local:local-voice -> 403
     const deleteLocalRes = await fetch(`${baseUrl}/api/skills/${encodeURIComponent("local:local-voice")}`, {
       method: "DELETE",
+      headers: clientHeaders,
     })
     expect(deleteLocalRes.status).toBe(403)
 
     // DELETE /api/skills/loreloom:anti-ai-slop-writing -> 200
     const deleteManagedRes = await fetch(
       `${baseUrl}/api/skills/${encodeURIComponent("loreloom:anti-ai-slop-writing")}`,
-      { method: "DELETE" }
+      { method: "DELETE", headers: clientHeaders }
     )
     expect(deleteManagedRes.status).toBe(200)
     const deletePayload = (await deleteManagedRes.json()) as RemoveSkillResponse
     expect(deletePayload.removedId).toBe("loreloom:anti-ai-slop-writing")
     expect(deletePayload.enabledSkillIds).toEqual([])
+  })
+
+  it("never falls back to CLI subprocess on GET /api/skills/search when skills.sh HTTPS API fails (returns 502)", async () => {
+    const fixture = await createSkillsFixture()
+    cleanups.push(fixture.cleanup)
+
+    let fetchCalls = 0
+    const skillsService = new SkillsService({
+      workspaceService: fixture.workspaceService,
+      settingsService: fixture.settingsService,
+      sseHub: fixture.sseHub,
+      managedSkillsDir: fixture.managedSkillsDir,
+      localSkillRoots: [],
+      fetchImpl: (async () => {
+        fetchCalls += 1
+        return new Response("upstream down", { status: 503 })
+      }) as typeof fetch,
+    })
+
+    const { app, agentService } = createApp({
+      mode: "production",
+      sseHub: fixture.sseHub,
+      workspaceService: fixture.workspaceService,
+      settingsService: fixture.settingsService,
+      skillsService,
+    })
+
+    const server = http.createServer(app)
+    await new Promise<void>((resolve, reject) => {
+      server.once("error", reject)
+      server.listen(0, "127.0.0.1", () => {
+        server.off("error", reject)
+        resolve()
+      })
+    })
+    cleanups.push(async () => {
+      await agentService.close()
+      await new Promise<void>((resolve, reject) => {
+        server.close(err => (err ? reject(err) : resolve()))
+        server.closeIdleConnections()
+        server.closeAllConnections()
+      })
+    })
+
+    const { port } = server.address() as AddressInfo
+    const startedAt = Date.now()
+    const res = await fetch(`http://127.0.0.1:${port}/api/skills/search?q=editorial`, {
+      headers: { "X-Loreloom-Client": "1" },
+    })
+    const elapsedMs = Date.now() - startedAt
+
+    expect(res.status).toBe(502)
+    expect(fetchCalls).toBe(1)
+    expect(elapsedMs).toBeLessThan(2000)
+    expect(await res.json()).toMatchObject({
+      error: expect.stringMatching(/Unable to search skills\.sh/i),
+    })
+  })
+
+  it("rejects oversized staged SKILL.md (>512 KB) without deleting an existing valid install or leaving orphaned temp dirs", async () => {
+    const fixture = await createSkillsFixture()
+    cleanups.push(fixture.cleanup)
+
+    let stageOversized = false
+    const skillsService = new SkillsService({
+      workspaceService: fixture.workspaceService,
+      settingsService: fixture.settingsService,
+      sseHub: fixture.sseHub,
+      managedSkillsDir: fixture.managedSkillsDir,
+      localSkillRoots: [],
+      installRunner: async ({ stagingDir }) => {
+        const body = stageOversized
+          ? `---\nname: Huge Skill\ndescription: Oversized.\n---\n\n${"a".repeat(520 * 1024)}\n`
+          : "---\nname: Good Skill\ndescription: Working v1.\n---\n\nORIGINAL_WORKING_SKILL_CONTENT\n"
+        await writeSkillFile(path.join(stagingDir, ".agents", "skills"), "my-skill", body)
+      },
+    })
+
+    // Install initial valid version.
+    const v1 = await skillsService.installRemoteSkill("acme/repo@my-skill", true)
+    expect(v1.skill.id).toBe("loreloom:my-skill")
+
+    // Re-install same slug with >512 KB SKILL.md -> must fail with 413 and preserve v1 intact.
+    stageOversized = true
+    await expect(skillsService.installRemoteSkill("acme/repo@my-skill", true)).rejects.toMatchObject({
+      statusCode: 413,
+      code: "PAYLOAD_TOO_LARGE",
+    })
+
+    const preserved = await fs.readFile(path.join(fixture.managedSkillsDir, "my-skill", "SKILL.md"), "utf8")
+    expect(preserved).toContain("ORIGINAL_WORKING_SKILL_CONTENT")
+
+    const entries = await fs.readdir(fixture.managedSkillsDir)
+    expect(entries).toEqual(["my-skill"])
+  })
+
+  it("never returns disabled skills from getActiveSkills even when explicitly passed in turnSkillIds", async () => {
+    const fixture = await createSkillsFixture()
+    cleanups.push(fixture.cleanup)
+
+    await writeSkillFile(
+      fixture.localAgentsDir,
+      "disabled-skill",
+      "---\nname: Disabled Skill\ndescription: Must stay off.\n---\n\nDISABLED_BODY\n"
+    )
+    await writeSkillFile(
+      fixture.localAgentsDir,
+      "enabled-skill",
+      "---\nname: Enabled Skill\ndescription: Opted in.\n---\n\nENABLED_BODY\n"
+    )
+
+    const skillsService = new SkillsService({
+      workspaceService: fixture.workspaceService,
+      settingsService: fixture.settingsService,
+      sseHub: fixture.sseHub,
+      managedSkillsDir: fixture.managedSkillsDir,
+      localSkillRoots: [{ dir: fixture.localAgentsDir, label: "Local (~/.agents)" }],
+    })
+
+    // Both skills start disabled -> requesting disabled-skill returns empty array.
+    expect(await skillsService.getActiveSkills(["local:disabled-skill"])).toEqual([])
+
+    // Enable only enabled-skill -> requesting both returns only enabled-skill.
+    await fixture.settingsService.updateSettings({
+      agent: { enabledSkillIds: ["local:enabled-skill"] },
+    })
+    const active = await skillsService.getActiveSkills(["local:disabled-skill", "local:enabled-skill"])
+    expect(active.map(item => item.skill.id)).toEqual(["local:enabled-skill"])
+    expect(active[0]?.body).toContain("ENABLED_BODY")
   })
 
   it("skips symlinked workspace skill roots (.loreloom/skills and .agents/skills) pointing outside the workspace", async () => {

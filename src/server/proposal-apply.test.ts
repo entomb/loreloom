@@ -426,15 +426,20 @@ describe("ProposalStore accept/reject & isolated Git history integration", () =>
       rationale: "Test HTTP reject",
     })
 
+    const clientHeaders = { "X-Loreloom-Client": "1" }
+
     // Missing path -> 400; path traversal -> 400.
-    const missingPathRes = await fetch(`${fixture.baseUrl}/api/proposals`)
+    const missingPathRes = await fetch(`${fixture.baseUrl}/api/proposals`, { headers: clientHeaders })
     expect(missingPathRes.status).toBe(400)
-    const escapeRes = await fetch(`${fixture.baseUrl}/api/proposals?path=${encodeURIComponent("../secret.md")}`)
+    const escapeRes = await fetch(`${fixture.baseUrl}/api/proposals?path=${encodeURIComponent("../secret.md")}`, {
+      headers: clientHeaders,
+    })
     expect(escapeRes.status).toBe(400)
 
     // List pending proposals for the article.
     const listRes = await fetch(
-      `${fixture.baseUrl}/api/proposals?path=${encodeURIComponent(INITIAL_ARTICLE_PATH)}&status=pending`
+      `${fixture.baseUrl}/api/proposals?path=${encodeURIComponent(INITIAL_ARTICLE_PATH)}&status=pending`,
+      { headers: clientHeaders }
     )
     expect(listRes.status).toBe(200)
     const listBody = (await listRes.json()) as ProposalListResponse
@@ -442,7 +447,10 @@ describe("ProposalStore accept/reject & isolated Git history integration", () =>
     expect(listBody.proposals.map(p => p.id)).toEqual([propA.id, propB.id])
 
     // Accept propA via HTTP.
-    const acceptRes = await fetch(`${fixture.baseUrl}/api/proposals/${propA.id}/accept`, { method: "POST" })
+    const acceptRes = await fetch(`${fixture.baseUrl}/api/proposals/${propA.id}/accept`, {
+      method: "POST",
+      headers: clientHeaders,
+    })
     expect(acceptRes.status).toBe(200)
     const acceptBody = (await acceptRes.json()) as AcceptProposalResponse
     expect(acceptBody.proposal.status).toBe("accepted")
@@ -451,20 +459,27 @@ describe("ProposalStore accept/reject & isolated Git history integration", () =>
     expect(acceptBody.historyEntry?.message).toContain("Refine via HTTP accept")
 
     // Reject propB via HTTP.
-    const rejectRes = await fetch(`${fixture.baseUrl}/api/proposals/${propB.id}/reject`, { method: "POST" })
+    const rejectRes = await fetch(`${fixture.baseUrl}/api/proposals/${propB.id}/reject`, {
+      method: "POST",
+      headers: clientHeaders,
+    })
     expect(rejectRes.status).toBe(200)
     const rejectBody = (await rejectRes.json()) as RejectProposalResponse
     expect(rejectBody.proposal.status).toBe("rejected")
 
     // Unknown proposal ID -> 404.
-    const unknownRes = await fetch(`${fixture.baseUrl}/api/proposals/prop_nonexistent/accept`, { method: "POST" })
+    const unknownRes = await fetch(`${fixture.baseUrl}/api/proposals/prop_nonexistent/accept`, {
+      method: "POST",
+      headers: clientHeaders,
+    })
     expect(unknownRes.status).toBe(404)
     const unknownBody = (await unknownRes.json()) as ApiErrorResponse
     expect(unknownBody.error).toMatch(/not found/i)
 
     // Pending filter is now empty.
     const remainingRes = await fetch(
-      `${fixture.baseUrl}/api/proposals?path=${encodeURIComponent(INITIAL_ARTICLE_PATH)}&status=pending`
+      `${fixture.baseUrl}/api/proposals?path=${encodeURIComponent(INITIAL_ARTICLE_PATH)}&status=pending`,
+      { headers: clientHeaders }
     )
     const remainingBody = (await remainingRes.json()) as ProposalListResponse
     expect(remainingBody.proposals).toHaveLength(0)

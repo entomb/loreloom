@@ -404,14 +404,19 @@ describe("WorkspaceService filesystem and API operations", () => {
     const { port } = server.address() as AddressInfo
     const baseUrl = `http://127.0.0.1:${port}`
 
-    const browseRes = await fetch(`${baseUrl}/api/fs/browse?path=${encodeURIComponent(path.dirname(workspaceDir))}`)
+    const clientHeaders = { "X-Loreloom-Client": "1" }
+    const jsonHeaders = { "Content-Type": "application/json", ...clientHeaders }
+
+    const browseRes = await fetch(`${baseUrl}/api/fs/browse?path=${encodeURIComponent(path.dirname(workspaceDir))}`, {
+      headers: clientHeaders,
+    })
     expect(browseRes.status).toBe(200)
     const browseBody = (await browseRes.json()) as DirectoryBrowseResponse
     expect(browseBody.directories.map(entry => entry.path)).toContain(path.resolve(workspaceDir))
 
     const openRes = await fetch(`${baseUrl}/api/workspace/open`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: jsonHeaders,
       body: JSON.stringify({ path: workspaceDir }),
     })
     expect(openRes.status).toBe(200)
@@ -420,42 +425,47 @@ describe("WorkspaceService filesystem and API operations", () => {
 
     const createFolderRes = await fetch(`${baseUrl}/api/workspace/folders`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: jsonHeaders,
       body: JSON.stringify({ path: "articles" }),
     })
     expect(createFolderRes.status).toBe(201)
 
     const createFileRes = await fetch(`${baseUrl}/api/workspace/files`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: jsonHeaders,
       body: JSON.stringify({ path: "articles/intro.md", content: "# Intro\n" }),
     })
     expect(createFileRes.status).toBe(201)
 
-    const readRes = await fetch(`${baseUrl}/api/workspace/file?path=${encodeURIComponent("articles/intro.md")}`)
+    const readRes = await fetch(`${baseUrl}/api/workspace/file?path=${encodeURIComponent("articles/intro.md")}`, {
+      headers: clientHeaders,
+    })
     expect(readRes.status).toBe(200)
     const fileBody = (await readRes.json()) as WorkspaceFileResponse
     expect(fileBody.content).toBe("# Intro\n")
 
-    const traversalRes = await fetch(`${baseUrl}/api/workspace/file?path=${encodeURIComponent("../secret.md")}`)
+    const traversalRes = await fetch(`${baseUrl}/api/workspace/file?path=${encodeURIComponent("../secret.md")}`, {
+      headers: clientHeaders,
+    })
     expect(traversalRes.status).toBe(400)
     expect(await traversalRes.json()).toEqual({ error: "Path escapes the active workspace." })
 
     const deleteRes = await fetch(`${baseUrl}/api/workspace/entry?path=${encodeURIComponent("articles/intro.md")}`, {
       method: "DELETE",
+      headers: clientHeaders,
     })
     expect(deleteRes.status).toBe(200)
 
     // Verify PUT /api/workspace/file and POST /api/workspace/move over HTTP as well.
     await fetch(`${baseUrl}/api/workspace/files`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: jsonHeaders,
       body: JSON.stringify({ path: "articles/second.md", content: "# Second\n" }),
     })
 
     const updateRes = await fetch(`${baseUrl}/api/workspace/file`, {
       method: "PUT",
-      headers: { "Content-Type": "application/json" },
+      headers: jsonHeaders,
       body: JSON.stringify({ path: "articles/second.md", content: "# Second Edited\n" }),
     })
     expect(updateRes.status).toBe(200)
@@ -464,7 +474,7 @@ describe("WorkspaceService filesystem and API operations", () => {
 
     const moveRes = await fetch(`${baseUrl}/api/workspace/move`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: jsonHeaders,
       body: JSON.stringify({ from: "articles/second.md", to: "renamed.md" }),
     })
     expect(moveRes.status).toBe(200)
@@ -601,17 +611,21 @@ describe("WorkspaceService filesystem and API operations", () => {
     const { port } = server.address() as AddressInfo
     const baseUrl = `http://127.0.0.1:${port}`
 
+    const clientHeaders = { "X-Loreloom-Client": "1" }
+
     // Searching before opening a workspace returns 400.
-    const noWsRes = await fetch(`${baseUrl}/api/workspace/search?q=alpha`)
+    const noWsRes = await fetch(`${baseUrl}/api/workspace/search?q=alpha`, { headers: clientHeaders })
     expect(noWsRes.status).toBe(400)
 
     await fetch(`${baseUrl}/api/workspace/open`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", ...clientHeaders },
       body: JSON.stringify({ path: workspaceDir }),
     })
 
-    const insensitiveRes = await fetch(`${baseUrl}/api/workspace/search?q=${encodeURIComponent("alpha")}`)
+    const insensitiveRes = await fetch(`${baseUrl}/api/workspace/search?q=${encodeURIComponent("alpha")}`, {
+      headers: clientHeaders,
+    })
     expect(insensitiveRes.status).toBe(200)
     const insensitiveBody = (await insensitiveRes.json()) as WorkspaceSearchResponse
     expect(insensitiveBody.totalMatches).toBe(2)
@@ -619,7 +633,8 @@ describe("WorkspaceService filesystem and API operations", () => {
     expect(insensitiveBody.files[0]?.path).toBe("draft.md")
 
     const sensitiveRes = await fetch(
-      `${baseUrl}/api/workspace/search?q=${encodeURIComponent("ALPHA")}&caseSensitive=true`
+      `${baseUrl}/api/workspace/search?q=${encodeURIComponent("ALPHA")}&caseSensitive=true`,
+      { headers: clientHeaders }
     )
     expect(sensitiveRes.status).toBe(200)
     const sensitiveBody = (await sensitiveRes.json()) as WorkspaceSearchResponse
@@ -633,7 +648,9 @@ describe("WorkspaceService filesystem and API operations", () => {
       },
     ])
 
-    const literalRes = await fetch(`${baseUrl}/api/workspace/search?q=${encodeURIComponent("(a+b)")}`)
+    const literalRes = await fetch(`${baseUrl}/api/workspace/search?q=${encodeURIComponent("(a+b)")}`, {
+      headers: clientHeaders,
+    })
     expect(literalRes.status).toBe(200)
     const literalBody = (await literalRes.json()) as WorkspaceSearchResponse
     expect(literalBody.totalMatches).toBe(1)

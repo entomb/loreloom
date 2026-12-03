@@ -1272,10 +1272,13 @@ describe("AgentService session lifecycle, prompt assembly, and streaming", () =>
 
     const baseUrl = `http://127.0.0.1:${port}`
 
+    const clientHeaders = { "X-Loreloom-Client": "1" }
+    const jsonHeaders = { "Content-Type": "application/json", ...clientHeaders }
+
     // Start a turn via HTTP.
     const startRes = await fetch(`${baseUrl}/api/agent/chat`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: jsonHeaders,
       body: JSON.stringify({ path: "posts/launch.md", message: "Review section flow." }),
     })
     expect(startRes.status).toBe(202)
@@ -1283,7 +1286,7 @@ describe("AgentService session lifecycle, prompt assembly, and streaming", () =>
     // Active turn blocks POST /api/agent/reset with 409.
     const conflictRes = await fetch(`${baseUrl}/api/agent/reset`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: jsonHeaders,
       body: JSON.stringify({ path: "posts/launch.md" }),
     })
     expect(conflictRes.status).toBe(409)
@@ -1298,7 +1301,7 @@ describe("AgentService session lifecycle, prompt assembly, and streaming", () =>
 
     const okRes = await fetch(`${baseUrl}/api/agent/reset`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: jsonHeaders,
       body: JSON.stringify({ path: "posts/launch.md" }),
     })
     expect(okRes.status).toBe(200)
@@ -1308,7 +1311,9 @@ describe("AgentService session lifecycle, prompt assembly, and streaming", () =>
       reset: true,
     })
 
-    const chatRes = await fetch(`${baseUrl}/api/agent/chat?path=${encodeURIComponent("posts/launch.md")}`)
+    const chatRes = await fetch(`${baseUrl}/api/agent/chat?path=${encodeURIComponent("posts/launch.md")}`, {
+      headers: clientHeaders,
+    })
     expect(chatRes.status).toBe(200)
     const chatBody = (await chatRes.json()) as AgentChatResponse
     expect(chatBody.sessionId).toBeNull()
@@ -1446,7 +1451,7 @@ describe("AgentService session lifecycle, prompt assembly, and streaming", () =>
 
     const sendHttpRes = await fetch(`${baseUrl}/api/agent/chat`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", "X-Loreloom-Client": "1" },
       body: JSON.stringify({
         path: "posts/launch.md",
         message: rawPrompt,
@@ -2446,7 +2451,7 @@ describe("formatAgentErrorMessage, resolveOpencodeBinary, and OpencodeV2Client",
     expect(capturedSystems[1]).toContain("Never use 'delve'")
     expect(capturedSystems[1]).not.toContain("SECRET_LOCAL_SKILL_INSTRUCTION_SHOULD_NOT_APPEAR")
 
-    // 3b. Ad-hoc turn `skillIds` injects a disabled skill for that turn only (deduped with enabled skills).
+    // 3b. Turn `skillIds` never leaks disabled skills into agent context and deduplicates enabled skills.
     await agentService.sendMessage({
       path: "posts/launch.md",
       message: "Apply $disabled-local here.",
@@ -2455,9 +2460,8 @@ describe("formatAgentErrorMessage, resolveOpencodeBinary, and OpencodeV2Client",
     await waitForCondition(() => capturedSystems.length === 3)
     expect(capturedSystems[2]).toContain("<loreloom_active_skills>")
     expect(capturedSystems[2]).toContain('id="loreloom:anti-ai"')
-    expect(capturedSystems[2]).toContain('id="local:disabled-local"')
-    expect(capturedSystems[2]).toContain("SECRET_LOCAL_SKILL_INSTRUCTION_SHOULD_NOT_APPEAR")
-    expect(capturedSystems[2]!.match(/id="local:disabled-local"/g)).toHaveLength(1)
+    expect(capturedSystems[2]).not.toContain('id="local:disabled-local"')
+    expect(capturedSystems[2]).not.toContain("SECRET_LOCAL_SKILL_INSTRUCTION_SHOULD_NOT_APPEAR")
     expect(capturedSystems[2]!.match(/id="loreloom:anti-ai"/g)).toHaveLength(1)
 
     // Subsequent turn without `skillIds` keeps global disabled isolation intact.
@@ -2871,7 +2875,7 @@ describe("Agent permissions, OpenCode v1 retirement, MCP workspace fence, and tu
     // Start an active turn in Workspace A.
     const startRes = await fetch(`${baseUrl}/api/agent/chat`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", "X-Loreloom-Client": "1" },
       body: JSON.stringify({ path: "posts/launch.md", message: "Draft Workspace A section." }),
     })
     expect(startRes.status).toBe(202)
@@ -2879,7 +2883,7 @@ describe("Agent permissions, OpenCode v1 retirement, MCP workspace fence, and tu
     // Switch to Workspace B while Workspace A's turn is still in-flight.
     const switchRes = await fetch(`${baseUrl}/api/workspace/open`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", "X-Loreloom-Client": "1" },
       body: JSON.stringify({ path: workspaceBRoot }),
     })
     expect(switchRes.status).toBe(200)
@@ -3060,12 +3064,12 @@ describe("Agent permissions, OpenCode v1 retirement, MCP workspace fence, and tu
     const [res1, res2] = await Promise.all([
       fetch(`${baseUrl}/api/agent/chat`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", "X-Loreloom-Client": "1" },
         body: JSON.stringify({ path: "posts/launch.md", message: "First simultaneous turn." }),
       }),
       fetch(`${baseUrl}/api/agent/chat`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", "X-Loreloom-Client": "1" },
         body: JSON.stringify({ path: "posts/launch.md", message: "Second simultaneous turn." }),
       }),
     ])

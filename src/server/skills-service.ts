@@ -29,11 +29,17 @@ const MAX_COPY_FILES = 200
 const MAX_SEARCH_QUERY_LENGTH = 120
 const SKILLS_API_BASE_URL = "https://skills.sh/api/search"
 const SKILLS_API_TIMEOUT_MS = 8_000
-const SKILLS_CLI_SEARCH_TIMEOUT_MS = 15_000
 const SKILLS_CLI_INSTALL_TIMEOUT_MS = 60_000
 
-/** Strict validation pattern for remote skills.sh package references (`owner/repo` or `owner/repo@skill`). */
-export const SAFE_PACKAGE_REF_RE = /^[a-zA-Z0-9._-]+\/[a-zA-Z0-9._-]+(@[a-zA-Z0-9._-]+)?$/
+/** Version-pinned `skills` CLI npm package spec used for remote skill installation. */
+export const SKILLS_CLI_PACKAGE = "skills@1.10.0"
+
+/**
+ * Strict validation pattern for remote skills.sh package references (`owner/repo` or `owner/repo@skill`).
+ * Every segment must begin with an ASCII alphanumeric character to block leading-dash CLI option injection.
+ */
+export const SAFE_PACKAGE_REF_RE =
+  /^[a-zA-Z0-9][a-zA-Z0-9._-]*\/[a-zA-Z0-9][a-zA-Z0-9._-]*(@[a-zA-Z0-9][a-zA-Z0-9._-]*)?$/
 
 /** Parsed and validated remote skills.sh package reference. */
 export interface ParsedSkillPackageRef {
@@ -74,6 +80,8 @@ export interface SkillsServiceOptions {
   searchRunner?: SkillSearchRunner
   /** Injectable skills.sh install runner for tests. */
   installRunner?: SkillInstallRunner
+  /** Injectable fetch implementation for deterministic remote search API tests. */
+  fetchImpl?: typeof fetch
 }
 
 interface ManagedSkillMetadata {
@@ -131,7 +139,11 @@ function isSafePathSegment(segment: string): boolean {
 export function parseSkillPackageRef(raw: string): ParsedSkillPackageRef {
   const trimmed = typeof raw === "string" ? raw.trim() : ""
   if (!trimmed || !SAFE_PACKAGE_REF_RE.test(trimmed)) {
-    throw new WorkspaceError("Invalid skill package reference. Expected format: owner/repo or owner/repo@skill.", 400)
+    throw new WorkspaceError(
+      "Invalid skill package reference. Expected format: owner/repo or owner/repo@skill.",
+      400,
+      "VALIDATION_ERROR"
+    )
   }
 
   const atIndex = trimmed.indexOf("@")
@@ -142,7 +154,11 @@ export function parseSkillPackageRef(raw: string): ParsedSkillPackageRef {
   const repo = repoPart.slice(slashIndex + 1)
 
   if (!isSafePathSegment(owner) || !isSafePathSegment(repo) || (skillName !== null && !isSafePathSegment(skillName))) {
-    throw new WorkspaceError("Invalid skill package reference. Path traversal segments are not allowed.", 400)
+    throw new WorkspaceError(
+      "Invalid skill package reference. Path traversal segments are not allowed.",
+      400,
+      "VALIDATION_ERROR"
+    )
   }
 
   return {
@@ -408,9 +424,9 @@ function mapApiSkillItem(raw: unknown): RemoteSkillResult | null {
   }
 }
 
-async function fetchSkillsShApi(query: string): Promise<RemoteSkillResult[]> {
+async function fetchSkillsShApi(query: string, fetchImpl: typeof fetch): Promise<RemoteSkillResult[]> {
   const url = `${SKILLS_API_BASE_URL}?q=${encodeURIComponent(query)}&limit=20`
-  const response = await fetch(url, {
+  const response = await fetchImpl(url, {
     method: "GET",
     headers: {
       Accept: "application/json",
@@ -445,34 +461,13 @@ function getNpxCommand(): { command: string; shell: boolean } {
   return { command: "npx", shell: false }
 }
 
-async function runSkillsFindCli(query: string): Promise<RemoteSkillResult[]> {
-  // Keep only safe query tokens before passing to CLI fallback (protects Windows .cmd execution too).
-  const safeTokens = query
-    .replace(/[^a-zA-Z0-9._\-\s]/g, " ")
-    .trim()
-    .split(/\s+/)
-    .filter(Boolean)
-  if (safeTokens.length === 0) {
-    return []
-  }
-
-  const { command, shell } = getNpxCommand()
-  const { stdout, stderr } = await execFileAsync(command, ["--yes", "skills", "find", ...safeTokens], {
-    timeout: SKILLS_CLI_SEARCH_TIMEOUT_MS,
-    maxBuffer: 2 * 1024 * 1024,
-    windowsHide: true,
-    shell,
-  })
-
-  return parseSkillsFindOutput(`${stdout}\n${stderr}`)
-}
-
 async function runDefaultSkillsInstallCli(params: { packageRef: string; stagingDir: string }): Promise<void> {
+  const validated = parseSkillPackageRef(params.packageRef)
   const { command, shell } = getNpxCommand()
   try {
     await execFileAsync(
       command,
-      ["--yes", "skills", "add", params.packageRef, "--yes", "--copy", "--agent", "opencode", "--quiet"],
+      ["--yes", SKILLS_CLI_PACKAGE, "add", validated.packageRef, "--yes", "--copy", "--agent", "opencode", "--quiet"],
       {
         cwd: params.stagingDir,
         timeout: SKILLS_CLI_INSTALL_TIMEOUT_MS,
@@ -488,7 +483,7 @@ async function runDefaultSkillsInstallCli(params: { packageRef: string; stagingD
         : typeof error === "object" && error !== null && "stderr" in error
           ? String((error as { stderr?: unknown }).stderr)
           : String(error)
-    throw new WorkspaceError(`Failed to install skill "${params.packageRef}": ${detail}`, 502)
+    throw new WorkspaceError(`Failed to install skill "${validated.packageRef}": ${detail}`, 502)
   }
 }
 
@@ -517,10 +512,14 @@ async function readManagedMetadata(skillDir: string): Promise<ManagedSkillMetada
 async function readBoundedUtf8(filePath: string): Promise<string> {
   const stat = await fs.stat(filePath)
   if (!stat.isFile()) {
-    throw new WorkspaceError("Skill file is not a regular file.", 400)
+    throw new WorkspaceError("Skill file is not a regular file.", 400, "VALIDATION_ERROR")
   }
   if (stat.size > MAX_SKILL_FILE_BYTES) {
-    throw new WorkspaceError(`Skill file exceeds ${MAX_SKILL_FILE_BYTES / 1024} KB safety limit.`, 413)
+    throw new WorkspaceError(
+      `Skill file exceeds ${MAX_SKILL_FILE_BYTES / 1024} KB safety limit.`,
+      413,
+      "PAYLOAD_TOO_LARGE"
+    )
   }
   return fs.readFile(filePath, "utf8")
 }
@@ -645,6 +644,7 @@ export class SkillsService {
   private readonly localSkillRoots: readonly SkillRootSpec[]
   private readonly searchRunner: SkillSearchRunner | null
   private readonly installRunner: SkillInstallRunner
+  private readonly fetchImpl: typeof fetch
   private readonly mutationQueue = new SerialQueue()
 
   constructor(options: SkillsServiceOptions) {
@@ -655,6 +655,7 @@ export class SkillsService {
     this.localSkillRoots = options.localSkillRoots ?? getDefaultLocalSkillRoots()
     this.searchRunner = options.searchRunner ?? null
     this.installRunner = options.installRunner ?? runDefaultSkillsInstallCli
+    this.fetchImpl = options.fetchImpl ?? fetch
   }
 
   /** Returns the Loreloom-managed skills directory path. */
@@ -761,7 +762,8 @@ export class SkillsService {
     if (!result.skill.enabled) {
       throw new WorkspaceError(
         `Skill "${result.skill.name}" (${result.skill.id}) is disabled. Enable it in Settings -> Skills first.`,
-        403
+        403,
+        "SKILL_DISABLED"
       )
     }
     return result
@@ -773,13 +775,21 @@ export class SkillsService {
   }
 
   /**
-   * Returns all globally enabled skills plus any turn-scoped `turnSkillIds` (deduped)
-   * with their parsed instruction bodies for `AgentService` injection.
+   * Returns currently enabled skills with their parsed instruction bodies for `AgentService` injection.
+   * Disabled skills are never injected even if named in `turnSkillIds` (matching `readEnabledSkill`).
+   * Any enabled skills referenced in `turnSkillIds` are prioritized first and deduplicated.
    */
   async getActiveSkills(turnSkillIds: readonly string[] = []): Promise<EnabledSkillContent[]> {
     const listed = await this.listSkills()
     const turnSkillSet = new Set(turnSkillIds.map(id => id.trim()).filter(Boolean))
-    const selectedSkills = listed.skills.filter(item => item.enabled || turnSkillSet.has(item.id))
+    const enabledSkills = listed.skills.filter(item => item.enabled)
+    const selectedSkills =
+      turnSkillSet.size > 0
+        ? [
+            ...enabledSkills.filter(item => turnSkillSet.has(item.id)),
+            ...enabledSkills.filter(item => !turnSkillSet.has(item.id)),
+          ]
+        : enabledSkills
     if (selectedSkills.length === 0) {
       return []
     }
@@ -803,7 +813,7 @@ export class SkillsService {
     return results
   }
 
-  /** Queries `skills.sh` via fast JSON API with clean CLI fallback (`npx --yes skills find`). */
+  /** Queries `skills.sh` strictly via the direct HTTPS JSON API (never spawns CLI subprocesses on GET). */
   async searchRemoteSkills(rawQuery: string): Promise<SkillsSearchResponse> {
     const query = typeof rawQuery === "string" ? rawQuery.trim().slice(0, MAX_SEARCH_QUERY_LENGTH) : ""
     if (!query) {
@@ -816,23 +826,18 @@ export class SkillsService {
     }
 
     try {
-      const apiResults = await fetchSkillsShApi(query)
+      const apiResults = await fetchSkillsShApi(query, this.fetchImpl)
       return { query, results: apiResults }
-    } catch {
-      // Fall back to `npx --yes skills find` if the direct JSON endpoint is unreachable.
-      try {
-        const cliResults = await runSkillsFindCli(query)
-        return { query, results: cliResults }
-      } catch (cliError) {
-        const message = cliError instanceof Error ? cliError.message : String(cliError)
-        throw new WorkspaceError(`Unable to search skills.sh right now: ${message}`, 502)
-      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      throw new WorkspaceError(`Unable to search skills.sh right now: ${message}`, 502)
     }
   }
 
   /**
    * Installs a `skills.sh` skill into Loreloom's isolated managed skills folder without touching
    * user agent directories (`~/.claude`, `~/.agents`), optionally enabling it immediately.
+   * Validates staged `SKILL.md` bounds and performs a backup-and-swap rename so existing installs survive failures.
    */
   async installRemoteSkill(rawPackageRef: string, enableAfterInstall = true): Promise<InstallSkillResponse> {
     const parsed = parseSkillPackageRef(rawPackageRef)
@@ -861,23 +866,32 @@ export class SkillsService {
 
         const targetSlug = normalizeSlug(parsed.skillName ?? chosen.name)
         if (!isSafePathSegment(targetSlug)) {
-          throw new WorkspaceError("Resolved skill directory name is unsafe.", 400)
+          throw new WorkspaceError("Resolved skill directory name is unsafe.", 400, "VALIDATION_ERROR")
         }
+
+        // Validate staged SKILL.md size and Markdown structure BEFORE touching targetDir or managedSkillsDir.
+        const stagedSkillContent = await readBoundedUtf8(path.join(chosen.dir, SKILL_FILENAME))
+        parseSkillMarkdown(stagedSkillContent, targetSlug)
 
         await fs.mkdir(this.managedSkillsDir, { recursive: true })
         const realManagedRoot = await fs.realpath(this.managedSkillsDir)
         const targetDir = path.join(realManagedRoot, targetSlug)
         if (!isStrictlyWithin(targetDir, realManagedRoot)) {
-          throw new WorkspaceError("Target skill path escapes Loreloom managed skills directory.", 403)
+          throw new WorkspaceError("Target skill path escapes Loreloom managed skills directory.", 403, "FORBIDDEN")
         }
 
-        const tempInstallDir = path.join(
-          realManagedRoot,
-          `.${targetSlug}.${process.pid}.${crypto.randomBytes(6).toString("hex")}.tmp`
-        )
+        const swapNonce = `${process.pid}.${crypto.randomBytes(6).toString("hex")}`
+        const tempInstallDir = path.join(realManagedRoot, `.${targetSlug}.${swapNonce}.tmp`)
+        const backupDir = path.join(realManagedRoot, `.${targetSlug}.${swapNonce}.bak`)
 
+        let movedExistingToBackup = false
+        let movedTempToTarget = false
         try {
           await copyDirectorySafely(chosen.dir, tempInstallDir)
+          // Re-verify the copied SKILL.md is present and within bounds before swapping.
+          const copiedSkillContent = await readBoundedUtf8(path.join(tempInstallDir, SKILL_FILENAME))
+          parseSkillMarkdown(copiedSkillContent, targetSlug)
+
           const metadata: ManagedSkillMetadata = {
             packageRef: parsed.packageRef,
             installedAt: new Date().toISOString(),
@@ -888,9 +902,26 @@ export class SkillsService {
             "utf8"
           )
 
-          await fs.rm(targetDir, { recursive: true, force: true })
+          // Move any existing install aside first so rename failures restore the previous working skill.
+          try {
+            await fs.rename(targetDir, backupDir)
+            movedExistingToBackup = true
+          } catch (renameError) {
+            if ((renameError as NodeJS.ErrnoException).code !== "ENOENT") {
+              throw renameError
+            }
+          }
+
           await fs.rename(tempInstallDir, targetDir)
+          movedTempToTarget = true
+
+          if (movedExistingToBackup) {
+            await fs.rm(backupDir, { recursive: true, force: true }).catch(() => undefined)
+          }
         } catch (installError) {
+          if (!movedTempToTarget && movedExistingToBackup) {
+            await fs.rename(backupDir, targetDir).catch(() => undefined)
+          }
           await fs.rm(tempInstallDir, { recursive: true, force: true }).catch(() => undefined)
           throw installError
         }

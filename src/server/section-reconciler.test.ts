@@ -671,8 +671,13 @@ describe("ArticleStore & HTTP routes for Blueprint, Reorder-Draft, and Reconcile
       ].join("\n")
     )
 
+    const clientHeaders = { "X-Loreloom-Client": "1" }
+    const jsonHeaders = { "Content-Type": "application/json", ...clientHeaders }
+
     // 1. Lazy GET reconciles Markdown headings into virtual blueprint nodes without writing .loreloom/articles/.
-    const getInitialRes = await fetch(`${baseUrl}/api/article?path=${encodeURIComponent("posts/blueprint-demo.md")}`)
+    const getInitialRes = await fetch(`${baseUrl}/api/article?path=${encodeURIComponent("posts/blueprint-demo.md")}`, {
+      headers: clientHeaders,
+    })
     expect(getInitialRes.status).toBe(200)
     const initialArticle = (await getInitialRes.json()) as ArticleSidecarResponse
     expect(initialArticle.persisted).toBe(false)
@@ -692,7 +697,7 @@ describe("ArticleStore & HTTP routes for Blueprint, Reorder-Draft, and Reconcile
     }))
     const putSeedRes = await fetch(`${baseUrl}/api/article/blueprint`, {
       method: "PUT",
-      headers: { "Content-Type": "application/json" },
+      headers: jsonHeaders,
       body: JSON.stringify({
         path: "posts/blueprint-demo.md",
         thesis: "Demonstrate 1:1 section mapping",
@@ -719,7 +724,7 @@ describe("ArticleStore & HTTP routes for Blueprint, Reorder-Draft, and Reconcile
 
     const putEditRes = await fetch(`${baseUrl}/api/article/blueprint`, {
       method: "PUT",
-      headers: { "Content-Type": "application/json" },
+      headers: jsonHeaders,
       body: JSON.stringify({
         path: "posts/blueprint-demo.md",
         nodes: modifiedNodes,
@@ -735,7 +740,7 @@ describe("ArticleStore & HTTP routes for Blueprint, Reorder-Draft, and Reconcile
     // 4. Stale expectedHash on POST /api/article/reorder-draft returns 409 Conflict without touching disk.
     const conflictRes = await fetch(`${baseUrl}/api/article/reorder-draft`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: jsonHeaders,
       body: JSON.stringify({
         path: "posts/blueprint-demo.md",
         expectedHash: "0".repeat(64),
@@ -748,7 +753,7 @@ describe("ArticleStore & HTTP routes for Blueprint, Reorder-Draft, and Reconcile
     // 5. Valid POST /api/article/reorder-draft reorders Markdown, nests First Section as ###, and reconciles anchors.
     const reorderRes = await fetch(`${baseUrl}/api/article/reorder-draft`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: jsonHeaders,
       body: JSON.stringify({
         path: "posts/blueprint-demo.md",
         expectedHash: initialFile.hash,
@@ -801,7 +806,7 @@ describe("ArticleStore & HTTP routes for Blueprint, Reorder-Draft, and Reconcile
 
     const reconcileRes = await fetch(`${baseUrl}/api/article/reconcile`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: jsonHeaders,
       body: JSON.stringify({ path: "posts/blueprint-demo.md" }),
     })
     expect(reconcileRes.status).toBe(200)
@@ -848,7 +853,7 @@ describe("ArticleStore & HTTP routes for Blueprint, Reorder-Draft, and Reconcile
     // 1. Saving via PUT /api/workspace/file renames Intro and adds a new section; sidecar reconciles automatically.
     const saveRes = await fetch(`${baseUrl}/api/workspace/file`, {
       method: "PUT",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", "X-Loreloom-Client": "1" },
       body: JSON.stringify({
         path: "posts/auto-sync.md",
         expectedHash: created.hash,
@@ -923,7 +928,9 @@ describe("ArticleStore & HTTP routes for Blueprint, Reorder-Draft, and Reconcile
       ].join("\n")
     )
 
-    const res = await fetch(`${baseUrl}/api/article?path=${encodeURIComponent("posts/virtual-empty.md")}`)
+    const res = await fetch(`${baseUrl}/api/article?path=${encodeURIComponent("posts/virtual-empty.md")}`, {
+      headers: { "X-Loreloom-Client": "1" },
+    })
     expect(res.status).toBe(200)
     const article = (await res.json()) as ArticleSidecarResponse
 

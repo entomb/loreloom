@@ -114,27 +114,20 @@ export class LoreloomApiClient {
     return this.requestJson<HealthResponse>("/api/health", { method: "GET", signal })
   }
 
-  /** Checks GitHub Releases for a newer version of Loreloom via GET /api/updates/check. */
+  /** Checks GitHub Releases for a newer version of Loreloom via POST /api/updates/check. */
   async checkForUpdates(
     options: { force?: boolean; includePrereleases?: boolean; platform?: string; arch?: string } = {},
     signal?: AbortSignal
   ): Promise<UpdateCheckResponse> {
-    const params = new URLSearchParams()
-    if (options.force) {
-      params.set("force", "1")
+    const body = {
+      ...(options.force !== undefined ? { force: options.force } : {}),
+      ...(options.includePrereleases !== undefined ? { includePrereleases: options.includePrereleases } : {}),
+      ...(options.platform?.trim() ? { platform: options.platform.trim() } : {}),
+      ...(options.arch?.trim() ? { arch: options.arch.trim() } : {}),
     }
-    if (options.includePrereleases !== undefined) {
-      params.set("includePrereleases", options.includePrereleases ? "1" : "0")
-    }
-    if (options.platform?.trim()) {
-      params.set("platform", options.platform.trim())
-    }
-    if (options.arch?.trim()) {
-      params.set("arch", options.arch.trim())
-    }
-    const query = params.toString()
-    return this.requestJson<UpdateCheckResponse>(`/api/updates/check${query ? `?${query}` : ""}`, {
-      method: "GET",
+    return this.requestJson<UpdateCheckResponse>("/api/updates/check", {
+      method: "POST",
+      body: JSON.stringify(body),
       signal,
     })
   }
@@ -625,6 +618,7 @@ export class LoreloomApiClient {
   private async requestJson<T>(endpoint: string, init: RequestInit): Promise<T> {
     const headers: Record<string, string> = {
       Accept: "application/json",
+      "X-Loreloom-Client": "1",
     }
     if (init.body !== undefined) {
       headers["Content-Type"] = "application/json"

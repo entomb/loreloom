@@ -292,10 +292,13 @@ describe("HistoryService & History HTTP routes", () => {
     await workspaceService.openWorkspace(workspaceDir)
     await workspaceService.createFile("post.md", "# Title\n\n## First\n\nAlpha.\n\n## Second\n\nBeta.\n")
 
+    const clientHeaders = { "X-Loreloom-Client": "1" }
+    const jsonHeaders = { "Content-Type": "application/json", ...clientHeaders }
+
     // 1. POST /api/history/checkpoint
     const cpRes = await fetch(`${baseUrl}/api/history/checkpoint`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: jsonHeaders,
       body: JSON.stringify({ path: "post.md", message: "HTTP checkpoint 1" }),
     })
     expect(cpRes.status).toBe(200)
@@ -315,7 +318,7 @@ describe("HistoryService & History HTTP routes", () => {
 
     const reorderRes = await fetch(`${baseUrl}/api/article/reorder-draft`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: jsonHeaders,
       body: JSON.stringify({ path: "post.md" }),
     })
     expect(reorderRes.status).toBe(200)
@@ -323,7 +326,9 @@ describe("HistoryService & History HTTP routes", () => {
     expect(reorderBody).toMatchObject({ changed: true })
 
     // 3. GET /api/history
-    const listRes = await fetch(`${baseUrl}/api/history?path=${encodeURIComponent("post.md")}`)
+    const listRes = await fetch(`${baseUrl}/api/history?path=${encodeURIComponent("post.md")}`, {
+      headers: clientHeaders,
+    })
     expect(listRes.status).toBe(200)
     const listBody = (await listRes.json()) as HistoryListResponse
     expect(listBody.entries).toHaveLength(2)
@@ -332,7 +337,8 @@ describe("HistoryService & History HTTP routes", () => {
 
     // 4. GET /api/history/diff
     const diffRes = await fetch(
-      `${baseUrl}/api/history/diff?path=${encodeURIComponent("post.md")}&sha=${encodeURIComponent(cpBody.sha!)}&against=current`
+      `${baseUrl}/api/history/diff?path=${encodeURIComponent("post.md")}&sha=${encodeURIComponent(cpBody.sha!)}&against=current`,
+      { headers: clientHeaders }
     )
     expect(diffRes.status).toBe(200)
     const diffBody = (await diffRes.json()) as HistoryDiffResponse
@@ -342,7 +348,7 @@ describe("HistoryService & History HTTP routes", () => {
     // 5. POST /api/history/restore
     const restoreRes = await fetch(`${baseUrl}/api/history/restore`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: jsonHeaders,
       body: JSON.stringify({ path: "post.md", sha: cpBody.sha }),
     })
     expect(restoreRes.status).toBe(200)
@@ -351,24 +357,27 @@ describe("HistoryService & History HTTP routes", () => {
     expect(restoreBody.entry?.message).toContain("Restore post.md to")
 
     // 6. Reject path traversal, reserved paths, and invalid SHAs.
-    const traversalList = await fetch(`${baseUrl}/api/history?path=${encodeURIComponent("../escape.md")}`)
+    const traversalList = await fetch(`${baseUrl}/api/history?path=${encodeURIComponent("../escape.md")}`, {
+      headers: clientHeaders,
+    })
     expect(traversalList.status).toBe(400)
 
     const internalCheckpoint = await fetch(`${baseUrl}/api/history/checkpoint`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: jsonHeaders,
       body: JSON.stringify({ path: ".loreloom/workspace.json", message: "escape" }),
     })
     expect(internalCheckpoint.status).toBe(400)
 
     const badShaDiff = await fetch(
-      `${baseUrl}/api/history/diff?path=${encodeURIComponent("post.md")}&sha=${encodeURIComponent("--exec=evil")}`
+      `${baseUrl}/api/history/diff?path=${encodeURIComponent("post.md")}&sha=${encodeURIComponent("--exec=evil")}`,
+      { headers: clientHeaders }
     )
     expect(badShaDiff.status).toBe(400)
 
     const badRestore = await fetch(`${baseUrl}/api/history/restore`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: jsonHeaders,
       body: JSON.stringify({ path: "../escape.md", sha: cpBody.sha }),
     })
     expect(badRestore.status).toBe(400)

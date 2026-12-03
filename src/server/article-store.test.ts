@@ -318,10 +318,13 @@ describe("ArticleStore sidecar persistence, context resolution, and optimistic c
       workspaceService.writeFile("posts/essay.md", "# Bad Save\n", { expectedHash: "0".repeat(64) })
     ).rejects.toBeInstanceOf(FileConflictError)
 
+    const clientHeaders = { "X-Loreloom-Client": "1" }
+    const jsonHeaders = { "Content-Type": "application/json", ...clientHeaders }
+
     // Matching expectedHash over HTTP succeeds.
     const okSaveRes = await fetch(`${baseUrl}/api/workspace/file`, {
       method: "PUT",
-      headers: { "Content-Type": "application/json" },
+      headers: jsonHeaders,
       body: JSON.stringify({
         path: "posts/essay.md",
         content: "# Edited in Loreloom\n",
@@ -339,7 +342,7 @@ describe("ArticleStore sidecar persistence, context resolution, and optimistic c
 
     const conflictRes = await fetch(`${baseUrl}/api/workspace/file`, {
       method: "PUT",
-      headers: { "Content-Type": "application/json" },
+      headers: jsonHeaders,
       body: JSON.stringify({
         path: "posts/essay.md",
         content: "# Stale Editor Save\n",
@@ -359,7 +362,7 @@ describe("ArticleStore sidecar persistence, context resolution, and optimistic c
     // Explicit overwrite (omitting expectedHash) succeeds.
     const forceSaveRes = await fetch(`${baseUrl}/api/workspace/file`, {
       method: "PUT",
-      headers: { "Content-Type": "application/json" },
+      headers: jsonHeaders,
       body: JSON.stringify({
         path: "posts/essay.md",
         content: "# Intentional Overwrite\n",
@@ -369,7 +372,9 @@ describe("ArticleStore sidecar persistence, context resolution, and optimistic c
     expect(await fs.readFile(path.join(workspaceDir, "posts/essay.md"), "utf8")).toBe("# Intentional Overwrite\n")
 
     // GET /api/article (lazy virtual read) & PUT /api/article/context (lazy persist).
-    const getBeforeRes = await fetch(`${baseUrl}/api/article?path=${encodeURIComponent("posts/essay.md")}`)
+    const getBeforeRes = await fetch(`${baseUrl}/api/article?path=${encodeURIComponent("posts/essay.md")}`, {
+      headers: clientHeaders,
+    })
     expect(getBeforeRes.status).toBe(200)
     const getBefore = (await getBeforeRes.json()) as ArticleSidecarResponse
     expect(getBefore.persisted).toBe(false)
@@ -377,7 +382,7 @@ describe("ArticleStore sidecar persistence, context resolution, and optimistic c
 
     const putCtxRes = await fetch(`${baseUrl}/api/article/context`, {
       method: "PUT",
-      headers: { "Content-Type": "application/json" },
+      headers: jsonHeaders,
       body: JSON.stringify({
         path: "posts/essay.md",
         contextPaths: ["context"],
@@ -390,7 +395,9 @@ describe("ArticleStore sidecar persistence, context resolution, and optimistic c
     expect(putCtx.sidecar.thesis).toBe("Core essay angle")
     expect(putCtx.resolvedContextFiles).toEqual(["context/guide.md"])
 
-    const getAfterRes = await fetch(`${baseUrl}/api/article?path=${encodeURIComponent("posts/essay.md")}`)
+    const getAfterRes = await fetch(`${baseUrl}/api/article?path=${encodeURIComponent("posts/essay.md")}`, {
+      headers: clientHeaders,
+    })
     expect(getAfterRes.status).toBe(200)
     const getAfter = (await getAfterRes.json()) as ArticleSidecarResponse
     expect(getAfter).toMatchObject({ persisted: true })

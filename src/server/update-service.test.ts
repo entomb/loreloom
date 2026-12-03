@@ -492,8 +492,14 @@ describe("GET /api/updates/check Express route", () => {
     const healthPayload = (await healthRes.json()) as HealthResponse
     expect(healthPayload.version).toBe("0.2.0")
 
-    // Default query uses persisted settings (includePrereleases = false) and respects platform/arch overrides.
-    const stableRes = await fetch(`${baseUrl}/api/updates/check?platform=win32&arch=x64`)
+    const jsonHeaders = { "Content-Type": "application/json", "X-Loreloom-Client": "1" }
+
+    // Default body uses persisted settings (includePrereleases = false) and respects platform/arch overrides.
+    const stableRes = await fetch(`${baseUrl}/api/updates/check`, {
+      method: "POST",
+      headers: jsonHeaders,
+      body: JSON.stringify({ platform: "win32", arch: "x64" }),
+    })
     expect(stableRes.status).toBe(200)
     const stablePayload = (await stableRes.json()) as UpdateCheckResponse
     expect(stablePayload.status).toBe("update-available")
@@ -501,9 +507,13 @@ describe("GET /api/updates/check Express route", () => {
     expect(stablePayload.latest?.recommendedAsset?.name).toBe("Loreloom-v0.3.0-win-x64-setup.exe")
     expect(requestedUrls[0]).toContain("/releases/latest")
 
-    // Persisting includePrereleases: true makes omitted query param check pre-releases automatically.
+    // Persisting includePrereleases: true makes omitted option check pre-releases automatically.
     await settingsService.updateSettings({ updates: { includePrereleases: true } })
-    const preRes = await fetch(`${baseUrl}/api/updates/check?platform=darwin&arch=arm64`)
+    const preRes = await fetch(`${baseUrl}/api/updates/check`, {
+      method: "POST",
+      headers: jsonHeaders,
+      body: JSON.stringify({ platform: "darwin", arch: "arm64" }),
+    })
     expect(preRes.status).toBe(200)
     const prePayload = (await preRes.json()) as UpdateCheckResponse
     expect(prePayload.latest).toMatchObject({
@@ -513,10 +523,12 @@ describe("GET /api/updates/check Express route", () => {
     expect(prePayload.latest?.recommendedAsset?.name).toBe("Loreloom-v0.3.0-mac-arm64.dmg")
     expect(requestedUrls[1]).toContain("/releases?per_page=10")
 
-    // Explicit query param overrides persisted setting and force=1 bypasses cache.
-    const forcedStableRes = await fetch(
-      `${baseUrl}/api/updates/check?force=1&includePrereleases=0&platform=linux&arch=arm64`
-    )
+    // Explicit body overrides persisted setting and force: true bypasses cache.
+    const forcedStableRes = await fetch(`${baseUrl}/api/updates/check`, {
+      method: "POST",
+      headers: jsonHeaders,
+      body: JSON.stringify({ force: true, includePrereleases: false, platform: "linux", arch: "arm64" }),
+    })
     expect(forcedStableRes.status).toBe(200)
     const forcedStablePayload = (await forcedStableRes.json()) as UpdateCheckResponse
     expect(forcedStablePayload.cached).toBe(false)
