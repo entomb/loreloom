@@ -203,6 +203,7 @@ export function IdeShell() {
     cancelTurn: handleCancelAgentTurn,
     acceptProposal: acceptProposalRequest,
     rejectProposal: rejectProposalRequest,
+    reportProposalError: handleReportProposalError,
     clearError: handleClearAgentError,
     clearProposalError: handleClearProposalError,
     handleAgentDelta,
@@ -374,17 +375,33 @@ export function IdeShell() {
   const handleAcceptProposal = useCallback(
     async (proposalId: string): Promise<void> => {
       const currentFile = workspaceController.activeFile
-      // Flush unsaved manual edits before applying an accepted AI proposal so sibling edits are never lost.
-      if (currentFile && draftBuffer?.path === currentFile.path && draftBuffer.content !== currentFile.content) {
-        await handleSaveFileAndRefresh(currentFile.path, draftBuffer.content, { expectedHash: currentFile.hash })
-      }
       try {
+        // Flush unsaved manual edits before applying an accepted AI proposal so sibling edits are never lost.
+        if (currentFile && draftBuffer?.path === currentFile.path && draftBuffer.content !== currentFile.content) {
+          try {
+            await handleSaveFileAndRefresh(currentFile.path, draftBuffer.content, { expectedHash: currentFile.hash })
+          } catch (saveError) {
+            const message =
+              saveError instanceof Error
+                ? `Could not save unsaved draft edits before applying proposal: ${saveError.message}`
+                : "Could not save unsaved draft edits before applying proposal."
+            handleReportProposalError(message)
+            throw saveError
+          }
+        }
         await acceptProposalRequest(proposalId)
       } catch {
-        // Error surfaced in ProposalDiffReview banner.
+        setSelectedProposalId(proposalId)
+        setDiffReviewOpen(true)
       }
     },
-    [acceptProposalRequest, draftBuffer, handleSaveFileAndRefresh, workspaceController.activeFile]
+    [
+      acceptProposalRequest,
+      draftBuffer,
+      handleReportProposalError,
+      handleSaveFileAndRefresh,
+      workspaceController.activeFile,
+    ]
   )
 
   const handleRejectProposal = useCallback(
@@ -392,7 +409,8 @@ export function IdeShell() {
       try {
         await rejectProposalRequest(proposalId)
       } catch {
-        // Error surfaced in ProposalDiffReview banner.
+        setSelectedProposalId(proposalId)
+        setDiffReviewOpen(true)
       }
     },
     [rejectProposalRequest]

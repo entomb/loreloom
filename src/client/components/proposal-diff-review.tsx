@@ -408,6 +408,27 @@ export function ProposalDiffReview({
         </div>
       </div>
 
+      {/* Conflict / Action Error Banner (always visible even when collapsed) */}
+      {error ? (
+        <div
+          role="alert"
+          className="flex items-center justify-between gap-2 border-t border-status-error/30 bg-status-error/10 px-3 py-1.5 text-[11px] text-status-error"
+        >
+          <div className="flex min-w-0 items-center gap-1.5">
+            <AlertCircle className="size-3.5 shrink-0" />
+            <span className="break-words">{error}</span>
+          </div>
+          <button
+            type="button"
+            aria-label="Dismiss proposal error"
+            onClick={onClearError}
+            className="shrink-0 rounded p-0.5 hover:bg-status-error/15"
+          >
+            <X className="size-3" />
+          </button>
+        </div>
+      ) : null}
+
       {expanded ? (
         <div className="flex flex-col">
           {/* Multi-Proposal Switcher Strip */}
@@ -497,27 +518,6 @@ export function ProposalDiffReview({
               </Tooltip>
             </div>
           </div>
-
-          {/* Conflict / Action Error Banner */}
-          {error ? (
-            <div
-              role="alert"
-              className="flex items-center justify-between gap-2 border-t border-status-error/30 bg-status-error/10 px-3 py-1.5 text-[11px] text-status-error"
-            >
-              <div className="flex min-w-0 items-center gap-1.5">
-                <AlertCircle className="size-3.5 shrink-0" />
-                <span className="break-words">{error}</span>
-              </div>
-              <button
-                type="button"
-                aria-label="Dismiss proposal error"
-                onClick={onClearError}
-                className="shrink-0 rounded p-0.5 hover:bg-status-error/15"
-              >
-                <X className="size-3" />
-              </button>
-            </div>
-          ) : null}
 
           {/* Diff Code / Prose Canvas */}
           <div className="max-h-72 overflow-y-auto border-t border-border bg-background/85 font-mono text-[11px] leading-relaxed">

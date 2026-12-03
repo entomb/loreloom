@@ -93,6 +93,7 @@ export interface AgentChatController {
   cancelTurn: () => Promise<void>
   acceptProposal: (proposalId: string) => Promise<AcceptProposalResponse>
   rejectProposal: (proposalId: string) => Promise<RejectProposalResponse>
+  reportProposalError: (message: string) => void
   clearError: () => void
   clearProposalError: () => void
   handleAgentDelta: (payload: SseAgentDeltaPayload) => void
@@ -413,6 +414,10 @@ export function useAgentChat(activeFilePath: string | null, options: UseAgentCha
     setError(null)
   }, [])
 
+  const reportProposalError = useCallback((message: string): void => {
+    setProposalError(message)
+  }, [])
+
   const clearProposalError = useCallback((): void => {
     setProposalError(null)
   }, [])
@@ -592,6 +597,7 @@ export function useAgentChat(activeFilePath: string | null, options: UseAgentCha
     cancelTurn,
     acceptProposal,
     rejectProposal,
+    reportProposalError,
     clearError,
     clearProposalError,
     handleAgentDelta,
