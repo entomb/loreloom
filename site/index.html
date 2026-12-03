@@ -1,0 +1,915 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Loreloom — Local-first Markdown writing studio</title>
+    <meta
+      name="description"
+      content="Local-first AI writing studio built around a Blueprint, Draft, and Diff workflow on plain Markdown folders."
+    />
+    <link rel="icon" type="image/png" href="assets/favicon.png" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Newsreader:opsz,wght@6..72,400;6..72,500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="container topbar-inner">
+        <a class="brand" href="#top" aria-label="Loreloom home">
+          <img src="assets/logo.png" alt="" width="24" height="24" />
+          <span>Loreloom</span>
+        </a>
+        <nav class="topnav" aria-label="Primary">
+          <a href="#features">Features</a>
+          <a href="#workflow">Workflow</a>
+          <a href="#download">Download</a>
+          <a class="nav-icon-link" href="https://github.com/entomb/loreloom" target="_blank" rel="noopener noreferrer">
+            <svg class="ui-icon" width="15" height="15" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+              <path
+                d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"
+              />
+            </svg>
+            <span>GitHub</span>
+          </a>
+        </nav>
+      </div>
+    </header>
+
+    <main id="top">
+      <section class="hero" aria-labelledby="hero-title">
+        <svg class="hero-pattern" aria-hidden="true" focusable="false">
+          <defs>
+            <pattern id="loom-twill" width="32" height="32" patternUnits="userSpaceOnUse">
+              <path d="M0 16H32M16 0V32" stroke="#f0f1f4" stroke-width="0.6" stroke-opacity="0.4" fill="none" />
+              <path
+                d="M-8 8L8 -8M0 32L32 0M24 40L40 24"
+                stroke="#f0f1f4"
+                stroke-width="0.75"
+                stroke-opacity="0.6"
+                fill="none"
+              />
+              <circle cx="16" cy="16" r="1.05" fill="#f0f1f4" fill-opacity="0.75" />
+            </pattern>
+          </defs>
+          <rect width="100%" height="100%" fill="url(#loom-twill)" />
+        </svg>
+
+        <svg
+          class="stage-ribbon"
+          viewBox="0 0 1440 580"
+          fill="none"
+          xmlns="http://www.w3.org/2000/svg"
+          aria-hidden="true"
+          focusable="false"
+          preserveAspectRatio="xMidYMin slice"
+        >
+          <defs>
+            <linearGradient id="ribbon-edge-fade" x1="0" y1="0" x2="1440" y2="0" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stop-color="#ffffff" stop-opacity="0" />
+              <stop offset="12%" stop-color="#ffffff" stop-opacity="1" />
+              <stop offset="88%" stop-color="#ffffff" stop-opacity="1" />
+              <stop offset="100%" stop-color="#ffffff" stop-opacity="0" />
+            </linearGradient>
+            <linearGradient id="ribbon-bottom-fade" x1="0" y1="0" x2="0" y2="580" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stop-color="#ffffff" stop-opacity="0.25" />
+              <stop offset="22%" stop-color="#ffffff" stop-opacity="1" />
+              <stop offset="72%" stop-color="#ffffff" stop-opacity="0.88" />
+              <stop offset="100%" stop-color="#ffffff" stop-opacity="0" />
+            </linearGradient>
+            <mask id="stage-ribbon-mask">
+              <rect width="1440" height="580" fill="url(#ribbon-edge-fade)" />
+            </mask>
+            <mask id="stage-ribbon-vertical">
+              <rect width="1440" height="580" fill="url(#ribbon-bottom-fade)" />
+            </mask>
+          </defs>
+
+          <g mask="url(#stage-ribbon-mask)">
+            <g mask="url(#stage-ribbon-vertical)">
+              <!-- Fold shadows tucked behind primary matte strands -->
+              <path
+                d="M-60 284 C 240 100, 530 398, 860 218 C 1105 84, 1300 168, 1500 258 L 1500 314 C 1300 224, 1105 140, 860 274 C 530 454, 240 156, -60 340 Z"
+                fill="#5F8166"
+              />
+              <path
+                d="M-60 326 C 230 176, 555 322, 895 248 C 1145 194, 1320 246, 1500 198 L 1500 250 C 1320 298, 1145 246, 895 300 C 555 374, 230 228, -60 378 Z"
+                fill="#BB7D3C"
+              />
+              <path
+                d="M-60 378 C 280 256, 565 196, 920 314 C 1165 394, 1335 288, 1500 334 L 1500 386 C 1335 340, 1165 446, 920 366 C 565 248, 280 308, -60 430 Z"
+                fill="#A44A35"
+              />
+
+              <!-- Primary 3-strand matte ribbon sweep -->
+              <path
+                d="M-60 258 C 240 74, 530 372, 860 192 C 1105 58, 1300 142, 1500 232 L 1500 280 C 1300 190, 1105 106, 860 240 C 530 420, 240 122, -60 306 Z"
+                fill="#86B08C"
+              />
+              <path
+                d="M-60 304 C 230 154, 555 300, 895 226 C 1145 172, 1320 224, 1500 176 L 1500 222 C 1320 270, 1145 218, 895 272 C 555 346, 230 200, -60 350 Z"
+                fill="#D89D4D"
+              />
+              <path
+                d="M-60 356 C 280 234, 565 174, 920 292 C 1165 372, 1335 266, 1500 312 L 1500 358 C 1335 312, 1165 418, 920 338 C 565 220, 280 280, -60 402 Z"
+                fill="#DC6642"
+              />
+            </g>
+          </g>
+        </svg>
+
+        <div class="container hero-header">
+          <div class="hero-emblem" aria-hidden="true">
+            <img src="assets/logo.png" alt="" width="72" height="72" decoding="sync" />
+          </div>
+          <h1 id="hero-title">Plain Markdown. Structured&nbsp;by&nbsp;you.</h1>
+          <p class="hero-sub">Local writing studio with two-way Blueprints and diff-reviewed AI edits.</p>
+          <div class="hero-actions">
+            <a id="hero-download-btn" class="btn-primary" href="#download">Download</a>
+            <a class="link-quiet" href="https://github.com/entomb/loreloom" target="_blank" rel="noopener noreferrer">
+              <svg class="ui-icon" width="15" height="15" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+                <path
+                  d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"
+                />
+              </svg>
+              <span>GitHub</span>
+              <span aria-hidden="true">↗</span>
+            </a>
+          </div>
+        </div>
+
+        <div class="hero-stage">
+          <div class="container">
+            <figure class="app-frame">
+              <img
+                src="assets/loreloom-studio.png"
+                alt="Loreloom desktop studio displaying Explorer, Blueprint Tree, Split Draft Editor, and Article Chat"
+                width="1440"
+                height="900"
+                decoding="sync"
+              />
+            </figure>
+          </div>
+        </div>
+      </section>
+
+      <section id="features" class="section" aria-labelledby="features-heading">
+        <div class="container narrow">
+          <div class="section-head">
+            <h2 id="features-heading">Built for plain Markdown folders</h2>
+          </div>
+
+          <dl class="feature-ledger">
+            <div class="feature-row">
+              <dt>
+                <svg
+                  class="feature-icon accent-sage"
+                  width="18"
+                  height="18"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.5"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z" />
+                  <polyline points="14 2 14 8 20 8" />
+                  <line x1="8" y1="13" x2="16" y2="13" />
+                  <line x1="8" y1="17" x2="13" y2="17" />
+                </svg>
+                <span>Plain <code>.md</code> folders</span>
+              </dt>
+              <dd>
+                Keep articles frontmatter-free; blueprints, context links, and session IDs live in
+                <code>.loreloom/</code>.
+              </dd>
+            </div>
+            <div class="feature-row">
+              <dt>
+                <svg
+                  class="feature-icon accent-sage"
+                  width="18"
+                  height="18"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.5"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <rect x="3" y="4" width="7" height="16" rx="1.5" />
+                  <path d="M14 7h7" />
+                  <path d="M14 12h5" />
+                  <path d="M14 17h7" />
+                </svg>
+                <span>Two-way Blueprint sync</span>
+              </dt>
+              <dd>Reorder headings in the outline or edit Markdown directly with deterministic section recovery.</dd>
+            </div>
+            <div class="feature-row">
+              <dt>
+                <svg
+                  class="feature-icon accent-terracotta"
+                  width="18"
+                  height="18"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.5"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <circle cx="18" cy="18" r="3" />
+                  <circle cx="6" cy="6" r="3" />
+                  <path d="M13 6h3a2 2 0 0 1 2 2v7" />
+                  <path d="M11 18H8a2 2 0 0 1-2-2V9" />
+                </svg>
+                <span>Diff-reviewed AI edits</span>
+              </dt>
+              <dd>OpenCode and 6 MCP tools surface every rewrite as an explicit accept/reject diff.</dd>
+            </div>
+            <div class="feature-row">
+              <dt>
+                <svg
+                  class="feature-icon accent-ochre"
+                  width="18"
+                  height="18"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.5"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <polyline points="4 17 10 11 4 5" />
+                  <line x1="12" y1="19" x2="20" y2="19" />
+                </svg>
+                <span>Native <code>/de-slop</code> &amp; <code>$skill</code></span>
+              </dt>
+              <dd>
+                Target <code>#section</code> chips, run <code>/de-slop</code> or <code>/tighten</code>, and load
+                <code>SKILL.md</code> or <code>skills.sh</code> skills.
+              </dd>
+            </div>
+            <div class="feature-row">
+              <dt>
+                <svg
+                  class="feature-icon accent-terracotta"
+                  width="18"
+                  height="18"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.5"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
+                  <path d="M3 3v5h5" />
+                  <path d="M12 7v5l3 2" />
+                </svg>
+                <span>Isolated Git history</span>
+              </dt>
+              <dd>
+                Per-article snapshots in <code>GIT_DIR=.loreloom/history.git</code> never collide with your repo's
+                <code>.git</code>.
+              </dd>
+            </div>
+            <div class="feature-row">
+              <dt>
+                <svg
+                  class="feature-icon accent-ochre"
+                  width="18"
+                  height="18"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.5"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <rect x="2" y="4" width="20" height="13" rx="2" />
+                  <path d="M8 21h8" />
+                  <path d="M12 17v4" />
+                </svg>
+                <span>23 themes &amp; WSL desktop</span>
+              </dt>
+              <dd>Pick from 23 Shiki and editorial themes on macOS, Linux, or Windows with WSL.</dd>
+            </div>
+          </dl>
+        </div>
+      </section>
+
+      <section id="workflow" class="section" aria-labelledby="workflow-heading">
+        <div class="container narrow">
+          <div class="section-head">
+            <h2 id="workflow-heading">Blueprint, Draft, Polish</h2>
+          </div>
+
+          <div class="workflow-strip">
+            <article class="workflow-stage stage-sage">
+              <div class="stage-rule" aria-hidden="true"></div>
+              <p class="stage-step">01 / Blueprint</p>
+              <h3>Shape the outline first</h3>
+              <p>
+                Map your argument as nested outline cards synced to Markdown headings. Saved cleanly in
+                <code>&lt;workspace&gt;/.loreloom/</code> without touching your <code>.md</code> files.
+              </p>
+              <p class="stage-meta"><code>.loreloom/articles/&lt;id&gt;.json</code></p>
+            </article>
+
+            <article class="workflow-stage stage-ochre">
+              <div class="stage-rule" aria-hidden="true"></div>
+              <p class="stage-step">02 / Draft</p>
+              <h3>Write side by side</h3>
+              <p>
+                Write in rich or raw Markdown beside your outline. Target any <code>#section</code> chip and invoke
+                <code>$skill</code> instructions right in chat.
+              </p>
+              <p class="stage-meta"><code>#section</code> · <code>$skill</code> · <code>SKILL.md</code></p>
+            </article>
+
+            <article class="workflow-stage stage-terracotta">
+              <div class="stage-rule" aria-hidden="true"></div>
+              <p class="stage-step">03 / Polish &amp; Diff</p>
+              <h3>Review every prose change</h3>
+              <p>
+                Run <code>/de-slop</code> or <code>/tighten</code>; <code>propose_section_edit</code> opens an
+                accept/reject diff while <code>GIT_DIR=.loreloom/history.git</code> tracks snapshots.
+              </p>
+              <p class="stage-meta"><code>propose_section_edit</code> · <code>/de-slop</code></p>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <section id="download" class="section" aria-labelledby="download-heading">
+        <div class="container narrow">
+          <div class="section-head section-head-split">
+            <div>
+              <h2 id="download-heading">Download desktop or run from source</h2>
+              <p id="release-status" class="release-status">
+                Latest installers from
+                <a href="https://github.com/entomb/loreloom/releases/latest" target="_blank" rel="noopener noreferrer"
+                  >GitHub Releases</a
+                >.
+              </p>
+            </div>
+            <a
+              id="release-page-link"
+              class="link-quiet"
+              href="https://github.com/entomb/loreloom/releases/latest"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              <svg
+                class="ui-icon"
+                width="15"
+                height="15"
+                viewBox="0 0 16 16"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.4"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path
+                  d="M2.5 2.5h4.586a1 1 0 0 1 .707.293l5.914 5.914a1 1 0 0 1 0 1.414l-3.586 3.586a1 1 0 0 1-1.414 0L2.793 7.793A1 1 0 0 1 2.5 7.086V2.5Z"
+                />
+                <circle cx="5.75" cy="5.75" r="0.85" fill="currentColor" stroke="none" />
+              </svg>
+              <span>All releases</span>
+              <span aria-hidden="true">↗</span>
+            </a>
+          </div>
+
+          <div class="download-list" id="release-rows">
+            <a
+              class="download-row"
+              data-platform="mac"
+              data-asset-key="mac-dmg"
+              href="https://github.com/entomb/loreloom/releases/latest"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              <span class="download-platform">
+                <svg class="os-icon" width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                  <path
+                    d="M16.365 1.43c0 1.14-.493 2.27-1.177 3.08-.744.9-1.99 1.57-2.987 1.57-.12 0-.23-.02-.3-.03-.01-.06-.04-.22-.04-.39 0-1.15.572-2.27 1.206-2.98.804-.94 2.142-1.64 3.248-1.68.03.13.05.28.05.43zm4.565 15.71c-.03.07-.463 1.58-1.518 3.12-.945 1.34-1.94 2.71-3.43 2.71-1.517 0-1.9-.88-3.63-.88-1.698 0-2.302.91-3.67.91-1.377 0-2.332-1.26-3.428-2.8-1.287-1.82-2.323-4.63-2.323-7.28 0-4.28 2.797-6.55 5.552-6.55 1.448 0 2.675.95 3.6.95.865 0 2.222-1.01 3.902-1.01.613 0 2.886.06 4.374 2.19-.13.09-2.383 1.37-2.383 4.19 0 3.26 2.854 4.42 2.955 4.45z"
+                  />
+                </svg>
+                <span class="download-name">macOS</span>
+              </span>
+              <span class="download-arch">Apple Silicon · arm64</span>
+              <span class="download-ext">
+                <span class="ext-pill">.dmg</span>
+                <svg
+                  class="download-arrow"
+                  width="15"
+                  height="15"
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.5"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M8 2.5v8.25" />
+                  <path d="m4.5 7.5 3.5 3.5 3.5-3.5" />
+                  <path d="M3 13.5h10" />
+                </svg>
+              </span>
+            </a>
+
+            <a
+              class="download-row"
+              data-platform="win"
+              data-asset-key="win-setup"
+              href="https://github.com/entomb/loreloom/releases/latest"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              <span class="download-platform">
+                <svg class="os-icon" width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                  <path
+                    d="M3 5.5 11.2 4.3v7.2H3V5.5Zm9.4-1.4L21 2.8v8.7h-8.6V4.1ZM3 12.6h8.2v7.1L3 18.5v-5.9Zm9.4 0H21v8.6l-8.6-1.3v-7.3Z"
+                  />
+                </svg>
+                <span class="download-name">Windows Installer</span>
+              </span>
+              <span class="download-arch">x64 setup</span>
+              <span class="download-ext">
+                <span class="ext-pill">.exe</span>
+                <svg
+                  class="download-arrow"
+                  width="15"
+                  height="15"
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.5"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M8 2.5v8.25" />
+                  <path d="m4.5 7.5 3.5 3.5 3.5-3.5" />
+                  <path d="M3 13.5h10" />
+                </svg>
+              </span>
+            </a>
+
+            <a
+              class="download-row"
+              data-platform="win-portable"
+              data-asset-key="win-portable"
+              href="https://github.com/entomb/loreloom/releases/latest"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              <span class="download-platform">
+                <svg class="os-icon" width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                  <path
+                    d="M3 5.5 11.2 4.3v7.2H3V5.5Zm9.4-1.4L21 2.8v8.7h-8.6V4.1ZM3 12.6h8.2v7.1L3 18.5v-5.9Zm9.4 0H21v8.6l-8.6-1.3v-7.3Z"
+                  />
+                </svg>
+                <span class="download-name">Windows Portable</span>
+              </span>
+              <span class="download-arch">x64 standalone</span>
+              <span class="download-ext">
+                <span class="ext-pill">.exe</span>
+                <svg
+                  class="download-arrow"
+                  width="15"
+                  height="15"
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.5"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M8 2.5v8.25" />
+                  <path d="m4.5 7.5 3.5 3.5 3.5-3.5" />
+                  <path d="M3 13.5h10" />
+                </svg>
+              </span>
+            </a>
+
+            <a
+              class="download-row"
+              data-platform="linux"
+              data-asset-key="linux-deb-amd64"
+              href="https://github.com/entomb/loreloom/releases/latest"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              <span class="download-platform">
+                <svg
+                  class="os-icon"
+                  width="18"
+                  height="18"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.5"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path
+                    d="M12 2.5c-2.6 0-4.2 1.8-4.2 4.5 0 1.4.4 2.5.4 3.4 0 1.4-1.8 3.2-1.8 5.6 0 2.5 1.8 4.4 5.6 4.4s5.6-1.9 5.6-4.4c0-2.4-1.8-4.2-1.8-5.6 0-.9.4-2 .4-3.4 0-2.7-1.6-4.5-4.2-4.5Z"
+                  />
+                  <path d="M9.6 8.3c.7.5 1.5.7 2.4.7s1.7-.2 2.4-.7" />
+                  <circle cx="10.2" cy="6.2" r="0.6" fill="currentColor" stroke="none" />
+                  <circle cx="13.8" cy="6.2" r="0.6" fill="currentColor" stroke="none" />
+                  <path d="M7.5 20.8c1 .7 2.1.7 3 .2" />
+                  <path d="M16.5 20.8c-1 .7-2.1.7-3 .2" />
+                </svg>
+                <span class="download-name">Linux (Debian / Ubuntu)</span>
+              </span>
+              <span class="download-arch">amd64 package</span>
+              <span class="download-ext">
+                <span class="ext-pill">.deb</span>
+                <svg
+                  class="download-arrow"
+                  width="15"
+                  height="15"
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.5"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M8 2.5v8.25" />
+                  <path d="m4.5 7.5 3.5 3.5 3.5-3.5" />
+                  <path d="M3 13.5h10" />
+                </svg>
+              </span>
+            </a>
+
+            <a
+              class="download-row"
+              data-platform="linux-arm64"
+              data-asset-key="linux-deb-arm64"
+              href="https://github.com/entomb/loreloom/releases/latest"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              <span class="download-platform">
+                <svg
+                  class="os-icon"
+                  width="18"
+                  height="18"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.5"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path
+                    d="M12 2.5c-2.6 0-4.2 1.8-4.2 4.5 0 1.4.4 2.5.4 3.4 0 1.4-1.8 3.2-1.8 5.6 0 2.5 1.8 4.4 5.6 4.4s5.6-1.9 5.6-4.4c0-2.4-1.8-4.2-1.8-5.6 0-.9.4-2 .4-3.4 0-2.7-1.6-4.5-4.2-4.5Z"
+                  />
+                  <path d="M9.6 8.3c.7.5 1.5.7 2.4.7s1.7-.2 2.4-.7" />
+                  <circle cx="10.2" cy="6.2" r="0.6" fill="currentColor" stroke="none" />
+                  <circle cx="13.8" cy="6.2" r="0.6" fill="currentColor" stroke="none" />
+                  <path d="M7.5 20.8c1 .7 2.1.7 3 .2" />
+                  <path d="M16.5 20.8c-1 .7-2.1.7-3 .2" />
+                </svg>
+                <span class="download-name">Linux (Debian / Ubuntu)</span>
+              </span>
+              <span class="download-arch">arm64 package</span>
+              <span class="download-ext">
+                <span class="ext-pill">.deb</span>
+                <svg
+                  class="download-arrow"
+                  width="15"
+                  height="15"
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.5"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M8 2.5v8.25" />
+                  <path d="m4.5 7.5 3.5 3.5 3.5-3.5" />
+                  <path d="M3 13.5h10" />
+                </svg>
+              </span>
+            </a>
+
+            <a
+              class="download-row"
+              data-platform="linux-appimage"
+              data-asset-key="linux-appimage"
+              href="https://github.com/entomb/loreloom/releases/latest"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              <span class="download-platform">
+                <svg
+                  class="os-icon"
+                  width="18"
+                  height="18"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.5"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path
+                    d="M12 2.5c-2.6 0-4.2 1.8-4.2 4.5 0 1.4.4 2.5.4 3.4 0 1.4-1.8 3.2-1.8 5.6 0 2.5 1.8 4.4 5.6 4.4s5.6-1.9 5.6-4.4c0-2.4-1.8-4.2-1.8-5.6 0-.9.4-2 .4-3.4 0-2.7-1.6-4.5-4.2-4.5Z"
+                  />
+                  <path d="M9.6 8.3c.7.5 1.5.7 2.4.7s1.7-.2 2.4-.7" />
+                  <circle cx="10.2" cy="6.2" r="0.6" fill="currentColor" stroke="none" />
+                  <circle cx="13.8" cy="6.2" r="0.6" fill="currentColor" stroke="none" />
+                  <path d="M7.5 20.8c1 .7 2.1.7 3 .2" />
+                  <path d="M16.5 20.8c-1 .7-2.1.7-3 .2" />
+                </svg>
+                <span class="download-name">Linux (Universal)</span>
+              </span>
+              <span class="download-arch">x86_64 AppImage</span>
+              <span class="download-ext">
+                <span class="ext-pill">.AppImage</span>
+                <svg
+                  class="download-arrow"
+                  width="15"
+                  height="15"
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.5"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M8 2.5v8.25" />
+                  <path d="m4.5 7.5 3.5 3.5 3.5-3.5" />
+                  <path d="M3 13.5h10" />
+                </svg>
+              </span>
+            </a>
+          </div>
+
+          <div class="quickstart">
+            <div class="quickstart-head">
+              <span>Quick start from source · Node 22+ &amp; Git</span>
+              <button id="copy-quickstart" class="copy-btn" type="button">Copy</button>
+            </div>
+            <pre><code id="quickstart-code">git clone https://github.com/entomb/loreloom.git
+cd loreloom
+npm install
+npm run dev</code></pre>
+            <span id="copy-status" class="sr-only" aria-live="polite"></span>
+          </div>
+        </div>
+      </section>
+
+      <section id="notes" class="section section-notes" aria-labelledby="notes-heading">
+        <div class="container narrow">
+          <div class="section-head">
+            <h2 id="notes-heading">Technical FAQ</h2>
+          </div>
+
+          <div class="faq-accordion">
+            <details class="faq-item">
+              <summary class="faq-trigger">
+                <span>Does Loreloom modify my Markdown files?</span>
+                <svg
+                  class="faq-chevron"
+                  width="16"
+                  height="16"
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.5"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="m4 6 4 4 4-4" />
+                </svg>
+              </summary>
+              <div class="faq-panel">
+                <p>
+                  Only when you edit directly or accept an AI diff. Blueprints, context links, section anchors, and
+                  OpenCode session IDs are stored separately inside <code>&lt;workspace&gt;/.loreloom/</code> so your
+                  <code>.md</code> files stay clean and frontmatter-free.
+                </p>
+              </div>
+            </details>
+
+            <details class="faq-item">
+              <summary class="faq-trigger">
+                <span>Do I need OpenCode installed to use Loreloom?</span>
+                <svg
+                  class="faq-chevron"
+                  width="16"
+                  height="16"
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.5"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="m4 6 4 4 4-4" />
+                </svg>
+              </summary>
+              <div class="faq-panel">
+                <p>
+                  No. Writing, two-way Blueprint sync, isolated revision history, and all 23 themes work offline without
+                  an AI runtime. Installing the OpenCode CLI enables Article Chat, <code>/de-slop</code>, and
+                  diff-reviewed MCP edit proposals.
+                </p>
+              </div>
+            </details>
+
+            <details class="faq-item">
+              <summary class="faq-trigger">
+                <span>Will revision history conflict with my existing Git repository?</span>
+                <svg
+                  class="faq-chevron"
+                  width="16"
+                  height="16"
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.5"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="m4 6 4 4 4-4" />
+                </svg>
+              </summary>
+              <div class="faq-panel">
+                <p>
+                  No. Article snapshots run with <code>GIT_DIR=.loreloom/history.git</code> and
+                  <code>GIT_WORK_TREE=&lt;workspace&gt;</code>, excluding <code>.loreloom/</code> and
+                  <code>.git/</code>, so your project repository's branches and staging area remain untouched.
+                </p>
+              </div>
+            </details>
+
+            <details class="faq-item">
+              <summary class="faq-trigger">
+                <span>How does Windows Local and WSL mode work?</span>
+                <svg
+                  class="faq-chevron"
+                  width="16"
+                  height="16"
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.5"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="m4 6 4 4 4-4" />
+                </svg>
+              </summary>
+              <div class="faq-panel">
+                <p>
+                  The Windows desktop app can run its local server natively on Windows or launch inside any installed
+                  WSL distribution via <code>wsl.exe</code>, switchable directly from the status bar.
+                </p>
+              </div>
+            </details>
+
+            <details class="faq-item">
+              <summary class="faq-trigger">
+                <span>How is Loreloom licensed?</span>
+                <svg
+                  class="faq-chevron"
+                  width="16"
+                  height="16"
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.5"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="m4 6 4 4 4-4" />
+                </svg>
+              </summary>
+              <div class="faq-panel">
+                <p>
+                  Loreloom is open-source software released under the
+                  <a
+                    href="https://github.com/entomb/loreloom/blob/main/LICENSE"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    >MIT License</a
+                  >. You can inspect the source, build locally, and distribute modified versions under the license
+                  terms.
+                </p>
+              </div>
+            </details>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <div class="tri-rule" aria-hidden="true">
+      <span class="tri-sage"></span>
+      <span class="tri-ochre"></span>
+      <span class="tri-terracotta"></span>
+    </div>
+
+    <footer class="footer">
+      <div class="container narrow footer-inner">
+        <div class="footer-meta">
+          <a class="footer-brand" href="#top">
+            <img src="assets/logo.png" alt="" width="20" height="20" />
+            <span>Loreloom</span>
+          </a>
+          <span class="footer-sep" aria-hidden="true">·</span>
+          <a
+            class="footer-license"
+            href="https://github.com/entomb/loreloom/blob/main/LICENSE"
+            target="_blank"
+            rel="noopener noreferrer"
+            >MIT License</a
+          >
+        </div>
+        <div class="footer-links">
+          <a href="https://github.com/entomb/loreloom" target="_blank" rel="noopener noreferrer">
+            <svg class="ui-icon" width="15" height="15" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+              <path
+                d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"
+              />
+            </svg>
+            <span>GitHub</span>
+          </a>
+          <a href="https://github.com/entomb/loreloom/releases" target="_blank" rel="noopener noreferrer">
+            <svg
+              class="ui-icon"
+              width="15"
+              height="15"
+              viewBox="0 0 16 16"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.4"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <path
+                d="M2.5 2.5h4.586a1 1 0 0 1 .707.293l5.914 5.914a1 1 0 0 1 0 1.414l-3.586 3.586a1 1 0 0 1-1.414 0L2.793 7.793A1 1 0 0 1 2.5 7.086V2.5Z"
+              />
+              <circle cx="5.75" cy="5.75" r="0.85" fill="currentColor" stroke="none" />
+            </svg>
+            <span>Releases</span>
+          </a>
+          <a href="https://github.com/entomb/loreloom/issues" target="_blank" rel="noopener noreferrer">
+            <svg
+              class="ui-icon"
+              width="15"
+              height="15"
+              viewBox="0 0 16 16"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.4"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <circle cx="8" cy="8" r="6" />
+              <circle cx="8" cy="8" r="1.25" fill="currentColor" stroke="none" />
+            </svg>
+            <span>Issues</span>
+          </a>
+        </div>
+      </div>
+    </footer>
+
+    <script src="main.js" defer></script>
+  </body>
+</html>
