@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import { diffLines, diffWordsWithSpace } from "diff"
 import type { Change } from "diff"
 import {
@@ -14,19 +14,20 @@ import {
   X,
 } from "lucide-react"
 import type { ArticleSidecarResponse } from "@shared/api-contracts"
-import type { EditProposal } from "@shared/domain-types"
+import type { DefaultDiffLayout, EditProposal } from "@shared/domain-types"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Tooltip } from "@/components/ui/tooltip"
 import { cn } from "@/lib/utils"
 
-type DiffViewMode = "unified" | "split"
+type DiffViewMode = DefaultDiffLayout
 
 export interface ProposalDiffReviewProps {
   proposals: EditProposal[]
   article: ArticleSidecarResponse | null
   selectedProposalId: string | null
   expanded: boolean
+  defaultLayout?: DefaultDiffLayout
   processingProposalId: string | null
   error: string | null
   onExpandedChange: (expanded: boolean) => void
@@ -251,8 +252,8 @@ function renderWordHighlightedLine(parts: Change[], side: "remove" | "add") {
         className={cn(
           isEmphasized &&
             (side === "remove"
-              ? "rounded-[2px] bg-status-error/25 text-foreground"
-              : "rounded-[2px] bg-status-ok/25 text-foreground")
+              ? "rounded-[2px] loreloom-diff-remove-word text-foreground"
+              : "rounded-[2px] loreloom-diff-add-word text-foreground")
         )}
       >
         {part.value}
@@ -270,6 +271,7 @@ export function ProposalDiffReview({
   article,
   selectedProposalId,
   expanded,
+  defaultLayout = "unified",
   processingProposalId,
   error,
   onExpandedChange,
@@ -279,7 +281,15 @@ export function ProposalDiffReview({
   onReviseProposal,
   onClearError,
 }: ProposalDiffReviewProps) {
-  const [viewMode, setViewMode] = useState<DiffViewMode>("unified")
+  const [viewMode, setViewMode] = useState<DiffViewMode>(defaultLayout)
+  const prevDefaultLayoutRef = useRef<DiffViewMode>(defaultLayout)
+
+  useEffect(() => {
+    if (prevDefaultLayoutRef.current !== defaultLayout) {
+      prevDefaultLayoutRef.current = defaultLayout
+      setViewMode(defaultLayout)
+    }
+  }, [defaultLayout])
 
   const pendingProposals = useMemo(() => proposals.filter(item => item.status === "pending"), [proposals])
 
@@ -528,8 +538,8 @@ export function ProposalDiffReview({
                     key={row.key}
                     className={cn(
                       "flex items-stretch",
-                      row.kind === "add" && "bg-status-ok/12",
-                      row.kind === "remove" && "bg-status-error/12"
+                      row.kind === "add" && "loreloom-diff-add",
+                      row.kind === "remove" && "loreloom-diff-remove"
                     )}
                   >
                     <span className="w-8 shrink-0 select-none border-r border-border/50 px-1.5 py-0.5 text-right text-[10px] text-muted-foreground/70">
@@ -574,7 +584,7 @@ export function ProposalDiffReview({
                     <div
                       className={cn(
                         "flex min-w-0 items-stretch",
-                        row.left.kind === "remove" && "bg-status-error/12",
+                        row.left.kind === "remove" && "loreloom-diff-remove",
                         row.left.kind === "empty" && "bg-muted/35"
                       )}
                     >
@@ -590,7 +600,7 @@ export function ProposalDiffReview({
                     <div
                       className={cn(
                         "flex min-w-0 items-stretch",
-                        row.right.kind === "add" && "bg-status-ok/12",
+                        row.right.kind === "add" && "loreloom-diff-add",
                         row.right.kind === "empty" && "bg-muted/35"
                       )}
                     >

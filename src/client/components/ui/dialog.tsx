@@ -6,11 +6,18 @@ export const Dialog = BaseDialog.Root
 export const DialogTrigger = BaseDialog.Trigger
 export const DialogClose = BaseDialog.Close
 
-export function DialogContent({ className, children, ...props }: ComponentProps<typeof BaseDialog.Popup>) {
+export function DialogContent({
+  className,
+  viewportClassName,
+  children,
+  ...props
+}: ComponentProps<typeof BaseDialog.Popup> & { viewportClassName?: string }) {
   return (
     <BaseDialog.Portal>
       <BaseDialog.Backdrop className="fixed inset-0 z-50 bg-black/55 backdrop-blur-[2px] transition-opacity duration-150 data-[starting-style]:opacity-0 data-[ending-style]:opacity-0" />
-      <BaseDialog.Viewport className="fixed inset-0 z-50 flex items-start justify-center p-4 pt-[14vh]">
+      <BaseDialog.Viewport
+        className={cn("fixed inset-0 z-50 flex items-start justify-center p-4 pt-[14vh]", viewportClassName)}
+      >
         <BaseDialog.Popup
           className={cn(
             "w-full max-w-lg overflow-hidden rounded-lg border border-border-strong bg-surface text-foreground shadow-2xl outline-none transition-all duration-150",

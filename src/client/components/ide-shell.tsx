@@ -3,6 +3,7 @@ import {
   Check,
   ChevronDown,
   Command as CommandIcon,
+  Cpu,
   FolderOpen,
   History,
   Maximize2,
@@ -10,6 +11,7 @@ import {
   Moon,
   PanelLeft,
   PanelRight,
+  Settings,
   Sparkles,
   Sun,
 } from "lucide-react"
@@ -21,7 +23,7 @@ import type {
   SseProposalUpdatedPayload,
   SseWorkspaceChangedPayload,
 } from "@shared/api-contracts"
-import type { BlueprintNode, ChatTarget, EditProposal } from "@shared/domain-types"
+import type { BlueprintNode, ChatTarget, EditProposal, ThemeId } from "@shared/domain-types"
 import { ActivityRail } from "@/components/activity-rail"
 import type { SidebarView } from "@/components/activity-rail"
 import type { BlueprintGenerationNode } from "@/components/blueprint-tree"
@@ -34,6 +36,9 @@ import { ExplorerPane } from "@/components/explorer-pane"
 import { HistoryDrawer } from "@/components/history-drawer"
 import { SearchPane } from "@/components/search-pane"
 import type { SearchMatchSelection } from "@/components/search-pane"
+import { SettingsModal } from "@/components/settings-modal"
+import type { SettingsSection } from "@/components/settings-modal"
+import { ThemeQuickPicker } from "@/components/theme-quick-picker"
 import { WorkspacePane } from "@/components/workspace-pane"
 import type { WorkspaceTab } from "@/components/workspace-pane"
 import { WorkspacePickerModal } from "@/components/workspace-picker-modal"
@@ -44,9 +49,10 @@ import { useAgentChat } from "@/hooks/use-agent-chat"
 import { useArticle } from "@/hooks/use-article"
 import { useHistory } from "@/hooks/use-history"
 import { useServerStatus } from "@/hooks/use-server-status"
-import { useTheme } from "@/hooks/use-theme"
+import { useSettings } from "@/hooks/use-settings"
 import { useWorkspace } from "@/hooks/use-workspace"
 import { copyArticleHtml, copyCleanMarkdown, copyTextToClipboard, downloadMarkdownFile } from "@/lib/export-article"
+import { getThemeDefinition } from "@/lib/themes"
 import { cn } from "@/lib/utils"
 
 const DEFAULT_LAYOUT = {
@@ -147,8 +153,17 @@ function buildSmoothTransitionsPrompt(orderedNodes: readonly BlueprintGeneration
  * Zen Focus Mode, article export actions, interactive status bar, and keyboard shortcuts.
  */
 export function IdeShell() {
-  const { theme, toggleTheme } = useTheme()
   const workspaceController = useWorkspace()
+  const settingsController = useSettings({ workspacePath: workspaceController.workspace?.path ?? null })
+  const {
+    settings,
+    setTheme: setStudioTheme,
+    toggleThemeMode,
+    updateSettings: handleUpdateSettings,
+    resetSettings: resetStudioSettings,
+    clearError: handleClearSettingsError,
+  } = settingsController
+  const activeThemeDef = getThemeDefinition(settings.theme)
   const articleController = useArticle(workspaceController.activeFilePath)
   const {
     handleWorkspaceChanged: handleWorkspaceSseChanged,
@@ -208,12 +223,25 @@ export function IdeShell() {
     [handleRefreshArticle, handleWorkspaceSseChanged]
   )
 
-  const [activeTab, setActiveTab] = useState<WorkspaceTab>("draft")
+  const [manualTab, setManualTab] = useState<WorkspaceTab | null>(null)
+  const activeTab: WorkspaceTab = manualTab ?? settings.editor.defaultView
+  const setActiveTab = useCallback(
+    (next: WorkspaceTab | ((current: WorkspaceTab) => WorkspaceTab)): void => {
+      setManualTab(prev => {
+        const current = prev ?? settings.editor.defaultView
+        return typeof next === "function" ? next(current) : next
+      })
+    },
+    [settings.editor.defaultView]
+  )
+
   const [sidebarView, setSidebarView] = useState<SidebarView>("explorer")
   const [searchFocusNonce, setSearchFocusNonce] = useState(0)
   const [externalJumpTarget, setExternalJumpTarget] = useState<DraftJumpTarget | null>(null)
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [paletteMode, setPaletteMode] = useState<PaletteMode>("commands")
+  const [settingsOpen, setSettingsOpen] = useState(false)
+  const [settingsSection, setSettingsSection] = useState<SettingsSection>("appearance")
   const [pickerOpen, setPickerOpen] = useState(false)
   const [historyOpen, setHistoryOpen] = useState(false)
   const [isZenMode, setIsZenMode] = useState(false)
@@ -299,6 +327,7 @@ export function IdeShell() {
   } = historyController
 
   const agentChatController = useAgentChat(workspaceController.activeFilePath, {
+    defaultModelOverride: settings.agent.defaultModel,
     onProposalAccepted: handleProposalAccepted,
     onProposalCreated: handleProposalCreatedNotice,
   })
@@ -307,6 +336,7 @@ export function IdeShell() {
     setTarget: handleSetChatTarget,
     resetTarget: handleResetChatTarget,
     refreshStatus: handleRefreshAgentStatus,
+    reconnectAgent: handleReconnectAgent,
     sendMessage: handleSendAgentMessage,
     cancelTurn: handleCancelAgentTurn,
     acceptProposal: acceptProposalRequest,
@@ -376,6 +406,7 @@ export function IdeShell() {
     onWorkspaceChanged: handleWorkspaceChanged,
     onArticleUpdated: handleArticleUpdated,
     onHistoryUpdated: handleHistoryUpdated,
+    onSettingsUpdated: settingsController.handleSettingsUpdated,
     onAgentDelta: handleAgentDelta,
     onAgentTool: handleAgentTool,
     onAgentStatus: handleAgentStatus,
@@ -534,9 +565,23 @@ export function IdeShell() {
     }
   }, [chatPanelRef, explorerPanelRef, isChatCollapsed, isExplorerCollapsed, isZenMode])
 
-  const handleOpenSettings = useCallback((): void => {
-    showToast("Settings & Theme Studio — coming in the next update")
-  }, [showToast])
+  const handleOpenSettings = useCallback((section: SettingsSection = "appearance"): void => {
+    setSettingsSection(section)
+    setSettingsOpen(true)
+  }, [])
+
+  const handleSelectTheme = useCallback(
+    (themeId: ThemeId): void => {
+      void setStudioTheme(themeId)
+    },
+    [setStudioTheme]
+  )
+
+  const handleToggleThemeMode = useCallback((): void => {
+    void toggleThemeMode()
+  }, [toggleThemeMode])
+
+  const handleResetSettings = useCallback(() => resetStudioSettings("all"), [resetStudioSettings])
 
   const openCommandPalette = useCallback((mode: PaletteMode): void => {
     setPaletteMode(mode)
@@ -603,7 +648,10 @@ export function IdeShell() {
     setIsSavingBeforeClose(true)
     try {
       if (draftBuffer?.path === activeFile.path && draftBuffer.content !== activeFile.content) {
-        await handleSaveFileAndRefresh(activeFile.path, draftBuffer.content, { expectedHash: activeFile.hash })
+        await handleSaveFileAndRefresh(activeFile.path, draftBuffer.content, {
+          expectedHash: activeFile.hash,
+          saveSource: "manual",
+        })
       }
       const action = pendingCloseAction
       setPendingCloseAction(null)
@@ -704,7 +752,7 @@ export function IdeShell() {
         nonce: Date.now() * 1000 + (jumpNonceRef.current % 1000),
       })
     },
-    [activeTab, workspaceController]
+    [activeTab, setActiveTab, workspaceController]
   )
 
   const handleTargetNodeInChat = useCallback(
@@ -865,7 +913,7 @@ export function IdeShell() {
       setActiveTab(current => (current === "blueprint" ? "draft" : current))
       await workspaceController.selectFile(filePath)
     },
-    [workspaceController]
+    [setActiveTab, workspaceController]
   )
 
   const handleCreateFile = useCallback(
@@ -873,7 +921,7 @@ export function IdeShell() {
       await workspaceController.createFile(filePath)
       setActiveTab("draft")
     },
-    [workspaceController]
+    [setActiveTab, workspaceController]
   )
 
   useEffect(() => {
@@ -917,7 +965,24 @@ export function IdeShell() {
 
       if (key === "," && !event.shiftKey) {
         event.preventDefault()
-        handleOpenSettings()
+        setSettingsOpen(open => {
+          if (!open) {
+            setSettingsSection("appearance")
+          }
+          return !open
+        })
+        return
+      }
+
+      if ((key === "1" || key === "2" || key === "3") && !event.shiftKey) {
+        event.preventDefault()
+        if (key === "1") {
+          setActiveTab("blueprint")
+        } else if (key === "2") {
+          setActiveTab("split")
+        } else {
+          setActiveTab("draft")
+        }
         return
       }
 
@@ -968,11 +1033,11 @@ export function IdeShell() {
   }, [
     handleCloseTab,
     handleOpenSearch,
-    handleOpenSettings,
     handleToggleZenMode,
     openCommandPalette,
     paletteMode,
     paletteOpen,
+    setActiveTab,
     toggleChat,
     toggleExplorer,
     toggleHistory,
@@ -1096,9 +1161,32 @@ export function IdeShell() {
                 </Button>
               </Tooltip>
 
-              <Tooltip content={theme === "dark" ? "Switch to Light Theme" : "Switch to Dark Theme"}>
-                <Button variant="ghost" size="icon" aria-label="Toggle color theme" onClick={toggleTheme}>
-                  {theme === "dark" ? <Sun className="size-3.5" /> : <Moon className="size-3.5" />}
+              <ThemeQuickPicker
+                activeTheme={settings.theme}
+                onSelectTheme={handleSelectTheme}
+                onOpenThemeStudio={() => handleOpenSettings("appearance")}
+                tooltip={`Theme: ${activeThemeDef.name}`}
+                tooltipSide="bottom"
+                side="bottom"
+                align="end"
+                triggerLabel="Switch color theme"
+                triggerClassName="relative inline-flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors outline-none hover:bg-surface-hover hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring"
+              >
+                {activeThemeDef.mode === "dark" ? (
+                  <Moon className="size-3.5" />
+                ) : (
+                  <Sun className="size-3.5 text-accent-warm" />
+                )}
+              </ThemeQuickPicker>
+
+              <Tooltip content="Studio Settings (⌘,)">
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  aria-label="Open Studio Settings"
+                  onClick={() => handleOpenSettings("appearance")}
+                >
+                  <Settings className="size-3.5" />
                 </Button>
               </Tooltip>
             </div>
@@ -1114,12 +1202,12 @@ export function IdeShell() {
               isHistoryOpen={historyOpen}
               hasActiveFile={Boolean(workspaceController.activeFilePath)}
               isZenMode={isZenMode}
-              theme={theme}
+              activeTheme={settings.theme}
               onSelectSidebarView={handleSelectSidebarView}
               onToggleHistory={toggleHistory}
               onToggleZenMode={handleToggleZenMode}
-              onToggleTheme={toggleTheme}
-              onOpenSettings={handleOpenSettings}
+              onSelectTheme={handleSelectTheme}
+              onOpenSettings={() => handleOpenSettings("appearance")}
             />
           ) : null}
 
@@ -1235,6 +1323,10 @@ export function IdeShell() {
                   onTargetSelection={handleTargetSelection}
                   isHistoryOpen={historyOpen}
                   forceSyncNonce={forceSyncNonce}
+                  autosaveEnabled={settings.editor.autosaveEnabled}
+                  autosaveDelayMs={settings.editor.autosaveDelayMs}
+                  showSourceLineNumbers={settings.editor.showSourceLineNumbers}
+                  defaultDiffLayout={settings.editor.defaultDiffLayout}
                   onToggleHistory={toggleHistory}
                   onDraftContentReport={handleDraftContentReport}
                 />
@@ -1396,18 +1488,41 @@ export function IdeShell() {
                 </button>
               </Tooltip>
 
-              <span className="hidden text-border-strong md:inline">|</span>
-
-              <Tooltip content={theme === "dark" ? "Switch to Light Theme" : "Switch to Dark Theme"} side="top">
+              <Tooltip content="Open AI & OpenCode Provider Settings" side="top">
                 <button
                   type="button"
-                  onClick={toggleTheme}
-                  className="hidden items-center gap-1 rounded px-1.5 py-0.5 capitalize transition-colors hover:bg-surface-hover hover:text-foreground md:inline-flex"
+                  onClick={() => handleOpenSettings("ai")}
+                  className="hidden items-center gap-1 rounded px-1.5 py-0.5 transition-colors hover:bg-surface-hover hover:text-foreground lg:inline-flex"
                 >
-                  {theme === "dark" ? <Moon className="size-2.5" /> : <Sun className="size-2.5 text-accent-warm" />}
-                  <span>{theme}</span>
+                  <Cpu className="size-2.5 text-muted-foreground" />
+                  <span>
+                    {agentChatController.agentStatus?.providers.length
+                      ? `${agentChatController.agentStatus.providers.length} ${agentChatController.agentStatus.providers.length === 1 ? "provider" : "providers"}`
+                      : "Providers"}
+                  </span>
                 </button>
               </Tooltip>
+
+              <span className="hidden text-border-strong md:inline">|</span>
+
+              <ThemeQuickPicker
+                activeTheme={settings.theme}
+                onSelectTheme={handleSelectTheme}
+                onOpenThemeStudio={() => handleOpenSettings("appearance")}
+                tooltip={`Theme: ${activeThemeDef.name} (Click to switch)`}
+                tooltipSide="top"
+                side="top"
+                align="end"
+                triggerLabel="Switch color theme"
+                triggerClassName="hidden items-center gap-1.5 rounded px-1.5 py-0.5 transition-colors outline-none hover:bg-surface-hover hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring md:inline-flex"
+              >
+                <span
+                  aria-hidden="true"
+                  className="size-2 shrink-0 rounded-full border border-border-strong"
+                  style={{ backgroundColor: activeThemeDef.swatches.accent }}
+                />
+                <span>{activeThemeDef.name}</span>
+              </ThemeQuickPicker>
 
               <Tooltip content="Enter Zen Focus Mode (⇧⌘Z)" side="top">
                 <button
@@ -1493,7 +1608,7 @@ export function IdeShell() {
           mode={paletteMode}
           onOpenChange={setPaletteOpen}
           onModeChange={setPaletteMode}
-          theme={theme}
+          activeTheme={settings.theme}
           isExplorerCollapsed={isExplorerCollapsed}
           isChatCollapsed={isChatCollapsed}
           isHistoryOpen={historyOpen}
@@ -1521,10 +1636,30 @@ export function IdeShell() {
           onDownloadMarkdown={handleDownloadMarkdown}
           onOpenSettings={handleOpenSettings}
           onResetLayout={resetLayout}
-          onToggleTheme={toggleTheme}
+          onSelectTheme={handleSelectTheme}
+          onToggleThemeMode={handleToggleThemeMode}
           onOpenWorkspacePicker={() => setPickerOpen(true)}
           onOpenRecentWorkspace={handleOpenWorkspace}
           onSelectFile={handleSelectFile}
+        />
+
+        <SettingsModal
+          open={settingsOpen}
+          initialSection={settingsSection}
+          onOpenChange={setSettingsOpen}
+          settings={settings}
+          isSaving={settingsController.isSaving}
+          error={settingsController.error}
+          globalSettingsPath={settingsController.globalSettingsPath}
+          workspaceSettingsPath={settingsController.workspaceSettingsPath}
+          hasWorkspaceOverrides={settingsController.hasWorkspaceOverrides}
+          agentStatus={agentChatController.agentStatus}
+          isLoadingAgentStatus={agentChatController.isLoadingStatus}
+          isReconnectingAgent={agentChatController.isReconnecting}
+          onUpdateSettings={handleUpdateSettings}
+          onResetSettings={handleResetSettings}
+          onReconnectAgent={handleReconnectAgent}
+          onClearError={handleClearSettingsError}
         />
 
         <HistoryDrawer

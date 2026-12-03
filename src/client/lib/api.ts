@@ -28,8 +28,10 @@ import type {
   RejectProposalResponse,
   ReorderDraftRequest,
   ReorderDraftResponse,
+  ResetSettingsRequest,
   SendChatRequest,
   SendChatResponse,
+  SettingsResponse,
   SseAgentDeltaPayload,
   SseAgentMessagePayload,
   SseAgentStatusPayload,
@@ -40,9 +42,11 @@ import type {
   SseHistoryUpdatedPayload,
   SseProposalCreatedPayload,
   SseProposalUpdatedPayload,
+  SseSettingsUpdatedPayload,
   SseWorkspaceChangedPayload,
   UpdateArticleBlueprintRequest,
   UpdateArticleContextRequest,
+  UpdateSettingsRequest,
   WorkspaceFileResponse,
   WorkspaceSearchResponse,
   WorkspaceStateResponse,
@@ -63,6 +67,7 @@ export class FileConflictApiError extends Error {
 
 export interface WriteFileApiOptions {
   expectedHash?: string
+  saveSource?: "manual" | "autosave"
 }
 
 export interface EventSubscriptionHandlers {
@@ -71,6 +76,7 @@ export interface EventSubscriptionHandlers {
   onWorkspaceChanged?: (payload: SseWorkspaceChangedPayload) => void
   onArticleUpdated?: (payload: SseArticleUpdatedPayload) => void
   onHistoryUpdated?: (payload: SseHistoryUpdatedPayload) => void
+  onSettingsUpdated?: (payload: SseSettingsUpdatedPayload) => void
   onAgentDelta?: (payload: SseAgentDeltaPayload) => void
   onAgentTool?: (payload: SseAgentToolPayload) => void
   onAgentStatus?: (payload: SseAgentStatusPayload) => void
@@ -154,6 +160,7 @@ export class LoreloomApiClient {
       path: filePath,
       content,
       ...(options.expectedHash !== undefined ? { expectedHash: options.expectedHash } : {}),
+      ...(options.saveSource !== undefined ? { saveSource: options.saveSource } : {}),
     }
     return this.requestJson<WorkspaceFileResponse>("/api/workspace/file", {
       method: "PUT",
@@ -279,12 +286,41 @@ export class LoreloomApiClient {
     })
   }
 
+  /** Reads effective studio settings via GET /api/settings. */
+  async getSettings(signal?: AbortSignal): Promise<SettingsResponse> {
+    return this.requestJson<SettingsResponse>("/api/settings", { method: "GET", signal })
+  }
+
+  /** Persists a partial or full StudioSettings update via PUT /api/settings. */
+  async updateSettings(request: UpdateSettingsRequest): Promise<SettingsResponse> {
+    return this.requestJson<SettingsResponse>("/api/settings", {
+      method: "PUT",
+      body: JSON.stringify(request),
+    })
+  }
+
+  /** Resets global, workspace, or all settings to defaults via POST /api/settings/reset. */
+  async resetSettings(scope?: ResetSettingsRequest["scope"]): Promise<SettingsResponse> {
+    const body: ResetSettingsRequest = scope ? { scope } : {}
+    return this.requestJson<SettingsResponse>("/api/settings/reset", {
+      method: "POST",
+      body: JSON.stringify(body),
+    })
+  }
+
   /** Fetches OpenCode runtime availability, available models, and active turn summary via GET /api/agent/status. */
   async getAgentStatus(options: { refresh?: boolean } = {}, signal?: AbortSignal): Promise<AgentStatusResponse> {
     const query = options.refresh ? "?refresh=1" : ""
     return this.requestJson<AgentStatusResponse>(`/api/agent/status${query}`, {
       method: "GET",
       signal,
+    })
+  }
+
+  /** Restarts/re-probes OpenCode with current connection overrides via POST /api/agent/reconnect. */
+  async reconnectAgent(): Promise<AgentStatusResponse> {
+    return this.requestJson<AgentStatusResponse>("/api/agent/reconnect", {
+      method: "POST",
     })
   }
 
@@ -392,6 +428,15 @@ export class LoreloomApiClient {
       }
     }
 
+    const handleSettingsUpdated = (event: MessageEvent<string>): void => {
+      try {
+        const payload = JSON.parse(event.data) as SseSettingsUpdatedPayload
+        handlers.onSettingsUpdated?.(payload)
+      } catch (error) {
+        console.warn("Malformed SSE settings:updated payload:", error)
+      }
+    }
+
     const handleAgentDelta = (event: MessageEvent<string>): void => {
       try {
         const payload = JSON.parse(event.data) as SseAgentDeltaPayload
@@ -455,6 +500,7 @@ export class LoreloomApiClient {
     source.addEventListener("workspace:changed", handleWorkspaceChanged)
     source.addEventListener("article:updated", handleArticleUpdated)
     source.addEventListener("history:updated", handleHistoryUpdated)
+    source.addEventListener("settings:updated", handleSettingsUpdated)
     source.addEventListener("agent:delta", handleAgentDelta)
     source.addEventListener("agent:tool", handleAgentTool)
     source.addEventListener("agent:status", handleAgentStatus)
@@ -469,6 +515,7 @@ export class LoreloomApiClient {
       source.removeEventListener("workspace:changed", handleWorkspaceChanged)
       source.removeEventListener("article:updated", handleArticleUpdated)
       source.removeEventListener("history:updated", handleHistoryUpdated)
+      source.removeEventListener("settings:updated", handleSettingsUpdated)
       source.removeEventListener("agent:delta", handleAgentDelta)
       source.removeEventListener("agent:tool", handleAgentTool)
       source.removeEventListener("agent:status", handleAgentStatus)

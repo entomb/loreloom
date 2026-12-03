@@ -1,6 +1,7 @@
 import { useMemo } from "react"
 import { Command } from "cmdk"
 import {
+  Check,
   Clock,
   Code2,
   Columns2,
@@ -11,31 +12,35 @@ import {
   FolderOpen,
   GitBranch,
   History,
+  Keyboard,
   LayoutGrid,
   Maximize2,
   Minimize2,
   Moon,
+  Palette,
   PanelLeft,
   PanelRight,
   Search,
   Settings,
+  Sparkles,
   Sun,
   X,
 } from "lucide-react"
-import type { RecentWorkspace, WorkspaceTreeNode } from "@shared/domain-types"
+import type { RecentWorkspace, ThemeId, WorkspaceTreeNode } from "@shared/domain-types"
+import type { SettingsSection } from "@/components/settings-modal"
 import type { WorkspaceTab } from "@/components/workspace-pane"
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog"
-import type { ThemeMode } from "@/hooks/use-theme"
+import { DARK_THEMES, getThemeDefinition, LIGHT_THEMES } from "@/lib/themes"
 import { cn } from "@/lib/utils"
 
-export type PaletteMode = "commands" | "files"
+export type PaletteMode = "commands" | "files" | "themes"
 
 export interface CommandPaletteProps {
   open: boolean
   mode: PaletteMode
   onOpenChange: (open: boolean) => void
   onModeChange: (mode: PaletteMode) => void
-  theme: ThemeMode
+  activeTheme: ThemeId
   isExplorerCollapsed: boolean
   isChatCollapsed: boolean
   isHistoryOpen: boolean
@@ -57,9 +62,10 @@ export interface CommandPaletteProps {
   onExportMarkdown: () => void
   onExportHtml: () => void
   onDownloadMarkdown: () => void
-  onOpenSettings: () => void
+  onOpenSettings: (section?: SettingsSection) => void
   onResetLayout: () => void
-  onToggleTheme: () => void
+  onSelectTheme: (themeId: ThemeId) => void
+  onToggleThemeMode: () => void
   onOpenWorkspacePicker: () => void
   onOpenRecentWorkspace: (dirPath: string) => Promise<void>
   onSelectFile: (filePath: string) => Promise<void>
@@ -97,15 +103,15 @@ function getDirname(filePath: string): string {
 }
 
 /**
- * Keyboard-first Cmd/Ctrl+K Command Palette & Cmd/Ctrl+P Quick File Switcher
- * powered by cmdk inside a Base UI Dialog.
+ * Keyboard-first Cmd/Ctrl+K Command Palette, Cmd/Ctrl+P Quick File Switcher,
+ * and instant Theme Switcher powered by cmdk inside a Base UI Dialog.
  */
 export function CommandPalette({
   open,
   mode,
   onOpenChange,
   onModeChange,
-  theme,
+  activeTheme,
   isExplorerCollapsed,
   isChatCollapsed,
   isHistoryOpen,
@@ -129,12 +135,14 @@ export function CommandPalette({
   onDownloadMarkdown,
   onOpenSettings,
   onResetLayout,
-  onToggleTheme,
+  onSelectTheme,
+  onToggleThemeMode,
   onOpenWorkspacePicker,
   onOpenRecentWorkspace,
   onSelectFile,
 }: CommandPaletteProps) {
   const files = useMemo(() => flattenMarkdownFiles(tree), [tree])
+  const activeThemeDef = getThemeDefinition(activeTheme)
 
   const { recentFileEntries, otherFileEntries } = useMemo(() => {
     const fileByPath = new Map(files.map(file => [file.path, file]))
@@ -167,20 +175,26 @@ export function CommandPalette({
     onOpenChange(false)
   }
 
+  const dialogTitle = mode === "files" ? "Quick open file" : mode === "themes" ? "Switch IDE theme" : "Command palette"
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="p-0" aria-label={mode === "files" ? "Quick open file" : "Command palette"}>
-        <DialogTitle className="sr-only">{mode === "files" ? "Quick open file" : "Command palette"}</DialogTitle>
+      <DialogContent className="p-0" aria-label={dialogTitle}>
+        <DialogTitle className="sr-only">{dialogTitle}</DialogTitle>
         <DialogDescription className="sr-only">
           {mode === "files"
             ? "Fuzzy search and switch between open tabs and workspace Markdown files."
-            : "Search files, workspaces, export actions, navigation, layout, and appearance commands."}
+            : mode === "themes"
+              ? "Preview and switch between Loreloom's 10 curated dark and light IDE themes."
+              : "Search files, workspaces, export actions, navigation, layout, and appearance commands."}
         </DialogDescription>
 
         <Command key={mode} className="flex flex-col bg-surface text-foreground">
           <div className="flex items-center gap-2 border-b border-border px-3">
             {mode === "files" ? (
               <FileSearch className="size-3.5 shrink-0 text-accent-warm" />
+            ) : mode === "themes" ? (
+              <Palette className="size-3.5 shrink-0 text-accent-warm" />
             ) : (
               <Search className="size-3.5 shrink-0 text-muted-foreground" />
             )}
@@ -189,7 +203,9 @@ export function CommandPalette({
               placeholder={
                 mode === "files"
                   ? "Go to Markdown file by name or path..."
-                  : "Type a command, file name, or workspace..."
+                  : mode === "themes"
+                    ? "Search 10 curated dark & light themes..."
+                    : "Type a command, file name, or theme..."
               }
               className="h-10 w-full bg-transparent text-xs text-foreground placeholder:text-muted-foreground focus:outline-none"
             />
@@ -216,6 +232,16 @@ export function CommandPalette({
               >
                 Commands
               </button>
+              <button
+                type="button"
+                onClick={() => onModeChange("themes")}
+                className={cn(
+                  "rounded-xs px-1.5 py-0.5 transition-colors",
+                  mode === "themes" ? "bg-surface text-foreground" : "text-muted-foreground hover:text-foreground"
+                )}
+              >
+                Themes
+              </button>
             </div>
 
             <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
@@ -225,7 +251,11 @@ export function CommandPalette({
 
           <Command.List className="max-h-80 overflow-y-auto p-1.5">
             <Command.Empty className="py-8 text-center text-xs text-muted-foreground">
-              {mode === "files" ? "No matching Markdown files." : "No matching commands."}
+              {mode === "files"
+                ? "No matching Markdown files."
+                : mode === "themes"
+                  ? "No matching color themes."
+                  : "No matching commands."}
             </Command.Empty>
 
             {mode === "files" ? (
@@ -290,6 +320,72 @@ export function CommandPalette({
                     })}
                   </Command.Group>
                 ) : null}
+              </>
+            ) : mode === "themes" ? (
+              <>
+                <Command.Group heading="Dark Themes" className={GROUP_CLASS}>
+                  {DARK_THEMES.map(themeDef => {
+                    const isSelected = themeDef.id === activeTheme
+                    return (
+                      <Command.Item
+                        key={themeDef.id}
+                        value={`${themeDef.name} ${themeDef.id} dark ${themeDef.description}`}
+                        onSelect={() => runAndClose(() => onSelectTheme(themeDef.id))}
+                        className={ITEM_CLASS}
+                      >
+                        <span className="flex min-w-0 items-center gap-2.5">
+                          <span
+                            aria-hidden="true"
+                            className="inline-flex h-3.5 w-9 shrink-0 overflow-hidden rounded-[3px] border"
+                            style={{ borderColor: themeDef.swatches.border }}
+                          >
+                            <span className="h-full flex-1" style={{ backgroundColor: themeDef.swatches.bg }} />
+                            <span className="h-full flex-1" style={{ backgroundColor: themeDef.swatches.surface }} />
+                            <span className="h-full flex-1" style={{ backgroundColor: themeDef.swatches.accent }} />
+                            <span className="h-full flex-1" style={{ backgroundColor: themeDef.swatches.text }} />
+                          </span>
+                          <span className={cn("truncate", isSelected && "font-medium")}>{themeDef.name}</span>
+                          <span className="hidden truncate text-[11px] text-muted-foreground sm:inline">
+                            {themeDef.description}
+                          </span>
+                        </span>
+                        {isSelected ? <Check className="size-3.5 shrink-0 text-accent-warm" /> : null}
+                      </Command.Item>
+                    )
+                  })}
+                </Command.Group>
+
+                <Command.Group heading="Light Themes" className={GROUP_CLASS}>
+                  {LIGHT_THEMES.map(themeDef => {
+                    const isSelected = themeDef.id === activeTheme
+                    return (
+                      <Command.Item
+                        key={themeDef.id}
+                        value={`${themeDef.name} ${themeDef.id} light ${themeDef.description}`}
+                        onSelect={() => runAndClose(() => onSelectTheme(themeDef.id))}
+                        className={ITEM_CLASS}
+                      >
+                        <span className="flex min-w-0 items-center gap-2.5">
+                          <span
+                            aria-hidden="true"
+                            className="inline-flex h-3.5 w-9 shrink-0 overflow-hidden rounded-[3px] border"
+                            style={{ borderColor: themeDef.swatches.border }}
+                          >
+                            <span className="h-full flex-1" style={{ backgroundColor: themeDef.swatches.bg }} />
+                            <span className="h-full flex-1" style={{ backgroundColor: themeDef.swatches.surface }} />
+                            <span className="h-full flex-1" style={{ backgroundColor: themeDef.swatches.accent }} />
+                            <span className="h-full flex-1" style={{ backgroundColor: themeDef.swatches.text }} />
+                          </span>
+                          <span className={cn("truncate", isSelected && "font-medium")}>{themeDef.name}</span>
+                          <span className="hidden truncate text-[11px] text-muted-foreground sm:inline">
+                            {themeDef.description}
+                          </span>
+                        </span>
+                        {isSelected ? <Check className="size-3.5 shrink-0 text-accent-warm" /> : null}
+                      </Command.Item>
+                    )
+                  })}
+                </Command.Group>
               </>
             ) : (
               <>
@@ -426,9 +522,14 @@ export function CommandPalette({
                       <GitBranch className="size-3.5 text-accent-warm" />
                       <span>Switch to Blueprint View</span>
                     </span>
-                    {activeTab === "blueprint" ? (
-                      <span className="font-mono text-[10px] text-accent-warm">Active</span>
-                    ) : null}
+                    <span className="flex items-center gap-1.5">
+                      {activeTab === "blueprint" ? (
+                        <span className="font-mono text-[10px] text-accent-warm">Active</span>
+                      ) : null}
+                      <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+                        ⌘1
+                      </kbd>
+                    </span>
                   </Command.Item>
 
                   <Command.Item
@@ -440,9 +541,14 @@ export function CommandPalette({
                       <Columns2 className="size-3.5 text-accent-warm" />
                       <span>Switch to Split View (Blueprint + Draft)</span>
                     </span>
-                    {activeTab === "split" ? (
-                      <span className="font-mono text-[10px] text-accent-warm">Active</span>
-                    ) : null}
+                    <span className="flex items-center gap-1.5">
+                      {activeTab === "split" ? (
+                        <span className="font-mono text-[10px] text-accent-warm">Active</span>
+                      ) : null}
+                      <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+                        ⌘2
+                      </kbd>
+                    </span>
                   </Command.Item>
 
                   <Command.Item
@@ -454,9 +560,14 @@ export function CommandPalette({
                       <FileText className="size-3.5 text-muted-foreground" />
                       <span>Switch to Draft View</span>
                     </span>
-                    {activeTab === "draft" ? (
-                      <span className="font-mono text-[10px] text-accent-warm">Active</span>
-                    ) : null}
+                    <span className="flex items-center gap-1.5">
+                      {activeTab === "draft" ? (
+                        <span className="font-mono text-[10px] text-accent-warm">Active</span>
+                      ) : null}
+                      <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+                        ⌘3
+                      </kbd>
+                    </span>
                   </Command.Item>
 
                   <Command.Item
@@ -551,24 +662,40 @@ export function CommandPalette({
 
                 <Command.Group heading="Appearance & Settings" className={GROUP_CLASS}>
                   <Command.Item
-                    value="toggle dark light theme appearance"
-                    onSelect={() => runAndClose(onToggleTheme)}
+                    value="switch theme color palette studio obsidian catppuccin tokyo night nord dracula rose pine solarized github"
+                    onSelect={() => onModeChange("themes")}
                     className={ITEM_CLASS}
                   >
                     <span className="flex items-center gap-2">
-                      {theme === "dark" ? (
+                      <Palette className="size-3.5 text-accent-warm" />
+                      <span>Switch Theme...</span>
+                    </span>
+                    <span className="font-mono text-[10px] text-muted-foreground">{activeThemeDef.name}</span>
+                  </Command.Item>
+
+                  <Command.Item
+                    value="toggle dark light theme appearance mode"
+                    onSelect={() => runAndClose(onToggleThemeMode)}
+                    className={ITEM_CLASS}
+                  >
+                    <span className="flex items-center gap-2">
+                      {activeThemeDef.mode === "dark" ? (
                         <Sun className="size-3.5 text-accent-warm" />
                       ) : (
                         <Moon className="size-3.5 text-accent-warm" />
                       )}
-                      <span>{theme === "dark" ? "Switch to Light Theme" : "Switch to Dark Theme"}</span>
+                      <span>
+                        {activeThemeDef.mode === "dark" ? "Switch to Warm Paper (Light)" : "Switch to Obsidian (Dark)"}
+                      </span>
                     </span>
-                    <span className="font-mono text-[10px] text-muted-foreground capitalize">{theme}</span>
+                    <span className="font-mono text-[10px] text-muted-foreground capitalize">
+                      {activeThemeDef.mode}
+                    </span>
                   </Command.Item>
 
                   <Command.Item
                     value="open settings preferences theme studio"
-                    onSelect={() => runAndClose(onOpenSettings)}
+                    onSelect={() => runAndClose(() => onOpenSettings("appearance"))}
                     className={ITEM_CLASS}
                   >
                     <span className="flex items-center gap-2">
@@ -578,6 +705,28 @@ export function CommandPalette({
                     <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
                       ⌘,
                     </kbd>
+                  </Command.Item>
+
+                  <Command.Item
+                    value="ai providers opencode mcp models settings configure"
+                    onSelect={() => runAndClose(() => onOpenSettings("ai"))}
+                    className={ITEM_CLASS}
+                  >
+                    <span className="flex items-center gap-2">
+                      <Sparkles className="size-3.5 text-accent-warm" />
+                      <span>AI &amp; OpenCode Provider Settings</span>
+                    </span>
+                  </Command.Item>
+
+                  <Command.Item
+                    value="keyboard shortcuts hotkeys keybindings reference"
+                    onSelect={() => runAndClose(() => onOpenSettings("shortcuts"))}
+                    className={ITEM_CLASS}
+                  >
+                    <span className="flex items-center gap-2">
+                      <Keyboard className="size-3.5 text-muted-foreground" />
+                      <span>Keyboard Shortcuts Reference</span>
+                    </span>
                   </Command.Item>
                 </Command.Group>
               </>

@@ -11,6 +11,8 @@ import type {
   ParsedMarkdownSection,
   RecentWorkspace,
   SectionGutterItem,
+  StudioSettings,
+  StudioSettingsPatch,
   WorkspaceInfo,
   WorkspaceTreeNode,
 } from "./domain-types.js"
@@ -74,6 +76,8 @@ export interface WriteFileRequest {
   content: string
   /** Optional SHA-256 hash of the previously loaded version to guard against overwriting external edits. */
   expectedHash?: string
+  /** Distinguishes explicit manual saves (eligible for auto-checkpoint) from debounced autosaves. */
+  saveSource?: "manual" | "autosave"
 }
 
 /** Error response returned with HTTP 409 when PUT /api/workspace/file detects an external disk edit. */
@@ -415,12 +419,42 @@ export interface SseHistoryUpdatedPayload {
   timestamp: string
 }
 
+/** Persistence scope for reading, updating, or resetting studio settings. */
+export type SettingsScope = "global" | "workspace"
+
+/** Response returned by GET /api/settings, PUT /api/settings, and POST /api/settings/reset. */
+export interface SettingsResponse {
+  settings: StudioSettings
+  globalSettingsPath: string
+  workspaceSettingsPath: string | null
+  hasWorkspaceOverrides: boolean
+  updatedAt: string
+}
+
+/** Request payload for PUT /api/settings. */
+export interface UpdateSettingsRequest extends StudioSettingsPatch {
+  scope?: SettingsScope
+}
+
+/** Request payload for POST /api/settings/reset. */
+export interface ResetSettingsRequest {
+  scope?: SettingsScope | "all"
+}
+
+/** Notification emitted over GET /api/events when studio settings are updated or reset. */
+export interface SseSettingsUpdatedPayload {
+  settings: StudioSettings
+  scope: SettingsScope | "all"
+  timestamp: string
+}
+
 export type SseEventMap = {
   connected: SseConnectedPayload
   heartbeat: SseHeartbeatPayload
   "workspace:changed": SseWorkspaceChangedPayload
   "article:updated": SseArticleUpdatedPayload
   "history:updated": SseHistoryUpdatedPayload
+  "settings:updated": SseSettingsUpdatedPayload
   "agent:delta": SseAgentDeltaPayload
   "agent:tool": SseAgentToolPayload
   "agent:status": SseAgentStatusPayload

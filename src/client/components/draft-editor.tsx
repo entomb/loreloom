@@ -36,7 +36,7 @@ import {
   X,
 } from "lucide-react"
 import type { WorkspaceFileResponse } from "@shared/api-contracts"
-import type { NodeStatus, SectionGutterItem } from "@shared/domain-types"
+import type { AutosaveDelayMs, NodeStatus, SectionGutterItem } from "@shared/domain-types"
 import { Button } from "@/components/ui/button"
 import { Tooltip } from "@/components/ui/tooltip"
 import type { WriteFileApiOptions } from "@/lib/api"
@@ -45,7 +45,7 @@ import { cn } from "@/lib/utils"
 
 type EditorMode = "rich" | "source"
 
-const AUTOSAVE_DEBOUNCE_MS = 1200
+const DEFAULT_AUTOSAVE_DEBOUNCE_MS: AutosaveDelayMs = 1200
 
 const GUTTER_STATUS_DOT: Record<NodeStatus, { dotClass: string; label: string }> = {
   synced: { dotClass: "bg-status-ok", label: "Synced" },
@@ -79,6 +79,12 @@ export interface DraftEditorProps {
   defaultGutterOpen?: boolean
   /** Incremented after an explicit history restore so the editor adopts restored disk content cleanly. */
   forceSyncNonce?: number
+  /** Enables debounced autosave while dirty and conflict-free. */
+  autosaveEnabled?: boolean
+  /** Debounce interval in milliseconds before autosaving. */
+  autosaveDelayMs?: AutosaveDelayMs
+  /** Displays synchronized line numbers alongside raw Markdown in Source mode. */
+  showSourceLineNumbers?: boolean
   onJumpToBlueprintNode?: (nodeId: string) => void
   onTargetSelection?: (selectionText: string) => void
   onSaveFile: (filePath: string, content: string, options?: WriteFileApiOptions) => Promise<WorkspaceFileResponse>
@@ -135,6 +141,9 @@ export function DraftEditor({
   jumpTarget = null,
   defaultGutterOpen = true,
   forceSyncNonce = 0,
+  autosaveEnabled = true,
+  autosaveDelayMs = DEFAULT_AUTOSAVE_DEBOUNCE_MS,
+  showSourceLineNumbers = true,
   onJumpToBlueprintNode,
   onTargetSelection,
   onSaveFile,
@@ -172,6 +181,7 @@ export function DraftEditor({
   const autosaveTimerRef = useRef<number | null>(null)
   const linkInputRef = useRef<HTMLInputElement | null>(null)
   const sourceTextareaRef = useRef<HTMLTextAreaElement | null>(null)
+  const sourceLineNumbersRef = useRef<HTMLDivElement | null>(null)
   const onDraftContentChangeRef = useRef(onDraftContentChange)
   const onSaveFileRef = useRef(onSaveFile)
   const lastForceSyncNonceRef = useRef(forceSyncNonce)
@@ -289,7 +299,10 @@ export function DraftEditor({
         !isSavingRef.current
       ) {
         void onSaveFileRef
-          .current(filePathRef.current, draftContentRef.current, { expectedHash: baseHashRef.current })
+          .current(filePathRef.current, draftContentRef.current, {
+            expectedHash: baseHashRef.current,
+            saveSource: "autosave",
+          })
           .catch(() => {})
       }
       filePathRef.current = file.path
@@ -347,7 +360,7 @@ export function DraftEditor({
   }, [clearAutosaveTimer, file, forceSyncNonce, syncEditorMarkdown])
 
   const performSave = useCallback(
-    async (options: { force?: boolean } = {}): Promise<void> => {
+    async (options: { force?: boolean; saveSource?: "manual" | "autosave" } = {}): Promise<void> => {
       clearAutosaveTimer()
       if (isSavingRef.current) {
         return
@@ -370,11 +383,11 @@ export function DraftEditor({
 
       try {
         const expectedHash = options.force ? undefined : baseHashRef.current
-        const saved = await onSaveFile(
-          pathToSave,
-          contentToSave,
-          expectedHash !== undefined ? { expectedHash } : undefined
-        )
+        const saveSource = options.saveSource ?? "manual"
+        const saved = await onSaveFile(pathToSave, contentToSave, {
+          ...(expectedHash !== undefined ? { expectedHash } : {}),
+          saveSource,
+        })
 
         if (filePathRef.current !== pathToSave) {
           return
@@ -405,20 +418,29 @@ export function DraftEditor({
     [clearAutosaveTimer, onSaveFile]
   )
 
-  // Debounced autosave while dirty and conflict-free; resets timer whenever draftContent changes.
+  // Debounced autosave while enabled, dirty, and conflict-free; resets timer whenever draftContent changes.
   useEffect(() => {
     clearAutosaveTimer()
-    if (draftContent === baseContent || conflictFile !== null || isSaving) {
+    if (!autosaveEnabled || draftContent === baseContent || conflictFile !== null || isSaving) {
       return
     }
 
     autosaveTimerRef.current = window.setTimeout(() => {
       autosaveTimerRef.current = null
-      void performSave()
-    }, AUTOSAVE_DEBOUNCE_MS)
+      void performSave({ saveSource: "autosave" })
+    }, autosaveDelayMs)
 
     return clearAutosaveTimer
-  }, [baseContent, clearAutosaveTimer, conflictFile, draftContent, isSaving, performSave])
+  }, [
+    autosaveDelayMs,
+    autosaveEnabled,
+    baseContent,
+    clearAutosaveTimer,
+    conflictFile,
+    draftContent,
+    isSaving,
+    performSave,
+  ])
 
   // Best-effort flush of unsaved conflict-free edits if the editor unmounts (e.g. switching to Blueprint tab).
   useEffect(
@@ -430,7 +452,10 @@ export function DraftEditor({
         !isSavingRef.current
       ) {
         void onSaveFileRef
-          .current(filePathRef.current, draftContentRef.current, { expectedHash: baseHashRef.current })
+          .current(filePathRef.current, draftContentRef.current, {
+            expectedHash: baseHashRef.current,
+            saveSource: "autosave",
+          })
           .catch(() => {})
       }
     },
@@ -1242,23 +1267,41 @@ export function DraftEditor({
                   </Button>
                 </div>
               ) : null}
-              <textarea
-                ref={sourceTextareaRef}
-                value={draftContent}
-                onChange={event => handleSourceChange(event.target.value)}
-                onSelect={syncSourceSelection}
-                onMouseUp={syncSourceSelection}
-                onKeyUp={syncSourceSelection}
-                spellCheck={false}
-                autoCapitalize="off"
-                autoCorrect="off"
-                aria-label={`Markdown source for ${file.path}`}
-                placeholder="# Start writing in Markdown..."
-                className="min-h-[60vh] w-full flex-1 resize-none rounded-md border border-border bg-surface/65 p-4 font-mono text-[13px] leading-relaxed text-foreground outline-none transition-colors focus:border-border-strong"
-              />
+              <div className="flex min-h-[60vh] flex-1 overflow-hidden rounded-md border border-border bg-surface/65 transition-colors focus-within:border-border-strong">
+                {showSourceLineNumbers ? (
+                  <div
+                    ref={sourceLineNumbersRef}
+                    aria-hidden="true"
+                    className="w-11 shrink-0 select-none overflow-hidden border-r border-border/70 bg-panel/60 py-4 pr-2.5 text-right font-mono text-[13px] leading-relaxed text-muted-foreground/70"
+                  >
+                    {Array.from({ length: Math.max(1, draftContent.split("\n").length) }, (_, idx) => (
+                      <div key={idx + 1}>{idx + 1}</div>
+                    ))}
+                  </div>
+                ) : null}
+                <textarea
+                  ref={sourceTextareaRef}
+                  value={draftContent}
+                  onChange={event => handleSourceChange(event.target.value)}
+                  onScroll={event => {
+                    if (sourceLineNumbersRef.current) {
+                      sourceLineNumbersRef.current.scrollTop = event.currentTarget.scrollTop
+                    }
+                  }}
+                  onSelect={syncSourceSelection}
+                  onMouseUp={syncSourceSelection}
+                  onKeyUp={syncSourceSelection}
+                  spellCheck={false}
+                  autoCapitalize="off"
+                  autoCorrect="off"
+                  aria-label={`Markdown source for ${file.path}`}
+                  placeholder="# Start writing in Markdown..."
+                  className="min-h-[60vh] w-full flex-1 resize-none bg-transparent p-4 font-mono text-[13px] leading-relaxed text-foreground outline-none"
+                />
+              </div>
             </div>
           ) : (
-            <div className="loreloom-editor mx-auto w-full max-w-[72ch] px-8 py-9">
+            <div className="loreloom-editor mx-auto w-full px-8 py-9">
               {onTargetSelection ? (
                 <BubbleMenu
                   editor={editor}

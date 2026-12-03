@@ -16,7 +16,13 @@ import {
 } from "lucide-react"
 import { Group, Panel, Separator } from "react-resizable-panels"
 import type { ArticleSidecarResponse, ReorderDraftResponse, WorkspaceFileResponse } from "@shared/api-contracts"
-import type { BlueprintNode, EditProposal, SectionGutterItem } from "@shared/domain-types"
+import type {
+  AutosaveDelayMs,
+  BlueprintNode,
+  DefaultDiffLayout,
+  EditProposal,
+  SectionGutterItem,
+} from "@shared/domain-types"
 import { BlueprintTree } from "@/components/blueprint-tree"
 import type { BlueprintGenerationNode } from "@/components/blueprint-tree"
 import { DraftEditor } from "@/components/draft-editor"
@@ -88,6 +94,10 @@ export interface WorkspacePaneProps {
   onTargetSelection: (selectionText: string) => void
   isHistoryOpen: boolean
   forceSyncNonce: number
+  autosaveEnabled?: boolean
+  autosaveDelayMs?: AutosaveDelayMs
+  showSourceLineNumbers?: boolean
+  defaultDiffLayout?: DefaultDiffLayout
   onToggleHistory: () => void
   onDraftContentReport?: (path: string, content: string) => void
 }
@@ -147,6 +157,10 @@ export function WorkspacePane({
   onTargetSelection,
   isHistoryOpen,
   forceSyncNonce,
+  autosaveEnabled = true,
+  autosaveDelayMs = 1200,
+  showSourceLineNumbers = true,
+  defaultDiffLayout = "unified",
   onToggleHistory,
   onDraftContentReport,
 }: WorkspacePaneProps) {
@@ -329,6 +343,9 @@ export function WorkspacePane({
         jumpTarget={activeJumpTarget}
         defaultGutterOpen={activeTab !== "split"}
         forceSyncNonce={forceSyncNonce}
+        autosaveEnabled={autosaveEnabled}
+        autosaveDelayMs={autosaveDelayMs}
+        showSourceLineNumbers={showSourceLineNumbers}
         onJumpToBlueprintNode={handleJumpToBlueprintNode}
         onTargetSelection={onTargetSelection}
         onSaveFile={onSaveFile}
@@ -493,6 +510,7 @@ export function WorkspacePane({
             article={article}
             selectedProposalId={selectedProposalId}
             expanded={diffReviewOpen}
+            defaultLayout={defaultDiffLayout}
             processingProposalId={processingProposalId}
             error={proposalError}
             onExpandedChange={onDiffReviewOpenChange}

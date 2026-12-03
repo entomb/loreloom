@@ -329,6 +329,11 @@ export class OpencodeV2Client implements OpencodeClientLike {
     }
   }
 
+  /** Returns true once Loreloom's MCP server has been registered with OpenCode v2 for at least one location. */
+  isMcpRegistered(): boolean {
+    return this.registeredMcpDirs.size > 0
+  }
+
   /**
    * Registers Loreloom's Streamable HTTP MCP endpoint for the given workspace location
    * using OpenCode v2's runtime API (`PUT /api/experimental/mcp/loreloom`).

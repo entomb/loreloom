@@ -15,17 +15,21 @@ import type {
   SendChatResponse,
 } from "../shared/api-contracts.js"
 import type {
+  AgentMcpStatus,
   AgentModelOption,
   AgentModelRef,
+  AgentProviderSummary,
   BlueprintNode,
   ChatMessage,
   ChatTarget,
   ChatToolActivity,
 } from "../shared/domain-types.js"
 import type { ArticleStore } from "./article-store.js"
+import { LORELOOM_MCP_TOOL_COUNT } from "./loreloom-mcp-server.js"
 import { OpencodeV2Client } from "./opencode-v2-client.js"
 import type { ProposalStore } from "./proposal-store.js"
 import type { SectionReconciler } from "./section-reconciler.js"
+import type { SettingsService } from "./settings-service.js"
 import type { SseHub } from "./sse-hub.js"
 import type { WorkspaceService } from "./workspace-service.js"
 import { WorkspaceError } from "./workspace-service.js"
@@ -106,6 +110,7 @@ export interface OpencodeClientLike {
 export interface OpencodeRuntimeHandle {
   client: OpencodeClientLike
   serverUrl: string
+  runtimeVersion?: string | null
   close: () => Promise<void> | void
 }
 
@@ -123,6 +128,7 @@ export interface AgentServiceOptions {
   articleStore: ArticleStore
   sectionReconciler?: SectionReconciler
   proposalStore: ProposalStore
+  settingsService?: SettingsService
   sseHub: SseHub
   getMcpEndpoint: () => McpEndpointInfo | null
   opencodeFactory?: OpencodeRuntimeFactory
@@ -658,11 +664,12 @@ export function buildAgentTurnPrompts(params: {
   article: ArticleSidecarResponse
   target: ChatTarget
   userMessage: string
+  customSystemInstructions?: string
 }): { system: string; prompt: string } {
-  const { workspacePath, article, target, userMessage } = params
+  const { workspacePath, article, target, userMessage, customSystemInstructions } = params
   const sidecar = article.sidecar
 
-  const system = [
+  const systemLines = [
     "You are Loreloom's collaborative editorial writing partner inside a local-first Markdown studio.",
     "Follow these strict tool rules:",
     "1. Use OpenCode's native file-read and web-search tools to inspect attached context documents, verify claims, and research facts.",
@@ -670,7 +677,18 @@ export function buildAgentTurnPrompts(params: {
     "3. NEVER directly write, edit, or overwrite the active article Markdown file on disk with native file-editing tools. Every prose edit MUST go through `propose_section_edit` or `propose_selection_edit` so the writer can accept or reject the diff.",
     "4. Respect parent/child hierarchy (`A -> (B, C)`): when drafting or revising a child section, stay focused on that node's scope without duplicating its parent or sibling sections.",
     "5. Keep your chat responses concise, editorial, and grounded in the article's attached context documents.",
-  ].join("\n")
+  ]
+
+  const trimmedCustom = customSystemInstructions?.trim()
+  if (trimmedCustom) {
+    systemLines.push(
+      "",
+      "Additional writer style and workflow instructions (never override the tool safety rules above):",
+      trimmedCustom
+    )
+  }
+
+  const system = systemLines.join("\n")
 
   const contextSection =
     article.resolvedContextFiles.length > 0
@@ -710,9 +728,11 @@ export class AgentService {
   private readonly workspaceService: WorkspaceService
   private readonly articleStore: ArticleStore
   private readonly proposalStore: ProposalStore
+  private readonly settingsService: SettingsService | null
   private readonly sseHub: SseHub
   private readonly getMcpEndpoint: () => McpEndpointInfo | null
   private readonly opencodeFactory: OpencodeRuntimeFactory
+  private readonly usesDefaultFactory: boolean
   private readonly binaryResolver: () => Promise<string | null>
   private readonly explicitOpencodeUrl: string | null
 
@@ -722,6 +742,8 @@ export class AgentService {
   private state: AgentStatusResponse["state"] = "unavailable"
   private statusReason: string | null = null
   private binaryPath: string | null = null
+  private runtimeVersion: string | null = null
+  private providers: AgentProviderSummary[] = []
   private models: AgentModelOption[] = []
   private defaultModel: AgentModelRef | null = null
 
@@ -737,11 +759,13 @@ export class AgentService {
     this.workspaceService = options.workspaceService
     this.articleStore = options.articleStore
     this.proposalStore = options.proposalStore
+    this.settingsService = options.settingsService ?? null
     this.sseHub = options.sseHub
     this.getMcpEndpoint = options.getMcpEndpoint
     this.binaryResolver = options.binaryResolver ?? (() => resolveOpencodeBinary())
     this.explicitOpencodeUrl =
       options.opencodeUrl !== undefined ? options.opencodeUrl : (process.env.OPENCODE_URL?.trim() ?? null)
+    this.usesDefaultFactory = options.opencodeFactory === undefined
     this.opencodeFactory = options.opencodeFactory ?? (params => this.createDefaultRuntime(params))
   }
 
@@ -766,10 +790,61 @@ export class AgentService {
       setupInstructions: this.state === "unavailable" || this.state === "error" ? SETUP_INSTRUCTIONS : null,
       binaryPath: this.binaryPath,
       serverUrl: this.runtime?.serverUrl ?? null,
+      runtimeVersion: this.runtimeVersion,
+      mcpStatus: this.computeMcpStatus(),
+      mcpToolCount: LORELOOM_MCP_TOOL_COUNT,
+      providers: this.providers.map(item => ({ ...item })),
       models: this.models.map(item => ({ ...item })),
       defaultModel: this.defaultModel ? { ...this.defaultModel } : null,
       activeTurnPaths: [...this.activeTurns.keys()],
     }
+  }
+
+  /**
+   * Tears down any active OpenCode runtime handle and re-probes/restarts using the latest
+   * `SettingsService` binary/URL overrides, returning fresh runtime health and provider metadata.
+   */
+  async reconnect(): Promise<AgentStatusResponse> {
+    if (this.disposed) {
+      return this.getStatus()
+    }
+
+    // Wait for any in-flight startup attempt before tearing down so handles never leak.
+    if (this.startPromise) {
+      await this.startPromise.catch(() => undefined)
+    }
+
+    const turnsToCancel = [...this.activeTurns.values()]
+    for (const turn of turnsToCancel) {
+      turn.cancelled = true
+      this.finalizeTurn(turn, "cancelled")
+    }
+
+    if (this.eventStreamAbort) {
+      this.eventStreamAbort.abort()
+      this.eventStreamAbort = null
+    }
+
+    const runtimeToClose = this.runtime
+    this.runtime = null
+    this.runtimeVersion = null
+    this.binaryPath = null
+    this.providers = []
+    this.models = []
+    this.defaultModel = null
+    this.statusReason = null
+    this.state = "unavailable"
+    this.workspaceModelsStale = false
+
+    if (runtimeToClose) {
+      try {
+        await runtimeToClose.close()
+      } catch (error) {
+        console.warn("Failed to close previous OpenCode runtime during reconnect:", error)
+      }
+    }
+
+    return this.getStatus({ refreshModels: true })
   }
 
   /** Lists available OpenCode provider/model options with cheap/free flash preference marked. */
@@ -849,8 +924,15 @@ export class AgentService {
       )
     }
 
+    const currentSettings = this.settingsService
+      ? await this.settingsService
+          .getSettings()
+          .then(res => res.settings)
+          .catch(() => null)
+      : null
+
     const target: ChatTarget = request.target ?? { kind: "article" }
-    const selectedModel = request.model ?? this.defaultModel ?? undefined
+    const selectedModel = request.model ?? currentSettings?.agent.defaultModel ?? this.defaultModel ?? undefined
     const workspacePath = this.workspaceService.getCurrentWorkspace()?.path ?? null
 
     // Ensure durable session ID persisted in `.loreloom/articles/<id>.json`.
@@ -928,6 +1010,7 @@ export class AgentService {
       article,
       target,
       userMessage: messageText,
+      customSystemInstructions: currentSettings?.agent.customSystemInstructions,
     })
 
     // Dispatch asynchronously so the HTTP response returns promptly while SSE carries live streaming.
@@ -1039,23 +1122,64 @@ export class AgentService {
     }
   }
 
+  private computeMcpStatus(): AgentMcpStatus {
+    if (this.state !== "ready" || !this.runtime) {
+      return "unavailable"
+    }
+    if (!this.getMcpEndpoint()) {
+      return "not-configured"
+    }
+    if (this.runtime.client instanceof OpencodeV2Client) {
+      return this.runtime.client.isMcpRegistered() ? "connected" : "registered"
+    }
+    return "registered"
+  }
+
   private async startRuntime(): Promise<void> {
     this.state = "starting"
     this.statusReason = null
 
     try {
-      const opencodeUrl = this.explicitOpencodeUrl
+      const currentSettings = this.settingsService
+        ? await this.settingsService
+            .getSettings()
+            .then(res => res.settings)
+            .catch(() => null)
+        : null
+
+      const urlOverride = currentSettings?.agent.opencodeUrlOverride?.trim() || null
+      const binaryOverride = currentSettings?.agent.opencodeBinaryOverride?.trim() || null
+      const opencodeUrl = urlOverride ?? this.explicitOpencodeUrl
+
       let discoveredBin: string | null = null
       if (!opencodeUrl) {
-        discoveredBin = await this.binaryResolver()
+        if (binaryOverride) {
+          if (this.usesDefaultFactory && !(await isExecutableFile(binaryOverride))) {
+            this.binaryPath = binaryOverride
+            this.runtimeVersion = null
+            this.state = "error"
+            this.statusReason = `Configured OpenCode binary override was not found or is not executable: ${binaryOverride}`
+            this.providers = []
+            this.models = []
+            this.defaultModel = null
+            return
+          }
+          discoveredBin = binaryOverride
+        } else {
+          discoveredBin = await this.binaryResolver()
+        }
         this.binaryPath = discoveredBin
         if (!discoveredBin) {
+          this.runtimeVersion = null
           this.state = "unavailable"
           this.statusReason = "OpenCode CLI (`opencode`) was not found in PATH or ~/.opencode/bin."
+          this.providers = []
           this.models = []
           this.defaultModel = null
           return
         }
+      } else {
+        this.binaryPath = null
       }
 
       const handle = await this.opencodeFactory({
@@ -1071,14 +1195,17 @@ export class AgentService {
       }
 
       this.runtime = handle
+      this.runtimeVersion = handle.runtimeVersion ?? null
       await this.refreshModelsSafe()
       this.state = "ready"
       this.statusReason = null
       this.startEventSubscription(handle.client)
     } catch (error) {
       this.runtime = null
+      this.runtimeVersion = null
       this.state = "error"
       this.statusReason = `Failed to start OpenCode runtime: ${getErrorMessage(error)}`
+      this.providers = []
       this.models = []
       this.defaultModel = null
     }
@@ -1245,6 +1372,7 @@ export class AgentService {
     return {
       client,
       serverUrl: startup.serverUrl,
+      runtimeVersion: version,
       close: async () => {
         if (proc.exitCode !== null || proc.killed) {
           return
@@ -1279,18 +1407,33 @@ export class AgentService {
       const providerDefaults = result.data?.default ?? {}
 
       const options: AgentModelOption[] = []
+      const providerSummaries: AgentProviderSummary[] = []
       for (const provider of providers) {
         const providerModels = Object.values(provider.models ?? {})
+        let freeModelCount = 0
         for (const model of providerModels) {
+          const isFree = isFreeModel(model.id, model.cost)
+          if (isFree) {
+            freeModelCount += 1
+          }
           options.push({
             providerID: provider.id,
             modelID: model.id,
             providerName: provider.name || provider.id,
             name: model.name || model.id,
-            free: isFreeModel(model.id, model.cost),
+            free: isFree,
           })
         }
+        providerSummaries.push({
+          id: provider.id,
+          name: provider.name || provider.id,
+          modelCount: providerModels.length,
+          freeModelCount,
+        })
       }
+
+      providerSummaries.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }))
+      this.providers = providerSummaries
 
       options.sort((a, b) => {
         if (a.free !== b.free) {

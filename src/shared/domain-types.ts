@@ -153,6 +153,17 @@ export interface AgentModelOption {
   recommended?: boolean
 }
 
+/** Connected OpenCode provider summary exposed to the UI without credentials or API keys. */
+export interface AgentProviderSummary {
+  id: string
+  name: string
+  modelCount: number
+  freeModelCount: number
+}
+
+/** Registration state of Loreloom's local MCP server inside the OpenCode runtime. */
+export type AgentMcpStatus = "connected" | "registered" | "not-configured" | "unavailable"
+
 /** Structured runtime availability, model catalog, and active turn summary for OpenCode. */
 export interface AgentStatus {
   state: AgentAvailabilityState
@@ -160,9 +171,81 @@ export interface AgentStatus {
   setupInstructions: string | null
   binaryPath: string | null
   serverUrl: string | null
+  runtimeVersion: string | null
+  mcpStatus: AgentMcpStatus
+  mcpToolCount: number
+  providers: AgentProviderSummary[]
   models: AgentModelOption[]
   defaultModel: AgentModelRef | null
   activeTurnPaths: string[]
+}
+
+/** Curated Loreloom IDE color theme identifiers. */
+export type ThemeId =
+  | "obsidian"
+  | "warm-paper"
+  | "catppuccin-mocha"
+  | "catppuccin-latte"
+  | "tokyo-night"
+  | "nord"
+  | "dracula"
+  | "rose-pine"
+  | "solarized-dark"
+  | "github-light"
+
+/** Font family preset applied to the Draft prose editor. */
+export type EditorFontFamily = "serif" | "sans" | "mono"
+
+/** Maximum readable column width preset for the Draft editor. */
+export type ProseWidth = "narrow" | "comfortable" | "wide" | "full"
+
+/** UI chrome density preset across IDE panels and toolbars. */
+export type UiDensity = "compact" | "comfortable"
+
+/** Supported debounced autosave intervals in milliseconds. */
+export type AutosaveDelayMs = 800 | 1200 | 3000
+
+/** Default center workspace view when opening Loreloom. */
+export type DefaultCenterView = "blueprint" | "split" | "draft"
+
+/** Default layout for pending AI edit proposal diff review. */
+export type DefaultDiffLayout = "unified" | "split"
+
+/** Writer-configurable typography, layout, autosave, and workflow preferences. */
+export interface EditorSettings {
+  fontFamily: EditorFontFamily
+  fontSize: number
+  proseWidth: ProseWidth
+  uiDensity: UiDensity
+  showSourceLineNumbers: boolean
+  autosaveEnabled: boolean
+  autosaveDelayMs: AutosaveDelayMs
+  defaultView: DefaultCenterView
+  defaultDiffLayout: DefaultDiffLayout
+  autoCheckpointOnSave: boolean
+}
+
+/** Non-secret OpenCode runtime and editorial assistant preferences. */
+export interface AgentSettings {
+  defaultModel: AgentModelRef | null
+  pinnedModels: AgentModelRef[]
+  customSystemInstructions: string
+  opencodeBinaryOverride: string
+  opencodeUrlOverride: string
+}
+
+/** Complete persisted studio configuration (never stores API keys or credentials). */
+export interface StudioSettings {
+  theme: ThemeId
+  editor: EditorSettings
+  agent: AgentSettings
+}
+
+/** Partial update payload for patching one or more StudioSettings fields. */
+export interface StudioSettingsPatch {
+  theme?: ThemeId
+  editor?: Partial<EditorSettings>
+  agent?: Partial<AgentSettings>
 }
 
 /** Scope targeted by a chat turn (whole article, single node, branch, or highlighted passage). */

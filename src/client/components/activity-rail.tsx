@@ -1,6 +1,8 @@
 import { Files, History, Maximize2, Minimize2, Moon, Search, Settings, Sun } from "lucide-react"
+import type { ThemeId } from "@shared/domain-types"
+import { ThemeQuickPicker } from "@/components/theme-quick-picker"
 import { Tooltip } from "@/components/ui/tooltip"
-import type { ThemeMode } from "@/hooks/use-theme"
+import { getThemeDefinition } from "@/lib/themes"
 import { cn } from "@/lib/utils"
 
 export type SidebarView = "explorer" | "search"
@@ -11,11 +13,11 @@ export interface ActivityRailProps {
   isHistoryOpen: boolean
   hasActiveFile: boolean
   isZenMode: boolean
-  theme: ThemeMode
+  activeTheme: ThemeId
   onSelectSidebarView: (view: SidebarView) => void
   onToggleHistory: () => void
   onToggleZenMode: () => void
-  onToggleTheme: () => void
+  onSelectTheme: (themeId: ThemeId) => void
   onOpenSettings: () => void
 }
 
@@ -64,15 +66,16 @@ export function ActivityRail({
   isHistoryOpen,
   hasActiveFile,
   isZenMode,
-  theme,
+  activeTheme,
   onSelectSidebarView,
   onToggleHistory,
   onToggleZenMode,
-  onToggleTheme,
+  onSelectTheme,
   onOpenSettings,
 }: ActivityRailProps) {
   const explorerActive = !isSidebarCollapsed && sidebarView === "explorer"
   const searchActive = !isSidebarCollapsed && sidebarView === "search"
+  const themeDef = getThemeDefinition(activeTheme)
 
   return (
     <nav
@@ -110,7 +113,7 @@ export function ActivityRail({
         </RailIconButton>
       </div>
 
-      {/* Bottom Focus, Theme & Settings Controls */}
+      {/* Bottom Focus, Theme Quick-Picker & Settings Controls */}
       <div className="flex flex-col items-center gap-1">
         <RailIconButton
           label={isZenMode ? "Exit Zen Focus Mode" : "Zen Focus Mode"}
@@ -121,13 +124,28 @@ export function ActivityRail({
           {isZenMode ? <Minimize2 className="size-[17px] text-accent-warm" /> : <Maximize2 className="size-[17px]" />}
         </RailIconButton>
 
-        <RailIconButton
-          label="Toggle Color Theme"
-          tooltip={theme === "dark" ? "Switch to Light Theme" : "Switch to Dark Theme"}
-          onClick={onToggleTheme}
+        <ThemeQuickPicker
+          activeTheme={activeTheme}
+          onSelectTheme={onSelectTheme}
+          onOpenThemeStudio={onOpenSettings}
+          tooltip={`Theme: ${themeDef.name} (Click to switch)`}
+          tooltipSide="right"
+          side="right"
+          align="end"
+          triggerLabel="Switch color theme"
+          triggerClassName="relative flex size-9 items-center justify-center rounded-md text-muted-foreground transition-colors outline-none hover:bg-surface-hover/60 hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring"
         >
-          {theme === "dark" ? <Sun className="size-[17px]" /> : <Moon className="size-[17px]" />}
-        </RailIconButton>
+          {themeDef.mode === "dark" ? (
+            <Moon className="size-[17px]" />
+          ) : (
+            <Sun className="size-[17px] text-accent-warm" />
+          )}
+          <span
+            aria-hidden="true"
+            className="absolute right-1.5 bottom-1.5 size-1.5 rounded-full ring-1 ring-panel"
+            style={{ backgroundColor: themeDef.swatches.accent }}
+          />
+        </ThemeQuickPicker>
 
         <RailIconButton label="Settings" tooltip="Settings (⌘,)" onClick={onOpenSettings}>
           <Settings className="size-[17px]" />

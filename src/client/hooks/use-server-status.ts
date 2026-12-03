@@ -9,6 +9,7 @@ import type {
   SseHistoryUpdatedPayload,
   SseProposalCreatedPayload,
   SseProposalUpdatedPayload,
+  SseSettingsUpdatedPayload,
   SseWorkspaceChangedPayload,
 } from "@shared/api-contracts"
 import { loreloomApi } from "@/lib/api"
@@ -19,6 +20,7 @@ export interface UseServerStatusOptions {
   onWorkspaceChanged?: (payload: SseWorkspaceChangedPayload) => void
   onArticleUpdated?: (payload: SseArticleUpdatedPayload) => void
   onHistoryUpdated?: (payload: SseHistoryUpdatedPayload) => void
+  onSettingsUpdated?: (payload: SseSettingsUpdatedPayload) => void
   onAgentDelta?: (payload: SseAgentDeltaPayload) => void
   onAgentTool?: (payload: SseAgentToolPayload) => void
   onAgentStatus?: (payload: SseAgentStatusPayload) => void
@@ -42,6 +44,7 @@ export function useServerStatus(options: UseServerStatusOptions = {}): ServerSta
   const onWorkspaceChangedRef = useRef(options.onWorkspaceChanged)
   const onArticleUpdatedRef = useRef(options.onArticleUpdated)
   const onHistoryUpdatedRef = useRef(options.onHistoryUpdated)
+  const onSettingsUpdatedRef = useRef(options.onSettingsUpdated)
   const onAgentDeltaRef = useRef(options.onAgentDelta)
   const onAgentToolRef = useRef(options.onAgentTool)
   const onAgentStatusRef = useRef(options.onAgentStatus)
@@ -53,6 +56,7 @@ export function useServerStatus(options: UseServerStatusOptions = {}): ServerSta
     onWorkspaceChangedRef.current = options.onWorkspaceChanged
     onArticleUpdatedRef.current = options.onArticleUpdated
     onHistoryUpdatedRef.current = options.onHistoryUpdated
+    onSettingsUpdatedRef.current = options.onSettingsUpdated
     onAgentDeltaRef.current = options.onAgentDelta
     onAgentToolRef.current = options.onAgentTool
     onAgentStatusRef.current = options.onAgentStatus
@@ -68,6 +72,7 @@ export function useServerStatus(options: UseServerStatusOptions = {}): ServerSta
     options.onHistoryUpdated,
     options.onProposalCreated,
     options.onProposalUpdated,
+    options.onSettingsUpdated,
     options.onWorkspaceChanged,
   ])
 
@@ -108,6 +113,11 @@ export function useServerStatus(options: UseServerStatusOptions = {}): ServerSta
         setConnection("connected")
         setLastEventAt(payload.timestamp)
         onHistoryUpdatedRef.current?.(payload)
+      },
+      onSettingsUpdated: payload => {
+        setConnection("connected")
+        setLastEventAt(payload.timestamp)
+        onSettingsUpdatedRef.current?.(payload)
       },
       onAgentDelta: payload => {
         setConnection("connected")

@@ -13,6 +13,9 @@ import type { WorkspaceService } from "./workspace-service.js"
 const MCP_SERVER_NAME = "loreloom"
 const MCP_SERVER_VERSION = "0.1.0"
 
+/** Number of Loreloom MCP tools registered on every server instance. */
+export const LORELOOM_MCP_TOOL_COUNT = 5
+
 export interface LoreloomMcpServerOptions {
   workspaceService: WorkspaceService
   articleStore: ArticleStore

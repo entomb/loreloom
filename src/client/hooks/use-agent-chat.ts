@@ -66,6 +66,8 @@ function upsertProposal(proposals: readonly EditProposal[], incoming: EditPropos
 }
 
 export interface UseAgentChatOptions {
+  /** Optional user-configured default model from StudioSettings. */
+  defaultModelOverride?: AgentModelRef | null
   onProposalAccepted?: (response: AcceptProposalResponse) => void
   onProposalCreated?: (proposal: EditProposal) => void
 }
@@ -73,6 +75,7 @@ export interface UseAgentChatOptions {
 export interface AgentChatController {
   agentStatus: AgentStatusResponse | null
   isLoadingStatus: boolean
+  isReconnecting: boolean
   selectedModel: AgentModelRef | null
   setSelectedModel: (model: AgentModelRef) => void
   messages: ChatMessage[]
@@ -89,6 +92,7 @@ export interface AgentChatController {
   setTarget: (target: ChatTarget) => void
   resetTarget: () => void
   refreshStatus: () => Promise<void>
+  reconnectAgent: () => Promise<AgentStatusResponse>
   sendMessage: (message: string, targetOverride?: ChatTarget) => Promise<void>
   cancelTurn: () => Promise<void>
   acceptProposal: (proposalId: string) => Promise<AcceptProposalResponse>
@@ -111,6 +115,7 @@ export interface AgentChatController {
 export function useAgentChat(activeFilePath: string | null, options: UseAgentChatOptions = {}): AgentChatController {
   const [agentStatus, setAgentStatus] = useState<AgentStatusResponse | null>(null)
   const [isLoadingStatus, setIsLoadingStatus] = useState(true)
+  const [isReconnecting, setIsReconnecting] = useState(false)
   const [storedModel, setStoredModel] = useState<AgentModelRef | null>(() => readStoredModel())
 
   const [loadedChat, setLoadedChat] = useState<AgentChatResponse | null>(null)
@@ -158,6 +163,10 @@ export function useAgentChat(activeFilePath: string | null, options: UseAgentCha
           "Ensure Loreloom server is running and OpenCode is installed (`curl -fsSL https://opencode.ai/install | bash`).",
         binaryPath: null,
         serverUrl: null,
+        runtimeVersion: null,
+        mcpStatus: "unavailable",
+        mcpToolCount: 5,
+        providers: [],
         models: [],
         defaultModel: null,
         activeTurnPaths: [],
@@ -187,6 +196,10 @@ export function useAgentChat(activeFilePath: string | null, options: UseAgentCha
               "Ensure Loreloom server is running and OpenCode is installed (`curl -fsSL https://opencode.ai/install | bash`).",
             binaryPath: null,
             serverUrl: null,
+            runtimeVersion: null,
+            mcpStatus: "unavailable",
+            mcpToolCount: 5,
+            providers: [],
             models: [],
             defaultModel: null,
             activeTurnPaths: [],
@@ -237,16 +250,15 @@ export function useAgentChat(activeFilePath: string | null, options: UseAgentCha
 
   const selectedModel = (() => {
     const available = agentStatus?.models ?? []
-    if (storedModel) {
-      if (available.length === 0) {
-        return storedModel
-      }
-      const stillAvailable = available.some(
-        item => item.providerID === storedModel.providerID && item.modelID === storedModel.modelID
-      )
-      if (stillAvailable) {
-        return storedModel
-      }
+    const isAvailable = (candidate: AgentModelRef): boolean =>
+      available.length === 0 ||
+      available.some(item => item.providerID === candidate.providerID && item.modelID === candidate.modelID)
+
+    if (storedModel && isAvailable(storedModel)) {
+      return storedModel
+    }
+    if (options.defaultModelOverride && isAvailable(options.defaultModelOverride)) {
+      return options.defaultModelOverride
     }
     return agentStatus?.defaultModel ?? null
   })()
@@ -269,6 +281,35 @@ export function useAgentChat(activeFilePath: string | null, options: UseAgentCha
   const refreshStatus = useCallback(async (): Promise<void> => {
     await loadStatus(true)
   }, [loadStatus])
+
+  const reconnectAgent = useCallback(async (): Promise<AgentStatusResponse> => {
+    setIsReconnecting(true)
+    try {
+      const nextStatus = await loreloomApi.reconnectAgent()
+      setAgentStatus(nextStatus)
+      return nextStatus
+    } catch (reconnectError) {
+      const fallback: AgentStatusResponse = {
+        state: "error",
+        reason: reconnectError instanceof Error ? reconnectError.message : "Unable to reconnect to OpenCode.",
+        setupInstructions:
+          "Verify your OpenCode binary/URL override or install OpenCode (`curl -fsSL https://opencode.ai/install | bash`).",
+        binaryPath: null,
+        serverUrl: null,
+        runtimeVersion: null,
+        mcpStatus: "unavailable",
+        mcpToolCount: 5,
+        providers: [],
+        models: [],
+        defaultModel: null,
+        activeTurnPaths: [],
+      }
+      setAgentStatus(fallback)
+      return fallback
+    } finally {
+      setIsReconnecting(false)
+    }
+  }, [])
 
   const sendMessage = useCallback(
     async (rawText: string, targetOverride?: ChatTarget): Promise<void> => {
@@ -577,6 +618,7 @@ export function useAgentChat(activeFilePath: string | null, options: UseAgentCha
   return {
     agentStatus,
     isLoadingStatus,
+    isReconnecting,
     selectedModel,
     setSelectedModel,
     messages: activeChat?.messages ?? [],
@@ -593,6 +635,7 @@ export function useAgentChat(activeFilePath: string | null, options: UseAgentCha
     setTarget,
     resetTarget,
     refreshStatus,
+    reconnectAgent,
     sendMessage,
     cancelTurn,
     acceptProposal,

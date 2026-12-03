@@ -34,11 +34,14 @@ import type {
   RejectProposalResponse,
   ReorderDraftRequest,
   ReorderDraftResponse,
+  ResetSettingsRequest,
   SendChatRequest,
   SendChatResponse,
   ServerMode,
+  SettingsResponse,
   UpdateArticleBlueprintRequest,
   UpdateArticleContextRequest,
+  UpdateSettingsRequest,
   WorkspaceFileResponse,
   WorkspaceSearchResponse,
   WorkspaceStateResponse,
@@ -52,6 +55,7 @@ import { HistoryService } from "./history-service.js"
 import { HostGuard } from "./host-guard.js"
 import { LoreloomMcpServer } from "./loreloom-mcp-server.js"
 import { ProposalStore } from "./proposal-store.js"
+import { SettingsService } from "./settings-service.js"
 import { SseHub } from "./sse-hub.js"
 import { FileConflictError, WorkspaceError, WorkspaceService } from "./workspace-service.js"
 
@@ -69,6 +73,7 @@ export interface CreateAppOptions {
   articleStore?: ArticleStore
   historyService?: HistoryService
   proposalStore?: ProposalStore
+  settingsService?: SettingsService
   mcpServer?: LoreloomMcpServer
   agentService?: AgentService
   getMcpEndpoint?: () => McpEndpointInfo | null
@@ -81,6 +86,7 @@ export interface LoreloomAppInstance {
   articleStore: ArticleStore
   historyService: HistoryService
   proposalStore: ProposalStore
+  settingsService: SettingsService
   mcpServer: LoreloomMcpServer
   agentService: AgentService
   setBoundPort: (port: number) => void
@@ -96,6 +102,7 @@ export interface RunningServer {
   articleStore: ArticleStore
   historyService: HistoryService
   proposalStore: ProposalStore
+  settingsService: SettingsService
   mcpServer: LoreloomMcpServer
   agentService: AgentService
   host: string
@@ -155,6 +162,7 @@ export function createApp(options: CreateAppOptions = {}): LoreloomAppInstance {
       historyService,
       sseHub,
     })
+  const settingsService = options.settingsService ?? new SettingsService({ workspaceService, sseHub })
   const mcpServer =
     options.mcpServer ??
     new LoreloomMcpServer({
@@ -183,6 +191,7 @@ export function createApp(options: CreateAppOptions = {}): LoreloomAppInstance {
       workspaceService,
       articleStore,
       proposalStore,
+      settingsService,
       sseHub,
       getMcpEndpoint: resolveMcpEndpoint,
     })
@@ -266,6 +275,12 @@ export function createApp(options: CreateAppOptions = {}): LoreloomAppInstance {
       const body = (req.body ?? {}) as Partial<WriteFileRequest>
       const expectedHash = typeof body.expectedHash === "string" ? body.expectedHash : undefined
       const file = await workspaceService.writeFile(body.path ?? "", body.content as string, { expectedHash })
+      if (body.saveSource !== "autosave") {
+        const currentSettings = await settingsService.getSettings().catch(() => null)
+        if (currentSettings?.settings.editor.autoCheckpointOnSave) {
+          await historyService.commitFile(file.path, `Auto-checkpoint on save: ${file.path}`)
+        }
+      }
       res.status(200).json(file)
     })
   )
@@ -396,6 +411,32 @@ export function createApp(options: CreateAppOptions = {}): LoreloomAppInstance {
     })
   )
 
+  app.get(
+    "/api/settings",
+    asyncRoute<SettingsResponse>(async (_req, res) => {
+      const response = await settingsService.getSettings()
+      res.status(200).json(response)
+    })
+  )
+
+  app.put(
+    "/api/settings",
+    asyncRoute<SettingsResponse>(async (req, res) => {
+      const body = (req.body ?? {}) as UpdateSettingsRequest
+      const response = await settingsService.updateSettings(body)
+      res.status(200).json(response)
+    })
+  )
+
+  app.post(
+    "/api/settings/reset",
+    asyncRoute<SettingsResponse>(async (req, res) => {
+      const body = (req.body ?? {}) as Partial<ResetSettingsRequest>
+      const response = await settingsService.resetSettings(body.scope)
+      res.status(200).json(response)
+    })
+  )
+
   app.all("/api/mcp", mcpServer.createExpressHandler())
 
   app.get(
@@ -403,6 +444,14 @@ export function createApp(options: CreateAppOptions = {}): LoreloomAppInstance {
     asyncRoute<AgentStatusResponse>(async (req, res) => {
       const refresh = readQueryString(req.query.refresh) === "1" || readQueryString(req.query.refresh) === "true"
       const status = await agentService.getStatus({ refreshModels: refresh })
+      res.status(200).json(status)
+    })
+  )
+
+  app.post(
+    "/api/agent/reconnect",
+    asyncRoute<AgentStatusResponse>(async (_req, res) => {
+      const status = await agentService.reconnect()
       res.status(200).json(status)
     })
   )
@@ -525,6 +574,7 @@ export function createApp(options: CreateAppOptions = {}): LoreloomAppInstance {
     articleStore,
     historyService,
     proposalStore,
+    settingsService,
     mcpServer,
     agentService,
     setBoundPort,
@@ -546,6 +596,7 @@ export async function startServer(options: CreateAppOptions & { port?: number } 
     articleStore,
     historyService,
     proposalStore,
+    settingsService,
     mcpServer,
     agentService,
     setBoundPort,
@@ -609,6 +660,7 @@ export async function startServer(options: CreateAppOptions & { port?: number } 
     articleStore,
     historyService,
     proposalStore,
+    settingsService,
     mcpServer,
     agentService,
     host: LOOPBACK_HOST,
