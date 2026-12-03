@@ -221,7 +221,8 @@ export function WorkspaceTree({
       if (id === ROOT_ITEM_ID) {
         return
       }
-      void onRenameEntry(id, nextName)
+      // Rejection is already surfaced in ExplorerPane's error banner by useWorkspace.
+      void onRenameEntry(id, nextName).catch(() => {})
     },
     [onRenameEntry]
   )
@@ -233,7 +234,12 @@ export function WorkspaceTree({
         if (!canMoveItemToFolder(dragged, destinationFolder)) {
           continue
         }
-        await onMoveEntry(dragged.getId(), destinationFolder)
+        try {
+          await onMoveEntry(dragged.getId(), destinationFolder)
+        } catch {
+          // Stop batch on error; ExplorerPane displays the failure banner.
+          break
+        }
       }
     },
     [onMoveEntry]
@@ -341,8 +347,10 @@ export function WorkspaceTree({
     setIsDeleting(true)
     try {
       await onDeleteEntry(deleteTarget.id)
-      setDeleteTarget(null)
+    } catch {
+      // Error is captured in ExplorerPane's banner; close the confirmation dialog cleanly.
     } finally {
+      setDeleteTarget(null)
       setIsDeleting(false)
     }
   }
@@ -368,7 +376,12 @@ export function WorkspaceTree({
     }
     for (const dragged of draggedItems) {
       if (canMoveItemToFolder(dragged, null)) {
-        await onMoveEntry(dragged.getId(), null)
+        try {
+          await onMoveEntry(dragged.getId(), null)
+        } catch {
+          // Stop batch on error; ExplorerPane displays the failure banner.
+          break
+        }
       }
     }
   }

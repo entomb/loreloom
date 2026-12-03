@@ -207,7 +207,7 @@ export function ExplorerPane({
                     <button
                       key={recent.path}
                       type="button"
-                      onClick={() => void onOpenRecentWorkspace(recent.path)}
+                      onClick={() => void onOpenRecentWorkspace(recent.path).catch(() => {})}
                       className="flex w-full flex-col rounded-md border border-transparent px-2 py-1.5 text-left transition-colors hover:border-border hover:bg-surface-hover"
                     >
                       <span className="truncate text-xs font-medium text-foreground">{recent.name}</span>

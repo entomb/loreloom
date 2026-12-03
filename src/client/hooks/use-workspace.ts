@@ -307,16 +307,22 @@ export function useWorkspace(): WorkspaceController {
       }
 
       setError(null)
-      await loreloomApi.moveEntry(oldPath, nextPath)
-      const nextState = await loreloomApi.getWorkspace()
-      applyWorkspaceState(nextState)
+      try {
+        await loreloomApi.moveEntry(oldPath, nextPath)
+        const nextState = await loreloomApi.getWorkspace()
+        applyWorkspaceState(nextState)
 
-      const currentActive = activeFilePathRef.current
-      if (currentActive === oldPath) {
-        await loadFile(nextPath, { silent: true })
-      } else if (currentActive?.startsWith(`${oldPath}/`)) {
-        const remapped = `${nextPath}/${currentActive.slice(oldPath.length + 1)}`
-        await loadFile(remapped, { silent: true })
+        const currentActive = activeFilePathRef.current
+        if (currentActive === oldPath) {
+          await loadFile(nextPath, { silent: true })
+        } else if (currentActive?.startsWith(`${oldPath}/`)) {
+          const remapped = `${nextPath}/${currentActive.slice(oldPath.length + 1)}`
+          await loadFile(remapped, { silent: true })
+        }
+      } catch (renameError) {
+        const message = renameError instanceof Error ? renameError.message : "Failed to rename entry"
+        setError(message)
+        throw new Error(message, { cause: renameError })
       }
     },
     [applyWorkspaceState, loadFile, tree]
@@ -331,16 +337,22 @@ export function useWorkspace(): WorkspaceController {
       }
 
       setError(null)
-      await loreloomApi.moveEntry(fromPath, toPath)
-      const nextState = await loreloomApi.getWorkspace()
-      applyWorkspaceState(nextState)
+      try {
+        await loreloomApi.moveEntry(fromPath, toPath)
+        const nextState = await loreloomApi.getWorkspace()
+        applyWorkspaceState(nextState)
 
-      const currentActive = activeFilePathRef.current
-      if (currentActive === fromPath) {
-        await loadFile(toPath, { silent: true })
-      } else if (currentActive?.startsWith(`${fromPath}/`)) {
-        const remapped = `${toPath}/${currentActive.slice(fromPath.length + 1)}`
-        await loadFile(remapped, { silent: true })
+        const currentActive = activeFilePathRef.current
+        if (currentActive === fromPath) {
+          await loadFile(toPath, { silent: true })
+        } else if (currentActive?.startsWith(`${fromPath}/`)) {
+          const remapped = `${toPath}/${currentActive.slice(fromPath.length + 1)}`
+          await loadFile(remapped, { silent: true })
+        }
+      } catch (moveError) {
+        const message = moveError instanceof Error ? moveError.message : "Failed to move entry"
+        setError(message)
+        throw new Error(message, { cause: moveError })
       }
     },
     [applyWorkspaceState, loadFile]
@@ -349,17 +361,23 @@ export function useWorkspace(): WorkspaceController {
   const deleteEntry = useCallback(
     async (entryPath: string): Promise<void> => {
       setError(null)
-      await loreloomApi.deleteEntry(entryPath)
-      const currentActive = activeFilePathRef.current
-      if (currentActive === entryPath || currentActive?.startsWith(`${entryPath}/`)) {
-        setActiveFilePath(null)
-        setActiveFile(null)
-        if (workspacePathRef.current) {
-          writeStoredString(`${LAST_FILE_KEY_PREFIX}${workspacePathRef.current}`, null)
+      try {
+        await loreloomApi.deleteEntry(entryPath)
+        const currentActive = activeFilePathRef.current
+        if (currentActive === entryPath || currentActive?.startsWith(`${entryPath}/`)) {
+          setActiveFilePath(null)
+          setActiveFile(null)
+          if (workspacePathRef.current) {
+            writeStoredString(`${LAST_FILE_KEY_PREFIX}${workspacePathRef.current}`, null)
+          }
         }
+        const nextState = await loreloomApi.getWorkspace()
+        applyWorkspaceState(nextState)
+      } catch (deleteError) {
+        const message = deleteError instanceof Error ? deleteError.message : "Failed to delete entry"
+        setError(message)
+        throw new Error(message, { cause: deleteError })
       }
-      const nextState = await loreloomApi.getWorkspace()
-      applyWorkspaceState(nextState)
     },
     [applyWorkspaceState]
   )

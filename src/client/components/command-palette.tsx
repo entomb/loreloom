@@ -131,7 +131,7 @@ export function CommandPalette({
                 <Command.Item
                   key={recent.path}
                   value={`recent workspace ${recent.name} ${recent.path}`}
-                  onSelect={() => runAndClose(() => void onOpenRecentWorkspace(recent.path))}
+                  onSelect={() => runAndClose(() => void onOpenRecentWorkspace(recent.path).catch(() => {}))}
                   className={ITEM_CLASS}
                 >
                   <span className="flex min-w-0 items-center gap-2">
