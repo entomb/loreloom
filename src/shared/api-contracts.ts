@@ -35,10 +35,27 @@ export interface HealthResponse {
   wslDistro: string | null
 }
 
+/** Machine-readable API error codes returned alongside human-readable messages. */
+export type ApiErrorCode =
+  | "FILE_CONFLICT"
+  | "PROPOSAL_CONFLICT"
+  | "TURN_ACTIVE"
+  | "RUNTIME_UNAVAILABLE"
+  | "UNTRUSTED_WORKSPACE"
+  | "SKILL_DISABLED"
+  | "VALIDATION_ERROR"
+  | "PAYLOAD_TOO_LARGE"
+  | "NOT_FOUND"
+  | "FORBIDDEN"
+  | "INTERNAL_ERROR"
+
 /** Standard JSON error envelope returned by API routes and security guards. */
-export interface ApiErrorResponse {
-  error: string
-}
+export type ApiErrorResponse =
+  | {
+      error: string
+      code?: Exclude<ApiErrorCode, "FILE_CONFLICT">
+    }
+  | FileConflictResponse
 
 /** Single subdirectory entry returned by GET /api/fs/browse. */
 export interface DirectoryBrowseEntry {
@@ -87,7 +104,8 @@ export interface WriteFileRequest {
 }
 
 /** Error response returned with HTTP 409 when PUT /api/workspace/file detects an external disk edit. */
-export interface FileConflictResponse extends ApiErrorResponse {
+export interface FileConflictResponse {
+  error: string
   code: "FILE_CONFLICT"
   latestFile: WorkspaceFileResponse
 }

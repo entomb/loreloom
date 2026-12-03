@@ -12,6 +12,8 @@ import type {
   SkillsSearchResponse,
 } from "../shared/api-contracts.js"
 import type { DiscoveredSkill, RemoteSkillResult, SkillSource } from "../shared/domain-types.js"
+import { resolveUserConfigPath, resolveXdgConfigBase } from "./lib/atomic-fs.js"
+import { SerialQueue } from "./lib/serial-queue.js"
 import type { SettingsService } from "./settings-service.js"
 import type { SseHub } from "./sse-hub.js"
 import type { WorkspaceService } from "./workspace-service.js"
@@ -86,17 +88,9 @@ interface ScanRootDescriptor {
   removable: boolean
 }
 
-function getDefaultConfigBase(): string {
-  return process.env.XDG_CONFIG_HOME?.trim() || path.join(os.homedir(), ".config")
-}
-
-function getDefaultManagedSkillsDir(): string {
-  return path.join(getDefaultConfigBase(), "loreloom", "skills")
-}
-
 function getDefaultLocalSkillRoots(): SkillRootSpec[] {
   const home = os.homedir()
-  const configBase = getDefaultConfigBase()
+  const configBase = resolveXdgConfigBase()
   return [
     { dir: path.join(home, ".agents", "skills"), label: "Local (~/.agents)" },
     { dir: path.join(configBase, "opencode", "skills"), label: "Local (OpenCode)" },
@@ -651,13 +645,13 @@ export class SkillsService {
   private readonly localSkillRoots: readonly SkillRootSpec[]
   private readonly searchRunner: SkillSearchRunner | null
   private readonly installRunner: SkillInstallRunner
-  private mutationQueue: Promise<void> = Promise.resolve()
+  private readonly mutationQueue = new SerialQueue()
 
   constructor(options: SkillsServiceOptions) {
     this.workspaceService = options.workspaceService
     this.settingsService = options.settingsService
     this.sseHub = options.sseHub ?? null
-    this.managedSkillsDir = path.resolve(options.managedSkillsDir ?? getDefaultManagedSkillsDir())
+    this.managedSkillsDir = path.resolve(options.managedSkillsDir ?? resolveUserConfigPath("skills"))
     this.localSkillRoots = options.localSkillRoots ?? getDefaultLocalSkillRoots()
     this.searchRunner = options.searchRunner ?? null
     this.installRunner = options.installRunner ?? runDefaultSkillsInstallCli
@@ -839,7 +833,7 @@ export class SkillsService {
   async installRemoteSkill(rawPackageRef: string, enableAfterInstall = true): Promise<InstallSkillResponse> {
     const parsed = parseSkillPackageRef(rawPackageRef)
 
-    return this.enqueueMutation(async () => {
+    return this.mutationQueue.enqueue(async () => {
       const stagingDir = await fs.mkdtemp(path.join(os.tmpdir(), "loreloom-skill-install-"))
       try {
         await this.installRunner({
@@ -941,7 +935,7 @@ export class SkillsService {
       throw new WorkspaceError("Skill ID is required.", 400)
     }
 
-    return this.enqueueMutation(async () => {
+    return this.mutationQueue.enqueue(async () => {
       const listed = await this.listSkills()
       const target = listed.skills.find(item => item.id === normalizedId)
       if (!target) {
@@ -1080,14 +1074,5 @@ export class SkillsService {
       enabledSkillIds: listed.enabledSkillIds,
       timestamp: listed.updatedAt,
     })
-  }
-
-  private enqueueMutation<T>(task: () => Promise<T>): Promise<T> {
-    const run = this.mutationQueue.then(task, task)
-    this.mutationQueue = run.then(
-      () => undefined,
-      () => undefined
-    )
-    return run
   }
 }

@@ -21,6 +21,8 @@ import type {
   WorkspaceStateResponse,
 } from "../shared/api-contracts.js"
 import type { RecentWorkspace, WorkspaceConfigFile, WorkspaceInfo, WorkspaceTreeNode } from "../shared/domain-types.js"
+import { AppError as WorkspaceError, FileConflictError } from "./lib/app-error.js"
+import { atomicWriteJsonFile, atomicWriteTextFile, resolveUserConfigPath } from "./lib/atomic-fs.js"
 import type { SseHub } from "./sse-hub.js"
 
 const IGNORED_DIRECTORY_NAMES = new Set([".loreloom", ".git", "node_modules"])
@@ -33,27 +35,7 @@ const LORE_META_DIR = ".loreloom"
 const WORKSPACE_CONFIG_REL = ".loreloom/workspace.json"
 const TRASH_DIR_REL = ".loreloom/.trash"
 
-/** Domain error carrying an HTTP status code for thin route error mapping. */
-export class WorkspaceError extends Error {
-  readonly statusCode: number
-
-  constructor(message: string, statusCode = 400) {
-    super(message)
-    this.name = "WorkspaceError"
-    this.statusCode = statusCode
-  }
-}
-
-/** Conflict error raised when an optimistic save fails because the file changed on disk. */
-export class FileConflictError extends WorkspaceError {
-  readonly latestFile: WorkspaceFileResponse
-
-  constructor(message: string, latestFile: WorkspaceFileResponse) {
-    super(message, 409)
-    this.name = "FileConflictError"
-    this.latestFile = latestFile
-  }
-}
+export { AppError as WorkspaceError, FileConflictError } from "./lib/app-error.js"
 
 export interface WriteFileOptions {
   /** Expected SHA-256 hash of the file currently on disk before writing. */
@@ -104,11 +86,6 @@ export interface SafePathOptions {
   allowInternal?: boolean
   /** Permits resolving the workspace root itself (disabled by default for CRUD safety). */
   allowRoot?: boolean
-}
-
-function getDefaultRecentsPath(): string {
-  const configBase = process.env.XDG_CONFIG_HOME?.trim() || path.join(os.homedir(), ".config")
-  return path.join(configBase, "loreloom", "recents.json")
 }
 
 function expandHomeDir(inputPath: string): string {
@@ -169,7 +146,7 @@ export class WorkspaceService {
 
   constructor(options: WorkspaceServiceOptions = {}) {
     this.sseHub = options.sseHub ?? null
-    this.recentsPath = options.recentsPath ?? getDefaultRecentsPath()
+    this.recentsPath = options.recentsPath ?? resolveUserConfigPath("recents.json")
     this.watchDebounceMs = options.watchDebounceMs ?? DEFAULT_WATCH_DEBOUNCE_MS
     this.watchAwaitWriteFinishMs = options.watchAwaitWriteFinishMs ?? DEFAULT_AWAIT_WRITE_FINISH_MS
     this.onWorkspaceChanged = options.onWorkspaceChanged
@@ -398,7 +375,7 @@ export class WorkspaceService {
     const canonicalParent = await fs.realpath(parentDir)
     this.assertInsideRealRoot(canonicalParent, realRoot)
 
-    await this.writeFileAtomically(target, content)
+    await atomicWriteTextFile(target, content)
     return target
   }
 
@@ -1244,20 +1221,9 @@ export class WorkspaceService {
     const merged = [nextEntry, ...existing.filter(item => item.path !== workspace.path)].slice(0, MAX_RECENT_WORKSPACES)
 
     try {
-      await fs.mkdir(path.dirname(this.recentsPath), { recursive: true })
-      await this.writeFileAtomically(this.recentsPath, `${JSON.stringify(merged, null, 2)}\n`)
+      await atomicWriteJsonFile(this.recentsPath, merged)
     } catch (error) {
       console.warn("Unable to persist recent workspaces list:", error)
-    }
-  }
-
-  private async writeFileAtomically(targetPath: string, content: string): Promise<void> {
-    const tempPath = `${targetPath}.${crypto.randomUUID()}.tmp`
-    try {
-      await fs.writeFile(tempPath, content, "utf8")
-      await fs.rename(tempPath, targetPath)
-    } finally {
-      await fs.rm(tempPath, { force: true })
     }
   }
 }

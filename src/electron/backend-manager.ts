@@ -7,6 +7,7 @@ import type { ServerMode } from "../shared/api-contracts.js"
 import type { BackendState, BackendTarget, WslDistroListResult } from "../shared/desktop-types.js"
 import type { RunningServer } from "../server/index.js"
 import { startServer } from "../server/index.js"
+import { SerialQueue } from "../server/lib/serial-queue.js"
 import {
   parseServerReadyLine,
   parseWslDistroList,
@@ -188,7 +189,7 @@ export class BackendManager {
 
   private activeBackend: ActiveBackendHandle | null = null
   private switching = false
-  private operationQueue: Promise<void> = Promise.resolve()
+  private readonly operationQueue = new SerialQueue()
 
   constructor(options: BackendManagerOptions = {}) {
     this.platform = options.platform ?? process.platform
@@ -254,7 +255,7 @@ export class BackendManager {
       throw new Error("WSL backend is only available on Windows.")
     }
 
-    return this.enqueue(async () => {
+    return this.operationQueue.enqueue(async () => {
       if (this.activeBackend && isSameBackendTarget(this.activeBackend.target, target)) {
         return this.getState()
       }
@@ -281,7 +282,7 @@ export class BackendManager {
 
   /** Gracefully stops whichever backend (Local server or WSL child process) is active. */
   async close(): Promise<void> {
-    await this.enqueue(async () => {
+    await this.operationQueue.enqueue(async () => {
       const current = this.activeBackend
       this.activeBackend = null
       if (current) {
@@ -448,14 +449,5 @@ export class BackendManager {
       port: ready.port,
       close: () => terminateChildProcess(child, this.platform),
     }
-  }
-
-  private enqueue<T>(task: () => Promise<T>): Promise<T> {
-    const run = this.operationQueue.then(task, task)
-    this.operationQueue = run.then(
-      () => undefined,
-      () => undefined
-    )
-    return run
   }
 }

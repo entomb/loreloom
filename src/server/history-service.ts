@@ -12,6 +12,7 @@ import type {
 } from "../shared/api-contracts.js"
 import type { HistoryEntry } from "../shared/domain-types.js"
 import type { ArticleStore } from "./article-store.js"
+import { SerialQueue } from "./lib/serial-queue.js"
 import type { SseHub } from "./sse-hub.js"
 import type { WorkspaceService } from "./workspace-service.js"
 import { WorkspaceError } from "./workspace-service.js"
@@ -141,7 +142,7 @@ export class HistoryService {
   private readonly workspaceService: WorkspaceService
   private readonly articleStore: ArticleStore
   private readonly sseHub: SseHub | null
-  private writeQueue: Promise<void> = Promise.resolve()
+  private readonly writeQueue = new SerialQueue()
 
   constructor(options: HistoryServiceOptions) {
     this.workspaceService = options.workspaceService
@@ -151,7 +152,7 @@ export class HistoryService {
 
   /** Lazily and idempotently initializes `.loreloom/history.git` with strict exclude rules. */
   async ensureInitialized(): Promise<void> {
-    await this.enqueueWrite(async () => {
+    await this.writeQueue.enqueue(async () => {
       await this.ensureInitializedLocked()
     })
   }
@@ -165,7 +166,7 @@ export class HistoryService {
     // Verify the file exists and is readable before acquiring the git write lock.
     await this.workspaceService.readFile(posixPath)
 
-    return this.enqueueWrite(async () => this.commitFileLocked(posixPath, message))
+    return this.writeQueue.enqueue(async () => this.commitFileLocked(posixPath, message))
   }
 
   /** Lists chronological history entries (newest first) for a single workspace Markdown file. */
@@ -268,7 +269,7 @@ export class HistoryService {
     const posixPath = await this.validateArticlePath(relPath)
     const cleanSha = validateSha(sha)
 
-    return this.enqueueWrite(async () => {
+    return this.writeQueue.enqueue(async () => {
       const realRoot = this.requireRealRoot()
       const { fullSha, shortSha } = await this.resolveCommitSha(realRoot, cleanSha)
       const historicalContent = await this.readBlobAtRevision({ realRoot, fullSha, posixPath, shortSha })
@@ -500,14 +501,5 @@ export class HistoryService {
       windowsHide: true,
     })
     return stdout
-  }
-
-  private enqueueWrite<T>(task: () => Promise<T>): Promise<T> {
-    const run = this.writeQueue.then(task, task)
-    this.writeQueue = run.then(
-      () => undefined,
-      () => undefined
-    )
-    return run
   }
 }

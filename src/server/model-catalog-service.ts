@@ -1,8 +1,6 @@
-import crypto from "node:crypto"
 import { promises as fs } from "node:fs"
-import os from "node:os"
-import path from "node:path"
 import type { AgentModelOption, AgentModelStatus } from "../shared/domain-types.js"
+import { atomicWriteJsonFile, resolveUserConfigPath } from "./lib/atomic-fs.js"
 
 const MODELS_DEV_API_URL = "https://models.dev/api.json"
 const DEFAULT_CACHE_TTL_MS = 24 * 60 * 60 * 1000
@@ -102,11 +100,6 @@ interface DiskCachePayload {
   version: number
   fetchedAtMs: number
   entries: SerializedCacheEntry[]
-}
-
-function getDefaultCachePath(): string {
-  const configBase = process.env.XDG_CONFIG_HOME?.trim() || path.join(os.homedir(), ".config")
-  return path.join(configBase, "loreloom", "models-dev-cache.json")
 }
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
@@ -387,24 +380,6 @@ function buildCatalogIndex(entries: readonly SerializedCacheEntry[]): ModelCatal
 
 const EMPTY_CATALOG_INDEX = buildCatalogIndex([])
 
-async function atomicWriteJsonFile(targetPath: string, payload: unknown): Promise<void> {
-  const parentDir = path.dirname(targetPath)
-  await fs.mkdir(parentDir, { recursive: true })
-  const tempPath = path.join(
-    parentDir,
-    `.${path.basename(targetPath)}.${process.pid}.${crypto.randomBytes(6).toString("hex")}.tmp`
-  )
-  const serialized = `${JSON.stringify(payload)}\n`
-
-  try {
-    await fs.writeFile(tempPath, serialized, "utf8")
-    await fs.rename(tempPath, targetPath)
-  } catch (error) {
-    await fs.rm(tempPath, { force: true }).catch(() => undefined)
-    throw error
-  }
-}
-
 /**
  * Infers a clean, normalized display family group (`"Claude"`, `"GPT"`, `"Gemini"`, `"DeepSeek"`, etc.)
  * from model identifiers, display names, and optional `models.dev` family metadata.
@@ -608,7 +583,7 @@ export class ModelCatalogService {
 
   constructor(options: ModelCatalogServiceOptions = {}) {
     const isTestEnv = Boolean(process.env.VITEST)
-    this.cachePath = options.cachePath ?? getDefaultCachePath()
+    this.cachePath = options.cachePath ?? resolveUserConfigPath("models-dev-cache.json")
     this.cacheTtlMs = options.cacheTtlMs ?? DEFAULT_CACHE_TTL_MS
     this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS
     // Avoid live network calls or reading ~/.config during unrelated Vitest suites unless explicitly injected.
@@ -741,7 +716,7 @@ export class ModelCatalogService {
         fetchedAtMs,
         entries,
       }
-      await atomicWriteJsonFile(this.cachePath, cachePayload).catch(() => undefined)
+      await atomicWriteJsonFile(this.cachePath, cachePayload, { indent: 0 }).catch(() => undefined)
       return index
     } catch {
       return this.memoryIndex ?? EMPTY_CATALOG_INDEX

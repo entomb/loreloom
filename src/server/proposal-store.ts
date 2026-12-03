@@ -3,6 +3,7 @@ import type { AcceptProposalResponse, RejectProposalResponse } from "../shared/a
 import type { EditProposal } from "../shared/domain-types.js"
 import type { ArticleStore } from "./article-store.js"
 import type { HistoryService } from "./history-service.js"
+import { SerialQueue } from "./lib/serial-queue.js"
 import { SectionReconciler } from "./section-reconciler.js"
 import type { SseHub } from "./sse-hub.js"
 import type { WorkspaceService } from "./workspace-service.js"
@@ -126,7 +127,7 @@ export class ProposalStore {
   private readonly proposalIdsByArticle = new Map<string, string[]>()
   private readonly hydratedArticleIds = new Set<string>()
   private activeWorkspacePath: string | null = null
-  private writeQueue: Promise<void> = Promise.resolve()
+  private readonly writeQueue = new SerialQueue()
 
   constructor(options: ProposalStoreOptions = {}) {
     this.sseHub = options.sseHub ?? null
@@ -145,7 +146,7 @@ export class ProposalStore {
       throw new WorkspaceError("filePath is required to create an edit proposal.", 400)
     }
 
-    return this.enqueueWrite(async () => {
+    return this.writeQueue.enqueue(async () => {
       this.syncWorkspaceScope()
       await this.hydrateArticle(input.articleId)
 
@@ -225,7 +226,7 @@ export class ProposalStore {
       throw new WorkspaceError(`Invalid proposal status: ${status}`, 400)
     }
 
-    return this.enqueueWrite(async () => {
+    return this.writeQueue.enqueue(async () => {
       this.syncWorkspaceScope()
       const existing = await this.findProposalByIdLocked(id)
       if (!existing) {
@@ -260,7 +261,7 @@ export class ProposalStore {
       throw new WorkspaceError("Proposal ID is required.", 400)
     }
 
-    return this.enqueueWrite(async () => {
+    return this.writeQueue.enqueue(async () => {
       this.syncWorkspaceScope()
       const proposal = await this.findProposalByIdLocked(trimmedId)
       if (!proposal) {
@@ -385,7 +386,7 @@ export class ProposalStore {
       throw new WorkspaceError("Proposal ID is required.", 400)
     }
 
-    return this.enqueueWrite(async () => {
+    return this.writeQueue.enqueue(async () => {
       this.syncWorkspaceScope()
       const existing = await this.findProposalByIdLocked(trimmedId)
       if (!existing) {
@@ -529,14 +530,5 @@ export class ProposalStore {
     await this.workspaceService.atomicWrite(proposalsRelPath(articleId), `${JSON.stringify(items, null, 2)}\n`, {
       allowInternal: true,
     })
-  }
-
-  private enqueueWrite<T>(operation: () => Promise<T>): Promise<T> {
-    const next = this.writeQueue.then(operation, operation)
-    this.writeQueue = next.then(
-      () => undefined,
-      () => undefined
-    )
-    return next
   }
 }

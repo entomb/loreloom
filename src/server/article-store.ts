@@ -6,6 +6,7 @@ import type {
   SseWorkspaceChangedPayload,
 } from "../shared/api-contracts.js"
 import type { ArticleSidecar, BlueprintNode, NodeStatus, SectionAnchor } from "../shared/domain-types.js"
+import { SerialQueue } from "./lib/serial-queue.js"
 import type { ReconcileResult } from "./section-reconciler.js"
 import { hashSectionBody, orderBlueprintNodesPreOrder, SectionReconciler } from "./section-reconciler.js"
 import type { SseHub } from "./sse-hub.js"
@@ -221,7 +222,7 @@ export class ArticleStore {
   private readonly unsubscribeChanged: () => void
   private readonly lastKnownContent = new Map<string, string>()
   private readonly internalWritePaths = new Set<string>()
-  private writeQueue: Promise<void> = Promise.resolve()
+  private readonly writeQueue = new SerialQueue()
 
   constructor(options: ArticleStoreOptions) {
     this.workspaceService = options.workspaceService
@@ -271,7 +272,7 @@ export class ArticleStore {
     }
 
     // Persist reconciliation updates atomically under the write queue so disk metadata stays aligned.
-    return this.enqueueWrite(async () => {
+    return this.writeQueue.enqueue(async () => {
       const config = await this.workspaceService.readWorkspaceConfig()
       const latestLoaded = await this.loadPersistedSidecarFromConfig(posixPath, config.articles)
       const latestFile = await this.workspaceService.readFile(posixPath)
@@ -350,7 +351,7 @@ export class ArticleStore {
       throw new WorkspaceError("thesis must be a string.", 400)
     }
 
-    return this.enqueueWrite(async () => {
+    return this.writeQueue.enqueue(async () => {
       const posixPath = await this.requireExistingArticlePath(filePath)
       const file = await this.workspaceService.readFile(posixPath)
       this.lastKnownContent.set(posixPath, file.content)
@@ -404,7 +405,7 @@ export class ArticleStore {
    * protection, reconciles anchors, and returns the updated file and article metadata.
    */
   async reorderDraft(filePath: string, options: ReorderDraftOptions = {}): Promise<ReorderDraftResponse> {
-    return this.enqueueWrite(async () => {
+    return this.writeQueue.enqueue(async () => {
       const posixPath = await this.requireExistingArticlePath(filePath)
       const currentFile = await this.workspaceService.readFile(posixPath)
 
@@ -472,7 +473,7 @@ export class ArticleStore {
 
   /** Explicitly reconciles an article's blueprint sidecar against the current Markdown file on disk. */
   async reconcileArticle(filePath: string, options: ReconcileArticleOptions = {}): Promise<ArticleSidecarResponse> {
-    return this.enqueueWrite(async () => {
+    return this.writeQueue.enqueue(async () => {
       const posixPath = await this.requireExistingArticlePath(filePath)
       const file = await this.workspaceService.readFile(posixPath)
       const previousContent = this.lastKnownContent.get(posixPath)
@@ -503,7 +504,7 @@ export class ArticleStore {
 
   /** Lazily creates or updates a per-article sidecar atomically and indexes it in `.loreloom/workspace.json`. */
   async updateSidecar(filePath: string, patch: ArticleSidecarPatch): Promise<ArticleSidecarResponse> {
-    return this.enqueueWrite(async () => {
+    return this.writeQueue.enqueue(async () => {
       const posixPath = await this.requireExistingArticlePath(filePath)
       const file = await this.workspaceService.readFile(posixPath)
       this.lastKnownContent.set(posixPath, file.content)
@@ -615,7 +616,7 @@ export class ArticleStore {
       this.lastKnownContent.set(nextPath, cachedContent)
     }
 
-    await this.enqueueWrite(async () => {
+    await this.writeQueue.enqueue(async () => {
       const now = new Date().toISOString()
       const config = await this.workspaceService.readWorkspaceConfig()
 
@@ -714,7 +715,7 @@ export class ArticleStore {
       }
     }
 
-    await this.enqueueWrite(async () => {
+    await this.writeQueue.enqueue(async () => {
       const now = new Date().toISOString()
       const config = await this.workspaceService.readWorkspaceConfig()
 
@@ -831,7 +832,7 @@ export class ArticleStore {
     markdownContent: string,
     previousMarkdown?: string
   ): Promise<void> {
-    await this.enqueueWrite(async () => {
+    await this.writeQueue.enqueue(async () => {
       if (!this.workspaceService.getCurrentWorkspace()) {
         return
       }
@@ -992,14 +993,5 @@ export class ArticleStore {
       ...parsed,
       filePath: posixPath,
     }
-  }
-
-  private enqueueWrite<T>(operation: () => Promise<T>): Promise<T> {
-    const next = this.writeQueue.then(operation, operation)
-    this.writeQueue = next.then(
-      () => undefined,
-      () => undefined
-    )
-    return next
   }
 }
