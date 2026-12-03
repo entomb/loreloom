@@ -1,4 +1,5 @@
 import type {
+  AcceptProposalResponse,
   AgentChatResponse,
   AgentStatusResponse,
   ApiErrorResponse,
@@ -22,7 +23,9 @@ import type {
   MoveEntryRequest,
   MoveEntryResponse,
   OpenWorkspaceRequest,
+  ProposalListResponse,
   ReconcileArticleRequest,
+  RejectProposalResponse,
   ReorderDraftRequest,
   ReorderDraftResponse,
   SendChatRequest,
@@ -44,6 +47,7 @@ import type {
   WorkspaceStateResponse,
   WriteFileRequest,
 } from "@shared/api-contracts"
+import type { EditProposal } from "@shared/domain-types"
 
 /** Structured API error raised when PUT /api/workspace/file returns 409 due to external disk edits. */
 export class FileConflictApiError extends Error {
@@ -286,6 +290,36 @@ export class LoreloomApiClient {
     return this.requestJson<CancelChatResponse>("/api/agent/cancel", {
       method: "POST",
       body: JSON.stringify(body),
+    })
+  }
+
+  /** Lists pending or resolved edit proposals for an article via GET /api/proposals. */
+  async listProposals(
+    filePath: string,
+    status?: EditProposal["status"],
+    signal?: AbortSignal
+  ): Promise<ProposalListResponse> {
+    const params = new URLSearchParams({ path: filePath })
+    if (status) {
+      params.set("status", status)
+    }
+    return this.requestJson<ProposalListResponse>(`/api/proposals?${params.toString()}`, {
+      method: "GET",
+      signal,
+    })
+  }
+
+  /** Accepts a pending proposal, updating disk, Blueprint status, and isolated Git history via POST /api/proposals/:id/accept. */
+  async acceptProposal(proposalId: string): Promise<AcceptProposalResponse> {
+    return this.requestJson<AcceptProposalResponse>(`/api/proposals/${encodeURIComponent(proposalId)}/accept`, {
+      method: "POST",
+    })
+  }
+
+  /** Rejects a pending proposal without touching disk or history via POST /api/proposals/:id/reject. */
+  async rejectProposal(proposalId: string): Promise<RejectProposalResponse> {
+    return this.requestJson<RejectProposalResponse>(`/api/proposals/${encodeURIComponent(proposalId)}/reject`, {
+      method: "POST",
     })
   }
 

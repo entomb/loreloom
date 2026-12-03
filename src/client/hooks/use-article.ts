@@ -18,6 +18,7 @@ export interface ArticleController {
   updateBlueprint: (nodes: BlueprintNode[], thesis?: string) => Promise<ArticleSidecarResponse | null>
   reorderDraft: (expectedHash?: string) => Promise<ReorderDraftResponse | null>
   reconcileArticle: (options?: ReconcileArticleClientOptions) => Promise<ArticleSidecarResponse | null>
+  applyArticle: (updated: ArticleSidecarResponse) => void
   refreshArticle: () => Promise<void>
   handleArticleUpdated: (payload: SseArticleUpdatedPayload) => void
   clearError: () => void
@@ -215,6 +216,14 @@ export function useArticle(activeFilePath: string | null): ArticleController {
     []
   )
 
+  const applyArticle = useCallback((updated: ArticleSidecarResponse): void => {
+    if (activeFilePathRef.current && updated.sidecar.filePath === activeFilePathRef.current) {
+      setLoadedArticle(updated)
+      setLoadedPath(updated.sidecar.filePath)
+      setError(null)
+    }
+  }, [])
+
   const handleArticleUpdated = useCallback(
     (payload: SseArticleUpdatedPayload): void => {
       if (activeFilePathRef.current && payload.filePath === activeFilePathRef.current) {
@@ -242,6 +251,7 @@ export function useArticle(activeFilePath: string | null): ArticleController {
     updateBlueprint,
     reorderDraft,
     reconcileArticle,
+    applyArticle,
     refreshArticle,
     handleArticleUpdated,
     clearError,

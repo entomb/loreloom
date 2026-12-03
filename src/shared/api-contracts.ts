@@ -299,6 +299,25 @@ export interface CancelChatResponse {
   cancelled: boolean
 }
 
+/** Response returned by GET /api/proposals. */
+export interface ProposalListResponse {
+  path: string
+  proposals: EditProposal[]
+}
+
+/** Response returned by POST /api/proposals/:id/accept. */
+export interface AcceptProposalResponse {
+  proposal: EditProposal
+  file: WorkspaceFileResponse
+  article: ArticleSidecarResponse
+  historyEntry: HistoryEntry | null
+}
+
+/** Response returned by POST /api/proposals/:id/reject. */
+export interface RejectProposalResponse {
+  proposal: EditProposal
+}
+
 /** Streaming assistant text delta emitted over GET /api/events. */
 export interface SseAgentDeltaPayload {
   path: string

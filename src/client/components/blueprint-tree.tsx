@@ -21,18 +21,23 @@ import {
   ChevronsDownUp,
   ChevronsUpDown,
   CornerDownRight,
+  FileDiff,
   FileText,
   GripVertical,
+  Layers,
   Loader2,
+  MessageSquarePlus,
   MessageSquareText,
   Plus,
   RefreshCw,
   RotateCcw,
+  Sparkles,
   Trash2,
+  Wand2,
   X,
 } from "lucide-react"
 import type { ArticleSidecarResponse, ReorderDraftResponse, WorkspaceFileResponse } from "@shared/api-contracts"
-import type { BlueprintNode, NodeStatus, SectionGutterItem } from "@shared/domain-types"
+import type { BlueprintNode, EditProposal, NodeStatus, SectionGutterItem } from "@shared/domain-types"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Tooltip } from "@/components/ui/tooltip"
@@ -43,6 +48,11 @@ const ROOT_ITEM_ID = "__blueprint_root__"
 const MAX_TREE_DEPTH = 4
 const TEXT_SAVE_DEBOUNCE_MS = 550
 
+export interface BlueprintGenerationNode {
+  node: BlueprintNode
+  headingLevel: number
+}
+
 export interface BlueprintTreeProps {
   article: ArticleSidecarResponse
   activeFileHash: string
@@ -51,12 +61,21 @@ export interface BlueprintTreeProps {
   isReconciling: boolean
   error: string | null
   focusedNodeId?: string | null
+  pendingProposals?: EditProposal[]
+  isAgentReady?: boolean
+  isAgentBusy?: boolean
   onClearError: () => void
   onUpdateBlueprint: (nodes: BlueprintNode[], thesis?: string) => Promise<ArticleSidecarResponse | null>
   onReorderDraft: (expectedHash?: string) => Promise<ReorderDraftResponse | null>
   onReconcileArticle: (options?: { adoptDraftOrder?: boolean }) => Promise<ArticleSidecarResponse | null>
   onDraftReordered: (file: WorkspaceFileResponse) => void
   onJumpToDraftSection: (item: SectionGutterItem) => void
+  onTargetNodeInChat?: (node: BlueprintNode) => void
+  onGenerateSection?: (node: BlueprintNode, headingLevel: number) => Promise<void>
+  onGenerateBranch?: (rootNode: BlueprintNode, branchNodes: BlueprintGenerationNode[]) => Promise<void>
+  onGenerateAll?: (targetNodes: BlueprintGenerationNode[]) => Promise<void>
+  onSmoothTransitions?: (orderedNodes: BlueprintGenerationNode[]) => Promise<void>
+  onReviewProposal?: (proposalId: string) => void
 }
 
 interface TreeNodeRecord {
@@ -301,12 +320,21 @@ export function BlueprintTree({
   isReconciling,
   error,
   focusedNodeId,
+  pendingProposals = [],
+  isAgentReady = false,
+  isAgentBusy = false,
   onClearError,
   onUpdateBlueprint,
   onReorderDraft,
   onReconcileArticle,
   onDraftReordered,
   onJumpToDraftSection,
+  onTargetNodeInChat,
+  onGenerateSection,
+  onGenerateBranch,
+  onGenerateAll,
+  onSmoothTransitions,
+  onReviewProposal,
 }: BlueprintTreeProps) {
   const [localNodes, setLocalNodes] = useState<BlueprintNode[]>(() => normalizeBlueprintTree(article.sidecar.nodes))
   const [localThesis, setLocalThesis] = useState<string>(article.sidecar.thesis)
@@ -397,6 +425,112 @@ export function BlueprintTree({
     () => new Map(article.sectionGutter.map(item => [item.nodeId, item])),
     [article.sectionGutter]
   )
+  const pendingProposalByNodeId = useMemo(() => {
+    const map = new Map<string, EditProposal>()
+    for (const proposal of pendingProposals) {
+      if (proposal.status === "pending" && proposal.nodeId) {
+        map.set(proposal.nodeId, proposal)
+      }
+    }
+    return map
+  }, [pendingProposals])
+
+  const collectBranchEntries = useCallback((rootId: string): BlueprintGenerationNode[] => {
+    const currentNodes = normalizeBlueprintTree(localNodesRef.current)
+    const currentIndex = buildTreeIndex(currentNodes)
+    const currentById = new Map(currentNodes.map(node => [node.id, node]))
+    const entries: BlueprintGenerationNode[] = []
+
+    const visit = (id: string): void => {
+      const node = currentById.get(id)
+      if (!node) {
+        return
+      }
+      const depth = Math.max(0, getNodeDepth(id, currentById))
+      entries.push({ node, headingLevel: Math.min(6, depth + 2) })
+      for (const childId of currentIndex.get(id)?.childrenIds ?? []) {
+        visit(childId)
+      }
+    }
+
+    visit(rootId)
+    return entries
+  }, [])
+
+  const handleTriggerGenerateSection = useCallback(
+    async (nodeId: string, headingLevel: number): Promise<void> => {
+      if (!onGenerateSection) {
+        return
+      }
+      if (pendingTextSaveRef.current) {
+        await persistNow(localNodesRef.current, localThesisRef.current)
+      }
+      const latestNode = localNodesRef.current.find(item => item.id === nodeId)
+      if (!latestNode) {
+        return
+      }
+      await onGenerateSection(latestNode, headingLevel)
+    },
+    [onGenerateSection, persistNow]
+  )
+
+  const handleTriggerGenerateBranch = useCallback(
+    async (rootId: string): Promise<void> => {
+      if (!onGenerateBranch) {
+        return
+      }
+      if (pendingTextSaveRef.current) {
+        await persistNow(localNodesRef.current, localThesisRef.current)
+      }
+      const branchEntries = collectBranchEntries(rootId)
+      const rootEntry = branchEntries[0]
+      if (!rootEntry) {
+        return
+      }
+      await onGenerateBranch(rootEntry.node, branchEntries)
+    },
+    [collectBranchEntries, onGenerateBranch, persistNow]
+  )
+
+  const handleTriggerGenerateAll = useCallback(async (): Promise<void> => {
+    if (!onGenerateAll) {
+      return
+    }
+    if (pendingTextSaveRef.current) {
+      await persistNow(localNodesRef.current, localThesisRef.current)
+    }
+    const ordered = normalizeBlueprintTree(localNodesRef.current)
+    const byId = new Map(ordered.map(node => [node.id, node]))
+    const candidates: BlueprintGenerationNode[] = ordered
+      .filter(node => node.status === "empty" || node.status === "stale" || node.status === "unlinked")
+      .map(node => ({
+        node,
+        headingLevel: Math.min(6, Math.max(0, getNodeDepth(node.id, byId)) + 2),
+      }))
+    if (candidates.length === 0) {
+      return
+    }
+    await onGenerateAll(candidates)
+  }, [onGenerateAll, persistNow])
+
+  const handleTriggerSmoothTransitions = useCallback(async (): Promise<void> => {
+    if (!onSmoothTransitions) {
+      return
+    }
+    if (pendingTextSaveRef.current) {
+      await persistNow(localNodesRef.current, localThesisRef.current)
+    }
+    const ordered = normalizeBlueprintTree(localNodesRef.current)
+    const byId = new Map(ordered.map(node => [node.id, node]))
+    const entries: BlueprintGenerationNode[] = ordered.map(node => ({
+      node,
+      headingLevel: Math.min(6, Math.max(0, getNodeDepth(node.id, byId)) + 2),
+    }))
+    if (entries.length < 2) {
+      return
+    }
+    await onSmoothTransitions(entries)
+  }, [onSmoothTransitions, persistNow])
 
   const canDropItems = useCallback(
     (items: ItemInstance<TreeNodeRecord>[], target: DragTarget<TreeNodeRecord>): boolean => {
@@ -746,6 +880,14 @@ export function BlueprintTree({
   const showDragLine = dragTarget !== null && isOrderedDragTarget(dragTarget)
   const unlinkedCount = localNodes.filter(node => node.status === "unlinked").length
   const staleCount = localNodes.filter(node => node.status === "stale").length
+  const generatableCount = localNodes.filter(
+    node => node.status === "empty" || node.status === "stale" || node.status === "unlinked"
+  ).length
+  const linkedSectionCount = article.sectionGutter.filter(item => item.startLine !== null).length
+  const canRunAgentActions = isAgentReady && !isAgentBusy
+  const agentDisabledReason = !isAgentReady
+    ? "Connect OpenCode in the Chat pane to run AI generation"
+    : "Wait for the current AI turn to finish"
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-background">
@@ -756,6 +898,52 @@ export function BlueprintTree({
             <Plus className="size-3" />
             <span>Add section</span>
           </Button>
+
+          {onGenerateAll ? (
+            <Tooltip
+              content={
+                !canRunAgentActions
+                  ? agentDisabledReason
+                  : generatableCount === 0
+                    ? "All blueprint sections are already synced"
+                    : `Expand ${generatableCount} empty, stale, or unlinked ${generatableCount === 1 ? "section" : "sections"} via diff proposals`
+              }
+              side="bottom"
+            >
+              <Button
+                variant={generatableCount > 0 && canRunAgentActions ? "accent" : "ghost"}
+                size="xs"
+                disabled={!canRunAgentActions || generatableCount === 0}
+                onClick={() => void handleTriggerGenerateAll()}
+              >
+                {isAgentBusy ? <Loader2 className="size-3 animate-spin" /> : <Sparkles className="size-3" />}
+                <span>Generate all{generatableCount > 0 ? ` (${generatableCount})` : ""}</span>
+              </Button>
+            </Tooltip>
+          ) : null}
+
+          {onSmoothTransitions ? (
+            <Tooltip
+              content={
+                !canRunAgentActions
+                  ? agentDisabledReason
+                  : linkedSectionCount < 2
+                    ? "Draft at least two linked sections before smoothing transitions"
+                    : "Review section transitions (especially after reordering) and propose light bridging edits"
+              }
+              side="bottom"
+            >
+              <Button
+                variant="ghost"
+                size="xs"
+                disabled={!canRunAgentActions || linkedSectionCount < 2}
+                onClick={() => void handleTriggerSmoothTransitions()}
+              >
+                <Wand2 className="size-3" />
+                <span>Smooth transitions</span>
+              </Button>
+            </Tooltip>
+          ) : null}
 
           <Tooltip
             content={
@@ -920,6 +1108,7 @@ export function BlueprintTree({
                   const isPromptCollapsed = collapsedPrompts.has(node.id)
                   const statusMeta = STATUS_STYLE[node.status]
                   const gutterItem = gutterByNodeId.get(node.id) ?? null
+                  const pendingProposal = pendingProposalByNodeId.get(node.id) ?? null
                   const isLinkedToDraft = gutterItem?.startLine !== null && gutterItem?.startLine !== undefined
                   const isNestTarget = item.isUnorderedDragTarget()
                   const isHighlighted = focusedNodeId === node.id
@@ -1025,6 +1214,23 @@ export function BlueprintTree({
                           className="min-w-0 flex-1 rounded bg-transparent px-1.5 py-0.5 text-sm font-medium text-foreground placeholder:text-muted-foreground/60 hover:bg-background/50 focus:bg-background focus:ring-1 focus:ring-ring focus:outline-none"
                         />
 
+                        {/* Pending Proposal Chip */}
+                        {pendingProposal && onReviewProposal ? (
+                          <Tooltip content="Review pending AI diff for this section" side="top">
+                            <button
+                              type="button"
+                              onClick={event => {
+                                event.stopPropagation()
+                                onReviewProposal(pendingProposal.id)
+                              }}
+                              className="inline-flex shrink-0 items-center gap-1 rounded border border-accent-warm/45 bg-accent-warm-soft px-1.5 py-0.5 font-mono text-[10px] font-medium text-accent-warm transition-colors hover:bg-accent-warm/20"
+                            >
+                              <FileDiff className="size-2.5" />
+                              <span>Diff</span>
+                            </button>
+                          </Tooltip>
+                        ) : null}
+
                         {/* Status Badge */}
                         <Badge
                           variant="outline"
@@ -1036,6 +1242,61 @@ export function BlueprintTree({
 
                         {/* Quick Actions */}
                         <div className="flex shrink-0 items-center gap-0.5" onClick={event => event.stopPropagation()}>
+                          {onGenerateSection ? (
+                            <Tooltip
+                              content={
+                                canRunAgentActions
+                                  ? `Generate "${node.title || "section"}" in isolation via AI diff proposal`
+                                  : agentDisabledReason
+                              }
+                              side="top"
+                            >
+                              <button
+                                type="button"
+                                disabled={!canRunAgentActions}
+                                aria-label={`Generate section ${node.title}`}
+                                onClick={() => void handleTriggerGenerateSection(node.id, headingLevel)}
+                                className="rounded p-1 text-accent-warm transition-colors hover:bg-accent-warm-soft disabled:pointer-events-none disabled:opacity-40"
+                              >
+                                <Sparkles className="size-3.5" />
+                              </button>
+                            </Tooltip>
+                          ) : null}
+
+                          {hasChildren && onGenerateBranch ? (
+                            <Tooltip
+                              content={
+                                canRunAgentActions
+                                  ? `Generate branch "${node.title}" + child subsections in order`
+                                  : agentDisabledReason
+                              }
+                              side="top"
+                            >
+                              <button
+                                type="button"
+                                disabled={!canRunAgentActions}
+                                aria-label={`Generate branch ${node.title}`}
+                                onClick={() => void handleTriggerGenerateBranch(node.id)}
+                                className="rounded p-1 text-accent-warm transition-colors hover:bg-accent-warm-soft disabled:pointer-events-none disabled:opacity-40"
+                              >
+                                <Layers className="size-3.5" />
+                              </button>
+                            </Tooltip>
+                          ) : null}
+
+                          {onTargetNodeInChat ? (
+                            <Tooltip content="Target section in Chat" side="top">
+                              <button
+                                type="button"
+                                aria-label={`Target ${node.title} in Chat`}
+                                onClick={() => onTargetNodeInChat(node)}
+                                className="rounded p-1 text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground"
+                              >
+                                <MessageSquarePlus className="size-3.5" />
+                              </button>
+                            </Tooltip>
+                          ) : null}
+
                           <Tooltip
                             content={isPromptCollapsed ? "Show writing prompt" : "Hide writing prompt"}
                             side="top"
@@ -1136,6 +1397,17 @@ export function BlueprintTree({
                             <span>Heading missing from Markdown — your prompt was preserved.</span>
                           </span>
                           <div className="flex items-center gap-1">
+                            {onGenerateSection ? (
+                              <Button
+                                variant="accent"
+                                size="xs"
+                                disabled={!canRunAgentActions}
+                                onClick={() => void handleTriggerGenerateSection(node.id, headingLevel)}
+                              >
+                                <Sparkles className="size-3" />
+                                <span>Regenerate</span>
+                              </Button>
+                            ) : null}
                             <Button variant="secondary" size="xs" onClick={() => handleKeepUnlinkedForRegen(node.id)}>
                               <RotateCcw className="size-3" />
                               <span>Keep for regen</span>

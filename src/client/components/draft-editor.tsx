@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import type { FormEvent } from "react"
+import type { Editor, JSONContent } from "@tiptap/core"
 import { Placeholder } from "@tiptap/extension-placeholder"
 import { Markdown } from "@tiptap/markdown"
 import { EditorContent, useEditor, useEditorState } from "@tiptap/react"
+import { BubbleMenu } from "@tiptap/react/menus"
 import { StarterKit } from "@tiptap/starter-kit"
 import {
   AlertTriangle,
@@ -28,6 +30,7 @@ import {
   Redo2,
   RefreshCw,
   Save,
+  Sparkles,
   Undo2,
   Unlink,
   X,
@@ -67,6 +70,7 @@ export interface DraftEditorProps {
   /** Incremented after an explicit history restore so the editor adopts restored disk content cleanly. */
   forceSyncNonce?: number
   onJumpToBlueprintNode?: (nodeId: string) => void
+  onTargetSelection?: (selectionText: string) => void
   onSaveFile: (filePath: string, content: string, options?: WriteFileApiOptions) => Promise<WorkspaceFileResponse>
   onAcceptDiskFile: (file: WorkspaceFileResponse) => void
   onDraftContentChange?: (content: string) => void
@@ -79,6 +83,38 @@ function formatSerializedMarkdown(markdown: string): string {
   return markdown.endsWith("\n") ? markdown : `${markdown}\n`
 }
 
+function extractRichSelectionExcerpt(editor: Editor, fullMarkdown: string): string {
+  const { from, to, empty } = editor.state.selection
+  if (empty || from >= to) {
+    return ""
+  }
+
+  const plainText = editor.state.doc.textBetween(from, to, "\n\n").trim()
+  if (!plainText) {
+    return ""
+  }
+
+  // Prefer verbatim Markdown serialization so inline marks (**bold**, `code`, links) match the `.md` file on disk.
+  try {
+    const slice = editor.state.doc.slice(from, to)
+    const sliceJson = slice.content.toJSON() as JSONContent[] | null
+    if (sliceJson && sliceJson.length > 0 && editor.markdown) {
+      const hasOnlyInline = sliceJson.every(node => node.type === "text" || node.type === "hardBreak")
+      const docJson: JSONContent = hasOnlyInline
+        ? { type: "doc", content: [{ type: "paragraph", content: sliceJson }] }
+        : { type: "doc", content: sliceJson }
+      const serialized = editor.markdown.serialize(docJson).trim()
+      if (serialized && fullMarkdown.includes(serialized)) {
+        return serialized
+      }
+    }
+  } catch {
+    // Fall back to plain ProseMirror text extraction below.
+  }
+
+  return plainText
+}
+
 /**
  * TipTap v3 OSS Markdown editor with Rich/Source toggle, compact formatting toolbar,
  * debounced autosave + Cmd/Ctrl+S, and non-destructive external edit conflict resolution.
@@ -89,6 +125,7 @@ export function DraftEditor({
   jumpTarget = null,
   forceSyncNonce = 0,
   onJumpToBlueprintNode,
+  onTargetSelection,
   onSaveFile,
   onAcceptDiskFile,
   onDraftContentChange,
@@ -104,6 +141,7 @@ export function DraftEditor({
   const [linkUrlInput, setLinkUrlInput] = useState("")
   const [gutterOpen, setGutterOpen] = useState(true)
   const [activeGutterNodeId, setActiveGutterNodeId] = useState<string | null>(null)
+  const [sourceSelection, setSourceSelection] = useState("")
 
   const filePathRef = useRef(file.path)
   const draftContentRef = useRef(draftContent)
@@ -380,12 +418,38 @@ export function DraftEditor({
     [clearAutosaveTimer]
   )
 
-  // Manual Cmd/Ctrl+S save shortcut.
+  // Manual Cmd/Ctrl+S save shortcut and Cmd/Ctrl+Shift+L highlight-to-comment shortcut.
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent): void => {
-      if ((event.metaKey || event.ctrlKey) && !event.altKey && event.key.toLowerCase() === "s") {
+      if (!(event.metaKey || event.ctrlKey) || event.altKey) {
+        return
+      }
+      const key = event.key.toLowerCase()
+      if (key === "s" && !event.shiftKey) {
         event.preventDefault()
         void performSave()
+        return
+      }
+
+      if (key === "l" && event.shiftKey && onTargetSelection) {
+        if (mode === "source") {
+          const textarea = sourceTextareaRef.current
+          if (!textarea) {
+            return
+          }
+          const selected = textarea.value.slice(textarea.selectionStart, textarea.selectionEnd).trim()
+          if (selected.length > 0) {
+            event.preventDefault()
+            onTargetSelection(selected)
+          }
+          return
+        }
+
+        const excerpt = extractRichSelectionExcerpt(editor, draftContentRef.current)
+        if (excerpt.length > 0) {
+          event.preventDefault()
+          onTargetSelection(excerpt)
+        }
       }
     }
 
@@ -393,7 +457,7 @@ export function DraftEditor({
     return () => {
       window.removeEventListener("keydown", handleKeyDown)
     }
-  }, [performSave])
+  }, [editor, mode, onTargetSelection, performSave])
 
   useEffect(() => {
     if (linkBarOpen) {
@@ -410,7 +474,35 @@ export function DraftEditor({
       syncEditorMarkdown(draftContentRef.current)
     }
     setLinkBarOpen(false)
+    setSourceSelection("")
     setMode(nextMode)
+  }
+
+  const syncSourceSelection = (): void => {
+    const textarea = sourceTextareaRef.current
+    if (!textarea) {
+      setSourceSelection("")
+      return
+    }
+    const selected = textarea.value.slice(textarea.selectionStart, textarea.selectionEnd).trim()
+    setSourceSelection(selected)
+  }
+
+  const handleAskAiAboutRichSelection = (): void => {
+    if (!onTargetSelection) {
+      return
+    }
+    const excerpt = extractRichSelectionExcerpt(editor, draftContentRef.current)
+    if (excerpt.length > 0) {
+      onTargetSelection(excerpt)
+    }
+  }
+
+  const handleAskAiAboutSourceSelection = (): void => {
+    if (!onTargetSelection || !sourceSelection) {
+      return
+    }
+    onTargetSelection(sourceSelection)
   }
 
   const handleSourceChange = (nextContent: string): void => {
@@ -1032,11 +1124,38 @@ export function DraftEditor({
 
         <div className="min-h-0 flex-1 overflow-y-auto">
           {mode === "source" ? (
-            <div className="mx-auto flex h-full w-full max-w-4xl flex-col px-6 py-5">
+            <div className="mx-auto flex h-full w-full max-w-4xl flex-col gap-2 px-6 py-5">
+              {sourceSelection.length > 0 && onTargetSelection ? (
+                <div className="flex shrink-0 items-center justify-between gap-2 rounded-md border border-accent-warm/40 bg-accent-warm-soft/80 px-3 py-1.5 text-xs">
+                  <span className="min-w-0 truncate font-mono text-[11px] text-foreground">
+                    Selected: &ldquo;
+                    {sourceSelection.replace(/\s+/g, " ").length > 56
+                      ? `${sourceSelection.replace(/\s+/g, " ").slice(0, 55)}…`
+                      : sourceSelection.replace(/\s+/g, " ")}
+                    &rdquo;
+                  </span>
+                  <Button
+                    variant="accent"
+                    size="xs"
+                    onMouseDown={event => event.preventDefault()}
+                    onClick={handleAskAiAboutSourceSelection}
+                    className="shrink-0"
+                  >
+                    <Sparkles className="size-3" />
+                    <span>Ask AI about selection</span>
+                    <kbd className="ml-0.5 rounded border border-accent-warm/30 bg-background/60 px-1 font-mono text-[9px]">
+                      ⇧⌘L
+                    </kbd>
+                  </Button>
+                </div>
+              ) : null}
               <textarea
                 ref={sourceTextareaRef}
                 value={draftContent}
                 onChange={event => handleSourceChange(event.target.value)}
+                onSelect={syncSourceSelection}
+                onMouseUp={syncSourceSelection}
+                onKeyUp={syncSourceSelection}
                 spellCheck={false}
                 autoCapitalize="off"
                 autoCorrect="off"
@@ -1047,6 +1166,74 @@ export function DraftEditor({
             </div>
           ) : (
             <div className="loreloom-editor mx-auto w-full max-w-[72ch] px-8 py-9">
+              {onTargetSelection ? (
+                <BubbleMenu
+                  editor={editor}
+                  options={{ placement: "top", offset: 8 }}
+                  shouldShow={({ editor: currentEditor, state, from, to }) => {
+                    if (!currentEditor.isEditable || state.selection.empty || from >= to) {
+                      return false
+                    }
+                    return state.doc.textBetween(from, to, " ").trim().length > 0
+                  }}
+                >
+                  <div
+                    role="toolbar"
+                    aria-label="Selection actions"
+                    className="flex items-center gap-1 rounded-md border border-border-strong bg-panel/95 px-1.5 py-1 shadow-lg backdrop-blur-xs"
+                  >
+                    <button
+                      type="button"
+                      onMouseDown={event => event.preventDefault()}
+                      onClick={handleAskAiAboutRichSelection}
+                      className="inline-flex items-center gap-1.5 rounded-sm bg-accent-warm-soft px-2 py-1 text-[11px] font-medium text-accent-warm transition-colors hover:bg-accent-warm/25"
+                    >
+                      <Sparkles className="size-3" />
+                      <span>Ask AI / Comment</span>
+                      <kbd className="rounded border border-accent-warm/30 bg-background/70 px-1 font-mono text-[9px] text-accent-warm">
+                        ⇧⌘L
+                      </kbd>
+                    </button>
+                    <div className="mx-0.5 h-4 w-px bg-border" />
+                    <button
+                      type="button"
+                      aria-label="Bold selection"
+                      onMouseDown={event => event.preventDefault()}
+                      onClick={() => editor.chain().focus().toggleBold().run()}
+                      className={cn(
+                        "rounded p-1 text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground",
+                        toolbarState.bold && "bg-surface-hover text-foreground"
+                      )}
+                    >
+                      <Bold className="size-3" />
+                    </button>
+                    <button
+                      type="button"
+                      aria-label="Italic selection"
+                      onMouseDown={event => event.preventDefault()}
+                      onClick={() => editor.chain().focus().toggleItalic().run()}
+                      className={cn(
+                        "rounded p-1 text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground",
+                        toolbarState.italic && "bg-surface-hover text-foreground"
+                      )}
+                    >
+                      <Italic className="size-3" />
+                    </button>
+                    <button
+                      type="button"
+                      aria-label="Inline code selection"
+                      onMouseDown={event => event.preventDefault()}
+                      onClick={() => editor.chain().focus().toggleCode().run()}
+                      className={cn(
+                        "rounded p-1 text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground",
+                        toolbarState.code && "bg-surface-hover text-foreground"
+                      )}
+                    >
+                      <Code className="size-3" />
+                    </button>
+                  </div>
+                </BubbleMenu>
+              ) : null}
               <EditorContent editor={editor} />
             </div>
           )}

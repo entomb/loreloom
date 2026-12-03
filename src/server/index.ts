@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url"
 import express from "express"
 import type { Express, NextFunction, Request, Response } from "express"
 import type {
+  AcceptProposalResponse,
   AgentChatResponse,
   AgentStatusResponse,
   ApiErrorResponse,
@@ -28,7 +29,9 @@ import type {
   MoveEntryRequest,
   MoveEntryResponse,
   OpenWorkspaceRequest,
+  ProposalListResponse,
   ReconcileArticleRequest,
+  RejectProposalResponse,
   ReorderDraftRequest,
   ReorderDraftResponse,
   SendChatRequest,
@@ -40,7 +43,7 @@ import type {
   WorkspaceStateResponse,
   WriteFileRequest,
 } from "../shared/api-contracts.js"
-import type { BlueprintNode } from "../shared/domain-types.js"
+import type { BlueprintNode, EditProposal } from "../shared/domain-types.js"
 import type { McpEndpointInfo } from "./agent-service.js"
 import { AgentService } from "./agent-service.js"
 import { ArticleStore } from "./article-store.js"
@@ -143,7 +146,14 @@ export function createApp(options: CreateAppOptions = {}): LoreloomAppInstance {
   const workspaceService = options.workspaceService ?? new WorkspaceService({ sseHub })
   const articleStore = options.articleStore ?? new ArticleStore({ workspaceService, sseHub })
   const historyService = options.historyService ?? new HistoryService({ workspaceService, articleStore, sseHub })
-  const proposalStore = options.proposalStore ?? new ProposalStore({ workspaceService, sseHub })
+  const proposalStore =
+    options.proposalStore ??
+    new ProposalStore({
+      workspaceService,
+      articleStore,
+      historyService,
+      sseHub,
+    })
   const mcpServer =
     options.mcpServer ??
     new LoreloomMcpServer({
@@ -408,6 +418,45 @@ export function createApp(options: CreateAppOptions = {}): LoreloomAppInstance {
     asyncRoute<CancelChatResponse>(async (req, res) => {
       const body = (req.body ?? {}) as Partial<CancelChatRequest>
       const response = await agentService.cancelTurn(body.path ?? "")
+      res.status(200).json(response)
+    })
+  )
+
+  app.get(
+    "/api/proposals",
+    asyncRoute<ProposalListResponse>(async (req, res) => {
+      const rawPath = readQueryString(req.query.path) ?? ""
+      if (!rawPath.trim()) {
+        throw new WorkspaceError("Article path is required.", 400)
+      }
+      const posixPath = await workspaceService.normalizeRelativePath(rawPath)
+      const rawStatus = readQueryString(req.query.status)
+      let status: EditProposal["status"] | undefined = undefined
+      if (rawStatus !== undefined && rawStatus !== "") {
+        if (rawStatus !== "pending" && rawStatus !== "accepted" && rawStatus !== "rejected") {
+          throw new WorkspaceError(`Invalid proposal status filter: ${rawStatus}`, 400)
+        }
+        status = rawStatus
+      }
+      const proposals = await proposalStore.listProposals(posixPath, status ? { status } : undefined)
+      res.status(200).json({ path: posixPath, proposals })
+    })
+  )
+
+  app.post(
+    "/api/proposals/:id/accept",
+    asyncRoute<AcceptProposalResponse>(async (req, res) => {
+      const proposalId = Array.isArray(req.params.id) ? (req.params.id[0] ?? "") : (req.params.id ?? "")
+      const response = await proposalStore.acceptProposal(proposalId)
+      res.status(200).json(response)
+    })
+  )
+
+  app.post(
+    "/api/proposals/:id/reject",
+    asyncRoute<RejectProposalResponse>(async (req, res) => {
+      const proposalId = Array.isArray(req.params.id) ? (req.params.id[0] ?? "") : (req.params.id ?? "")
+      const response = await proposalStore.rejectProposal(proposalId)
       res.status(200).json(response)
     })
   )

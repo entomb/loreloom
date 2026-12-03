@@ -1008,11 +1008,12 @@ export class SectionReconciler {
     const depths = computeDepthMap(canonicalNodes)
     const targetLevel = Math.min(6, (depths.get(nodeId) ?? 0) + 2)
 
-    const cleanedReplacement = newSectionMarkdown.replaceAll("\r\n", "\n").trimEnd()
-    const normalizedReplacement = ATX_HEADING_RE.test(cleanedReplacement.split("\n")[0] ?? "")
-      ? cleanedReplacement
-      : cleanedReplacement.trim().length > 0
-        ? `${"#".repeat(targetLevel)} ${targetNode.title}\n\n${cleanedReplacement.trimStart()}`
+    const cleanedReplacement = newSectionMarkdown.replaceAll("\r\n", "\n").trim()
+    const firstLine = cleanedReplacement.split("\n")[0] ?? ""
+    const normalizedReplacement = ATX_HEADING_RE.test(firstLine)
+      ? rewriteHeadingLevel(cleanedReplacement, targetLevel)
+      : cleanedReplacement.length > 0
+        ? `${"#".repeat(targetLevel)} ${targetNode.title}\n\n${cleanedReplacement}`
         : `${"#".repeat(targetLevel)} ${targetNode.title}`
 
     const existingSectionIndex = reconciled.nodeToSectionIndex[nodeId]
@@ -1021,9 +1022,9 @@ export class SectionReconciler {
     if (existingSectionIndex !== undefined && existingSectionIndex < nextSections.length) {
       nextSections[existingSectionIndex] = normalizedReplacement
     } else {
-      // Insert immediately after the nearest preceding mapped blueprint node.
+      // Insert immediately after the nearest preceding mapped blueprint node, or before the nearest following one.
       const targetPos = canonicalNodes.findIndex(node => node.id === nodeId)
-      let insertIndex = 0
+      let insertIndex: number | null = null
       for (let idx = targetPos - 1; idx >= 0; idx -= 1) {
         const priorNode = canonicalNodes[idx]
         if (!priorNode) {
@@ -1035,7 +1036,20 @@ export class SectionReconciler {
           break
         }
       }
-      nextSections.splice(insertIndex, 0, normalizedReplacement)
+      if (insertIndex === null) {
+        for (let idx = targetPos + 1; idx < canonicalNodes.length; idx += 1) {
+          const followingNode = canonicalNodes[idx]
+          if (!followingNode) {
+            continue
+          }
+          const mappedSectionIdx = reconciled.nodeToSectionIndex[followingNode.id]
+          if (mappedSectionIdx !== undefined) {
+            insertIndex = mappedSectionIdx
+            break
+          }
+        }
+      }
+      nextSections.splice(insertIndex ?? nextSections.length, 0, normalizedReplacement)
     }
 
     const blocks: string[] = []

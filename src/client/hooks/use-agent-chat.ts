@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import type {
+  AcceptProposalResponse,
   AgentChatResponse,
   AgentStatusResponse,
+  RejectProposalResponse,
   SseAgentDeltaPayload,
   SseAgentMessagePayload,
   SseAgentStatusPayload,
@@ -63,6 +65,11 @@ function upsertProposal(proposals: readonly EditProposal[], incoming: EditPropos
   return next
 }
 
+export interface UseAgentChatOptions {
+  onProposalAccepted?: (response: AcceptProposalResponse) => void
+  onProposalCreated?: (proposal: EditProposal) => void
+}
+
 export interface AgentChatController {
   agentStatus: AgentStatusResponse | null
   isLoadingStatus: boolean
@@ -75,14 +82,19 @@ export interface AgentChatController {
   isBusy: boolean
   isSending: boolean
   isCancelling: boolean
+  processingProposalId: string | null
+  proposalError: string | null
   error: string | null
   target: ChatTarget
   setTarget: (target: ChatTarget) => void
   resetTarget: () => void
   refreshStatus: () => Promise<void>
-  sendMessage: (message: string) => Promise<void>
+  sendMessage: (message: string, targetOverride?: ChatTarget) => Promise<void>
   cancelTurn: () => Promise<void>
+  acceptProposal: (proposalId: string) => Promise<AcceptProposalResponse>
+  rejectProposal: (proposalId: string) => Promise<RejectProposalResponse>
   clearError: () => void
+  clearProposalError: () => void
   handleAgentDelta: (payload: SseAgentDeltaPayload) => void
   handleAgentTool: (payload: SseAgentToolPayload) => void
   handleAgentStatus: (payload: SseAgentStatusPayload) => void
@@ -93,9 +105,9 @@ export interface AgentChatController {
 
 /**
  * Manages OpenCode runtime status, persisted model selection, per-article chat threads,
- * active turn cancellation, pending proposals, and live SSE streaming updates.
+ * active turn cancellation, pending proposals with accept/reject actions, and live SSE streaming updates.
  */
-export function useAgentChat(activeFilePath: string | null): AgentChatController {
+export function useAgentChat(activeFilePath: string | null, options: UseAgentChatOptions = {}): AgentChatController {
   const [agentStatus, setAgentStatus] = useState<AgentStatusResponse | null>(null)
   const [isLoadingStatus, setIsLoadingStatus] = useState(true)
   const [storedModel, setStoredModel] = useState<AgentModelRef | null>(() => readStoredModel())
@@ -104,6 +116,8 @@ export function useAgentChat(activeFilePath: string | null): AgentChatController
   const [loadedPath, setLoadedPath] = useState<string | null>(null)
   const [isSending, setIsSending] = useState(false)
   const [isCancelling, setIsCancelling] = useState(false)
+  const [processingProposalId, setProcessingProposalId] = useState<string | null>(null)
+  const [proposalError, setProposalError] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [targetState, setTargetState] = useState<{ path: string | null; target: ChatTarget }>({
     path: activeFilePath,
@@ -111,11 +125,18 @@ export function useAgentChat(activeFilePath: string | null): AgentChatController
   })
 
   const activeFilePathRef = useRef<string | null>(activeFilePath)
+  const onProposalAcceptedRef = useRef(options.onProposalAccepted)
+  const onProposalCreatedRef = useRef(options.onProposalCreated)
   const chatSeqRef = useRef(0)
 
   useEffect(() => {
     activeFilePathRef.current = activeFilePath
   }, [activeFilePath])
+
+  useEffect(() => {
+    onProposalAcceptedRef.current = options.onProposalAccepted
+    onProposalCreatedRef.current = options.onProposalCreated
+  }, [options.onProposalAccepted, options.onProposalCreated])
 
   const loadStatus = useCallback(async (refresh = false, signal?: AbortSignal): Promise<void> => {
     setIsLoadingStatus(true)
@@ -198,6 +219,7 @@ export function useAgentChat(activeFilePath: string | null): AgentChatController
         setLoadedChat(chat)
         setLoadedPath(activeFilePath)
         setError(null)
+        setProposalError(null)
       })
       .catch(loadError => {
         if (controller.signal.aborted || seq !== chatSeqRef.current) {
@@ -248,11 +270,16 @@ export function useAgentChat(activeFilePath: string | null): AgentChatController
   }, [loadStatus])
 
   const sendMessage = useCallback(
-    async (rawText: string): Promise<void> => {
+    async (rawText: string, targetOverride?: ChatTarget): Promise<void> => {
       const currentPath = activeFilePathRef.current
       const trimmed = rawText.trim()
       if (!currentPath || !trimmed) {
         return
+      }
+
+      const effectiveTarget = targetOverride ?? target
+      if (targetOverride) {
+        setTargetState({ path: currentPath, target: targetOverride })
       }
 
       setIsSending(true)
@@ -262,7 +289,7 @@ export function useAgentChat(activeFilePath: string | null): AgentChatController
           path: currentPath,
           message: trimmed,
           ...(selectedModel ? { model: selectedModel } : {}),
-          target,
+          target: effectiveTarget,
         })
 
         if (activeFilePathRef.current === currentPath) {
@@ -291,7 +318,7 @@ export function useAgentChat(activeFilePath: string | null): AgentChatController
                   createdAt: response.userMessage.createdAt,
                   status: "streaming",
                   model: selectedModel ?? undefined,
-                  target,
+                  target: effectiveTarget,
                   tools: [],
                 },
               ]
@@ -318,6 +345,55 @@ export function useAgentChat(activeFilePath: string | null): AgentChatController
     [selectedModel, target]
   )
 
+  const acceptProposal = useCallback(async (proposalId: string): Promise<AcceptProposalResponse> => {
+    setProcessingProposalId(proposalId)
+    setProposalError(null)
+    try {
+      const response = await loreloomApi.acceptProposal(proposalId)
+      setLoadedChat(previous => {
+        if (!previous) {
+          return previous
+        }
+        return {
+          ...previous,
+          proposals: upsertProposal(previous.proposals, response.proposal),
+        }
+      })
+      onProposalAcceptedRef.current?.(response)
+      return response
+    } catch (acceptError) {
+      const msg = acceptError instanceof Error ? acceptError.message : "Failed to accept edit proposal"
+      setProposalError(msg)
+      throw new Error(msg, { cause: acceptError })
+    } finally {
+      setProcessingProposalId(current => (current === proposalId ? null : current))
+    }
+  }, [])
+
+  const rejectProposal = useCallback(async (proposalId: string): Promise<RejectProposalResponse> => {
+    setProcessingProposalId(proposalId)
+    setProposalError(null)
+    try {
+      const response = await loreloomApi.rejectProposal(proposalId)
+      setLoadedChat(previous => {
+        if (!previous) {
+          return previous
+        }
+        return {
+          ...previous,
+          proposals: upsertProposal(previous.proposals, response.proposal),
+        }
+      })
+      return response
+    } catch (rejectError) {
+      const msg = rejectError instanceof Error ? rejectError.message : "Failed to reject edit proposal"
+      setProposalError(msg)
+      throw new Error(msg, { cause: rejectError })
+    } finally {
+      setProcessingProposalId(current => (current === proposalId ? null : current))
+    }
+  }, [])
+
   const cancelTurn = useCallback(async (): Promise<void> => {
     const currentPath = activeFilePathRef.current
     if (!currentPath) {
@@ -335,6 +411,10 @@ export function useAgentChat(activeFilePath: string | null): AgentChatController
 
   const clearError = useCallback((): void => {
     setError(null)
+  }, [])
+
+  const clearProposalError = useCallback((): void => {
+    setProposalError(null)
   }, [])
 
   const handleAgentDelta = useCallback((payload: SseAgentDeltaPayload): void => {
@@ -468,6 +548,7 @@ export function useAgentChat(activeFilePath: string | null): AgentChatController
         proposals: upsertProposal(previous.proposals, payload.proposal),
       }
     })
+    onProposalCreatedRef.current?.(payload.proposal)
   }, [])
 
   const handleProposalUpdated = useCallback((payload: SseProposalUpdatedPayload): void => {
@@ -500,6 +581,8 @@ export function useAgentChat(activeFilePath: string | null): AgentChatController
     isBusy: activeChat?.isBusy ?? false,
     isSending,
     isCancelling,
+    processingProposalId,
+    proposalError: activeFilePath ? proposalError : null,
     error: activeFilePath ? error : null,
     target,
     setTarget,
@@ -507,7 +590,10 @@ export function useAgentChat(activeFilePath: string | null): AgentChatController
     refreshStatus,
     sendMessage,
     cancelTurn,
+    acceptProposal,
+    rejectProposal,
     clearError,
+    clearProposalError,
     handleAgentDelta,
     handleAgentTool,
     handleAgentStatus,

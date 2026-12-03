@@ -4,6 +4,7 @@ import Markdown from "react-markdown"
 import remarkGfm from "remark-gfm"
 import {
   AlertCircle,
+  Check,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
@@ -31,10 +32,16 @@ import type {
   ChatToolActivity,
   EditProposal,
 } from "@shared/domain-types"
+import { resolveProposalTargetLabel } from "@/components/proposal-diff-review"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Tooltip } from "@/components/ui/tooltip"
 import { cn } from "@/lib/utils"
+
+export interface ComposerPrefillRequest {
+  text: string
+  nonce: number
+}
 
 export interface ChatPaneProps {
   activeFilePath: string | null
@@ -48,15 +55,20 @@ export interface ChatPaneProps {
   isBusy: boolean
   isSending: boolean
   isCancelling: boolean
+  processingProposalId: string | null
   error: string | null
   target: ChatTarget
+  composerFocusNonce?: number
+  composerPrefill?: ComposerPrefillRequest | null
   onSelectModel: (model: AgentModelRef) => void
   onResetTarget: () => void
   onRefreshStatus: () => Promise<void>
   onSendMessage: (message: string) => Promise<void>
   onCancelTurn: () => Promise<void>
+  onReviewProposal: (proposalId: string) => void
+  onAcceptProposal: (proposalId: string) => Promise<void>
+  onRejectProposal: (proposalId: string) => Promise<void>
   onClearError: () => void
-  onOpenDraft: () => void
   onCollapse: () => void
 }
 
@@ -282,21 +294,59 @@ export function ChatPane({
   isBusy,
   isSending,
   isCancelling,
+  processingProposalId,
   error,
   target,
+  composerFocusNonce = 0,
+  composerPrefill = null,
   onSelectModel,
   onResetTarget,
   onRefreshStatus,
   onSendMessage,
   onCancelTurn,
+  onReviewProposal,
+  onAcceptProposal,
+  onRejectProposal,
   onClearError,
-  onOpenDraft,
   onCollapse,
 }: ChatPaneProps) {
   const [draftInput, setDraftInput] = useState("")
   const scrollContainerRef = useRef<HTMLDivElement | null>(null)
+  const composerRef = useRef<HTMLTextAreaElement | null>(null)
+  const lastPrefillNonceRef = useRef<number>(0)
 
   const pendingProposals = useMemo(() => proposals.filter(item => item.status === "pending"), [proposals])
+
+  useEffect(() => {
+    if (!composerPrefill || composerPrefill.nonce === lastPrefillNonceRef.current) {
+      return
+    }
+    lastPrefillNonceRef.current = composerPrefill.nonce
+    setDraftInput(composerPrefill.text)
+    const frame = window.requestAnimationFrame(() => {
+      const el = composerRef.current
+      if (el) {
+        el.focus()
+        const end = el.value.length
+        el.setSelectionRange(end, end)
+      }
+    })
+    return () => {
+      window.cancelAnimationFrame(frame)
+    }
+  }, [composerPrefill])
+
+  useEffect(() => {
+    if (composerFocusNonce === 0) {
+      return
+    }
+    const frame = window.requestAnimationFrame(() => {
+      composerRef.current?.focus()
+    })
+    return () => {
+      window.cancelAnimationFrame(frame)
+    }
+  }, [composerFocusNonce])
 
   const groupedModels = useMemo(() => {
     const groups = new Map<string, { providerName: string; items: AgentModelOption[] }>()
@@ -499,9 +549,9 @@ export function ChatPane({
         )}
       </div>
 
-      {/* Pending Proposals Notification Strip */}
+      {/* Pending Proposals Interactive Review Strip */}
       {pendingProposals.length > 0 ? (
-        <div className="shrink-0 border-t border-border bg-surface/80 px-3 py-2">
+        <div className="shrink-0 border-t border-accent-warm/30 bg-surface/90 px-3 py-2">
           <div className="flex items-center justify-between gap-2">
             <div className="flex min-w-0 items-center gap-1.5">
               <FileDiff className="size-3.5 shrink-0 text-accent-warm" />
@@ -509,23 +559,83 @@ export function ChatPane({
                 {pendingProposals.length} pending {pendingProposals.length === 1 ? "edit proposal" : "edit proposals"}
               </span>
             </div>
-            <Button variant="ghost" size="sm" className="h-6 px-2 text-[11px]" onClick={onOpenDraft}>
-              Open Draft
+            <Button
+              variant="ghost"
+              size="xs"
+              className="h-5 px-1.5 text-[10px] text-accent-warm"
+              onClick={() => {
+                const latest = pendingProposals[pendingProposals.length - 1]
+                if (latest) {
+                  onReviewProposal(latest.id)
+                }
+              }}
+            >
+              Review diff
             </Button>
           </div>
-          <div className="mt-1.5 flex flex-wrap gap-1">
-            {pendingProposals.slice(-3).map(proposal => (
-              <button
-                key={proposal.id}
-                type="button"
-                onClick={onOpenDraft}
-                title={proposal.rationale}
-                className="flex max-w-full items-center gap-1 rounded border border-accent-warm/30 bg-accent-warm-soft px-1.5 py-0.5 text-[10px] text-accent-warm transition-opacity hover:opacity-85"
-              >
-                <span className="font-mono uppercase">{proposal.kind}</span>
-                <span className="truncate text-foreground/85">{proposal.rationale}</span>
-              </button>
-            ))}
+          <div className="mt-1.5 flex max-h-32 flex-col gap-1 overflow-y-auto">
+            {pendingProposals.map(proposal => {
+              const targetLabel = resolveProposalTargetLabel(proposal, article)
+              const isProcessing = processingProposalId === proposal.id
+              const isAnyProcessing = processingProposalId !== null
+              return (
+                <div
+                  key={proposal.id}
+                  className="flex items-center gap-1 rounded border border-accent-warm/30 bg-accent-warm-soft/75 px-1.5 py-1 text-[10px]"
+                >
+                  <button
+                    type="button"
+                    onClick={() => onReviewProposal(proposal.id)}
+                    title={`${targetLabel} — ${proposal.rationale}`}
+                    className="flex min-w-0 flex-1 flex-col text-left transition-opacity hover:opacity-85"
+                  >
+                    <span className="flex items-center gap-1">
+                      <span className="shrink-0 font-mono text-[9px] font-semibold uppercase text-accent-warm">
+                        {proposal.kind}
+                      </span>
+                      <span className="truncate font-medium text-foreground">{targetLabel}</span>
+                    </span>
+                    {proposal.rationale ? (
+                      <span className="truncate text-[10px] text-muted-foreground">{proposal.rationale}</span>
+                    ) : null}
+                  </button>
+                  <div className="flex shrink-0 items-center gap-0.5">
+                    <Tooltip content="Inspect full diff" side="top">
+                      <button
+                        type="button"
+                        aria-label={`Review diff for ${targetLabel}`}
+                        onClick={() => onReviewProposal(proposal.id)}
+                        className="rounded p-1 text-muted-foreground transition-colors hover:bg-surface hover:text-foreground"
+                      >
+                        <FileDiff className="size-3" />
+                      </button>
+                    </Tooltip>
+                    <Tooltip content="Accept edit" side="top">
+                      <button
+                        type="button"
+                        disabled={isAnyProcessing}
+                        aria-label={`Accept proposal for ${targetLabel}`}
+                        onClick={() => void onAcceptProposal(proposal.id)}
+                        className="rounded p-1 text-status-ok transition-colors hover:bg-status-ok/15 disabled:pointer-events-none disabled:opacity-45"
+                      >
+                        {isProcessing ? <Loader2 className="size-3 animate-spin" /> : <Check className="size-3" />}
+                      </button>
+                    </Tooltip>
+                    <Tooltip content="Reject edit" side="top">
+                      <button
+                        type="button"
+                        disabled={isAnyProcessing}
+                        aria-label={`Reject proposal for ${targetLabel}`}
+                        onClick={() => void onRejectProposal(proposal.id)}
+                        className="rounded p-1 text-status-error transition-colors hover:bg-status-error/15 disabled:pointer-events-none disabled:opacity-45"
+                      >
+                        <X className="size-3" />
+                      </button>
+                    </Tooltip>
+                  </div>
+                </div>
+              )
+            })}
           </div>
         </div>
       ) : null}
@@ -572,6 +682,7 @@ export function ChatPane({
           </div>
           <div className="flex items-end gap-2">
             <textarea
+              ref={composerRef}
               rows={2}
               value={draftInput}
               disabled={!canCompose}

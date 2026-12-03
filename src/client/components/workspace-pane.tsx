@@ -1,11 +1,13 @@
 import { useCallback, useMemo, useRef, useState } from "react"
-import { Columns2, FileText, GitBranch, History, Loader2, RefreshCw, Sparkles } from "lucide-react"
+import { Columns2, FileDiff, FileText, GitBranch, History, Loader2, RefreshCw, Sparkles } from "lucide-react"
 import { Group, Panel, Separator } from "react-resizable-panels"
 import type { ArticleSidecarResponse, ReorderDraftResponse, WorkspaceFileResponse } from "@shared/api-contracts"
-import type { BlueprintNode, SectionGutterItem } from "@shared/domain-types"
+import type { BlueprintNode, EditProposal, SectionGutterItem } from "@shared/domain-types"
 import { BlueprintTree } from "@/components/blueprint-tree"
+import type { BlueprintGenerationNode } from "@/components/blueprint-tree"
 import { DraftEditor } from "@/components/draft-editor"
 import type { DraftJumpTarget } from "@/components/draft-editor"
+import { ProposalDiffReview } from "@/components/proposal-diff-review"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
@@ -28,12 +30,32 @@ export interface WorkspacePaneProps {
   isReorderingDraft: boolean
   isReconcilingArticle: boolean
   articleError: string | null
+  proposals: EditProposal[]
+  selectedProposalId: string | null
+  diffReviewOpen: boolean
+  processingProposalId: string | null
+  proposalError: string | null
+  isAgentReady: boolean
+  isAgentBusy: boolean
   onClearArticleError: () => void
   onUpdateBlueprint: (nodes: BlueprintNode[], thesis?: string) => Promise<ArticleSidecarResponse | null>
   onReorderDraft: (expectedHash?: string) => Promise<ReorderDraftResponse | null>
   onReconcileArticle: (options?: ReconcileArticleClientOptions) => Promise<ArticleSidecarResponse | null>
   onSaveFile: (filePath: string, content: string, options?: WriteFileApiOptions) => Promise<WorkspaceFileResponse>
   onAcceptDiskFile: (file: WorkspaceFileResponse) => void
+  onDiffReviewOpenChange: (open: boolean) => void
+  onSelectProposal: (proposalId: string) => void
+  onAcceptProposal: (proposalId: string) => Promise<void>
+  onRejectProposal: (proposalId: string) => Promise<void>
+  onReviseProposal: (proposal: EditProposal, targetLabel: string) => void
+  onClearProposalError: () => void
+  onTargetNodeInChat: (node: BlueprintNode) => void
+  onGenerateSection: (node: BlueprintNode, headingLevel: number) => Promise<void>
+  onGenerateBranch: (rootNode: BlueprintNode, branchNodes: BlueprintGenerationNode[]) => Promise<void>
+  onGenerateAll: (targetNodes: BlueprintGenerationNode[]) => Promise<void>
+  onSmoothTransitions: (orderedNodes: BlueprintGenerationNode[]) => Promise<void>
+  onReviewProposal: (proposalId: string) => void
+  onTargetSelection: (selectionText: string) => void
   isHistoryOpen: boolean
   forceSyncNonce: number
   onToggleHistory: () => void
@@ -61,12 +83,32 @@ export function WorkspacePane({
   isReorderingDraft,
   isReconcilingArticle,
   articleError,
+  proposals,
+  selectedProposalId,
+  diffReviewOpen,
+  processingProposalId,
+  proposalError,
+  isAgentReady,
+  isAgentBusy,
   onClearArticleError,
   onUpdateBlueprint,
   onReorderDraft,
   onReconcileArticle,
   onSaveFile,
   onAcceptDiskFile,
+  onDiffReviewOpenChange,
+  onSelectProposal,
+  onAcceptProposal,
+  onRejectProposal,
+  onReviseProposal,
+  onClearProposalError,
+  onTargetNodeInChat,
+  onGenerateSection,
+  onGenerateBranch,
+  onGenerateAll,
+  onSmoothTransitions,
+  onReviewProposal,
+  onTargetSelection,
   isHistoryOpen,
   forceSyncNonce,
   onToggleHistory,
@@ -122,6 +164,7 @@ export function WorkspacePane({
       : activeFile.content
     : ""
   const wordCount = useMemo(() => (activeFile ? countWords(effectiveContent) : 0), [activeFile, effectiveContent])
+  const pendingProposals = useMemo(() => proposals.filter(item => item.status === "pending"), [proposals])
 
   const renderBlueprintContent = () => {
     if (!activeFile) {
@@ -167,12 +210,21 @@ export function WorkspacePane({
         isReconciling={isReconcilingArticle}
         error={articleError}
         focusedNodeId={focusedNodeId}
+        pendingProposals={pendingProposals}
+        isAgentReady={isAgentReady}
+        isAgentBusy={isAgentBusy}
         onClearError={onClearArticleError}
         onUpdateBlueprint={onUpdateBlueprint}
         onReorderDraft={onReorderDraft}
         onReconcileArticle={onReconcileArticle}
         onDraftReordered={onAcceptDiskFile}
         onJumpToDraftSection={handleJumpToDraftSection}
+        onTargetNodeInChat={onTargetNodeInChat}
+        onGenerateSection={onGenerateSection}
+        onGenerateBranch={onGenerateBranch}
+        onGenerateAll={onGenerateAll}
+        onSmoothTransitions={onSmoothTransitions}
+        onReviewProposal={onReviewProposal}
       />
     )
   }
@@ -230,6 +282,7 @@ export function WorkspacePane({
         jumpTarget={jumpTarget}
         forceSyncNonce={forceSyncNonce}
         onJumpToBlueprintNode={handleJumpToBlueprintNode}
+        onTargetSelection={onTargetSelection}
         onSaveFile={onSaveFile}
         onAcceptDiskFile={onAcceptDiskFile}
         onDraftContentChange={handleDraftContentChange}
@@ -274,6 +327,26 @@ export function WorkspacePane({
           </div>
 
           <div className="flex shrink-0 items-center gap-2">
+            {activeFile && pendingProposals.length > 0 ? (
+              <Tooltip
+                content={diffReviewOpen ? "Collapse Pending Diff Review" : "Open Pending Diff Review"}
+                side="bottom"
+              >
+                <Button
+                  variant="accent"
+                  size="xs"
+                  aria-pressed={diffReviewOpen}
+                  onClick={() => onDiffReviewOpenChange(!diffReviewOpen)}
+                  className="h-6 gap-1 px-2 font-mono text-[10px]"
+                >
+                  <FileDiff className="size-3" />
+                  <span>
+                    {pendingProposals.length} pending {pendingProposals.length === 1 ? "diff" : "diffs"}
+                  </span>
+                </Button>
+              </Tooltip>
+            ) : null}
+
             {activeFile && article && !article.orderMatchesDraft ? (
               <Badge variant="warm" className="hidden font-mono text-[10px] md:inline-flex">
                 Order out of sync
@@ -313,6 +386,24 @@ export function WorkspacePane({
             )}
           </div>
         </div>
+
+        {/* Pending AI Edit Proposal Diff Review Banner/Panel */}
+        {activeFile && pendingProposals.length > 0 ? (
+          <ProposalDiffReview
+            proposals={pendingProposals}
+            article={article}
+            selectedProposalId={selectedProposalId}
+            expanded={diffReviewOpen}
+            processingProposalId={processingProposalId}
+            error={proposalError}
+            onExpandedChange={onDiffReviewOpenChange}
+            onSelectProposal={onSelectProposal}
+            onAcceptProposal={onAcceptProposal}
+            onRejectProposal={onRejectProposal}
+            onReviseProposal={onReviseProposal}
+            onClearError={onClearProposalError}
+          />
+        ) : null}
 
         {/* Center Content Surface: Blueprint, Draft, or Resizable Split */}
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden">

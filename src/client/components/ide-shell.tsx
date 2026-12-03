@@ -1,8 +1,11 @@
-import { useCallback, useEffect, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import { ChevronDown, Command as CommandIcon, FolderOpen, Moon, PanelLeft, PanelRight, Sun } from "lucide-react"
 import { Group, Panel, Separator, useGroupRef, usePanelRef } from "react-resizable-panels"
-import type { HistoryRestoreResponse, SseWorkspaceChangedPayload } from "@shared/api-contracts"
+import type { AcceptProposalResponse, HistoryRestoreResponse, SseWorkspaceChangedPayload } from "@shared/api-contracts"
+import type { BlueprintNode, ChatTarget, EditProposal } from "@shared/domain-types"
+import type { BlueprintGenerationNode } from "@/components/blueprint-tree"
 import { ChatPane } from "@/components/chat-pane"
+import type { ComposerPrefillRequest } from "@/components/chat-pane"
 import { CommandPalette } from "@/components/command-palette"
 import { ExplorerPane } from "@/components/explorer-pane"
 import { HistoryDrawer } from "@/components/history-drawer"
@@ -23,6 +26,68 @@ const DEFAULT_LAYOUT = {
   explorer: 20,
   workspace: 55,
   chat: 25,
+}
+
+function buildGenerateSectionPrompt(node: BlueprintNode, headingLevel: number): string {
+  const hashes = "#".repeat(Math.max(2, Math.min(6, headingLevel)))
+  const promptDetails = node.prompt.trim() ? `\nNode prompt:\n${node.prompt.trim()}` : ""
+  return [
+    `Draft or revise ONLY the Blueprint section "${node.title}" (nodeId: ${node.id}, heading: \`${hashes} ${node.title}\`).`,
+    "First read the full Blueprint tree (`get_blueprint`), this section (`get_section`), and any attached context files so your prose matches the article's thesis, voice, and sibling structure without repeating parent or sibling sections.",
+    `Then call \`propose_section_edit\` for nodeId "${node.id}" with the complete section Markdown starting with \`${hashes} ${node.title}\` and a concise rationale.`,
+    promptDetails,
+  ]
+    .filter(Boolean)
+    .join("\n")
+}
+
+function buildGenerateBranchPrompt(rootNode: BlueprintNode, branchNodes: readonly BlueprintGenerationNode[]): string {
+  const orderedList = branchNodes
+    .map(({ node, headingLevel }, idx) => {
+      const hashes = "#".repeat(Math.max(2, Math.min(6, headingLevel)))
+      const promptHint = node.prompt.trim() ? ` — prompt: ${node.prompt.trim().replace(/\s+/g, " ")}` : ""
+      return `${idx + 1}. \`${hashes} ${node.title}\` (nodeId: ${node.id}, status: ${node.status})${promptHint}`
+    })
+    .join("\n")
+
+  return [
+    `Expand the Blueprint branch rooted at "${rootNode.title}" (nodeId: ${rootNode.id}) and its child subsections in order:`,
+    orderedList,
+    "Read the full Blueprint tree (`get_blueprint`) and attached context files first. Keep each parent and child section distinct without repeating points across siblings.",
+    "Call `propose_section_edit` once for each node listed above in order, using its exact heading level and nodeId.",
+  ].join("\n\n")
+}
+
+function buildGenerateAllPrompt(targetNodes: readonly BlueprintGenerationNode[]): string {
+  const orderedList = targetNodes
+    .map(({ node, headingLevel }, idx) => {
+      const hashes = "#".repeat(Math.max(2, Math.min(6, headingLevel)))
+      const promptHint = node.prompt.trim() ? ` — prompt: ${node.prompt.trim().replace(/\s+/g, " ")}` : ""
+      return `${idx + 1}. \`${hashes} ${node.title}\` (nodeId: ${node.id}, status: ${node.status})${promptHint}`
+    })
+    .join("\n")
+
+  return [
+    "Generate prose for all remaining empty, stale, or unlinked Blueprint sections in order:",
+    orderedList,
+    "Read the full Blueprint tree (`get_blueprint`) and attached context files first so all sections cohere around the article thesis and voice without duplicating sibling content.",
+    "Call `propose_section_edit` for each listed nodeId in order with its exact heading level and a concise rationale.",
+  ].join("\n\n")
+}
+
+function buildSmoothTransitionsPrompt(orderedNodes: readonly BlueprintGenerationNode[]): string {
+  const outlineSummary = orderedNodes
+    .map(({ node, headingLevel }, idx) => {
+      const hashes = "#".repeat(Math.max(2, Math.min(6, headingLevel)))
+      return `${idx + 1}. \`${hashes} ${node.title}\` (nodeId: ${node.id})`
+    })
+    .join("\n")
+
+  return [
+    "Review the transitions between consecutive sections in this article (especially after Blueprint reordering):",
+    outlineSummary,
+    "Read the Blueprint tree (`get_blueprint`) and inspect consecutive sections (`get_section`). Preserve the writer's voice and core prose; only where a transition is abrupt or references an outdated order, propose light bridging edits via `propose_section_edit`.",
+  ].join("\n\n")
 }
 
 /** Top-level 3-pane IDE studio frame with workspace picker, file explorer, theme switcher, and shortcuts. */
@@ -47,6 +112,7 @@ export function IdeShell() {
     updateBlueprint: handleUpdateBlueprint,
     reorderDraft: handleReorderDraft,
     reconcileArticle: handleReconcileArticle,
+    applyArticle: handleApplyArticle,
     refreshArticle: handleRefreshArticle,
     handleArticleUpdated,
   } = articleController
@@ -80,6 +146,11 @@ export function IdeShell() {
   const [draftBuffer, setDraftBuffer] = useState<{ path: string; content: string } | null>(null)
   const [isExplorerCollapsed, setIsExplorerCollapsed] = useState(false)
   const [isChatCollapsed, setIsChatCollapsed] = useState(false)
+  const [diffReviewOpen, setDiffReviewOpen] = useState(true)
+  const [selectedProposalId, setSelectedProposalId] = useState<string | null>(null)
+  const [composerFocusNonce, setComposerFocusNonce] = useState(0)
+  const [composerPrefill, setComposerPrefill] = useState<ComposerPrefillRequest | null>(null)
+  const prefillNonceRef = useRef(0)
 
   const handleHistoryRestored = useCallback(
     (response: HistoryRestoreResponse): void => {
@@ -90,6 +161,21 @@ export function IdeShell() {
     },
     [handleAcceptDiskFile, handleRefreshArticle]
   )
+
+  const handleProposalAccepted = useCallback(
+    (response: AcceptProposalResponse): void => {
+      setDraftBuffer({ path: response.file.path, content: response.file.content })
+      setForceSyncNonce(nonce => nonce + 1)
+      handleAcceptDiskFile(response.file)
+      handleApplyArticle(response.article)
+    },
+    [handleAcceptDiskFile, handleApplyArticle]
+  )
+
+  const handleProposalCreatedNotice = useCallback((proposal: EditProposal): void => {
+    setSelectedProposalId(proposal.id)
+    setDiffReviewOpen(true)
+  }, [])
 
   const historyController = useHistory({
     activeFilePath: workspaceController.activeFilePath,
@@ -104,14 +190,21 @@ export function IdeShell() {
     handleHistoryUpdated,
   } = historyController
 
-  const agentChatController = useAgentChat(workspaceController.activeFilePath)
+  const agentChatController = useAgentChat(workspaceController.activeFilePath, {
+    onProposalAccepted: handleProposalAccepted,
+    onProposalCreated: handleProposalCreatedNotice,
+  })
   const {
     setSelectedModel: handleSelectAgentModel,
+    setTarget: handleSetChatTarget,
     resetTarget: handleResetChatTarget,
     refreshStatus: handleRefreshAgentStatus,
     sendMessage: handleSendAgentMessage,
     cancelTurn: handleCancelAgentTurn,
+    acceptProposal: acceptProposalRequest,
+    rejectProposal: rejectProposalRequest,
     clearError: handleClearAgentError,
+    clearProposalError: handleClearProposalError,
     handleAgentDelta,
     handleAgentTool,
     handleAgentStatus,
@@ -193,6 +286,146 @@ export function IdeShell() {
       panel.collapse()
     }
   }, [chatPanelRef])
+
+  const ensureChatOpen = useCallback(() => {
+    const panel = chatPanelRef.current
+    if (panel?.isCollapsed()) {
+      panel.expand()
+    }
+  }, [chatPanelRef])
+
+  const focusChatComposer = useCallback(() => {
+    ensureChatOpen()
+    setComposerFocusNonce(nonce => nonce + 1)
+  }, [ensureChatOpen])
+
+  const handleTargetNodeInChat = useCallback(
+    (node: BlueprintNode): void => {
+      handleSetChatTarget({ kind: "node", nodeId: node.id, title: node.title || "Untitled section" })
+      focusChatComposer()
+    },
+    [focusChatComposer, handleSetChatTarget]
+  )
+
+  const handleTargetSelection = useCallback(
+    (selectionText: string): void => {
+      const preview = selectionText.trim().replace(/\s+/g, " ")
+      handleSetChatTarget({ kind: "selection", text: selectionText, preview })
+      focusChatComposer()
+    },
+    [focusChatComposer, handleSetChatTarget]
+  )
+
+  const handleGenerateSection = useCallback(
+    async (node: BlueprintNode, headingLevel: number): Promise<void> => {
+      ensureChatOpen()
+      const nextTarget: ChatTarget = { kind: "node", nodeId: node.id, title: node.title || "Untitled section" }
+      try {
+        await handleSendAgentMessage(buildGenerateSectionPrompt(node, headingLevel), nextTarget)
+      } catch {
+        // Error surfaced in ChatPane error banner.
+      }
+    },
+    [ensureChatOpen, handleSendAgentMessage]
+  )
+
+  const handleGenerateBranch = useCallback(
+    async (rootNode: BlueprintNode, branchNodes: BlueprintGenerationNode[]): Promise<void> => {
+      ensureChatOpen()
+      const nextTarget: ChatTarget = { kind: "branch", nodeId: rootNode.id, title: rootNode.title || "Branch" }
+      try {
+        await handleSendAgentMessage(buildGenerateBranchPrompt(rootNode, branchNodes), nextTarget)
+      } catch {
+        // Error surfaced in ChatPane error banner.
+      }
+    },
+    [ensureChatOpen, handleSendAgentMessage]
+  )
+
+  const handleGenerateAll = useCallback(
+    async (targetNodes: BlueprintGenerationNode[]): Promise<void> => {
+      ensureChatOpen()
+      try {
+        await handleSendAgentMessage(buildGenerateAllPrompt(targetNodes), { kind: "article" })
+      } catch {
+        // Error surfaced in ChatPane error banner.
+      }
+    },
+    [ensureChatOpen, handleSendAgentMessage]
+  )
+
+  const handleSmoothTransitions = useCallback(
+    async (orderedNodes: BlueprintGenerationNode[]): Promise<void> => {
+      ensureChatOpen()
+      try {
+        await handleSendAgentMessage(buildSmoothTransitionsPrompt(orderedNodes), { kind: "article" })
+      } catch {
+        // Error surfaced in ChatPane error banner.
+      }
+    },
+    [ensureChatOpen, handleSendAgentMessage]
+  )
+
+  const handleReviewProposal = useCallback((proposalId: string): void => {
+    setSelectedProposalId(proposalId)
+    setDiffReviewOpen(true)
+  }, [])
+
+  const handleAcceptProposal = useCallback(
+    async (proposalId: string): Promise<void> => {
+      const currentFile = workspaceController.activeFile
+      // Flush unsaved manual edits before applying an accepted AI proposal so sibling edits are never lost.
+      if (currentFile && draftBuffer?.path === currentFile.path && draftBuffer.content !== currentFile.content) {
+        await handleSaveFileAndRefresh(currentFile.path, draftBuffer.content, { expectedHash: currentFile.hash })
+      }
+      try {
+        await acceptProposalRequest(proposalId)
+      } catch {
+        // Error surfaced in ProposalDiffReview banner.
+      }
+    },
+    [acceptProposalRequest, draftBuffer, handleSaveFileAndRefresh, workspaceController.activeFile]
+  )
+
+  const handleRejectProposal = useCallback(
+    async (proposalId: string): Promise<void> => {
+      try {
+        await rejectProposalRequest(proposalId)
+      } catch {
+        // Error surfaced in ProposalDiffReview banner.
+      }
+    },
+    [rejectProposalRequest]
+  )
+
+  const handleReviseProposal = useCallback(
+    (proposal: EditProposal, targetLabel: string): void => {
+      if (proposal.kind === "section" && proposal.nodeId) {
+        const node = articleController.article?.sidecar.nodes.find(item => item.id === proposal.nodeId)
+        handleSetChatTarget({
+          kind: "node",
+          nodeId: proposal.nodeId,
+          title: node?.title || targetLabel,
+        })
+      } else if (proposal.kind === "selection") {
+        handleSetChatTarget({
+          kind: "selection",
+          text: proposal.originalText,
+          preview: proposal.originalText.trim().replace(/\s+/g, " "),
+        })
+      } else {
+        handleSetChatTarget({ kind: "article" })
+      }
+
+      prefillNonceRef.current += 1
+      setComposerPrefill({
+        text: `Please revise the proposed edit for ${targetLabel} (proposal ${proposal.id}): `,
+        nonce: prefillNonceRef.current,
+      })
+      ensureChatOpen()
+    },
+    [articleController.article, ensureChatOpen, handleSetChatTarget]
+  )
 
   const resetLayout = useCallback(() => {
     groupRef.current?.setLayout(DEFAULT_LAYOUT)
@@ -418,12 +651,32 @@ export function IdeShell() {
                 isReorderingDraft={articleController.isReordering}
                 isReconcilingArticle={articleController.isReconciling}
                 articleError={articleController.error}
+                proposals={agentChatController.proposals}
+                selectedProposalId={selectedProposalId}
+                diffReviewOpen={diffReviewOpen}
+                processingProposalId={agentChatController.processingProposalId}
+                proposalError={agentChatController.proposalError}
+                isAgentReady={agentChatController.agentStatus?.state === "ready"}
+                isAgentBusy={agentChatController.isBusy || agentChatController.isSending}
                 onClearArticleError={handleClearArticleError}
                 onUpdateBlueprint={handleUpdateBlueprint}
                 onReorderDraft={handleReorderDraft}
                 onReconcileArticle={handleReconcileArticle}
                 onSaveFile={handleSaveFileAndRefresh}
                 onAcceptDiskFile={handleAcceptDiskFile}
+                onDiffReviewOpenChange={setDiffReviewOpen}
+                onSelectProposal={setSelectedProposalId}
+                onAcceptProposal={handleAcceptProposal}
+                onRejectProposal={handleRejectProposal}
+                onReviseProposal={handleReviseProposal}
+                onClearProposalError={handleClearProposalError}
+                onTargetNodeInChat={handleTargetNodeInChat}
+                onGenerateSection={handleGenerateSection}
+                onGenerateBranch={handleGenerateBranch}
+                onGenerateAll={handleGenerateAll}
+                onSmoothTransitions={handleSmoothTransitions}
+                onReviewProposal={handleReviewProposal}
+                onTargetSelection={handleTargetSelection}
                 isHistoryOpen={historyOpen}
                 forceSyncNonce={forceSyncNonce}
                 onToggleHistory={toggleHistory}
@@ -457,15 +710,20 @@ export function IdeShell() {
                 isBusy={agentChatController.isBusy}
                 isSending={agentChatController.isSending}
                 isCancelling={agentChatController.isCancelling}
+                processingProposalId={agentChatController.processingProposalId}
                 error={agentChatController.error}
                 target={agentChatController.target}
+                composerFocusNonce={composerFocusNonce}
+                composerPrefill={composerPrefill}
                 onSelectModel={handleSelectAgentModel}
                 onResetTarget={handleResetChatTarget}
                 onRefreshStatus={handleRefreshAgentStatus}
                 onSendMessage={handleSendAgentMessage}
                 onCancelTurn={handleCancelAgentTurn}
+                onReviewProposal={handleReviewProposal}
+                onAcceptProposal={handleAcceptProposal}
+                onRejectProposal={handleRejectProposal}
                 onClearError={handleClearAgentError}
-                onOpenDraft={() => setActiveTab("draft")}
                 onCollapse={toggleChat}
               />
             </Panel>
