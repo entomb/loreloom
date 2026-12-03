@@ -10,7 +10,7 @@ Local-first AI writing studio built around a **Blueprint → Draft → Polish** 
 - **Blueprint Tree ↔ Draft reconciliation**: Organize sections in a nested outline mapped 1:1 to Markdown headings, with deterministic reordering and auto-recovery when headings change externally.
 - **Multi-provider AI & diff review**: Connects to OpenCode for multi-provider models and registers 6 Loreloom MCP tools so every prose rewrite opens as an explicit accept/reject diff.
 - **Isolated Git history**: Stores per-article snapshots in `GIT_DIR=.loreloom/history.git` with diff preview and one-click restore, without colliding with a workspace's `.git` repo.
-- **23 themes & Agent Skills**: Includes 2 editorial themes and 21 `@shikijs/themes` workbench palettes, plus auto-discovered `SKILL.md` instructions and `skills.sh` installs.
+- **24 themes & Agent Skills**: Includes 3 editorial themes (`loreloom-light`, `obsidian`, `warm-paper`) and 21 `@shikijs/themes` workbench palettes (16 dark / 8 light), plus auto-discovered `SKILL.md` instructions and `skills.sh` installs.
 - **Desktop app with Windows Local / WSL switching**: Packages via Electron for Windows, macOS, and Linux, and lets Windows users switch between a native local backend and any installed WSL distribution.
 
 ## Quick Start

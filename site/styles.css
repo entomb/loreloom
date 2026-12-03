@@ -1,7 +1,7 @@
 :root {
   --bg: #141519;
-  --surface: #1a1b22;
-  --surface-elevated: #1e2028;
+  --surface: #1b1c22;
+  --surface-elevated: #20222a;
   --border: #282a34;
   --frame-border: #2a2b35;
   --text: #f0f1f4;
@@ -66,6 +66,24 @@ button:focus-visible,
 summary:focus-visible {
   outline: 2px solid var(--ochre);
   outline-offset: 2px;
+}
+
+.skip-link {
+  position: absolute;
+  left: -9999px;
+  top: 8px;
+  z-index: 40;
+  padding: 8px 14px;
+  border-radius: 6px;
+  background: var(--ochre);
+  color: #141519;
+  font-size: 0.875rem;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.skip-link:focus {
+  left: 16px;
 }
 
 .sr-only {
@@ -134,7 +152,7 @@ summary:focus-visible {
 .topnav {
   display: flex;
   align-items: center;
-  gap: 24px;
+  gap: 22px;
 }
 
 .topnav a {
@@ -334,12 +352,168 @@ summary:focus-visible {
   color: var(--text);
 }
 
+.section-sub {
+  margin: 10px 0 0;
+  max-width: 640px;
+  font-size: 0.96875rem;
+  line-height: 1.5;
+  color: var(--text-muted);
+}
+
 .section-head-split {
   display: flex;
   align-items: flex-end;
   justify-content: space-between;
   gap: 16px;
   flex-wrap: wrap;
+}
+
+/* Five views of the same file */
+.views-showcase {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.view-tabs {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  border-bottom: 1px solid var(--border);
+}
+
+.view-tab {
+  position: relative;
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 11px 16px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+  background: transparent;
+  color: var(--text-muted);
+  font-family: var(--font-sans);
+  font-size: 0.90625rem;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  cursor: pointer;
+  transition:
+    color 140ms ease,
+    border-color 140ms ease;
+}
+
+.view-tab:hover {
+  color: var(--text);
+}
+
+.view-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--text-subtle);
+  opacity: 0.45;
+  transition:
+    background-color 140ms ease,
+    opacity 140ms ease;
+}
+
+.view-tab.is-active {
+  color: var(--text);
+}
+
+.view-tab[data-accent="sage"].is-active {
+  border-bottom-color: var(--sage);
+}
+
+.view-tab[data-accent="ochre"].is-active {
+  border-bottom-color: var(--ochre);
+}
+
+.view-tab[data-accent="terracotta"].is-active {
+  border-bottom-color: var(--terracotta);
+}
+
+.view-tab[data-accent="sage"].is-active .view-dot {
+  background: var(--sage);
+  opacity: 1;
+}
+
+.view-tab[data-accent="ochre"].is-active .view-dot {
+  background: var(--ochre);
+  opacity: 1;
+}
+
+.view-tab[data-accent="terracotta"].is-active .view-dot {
+  background: var(--terracotta);
+  opacity: 1;
+}
+
+.view-stage {
+  margin: 0;
+  border: 1px solid var(--frame-border);
+  border-radius: 10px;
+  background-color: var(--surface);
+  overflow: hidden;
+  box-shadow:
+    0 24px 64px rgba(0, 0, 0, 0.56),
+    0 6px 18px rgba(0, 0, 0, 0.35);
+}
+
+.view-media {
+  background: var(--bg);
+}
+
+.view-media img {
+  width: 100%;
+  height: auto;
+  aspect-ratio: 16 / 10;
+  object-fit: cover;
+  opacity: 1;
+  transition: opacity 120ms ease;
+}
+
+.view-media img.is-swapping {
+  opacity: 0.72;
+}
+
+.view-caption {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 13px 18px;
+  border-top: 1px solid var(--border);
+  background: var(--surface);
+  font-size: 0.90625rem;
+  line-height: 1.45;
+  color: var(--text-muted);
+}
+
+.view-caption strong {
+  color: var(--text);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.view-caption-accent {
+  flex-shrink: 0;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+.accent-dot-sage {
+  background-color: var(--sage);
+}
+
+.accent-dot-ochre {
+  background-color: var(--ochre);
+}
+
+.accent-dot-terracotta {
+  background-color: var(--terracotta);
 }
 
 /* 2-column hairline-ruled feature list */
@@ -393,6 +567,119 @@ summary:focus-visible {
   font-size: 0.9375rem;
   line-height: 1.55;
   color: var(--text-muted);
+}
+
+/* AI Craft & Commands */
+.craft-plates {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 24px;
+  align-items: stretch;
+}
+
+.craft-plate {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--frame-border);
+  border-radius: 10px;
+  background-color: var(--surface);
+  overflow: hidden;
+  box-shadow: 0 18px 46px rgba(0, 0, 0, 0.42);
+}
+
+.craft-media {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  background: var(--bg);
+}
+
+.craft-media img {
+  width: 100%;
+  height: auto;
+}
+
+.craft-plate figcaption {
+  padding: 13px 16px;
+  border-top: 1px solid var(--border);
+  font-size: 0.875rem;
+  line-height: 1.5;
+  color: var(--text-muted);
+}
+
+.craft-plate figcaption strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.craft-pillars {
+  margin-top: 32px;
+  padding-top: 28px;
+  border-top: 1px solid var(--border);
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 28px;
+}
+
+.craft-pillar {
+  display: flex;
+  flex-direction: column;
+}
+
+.pillar-rule {
+  height: 2px;
+  width: 100%;
+  margin-bottom: 16px;
+}
+
+.pillar-sage {
+  background-color: var(--sage);
+}
+
+.pillar-ochre {
+  background-color: var(--ochre);
+}
+
+.pillar-terracotta {
+  background-color: var(--terracotta);
+}
+
+.craft-pillar h3 {
+  margin: 0;
+  font-size: 1.03125rem;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--text);
+}
+
+.craft-pillar p {
+  margin: 8px 0 0;
+  font-size: 0.90625rem;
+  line-height: 1.55;
+  color: var(--text-muted);
+}
+
+.pillar-meta {
+  margin-top: auto !important;
+  padding-top: 14px;
+  font-size: 0.8125rem !important;
+  color: var(--text-subtle) !important;
+}
+
+.command-tags {
+  list-style: none;
+  margin: 14px 0 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.command-tags code {
+  display: inline-block;
+  font-size: 0.78rem;
+  padding: 0.14em 0.48em;
 }
 
 /* 3-column workflow strip */
@@ -828,9 +1115,11 @@ summary:focus-visible {
 
 /* Responsive adjustments */
 @media (max-width: 900px) {
+  .craft-plates,
+  .craft-pillars,
   .workflow-strip {
     grid-template-columns: 1fr;
-    gap: 28px;
+    gap: 24px;
   }
 
   .feature-ledger {
@@ -855,7 +1144,7 @@ summary:focus-visible {
   }
 
   .topbar-inner {
-    gap: 10px;
+    gap: 8px;
   }
 
   .brand {
@@ -869,11 +1158,11 @@ summary:focus-visible {
   }
 
   .topnav {
-    gap: 10px;
+    gap: 9px;
   }
 
   .topnav a {
-    font-size: 0.73rem;
+    font-size: 0.72rem;
   }
 
   .nav-icon-link {
@@ -907,12 +1196,40 @@ summary:focus-visible {
     height: 360px;
   }
 
-  .app-frame {
+  .app-frame,
+  .view-stage,
+  .craft-plate {
     border-radius: 7px;
   }
 
   .section {
     padding-block: 52px;
+  }
+
+  .view-tabs {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    gap: 2px;
+    scrollbar-width: none;
+  }
+
+  .view-tabs::-webkit-scrollbar {
+    display: none;
+  }
+
+  .view-tab {
+    flex-shrink: 0;
+    white-space: nowrap;
+    padding: 9px 7px;
+    font-size: 0.75rem;
+    gap: 4px;
+  }
+
+  .view-caption {
+    flex-wrap: wrap;
+    padding: 12px 14px;
+    gap: 6px 8px;
+    font-size: 0.84rem;
   }
 
   .feature-row dd {
@@ -954,6 +1271,9 @@ summary:focus-visible {
   .btn-primary,
   .topnav a,
   .link-quiet,
+  .view-tab,
+  .view-dot,
+  .view-media img,
   .download-row,
   .os-icon,
   .ext-pill,

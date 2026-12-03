@@ -18,6 +18,8 @@
     <link rel="stylesheet" href="styles.css" />
   </head>
   <body>
+    <a class="skip-link" href="#top">Skip to content</a>
+
     <header class="topbar">
       <div class="container topbar-inner">
         <a class="brand" href="#top" aria-label="Loreloom home">
@@ -25,8 +27,9 @@
           <span>Loreloom</span>
         </a>
         <nav class="topnav" aria-label="Primary">
+          <a href="#views">Views</a>
           <a href="#features">Features</a>
-          <a href="#workflow">Workflow</a>
+          <a href="#ai">AI</a>
           <a href="#download">Download</a>
           <a class="nav-icon-link" href="https://github.com/entomb/loreloom" target="_blank" rel="noopener noreferrer">
             <svg class="ui-icon" width="15" height="15" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
@@ -157,6 +160,112 @@
         </div>
       </section>
 
+      <section id="views" class="section" aria-labelledby="views-heading">
+        <div class="container narrow">
+          <div class="section-head">
+            <h2 id="views-heading">Five views of the same file</h2>
+            <p class="section-sub">
+              Switch between outline structure, side-by-side drafting, isolated history, and distraction-free focus.
+            </p>
+          </div>
+
+          <div class="views-showcase">
+            <div class="view-tabs" role="tablist" aria-label="Studio views">
+              <button
+                class="view-tab is-active"
+                id="tab-blueprint"
+                type="button"
+                role="tab"
+                aria-selected="true"
+                aria-controls="view-panel"
+                tabindex="0"
+                data-view="blueprint"
+                data-accent="sage"
+              >
+                <span class="view-dot" aria-hidden="true"></span>
+                <span>Blueprint</span>
+              </button>
+              <button
+                class="view-tab"
+                id="tab-split"
+                type="button"
+                role="tab"
+                aria-selected="false"
+                aria-controls="view-panel"
+                tabindex="-1"
+                data-view="split"
+                data-accent="ochre"
+              >
+                <span class="view-dot" aria-hidden="true"></span>
+                <span>Split</span>
+              </button>
+              <button
+                class="view-tab"
+                id="tab-draft"
+                type="button"
+                role="tab"
+                aria-selected="false"
+                aria-controls="view-panel"
+                tabindex="-1"
+                data-view="draft"
+                data-accent="sage"
+              >
+                <span class="view-dot" aria-hidden="true"></span>
+                <span>Draft</span>
+              </button>
+              <button
+                class="view-tab"
+                id="tab-history"
+                type="button"
+                role="tab"
+                aria-selected="false"
+                aria-controls="view-panel"
+                tabindex="-1"
+                data-view="history"
+                data-accent="ochre"
+              >
+                <span class="view-dot" aria-hidden="true"></span>
+                <span>History</span>
+              </button>
+              <button
+                class="view-tab"
+                id="tab-focus"
+                type="button"
+                role="tab"
+                aria-selected="false"
+                aria-controls="view-panel"
+                tabindex="-1"
+                data-view="focus"
+                data-accent="terracotta"
+              >
+                <span class="view-dot" aria-hidden="true"></span>
+                <span>Zen Focus</span>
+              </button>
+            </div>
+
+            <figure class="view-stage" id="view-panel" role="tabpanel" aria-labelledby="tab-blueprint">
+              <div class="view-media">
+                <img
+                  id="view-img"
+                  src="assets/screenshots/dark-blueprint.webp"
+                  alt="Blueprint view showing thesis and nested section cards with sync status"
+                  width="2000"
+                  height="1250"
+                  decoding="async"
+                />
+              </div>
+              <figcaption class="view-caption" id="view-caption" aria-live="polite">
+                <span class="view-caption-accent accent-dot-sage" id="view-caption-dot" aria-hidden="true"></span>
+                <strong id="view-title">Blueprint.</strong>
+                <span id="view-desc"
+                  >Nested section cards with writing prompts, word counts, and live heading sync.</span
+                >
+              </figcaption>
+            </figure>
+          </div>
+        </div>
+      </section>
+
       <section id="features" class="section" aria-labelledby="features-heading">
         <div class="container narrow">
           <div class="section-head">
@@ -256,7 +365,7 @@
                 <span>Native <code>/de-slop</code> &amp; <code>$skill</code></span>
               </dt>
               <dd>
-                Target <code>#section</code> chips, run <code>/de-slop</code> or <code>/tighten</code>, and load
+                Target <code>#section</code> chips, run <code>/de-slop</code> or <code>/tighten</code>, and load enabled
                 <code>SKILL.md</code> or <code>skills.sh</code> skills.
               </dd>
             </div>
@@ -303,11 +412,100 @@
                   <path d="M8 21h8" />
                   <path d="M12 17v4" />
                 </svg>
-                <span>23 themes &amp; WSL desktop</span>
+                <span>24 themes &amp; WSL desktop</span>
               </dt>
-              <dd>Pick from 23 Shiki and editorial themes on macOS, Linux, or Windows with WSL.</dd>
+              <dd>
+                Pick from 24 themes (3 editorial + 21 Shiki, 16 dark / 8 light) on macOS, Linux, or Windows with WSL.
+              </dd>
             </div>
           </dl>
+        </div>
+      </section>
+
+      <section id="ai" class="section" aria-labelledby="ai-heading">
+        <div class="container narrow">
+          <div class="section-head">
+            <h2 id="ai-heading">AI craft under your control</h2>
+            <p class="section-sub">
+              Bring your own OpenCode providers, load only the writing skills you enable, and approve every prose diff.
+            </p>
+          </div>
+
+          <div class="craft-plates">
+            <figure class="craft-plate">
+              <div class="craft-media">
+                <img
+                  src="assets/screenshots/dark-search-models.webp"
+                  alt="Loreloom search pane beside the OpenCode model picker showing pinned favorites and free or flash filters"
+                  width="1600"
+                  height="1000"
+                  loading="lazy"
+                  decoding="async"
+                />
+              </div>
+              <figcaption>
+                <strong>Multi-provider model picker.</strong> Sorted by <code>models.dev</code> release date with
+                <code>All | Free | Flash</code> filters, pinned favorites, and per-provider toggles.
+              </figcaption>
+            </figure>
+
+            <figure class="craft-plate">
+              <div class="craft-media">
+                <img
+                  src="assets/screenshots/dark-diff-closeup.webp"
+                  alt="Close-up of Pending Diff Review showing rationale, unified diff, and Accept or Reject controls"
+                  width="1480"
+                  height="820"
+                  loading="lazy"
+                  decoding="async"
+                />
+              </div>
+              <figcaption>
+                <strong>Section-isolated diffs.</strong> Direct file writes are denied; every AI proposal opens as a
+                diff with a rationale and Accept / Reject actions.
+              </figcaption>
+            </figure>
+          </div>
+
+          <div class="craft-pillars">
+            <article class="craft-pillar">
+              <div class="pillar-rule pillar-sage" aria-hidden="true"></div>
+              <h3>Agent Skills</h3>
+              <p>
+                Auto-discover <code>SKILL.md</code> files locally or install from <code>skills.sh</code>. Only enabled
+                skills appear in the <code>$skill</code> chat menu or enter agent context.
+              </p>
+              <p class="pillar-meta"><code>SKILL.md</code> · <code>skills.sh</code> · <code>$skill</code></p>
+            </article>
+
+            <article class="craft-pillar">
+              <div class="pillar-rule pillar-ochre" aria-hidden="true"></div>
+              <h3>OpenCode Providers</h3>
+              <p>
+                Every configured OpenCode provider appears in one picker with <code>models.dev</code> metadata,
+                <code>All | Free | Flash</code> filters, and provider toggles. API keys stay in OpenCode.
+              </p>
+              <p class="pillar-meta"><code>models.dev</code> · <code>All | Free | Flash</code></p>
+            </article>
+
+            <article class="craft-pillar">
+              <div class="pillar-rule pillar-terracotta" aria-hidden="true"></div>
+              <h3>Built-in Chat Commands</h3>
+              <p>
+                Aim any command at the article or a <code>#section</code> chip. Every command routes prose edits through
+                pending diffs.
+              </p>
+              <ul class="command-tags" aria-label="Built-in chat commands">
+                <li><code>/de-slop</code></li>
+                <li><code>/smooth-transitions</code></li>
+                <li><code>/generate-all</code></li>
+                <li><code>/analyze</code></li>
+                <li><code>/outline</code></li>
+                <li><code>/tighten</code></li>
+                <li><code>#section</code></li>
+              </ul>
+            </article>
+          </div>
         </div>
       </section>
 
@@ -723,7 +921,7 @@ npm run dev</code></pre>
 
             <details class="faq-item">
               <summary class="faq-trigger">
-                <span>Do I need OpenCode installed to use Loreloom?</span>
+                <span>Do I need an OpenCode account, or can I write offline?</span>
                 <svg
                   class="faq-chevron"
                   width="16"
@@ -741,16 +939,17 @@ npm run dev</code></pre>
               </summary>
               <div class="faq-panel">
                 <p>
-                  No. Writing, two-way Blueprint sync, isolated revision history, and all 23 themes work offline without
-                  an AI runtime. Installing the OpenCode CLI enables Article Chat, <code>/de-slop</code>, and
-                  diff-reviewed MCP edit proposals.
+                  No account is required, and you can write completely offline. Editing, two-way Blueprint sync,
+                  isolated revision history, search, and all 24 themes work without an AI runtime. Installing the
+                  OpenCode CLI enables Article Chat, slash commands, and diff-reviewed MCP proposals using your own
+                  provider keys.
                 </p>
               </div>
             </details>
 
             <details class="faq-item">
               <summary class="faq-trigger">
-                <span>Will revision history conflict with my existing Git repository?</span>
+                <span>How does isolated Git history work alongside my repo's <code>.git</code>?</span>
                 <svg
                   class="faq-chevron"
                   width="16"
@@ -768,9 +967,93 @@ npm run dev</code></pre>
               </summary>
               <div class="faq-panel">
                 <p>
-                  No. Article snapshots run with <code>GIT_DIR=.loreloom/history.git</code> and
+                  Article snapshots run with <code>GIT_DIR=.loreloom/history.git</code> and
                   <code>GIT_WORK_TREE=&lt;workspace&gt;</code>, excluding <code>.loreloom/</code> and
-                  <code>.git/</code>, so your project repository's branches and staging area remain untouched.
+                  <code>.git/</code>, so your project repository's branches, staging area, and commit log stay
+                  untouched.
+                </p>
+              </div>
+            </details>
+
+            <details class="faq-item">
+              <summary class="faq-trigger">
+                <span>Can the AI agent overwrite my prose directly?</span>
+                <svg
+                  class="faq-chevron"
+                  width="16"
+                  height="16"
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.5"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="m4 6 4 4 4-4" />
+                </svg>
+              </summary>
+              <div class="faq-panel">
+                <p>
+                  No. Direct file and shell mutation tools (<code>edit</code>, <code>write</code>,
+                  <code>apply_patch</code>, <code>patch</code>, <code>bash</code>, <code>shell</code>) are denied. Prose
+                  edits flow through Loreloom's 6 MCP tools and open as pending diffs you accept or reject.
+                </p>
+              </div>
+            </details>
+
+            <details class="faq-item">
+              <summary class="faq-trigger">
+                <span>How do Agent Skills and <code>/de-slop</code> work?</span>
+                <svg
+                  class="faq-chevron"
+                  width="16"
+                  height="16"
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.5"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="m4 6 4 4 4-4" />
+                </svg>
+              </summary>
+              <div class="faq-panel">
+                <p>
+                  Loreloom discovers local <code>SKILL.md</code> files and installs writing skills from
+                  <code>skills.sh</code>. Only enabled skills appear in the <code>$skill</code> chat menu or enter agent
+                  context. Built-in commands—<code>/de-slop</code>, <code>/smooth-transitions</code>,
+                  <code>/generate-all</code>, <code>/analyze</code>, <code>/outline</code>, and
+                  <code>/tighten</code>—work alongside <code>#section</code> targeting chips.
+                </p>
+              </div>
+            </details>
+
+            <details class="faq-item">
+              <summary class="faq-trigger">
+                <span>How do the Blueprint outline and headings stay in sync?</span>
+                <svg
+                  class="faq-chevron"
+                  width="16"
+                  height="16"
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.5"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="m4 6 4 4 4-4" />
+                </svg>
+              </summary>
+              <div class="faq-panel">
+                <p>
+                  A three-pass matcher reconciles Blueprint nodes with Markdown headings by exact heading path, content
+                  similarity for renames, and sibling position. Deleted headings turn <code>unlinked</code> without
+                  losing their prompts, and externally added headings are discovered automatically.
                 </p>
               </div>
             </details>
@@ -803,7 +1086,7 @@ npm run dev</code></pre>
 
             <details class="faq-item">
               <summary class="faq-trigger">
-                <span>How is Loreloom licensed?</span>
+                <span>Is Loreloom open source and telemetry-free?</span>
                 <svg
                   class="faq-chevron"
                   width="16"
@@ -821,14 +1104,13 @@ npm run dev</code></pre>
               </summary>
               <div class="faq-panel">
                 <p>
-                  Loreloom is open-source software released under the
+                  Yes. Loreloom is released under the
                   <a
                     href="https://github.com/entomb/loreloom/blob/main/LICENSE"
                     target="_blank"
                     rel="noopener noreferrer"
                     >MIT License</a
-                  >. You can inspect the source, build locally, and distribute modified versions under the license
-                  terms.
+                  >, binds strictly to loopback (<code>127.0.0.1</code>), and includes no telemetry or cloud sync.
                 </p>
               </div>
             </details>

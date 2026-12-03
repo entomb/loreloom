@@ -33,6 +33,54 @@ const OS_META = {
   },
 }
 
+const STUDIO_VIEWS = {
+  blueprint: {
+    src: "assets/screenshots/dark-blueprint.webp",
+    alt: "Blueprint view showing thesis and nested section cards with sync status",
+    width: 2000,
+    height: 1250,
+    title: "Blueprint.",
+    desc: "Nested section cards with writing prompts, word counts, and live heading sync.",
+    accent: "sage",
+  },
+  split: {
+    src: "assets/screenshots/dark-split.webp",
+    alt: "Split view with Blueprint outline cards beside the live Markdown draft",
+    width: 2000,
+    height: 1250,
+    title: "Split.",
+    desc: "Blueprint outline cards on the left beside the rich or raw Markdown draft.",
+    accent: "ochre",
+  },
+  draft: {
+    src: "assets/screenshots/dark-draft.webp",
+    alt: "Draft view with the section outline gutter and formatted Markdown prose",
+    width: 1800,
+    height: 1125,
+    title: "Draft.",
+    desc: "Rich or raw Markdown editor with a section outline gutter and saved indicator.",
+    accent: "sage",
+  },
+  history: {
+    src: "assets/screenshots/dark-history.webp",
+    alt: "Article History drawer listing isolated Git versions, unified diff, and restore button",
+    width: 1800,
+    height: 1125,
+    title: "History.",
+    desc: "Isolated .loreloom/history.git timeline with parent or current diffs and one-click restore.",
+    accent: "ochre",
+  },
+  focus: {
+    src: "assets/screenshots/light-zen.webp",
+    alt: "Zen Focus mode hiding sidebars to leave only the Markdown prose and pending diff bar",
+    width: 2000,
+    height: 1250,
+    title: "Zen Focus.",
+    desc: "Distraction-free prose view that hides sidebars while keeping pending diff controls.",
+    accent: "terracotta",
+  },
+}
+
 function detectClientOs() {
   if (!nav) return null
   const uaDataPlatform = nav.userAgentData && nav.userAgentData.platform
@@ -42,6 +90,91 @@ function detectClientOs() {
   if (raw.includes("win")) return "win"
   if (raw.includes("linux") && !raw.includes("android")) return "linux"
   return null
+}
+
+function setupStudioViews() {
+  if (!doc) return
+
+  const tablist = doc.querySelector(".view-tabs")
+  const tabs = [...doc.querySelectorAll(".view-tab[data-view]")]
+  const panel = doc.getElementById("view-panel")
+  const img = doc.getElementById("view-img")
+  const titleEl = doc.getElementById("view-title")
+  const descEl = doc.getElementById("view-desc")
+  const dotEl = doc.getElementById("view-caption-dot")
+
+  if (!tablist || tabs.length === 0 || !panel || !img || !titleEl || !descEl || !dotEl) return
+
+  let activeKey = "blueprint"
+  let swapTimer = null
+
+  const activateView = (key, moveFocus) => {
+    const view = STUDIO_VIEWS[key]
+    if (!view || key === activeKey) {
+      if (moveFocus) {
+        const target = tabs.find(t => t.getAttribute("data-view") === key)
+        if (target) target.focus()
+      }
+      return
+    }
+
+    activeKey = key
+
+    for (const tab of tabs) {
+      const isSelected = tab.getAttribute("data-view") === key
+      tab.classList.toggle("is-active", isSelected)
+      tab.setAttribute("aria-selected", String(isSelected))
+      tab.setAttribute("tabindex", isSelected ? "0" : "-1")
+      if (isSelected) {
+        panel.setAttribute("aria-labelledby", tab.id)
+        if (moveFocus) tab.focus()
+      }
+    }
+
+    titleEl.textContent = view.title
+    descEl.textContent = view.desc
+    dotEl.className = `view-caption-accent accent-dot-${view.accent}`
+
+    if (swapTimer) win.clearTimeout(swapTimer)
+    img.classList.add("is-swapping")
+    img.width = view.width
+    img.height = view.height
+    img.alt = view.alt
+    img.src = view.src
+
+    swapTimer = win.setTimeout(() => {
+      img.classList.remove("is-swapping")
+    }, 120)
+  }
+
+  for (const tab of tabs) {
+    tab.addEventListener("click", () => {
+      const key = tab.getAttribute("data-view")
+      if (key) activateView(key, false)
+    })
+  }
+
+  tablist.addEventListener("keydown", event => {
+    const currentIdx = tabs.indexOf(doc.activeElement)
+    if (currentIdx === -1) return
+
+    let nextIdx = -1
+    if (event.key === "ArrowRight") {
+      nextIdx = (currentIdx + 1) % tabs.length
+    } else if (event.key === "ArrowLeft") {
+      nextIdx = (currentIdx - 1 + tabs.length) % tabs.length
+    } else if (event.key === "Home") {
+      nextIdx = 0
+    } else if (event.key === "End") {
+      nextIdx = tabs.length - 1
+    }
+
+    if (nextIdx !== -1) {
+      event.preventDefault()
+      const key = tabs[nextIdx].getAttribute("data-view")
+      if (key) activateView(key, true)
+    }
+  })
 }
 
 function applyDetectedOsUi(osKey) {
@@ -171,6 +304,7 @@ function setupQuickstartCopy() {
 }
 
 const detectedOs = detectClientOs()
+setupStudioViews()
 applyDetectedOsUi(detectedOs)
 resolveLatestRelease(detectedOs)
 setupQuickstartCopy()
