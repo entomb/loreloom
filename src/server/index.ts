@@ -34,6 +34,8 @@ import type {
   RejectProposalResponse,
   ReorderDraftRequest,
   ReorderDraftResponse,
+  ResetChatRequest,
+  ResetChatResponse,
   ResetSettingsRequest,
   SendChatRequest,
   SendChatResponse,
@@ -484,6 +486,15 @@ export function createApp(options: CreateAppOptions = {}): LoreloomAppInstance {
     asyncRoute<CancelChatResponse>(async (req, res) => {
       const body = (req.body ?? {}) as Partial<CancelChatRequest>
       const response = await agentService.cancelTurn(body.path ?? "")
+      res.status(200).json(response)
+    })
+  )
+
+  app.post(
+    "/api/agent/reset",
+    asyncRoute<ResetChatResponse>(async (req, res) => {
+      const body = (req.body ?? {}) as Partial<ResetChatRequest>
+      const response = await agentService.resetSession(body.path ?? "")
       res.status(200).json(response)
     })
   )

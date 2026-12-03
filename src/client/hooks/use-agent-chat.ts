@@ -85,6 +85,7 @@ export interface AgentChatController {
   isBusy: boolean
   isSending: boolean
   isCancelling: boolean
+  isResetting: boolean
   processingProposalId: string | null
   proposalError: string | null
   error: string | null
@@ -95,6 +96,7 @@ export interface AgentChatController {
   reconnectAgent: () => Promise<AgentStatusResponse>
   sendMessage: (message: string, targetOverride?: ChatTarget) => Promise<void>
   cancelTurn: () => Promise<void>
+  resetSession: () => Promise<void>
   acceptProposal: (proposalId: string) => Promise<AcceptProposalResponse>
   rejectProposal: (proposalId: string) => Promise<RejectProposalResponse>
   reportProposalError: (message: string) => void
@@ -122,6 +124,7 @@ export function useAgentChat(activeFilePath: string | null, options: UseAgentCha
   const [loadedPath, setLoadedPath] = useState<string | null>(null)
   const [isSending, setIsSending] = useState(false)
   const [isCancelling, setIsCancelling] = useState(false)
+  const [isResetting, setIsResetting] = useState(false)
   const [processingProposalId, setProcessingProposalId] = useState<string | null>(null)
   const [proposalError, setProposalError] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -451,6 +454,38 @@ export function useAgentChat(activeFilePath: string | null, options: UseAgentCha
     }
   }, [])
 
+  const resetSession = useCallback(async (): Promise<void> => {
+    const currentPath = activeFilePathRef.current
+    if (!currentPath) {
+      return
+    }
+    setIsResetting(true)
+    setError(null)
+    try {
+      await loreloomApi.resetAgentChat(currentPath)
+      if (activeFilePathRef.current === currentPath) {
+        setLoadedChat(previous => {
+          if (!previous || previous.path !== currentPath) {
+            return previous
+          }
+          return {
+            ...previous,
+            sessionId: null,
+            isBusy: false,
+            activeMessageId: null,
+            messages: [],
+          }
+        })
+      }
+    } catch (resetError) {
+      const msg = resetError instanceof Error ? resetError.message : "Failed to reset chat session"
+      setError(msg)
+      throw new Error(msg, { cause: resetError })
+    } finally {
+      setIsResetting(false)
+    }
+  }, [])
+
   const clearError = useCallback((): void => {
     setError(null)
   }, [])
@@ -549,6 +584,22 @@ export function useAgentChat(activeFilePath: string | null, options: UseAgentCha
     if (activeFilePathRef.current !== payload.path) {
       return
     }
+    if (payload.status === "reset") {
+      setError(null)
+      setLoadedChat(previous => {
+        if (!previous || previous.path !== payload.path) {
+          return previous
+        }
+        return {
+          ...previous,
+          sessionId: null,
+          isBusy: false,
+          activeMessageId: null,
+          messages: [],
+        }
+      })
+      return
+    }
     if (payload.status === "error" && payload.error) {
       setError(payload.error)
     }
@@ -628,6 +679,7 @@ export function useAgentChat(activeFilePath: string | null, options: UseAgentCha
     isBusy: activeChat?.isBusy ?? false,
     isSending,
     isCancelling,
+    isResetting,
     processingProposalId,
     proposalError: activeFilePath ? proposalError : null,
     error: activeFilePath ? error : null,
@@ -638,6 +690,7 @@ export function useAgentChat(activeFilePath: string | null, options: UseAgentCha
     reconnectAgent,
     sendMessage,
     cancelTurn,
+    resetSession,
     acceptProposal,
     rejectProposal,
     reportProposalError,

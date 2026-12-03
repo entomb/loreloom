@@ -23,7 +23,7 @@ import type {
   SseProposalUpdatedPayload,
   SseWorkspaceChangedPayload,
 } from "@shared/api-contracts"
-import type { BlueprintNode, ChatTarget, EditProposal, ThemeId } from "@shared/domain-types"
+import type { AgentModelRef, BlueprintNode, ChatTarget, EditProposal, ThemeId } from "@shared/domain-types"
 import { ActivityRail } from "@/components/activity-rail"
 import type { SidebarView } from "@/components/activity-rail"
 import type { BlueprintGenerationNode } from "@/components/blueprint-tree"
@@ -339,6 +339,7 @@ export function IdeShell() {
     reconnectAgent: handleReconnectAgent,
     sendMessage: handleSendAgentMessage,
     cancelTurn: handleCancelAgentTurn,
+    resetSession: handleResetAgentSession,
     acceptProposal: acceptProposalRequest,
     rejectProposal: rejectProposalRequest,
     reportProposalError: handleReportProposalError,
@@ -543,6 +544,38 @@ export function IdeShell() {
     }
     setSearchFocusNonce(nonce => nonce + 1)
   }, [explorerPanelRef, isZenMode])
+
+  const handleOpenContextPanel = useCallback((): void => {
+    if (isZenMode) {
+      setIsZenMode(false)
+    }
+    setSidebarView("explorer")
+    const panel = explorerPanelRef.current
+    if (panel?.isCollapsed()) {
+      panel.expand()
+    }
+  }, [explorerPanelRef, isZenMode])
+
+  const handleOpenBlueprintView = useCallback((): void => {
+    setActiveTab(current => (current === "draft" ? "blueprint" : current))
+  }, [setActiveTab])
+
+  const handleTogglePinModel = useCallback(
+    (model: AgentModelRef): void => {
+      const currentPinned = settings.agent.pinnedModels
+      const exists = currentPinned.some(item => item.providerID === model.providerID && item.modelID === model.modelID)
+      const nextPinned = exists
+        ? currentPinned.filter(item => !(item.providerID === model.providerID && item.modelID === model.modelID))
+        : [...currentPinned, { providerID: model.providerID, modelID: model.modelID }]
+      void handleUpdateSettings({ agent: { pinnedModels: nextPinned } })
+    },
+    [handleUpdateSettings, settings.agent.pinnedModels]
+  )
+
+  const handleResetChatAndNotify = useCallback(async (): Promise<void> => {
+    await handleResetAgentSession()
+    showToast("Started a fresh chat session")
+  }, [handleResetAgentSession, showToast])
 
   const handleToggleZenMode = useCallback((): void => {
     if (!isZenMode) {
@@ -1355,18 +1388,26 @@ export function IdeShell() {
                   agentStatus={agentChatController.agentStatus}
                   isLoadingStatus={agentChatController.isLoadingStatus}
                   selectedModel={agentChatController.selectedModel}
+                  pinnedModels={settings.agent.pinnedModels}
+                  sessionId={agentChatController.sessionId}
                   messages={agentChatController.messages}
                   proposals={agentChatController.proposals}
                   isLoadingChat={agentChatController.isLoadingChat}
                   isBusy={agentChatController.isBusy}
                   isSending={agentChatController.isSending}
                   isCancelling={agentChatController.isCancelling}
+                  isResetting={agentChatController.isResetting}
                   processingProposalId={agentChatController.processingProposalId}
                   error={agentChatController.error}
                   target={agentChatController.target}
                   composerFocusNonce={composerFocusNonce}
                   composerPrefill={composerPrefill}
                   onSelectModel={handleSelectAgentModel}
+                  onTogglePinModel={handleTogglePinModel}
+                  onOpenAiSettings={() => handleOpenSettings("ai")}
+                  onResetSession={handleResetChatAndNotify}
+                  onOpenContextPanel={handleOpenContextPanel}
+                  onOpenBlueprintView={handleOpenBlueprintView}
                   onResetTarget={handleResetChatTarget}
                   onRefreshStatus={handleRefreshAgentStatus}
                   onSendMessage={handleSendAgentMessage}

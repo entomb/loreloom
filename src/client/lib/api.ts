@@ -28,6 +28,8 @@ import type {
   RejectProposalResponse,
   ReorderDraftRequest,
   ReorderDraftResponse,
+  ResetChatRequest,
+  ResetChatResponse,
   ResetSettingsRequest,
   SendChatRequest,
   SendChatResponse,
@@ -344,6 +346,15 @@ export class LoreloomApiClient {
   async cancelAgentTurn(filePath: string): Promise<CancelChatResponse> {
     const body: CancelChatRequest = { path: filePath }
     return this.requestJson<CancelChatResponse>("/api/agent/cancel", {
+      method: "POST",
+      body: JSON.stringify(body),
+    })
+  }
+
+  /** Resets an article's chat session and clears in-memory history via POST /api/agent/reset. */
+  async resetAgentChat(filePath: string): Promise<ResetChatResponse> {
+    const body: ResetChatRequest = { path: filePath }
+    return this.requestJson<ResetChatResponse>("/api/agent/reset", {
       method: "POST",
       body: JSON.stringify(body),
     })

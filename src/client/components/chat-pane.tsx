@@ -4,38 +4,40 @@ import Markdown from "react-markdown"
 import remarkGfm from "remark-gfm"
 import {
   AlertCircle,
+  AlertTriangle,
+  ArrowUpRight,
+  BookMarked,
   Check,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
+  Copy,
   FileDiff,
   FileText,
+  GitBranch,
   Globe,
   Loader2,
   MessageSquare,
   PanelRightClose,
   RefreshCw,
+  RotateCcw,
   SendHorizontal,
   Sparkles,
   Square,
+  SquarePen,
   Terminal,
   Wrench,
   X,
   XCircle,
 } from "lucide-react"
 import type { AgentStatusResponse, ArticleSidecarResponse } from "@shared/api-contracts"
-import type {
-  AgentModelOption,
-  AgentModelRef,
-  ChatMessage,
-  ChatTarget,
-  ChatToolActivity,
-  EditProposal,
-} from "@shared/domain-types"
+import type { AgentModelRef, ChatMessage, ChatTarget, ChatToolActivity, EditProposal } from "@shared/domain-types"
+import { ModelPicker } from "@/components/model-picker"
 import { resolveProposalTargetLabel } from "@/components/proposal-diff-review"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Tooltip } from "@/components/ui/tooltip"
+import { copyTextToClipboard } from "@/lib/export-article"
 import { cn } from "@/lib/utils"
 
 export interface ComposerPrefillRequest {
@@ -49,18 +51,26 @@ export interface ChatPaneProps {
   agentStatus: AgentStatusResponse | null
   isLoadingStatus: boolean
   selectedModel: AgentModelRef | null
+  pinnedModels: readonly AgentModelRef[]
+  sessionId: string | null
   messages: ChatMessage[]
   proposals: EditProposal[]
   isLoadingChat: boolean
   isBusy: boolean
   isSending: boolean
   isCancelling: boolean
+  isResetting: boolean
   processingProposalId: string | null
   error: string | null
   target: ChatTarget
   composerFocusNonce?: number
   composerPrefill?: ComposerPrefillRequest | null
   onSelectModel: (model: AgentModelRef) => void
+  onTogglePinModel: (model: AgentModelRef) => void
+  onOpenAiSettings: () => void
+  onResetSession: () => Promise<void>
+  onOpenContextPanel?: () => void
+  onOpenBlueprintView?: () => void
   onResetTarget: () => void
   onRefreshStatus: () => Promise<void>
   onSendMessage: (message: string) => Promise<void>
@@ -87,21 +97,10 @@ const QUICK_PROMPTS = [
   },
 ]
 
+const COPY_FEEDBACK_MS = 1800
+
 function encodeModelKey(model: AgentModelRef): string {
   return `${model.providerID}::${model.modelID}`
-}
-
-function decodeModelKey(value: string): AgentModelRef | null {
-  const separatorIndex = value.indexOf("::")
-  if (separatorIndex === -1) {
-    return null
-  }
-  const providerID = value.slice(0, separatorIndex)
-  const modelID = value.slice(separatorIndex + 2)
-  if (!providerID || !modelID) {
-    return null
-  }
-  return { providerID, modelID }
 }
 
 function formatTargetChipLabel(target: ChatTarget): string {
@@ -122,23 +121,157 @@ function formatTargetChipLabel(target: ChatTarget): string {
   }
 }
 
+function extractInputField(inputSummary: string | undefined, keys: readonly string[]): string | null {
+  if (!inputSummary) {
+    return null
+  }
+  try {
+    const parsed = JSON.parse(inputSummary) as Record<string, unknown>
+    if (parsed && typeof parsed === "object") {
+      for (const key of keys) {
+        const value = parsed[key]
+        if (typeof value === "string" && value.trim().length > 0) {
+          return value.trim()
+        }
+      }
+    }
+  } catch {
+    // Input summaries truncated at 240 chars are not valid JSON; extract string values with a targeted pattern.
+    for (const key of keys) {
+      const escapedKey = key.replace(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`)
+      const match = new RegExp(`"${escapedKey}"\\s*:\\s*"([^"\\\\]*(?:\\\\.[^"\\\\]*)*)"`).exec(inputSummary)
+      if (match?.[1] && match[1].trim().length > 0) {
+        return match[1].trim()
+      }
+    }
+  }
+  return null
+}
+
+function shortenPathForLabel(rawPath: string): string {
+  const normalized = rawPath.replace(/\\/g, "/").replace(/^\/+/, "")
+  const segments = normalized.split("/").filter(Boolean)
+  if (segments.length <= 2) {
+    return normalized
+  }
+  return segments.slice(-2).join("/")
+}
+
+function truncateLabel(value: string, maxLength = 34): string {
+  return value.length > maxLength ? `${value.slice(0, maxLength - 1)}…` : value
+}
+
+function formatHumanToolLabel(tool: ChatToolActivity, nodeTitleById: ReadonlyMap<string, string>): string {
+  const cleanName = tool.tool.replace(/^loreloom[_:-]/i, "").toLowerCase()
+
+  if (cleanName === "read") {
+    const filePath = extractInputField(tool.inputSummary, ["filePath", "path", "file"])
+    return filePath ? `Read ${shortenPathForLabel(filePath)}` : "Read file"
+  }
+
+  if (cleanName === "propose_section_edit") {
+    const nodeId = extractInputField(tool.inputSummary, ["nodeId"])
+    const title = nodeId ? nodeTitleById.get(nodeId) : undefined
+    return title ? `Propose edit · ${truncateLabel(title)}` : "Propose section edit"
+  }
+
+  if (cleanName === "propose_selection_edit") {
+    return "Propose selection edit"
+  }
+
+  if (cleanName === "get_section") {
+    const nodeId = extractInputField(tool.inputSummary, ["nodeId"])
+    const title = nodeId ? nodeTitleById.get(nodeId) : undefined
+    return title ? `Read section · ${truncateLabel(title)}` : "Read section"
+  }
+
+  if (cleanName === "get_blueprint") {
+    return "Read blueprint"
+  }
+
+  if (cleanName === "update_blueprint") {
+    return "Update blueprint"
+  }
+
+  if (cleanName === "websearch" || cleanName === "web_search") {
+    const query = extractInputField(tool.inputSummary, ["query", "q"])
+    return query ? `Search web · ${truncateLabel(query, 28)}` : "Search web"
+  }
+
+  if (cleanName === "webfetch") {
+    const rawUrl = extractInputField(tool.inputSummary, ["url"])
+    if (rawUrl) {
+      try {
+        const host = new URL(rawUrl).hostname.replace(/^www\./, "")
+        return `Fetch · ${host}`
+      } catch {
+        return `Fetch · ${truncateLabel(rawUrl, 28)}`
+      }
+    }
+    return "Fetch page"
+  }
+
+  if (cleanName === "grep" || cleanName === "glob") {
+    const pattern = extractInputField(tool.inputSummary, ["pattern", "query"])
+    return pattern ? `Search workspace · ${truncateLabel(pattern, 26)}` : "Search workspace"
+  }
+
+  return tool.title
+}
+
+function formatToolDuration(startedAt: string, completedAt?: string): string | null {
+  if (!completedAt) {
+    return null
+  }
+  const startMs = Date.parse(startedAt)
+  const endMs = Date.parse(completedAt)
+  if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs < startMs) {
+    return null
+  }
+  const diffMs = endMs - startMs
+  if (diffMs < 1000) {
+    return `${diffMs}ms`
+  }
+  return `${(diffMs / 1000).toFixed(1)}s`
+}
+
+function formatMessageTime(iso?: string): string | null {
+  if (!iso) {
+    return null
+  }
+  const parsed = Date.parse(iso)
+  if (!Number.isFinite(parsed)) {
+    return null
+  }
+  try {
+    return new Date(parsed).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
+  } catch {
+    return null
+  }
+}
+
 function ToolKindIcon({ toolName }: { toolName: string }) {
   const lower = toolName.toLowerCase()
   if (lower.includes("web") || lower.includes("search")) {
     return <Globe className="size-3 shrink-0 text-muted-foreground" />
   }
   if (lower.includes("propose")) {
-    return <FileDiff className="size-3 shrink-0 text-muted-foreground" />
+    return <FileDiff className="size-3 shrink-0 text-accent-warm" />
   }
-  if (lower.includes("read") || lower.includes("section") || lower.includes("blueprint")) {
+  if (lower.includes("blueprint")) {
+    return <GitBranch className="size-3 shrink-0 text-muted-foreground" />
+  }
+  if (lower.includes("read") || lower.includes("section")) {
     return <FileText className="size-3 shrink-0 text-muted-foreground" />
   }
   return <Wrench className="size-3 shrink-0 text-muted-foreground" />
 }
 
-function ChatToolPill({ tool }: { tool: ChatToolActivity }) {
+function ChatToolPill({ tool, nodeTitleById }: { tool: ChatToolActivity; nodeTitleById: ReadonlyMap<string, string> }) {
   const [expanded, setExpanded] = useState(false)
   const hasDetails = Boolean(tool.inputSummary || tool.outputSummary || tool.error)
+  const label = formatHumanToolLabel(tool, nodeTitleById)
+  const duration = formatToolDuration(tool.startedAt, tool.completedAt)
 
   const statusIcon =
     tool.status === "completed" ? (
@@ -150,11 +283,17 @@ function ChatToolPill({ tool }: { tool: ChatToolActivity }) {
     )
 
   return (
-    <div className="rounded-md border border-border bg-surface/80 text-[11px]">
+    <div
+      className={cn(
+        "overflow-hidden rounded-md border bg-surface/80 text-[11px] transition-colors",
+        tool.status === "error" ? "border-status-error/35" : "border-border"
+      )}
+    >
       <button
         type="button"
         onClick={() => hasDetails && setExpanded(open => !open)}
         disabled={!hasDetails}
+        aria-expanded={hasDetails ? expanded : undefined}
         className={cn(
           "flex w-full items-center gap-1.5 px-2 py-1 text-left transition-colors",
           hasDetails ? "hover:bg-surface-hover" : "cursor-default"
@@ -162,8 +301,10 @@ function ChatToolPill({ tool }: { tool: ChatToolActivity }) {
       >
         {statusIcon}
         <ToolKindIcon toolName={tool.tool} />
-        <span className="min-w-0 flex-1 truncate font-medium text-foreground">{tool.title}</span>
-        <span className="shrink-0 font-mono text-[10px] text-muted-foreground">{tool.tool}</span>
+        <span className="min-w-0 flex-1 truncate font-medium text-foreground" title={label}>
+          {label}
+        </span>
+        {duration ? <span className="shrink-0 font-mono text-[10px] text-muted-foreground">{duration}</span> : null}
         {hasDetails ? (
           expanded ? (
             <ChevronDown className="size-3 shrink-0 text-muted-foreground" />
@@ -173,20 +314,24 @@ function ChatToolPill({ tool }: { tool: ChatToolActivity }) {
         ) : null}
       </button>
       {expanded && hasDetails ? (
-        <div className="space-y-1 border-t border-border/70 px-2 py-1.5 font-mono text-[10px] text-muted-foreground">
+        <div className="space-y-1.5 border-t border-border/70 bg-background/45 px-2.5 py-2 font-mono text-[10px] text-muted-foreground">
+          <div className="flex items-center justify-between gap-2 text-[9px] text-muted-foreground/85">
+            <span className="truncate">{tool.tool}</span>
+            <span className="shrink-0 uppercase">{tool.status}</span>
+          </div>
           {tool.inputSummary ? (
             <div className="break-all">
-              <span className="text-foreground/75">in:</span> {tool.inputSummary}
+              <span className="text-foreground/75">Input:</span> {tool.inputSummary}
             </div>
           ) : null}
           {tool.outputSummary ? (
             <div className="break-all">
-              <span className="text-foreground/75">out:</span> {tool.outputSummary}
+              <span className="text-foreground/75">Output:</span> {tool.outputSummary}
             </div>
           ) : null}
           {tool.error ? (
             <div className="break-all text-status-error">
-              <span>err:</span> {tool.error}
+              <span>Error:</span> {tool.error}
             </div>
           ) : null}
         </div>
@@ -195,7 +340,45 @@ function ChatToolPill({ tool }: { tool: ChatToolActivity }) {
   )
 }
 
-function ChatMessageRow({ message }: { message: ChatMessage }) {
+function ChatMessageRow({
+  message,
+  nodeTitleById,
+  modelLabelByKey,
+}: {
+  message: ChatMessage
+  nodeTitleById: ReadonlyMap<string, string>
+  modelLabelByKey: ReadonlyMap<string, string>
+}) {
+  const [copied, setCopied] = useState(false)
+  const copyTimerRef = useRef<number | null>(null)
+
+  useEffect(
+    () => () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current)
+      }
+    },
+    []
+  )
+
+  const handleCopyMarkdown = (): void => {
+    if (!message.text) {
+      return
+    }
+    void copyTextToClipboard(message.text)
+      .then(() => {
+        setCopied(true)
+        if (copyTimerRef.current !== null) {
+          window.clearTimeout(copyTimerRef.current)
+        }
+        copyTimerRef.current = window.setTimeout(() => {
+          copyTimerRef.current = null
+          setCopied(false)
+        }, COPY_FEEDBACK_MS)
+      })
+      .catch(() => {})
+  }
+
   if (message.role === "user") {
     return (
       <div className="flex flex-col items-end gap-1">
@@ -211,12 +394,18 @@ function ChatMessageRow({ message }: { message: ChatMessage }) {
     )
   }
 
+  const modelCaption = message.model
+    ? (modelLabelByKey.get(encodeModelKey(message.model)) ?? message.model.modelID)
+    : null
+  const timeCaption = formatMessageTime(message.completedAt ?? message.createdAt)
+  const showFooter = message.status !== "streaming" && Boolean(message.text || modelCaption || timeCaption)
+
   return (
-    <div className="flex flex-col gap-2">
+    <div className="group/msg flex flex-col gap-2">
       {message.tools.length > 0 ? (
         <div className="flex flex-col gap-1">
           {message.tools.map(tool => (
-            <ChatToolPill key={tool.callId} tool={tool} />
+            <ChatToolPill key={tool.callId} tool={tool} nodeTitleById={nodeTitleById} />
           ))}
         </div>
       ) : null}
@@ -243,6 +432,37 @@ function ChatMessageRow({ message }: { message: ChatMessage }) {
         <div className="flex items-start gap-1.5 rounded-md border border-status-error/40 bg-status-error/10 px-2.5 py-1.5 text-[11px] text-status-error">
           <AlertCircle className="mt-0.5 size-3 shrink-0" />
           <span className="break-words">{message.error}</span>
+        </div>
+      ) : null}
+
+      {showFooter ? (
+        <div className="flex items-center justify-between gap-2 pt-0.5 text-[10px] text-muted-foreground/85 opacity-80 transition-opacity group-hover/msg:opacity-100 focus-within:opacity-100">
+          <div className="flex min-w-0 items-center gap-1.5 font-mono">
+            {modelCaption ? (
+              <span className="truncate" title={modelCaption}>
+                {modelCaption}
+              </span>
+            ) : null}
+            {modelCaption && timeCaption ? <span className="opacity-50">·</span> : null}
+            {timeCaption ? <span className="shrink-0">{timeCaption}</span> : null}
+          </div>
+
+          {message.text ? (
+            <button
+              type="button"
+              onClick={handleCopyMarkdown}
+              aria-label={copied ? "Copied markdown" : "Copy assistant markdown"}
+              className={cn(
+                "inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[10px] transition-colors",
+                copied
+                  ? "bg-status-ok/12 text-status-ok"
+                  : "text-muted-foreground hover:bg-surface-hover hover:text-foreground"
+              )}
+            >
+              {copied ? <Check className="size-3" /> : <Copy className="size-3" />}
+              <span>{copied ? "Copied" : "Copy"}</span>
+            </button>
+          ) : null}
         </div>
       ) : null}
     </div>
@@ -281,25 +501,33 @@ function AgentSetupCard({
   )
 }
 
-/** Right IDE sidebar hosting the per-article OpenCode streaming chat, model picker, tool pills, and proposal chips. */
+/** Right IDE sidebar hosting the per-article OpenCode streaming chat, searchable model picker, context pills, tool cards, and proposal chips. */
 export function ChatPane({
   activeFilePath,
   article,
   agentStatus,
   isLoadingStatus,
   selectedModel,
+  pinnedModels,
+  sessionId,
   messages,
   proposals,
   isLoadingChat,
   isBusy,
   isSending,
   isCancelling,
+  isResetting,
   processingProposalId,
   error,
   target,
   composerFocusNonce = 0,
   composerPrefill = null,
   onSelectModel,
+  onTogglePinModel,
+  onOpenAiSettings,
+  onResetSession,
+  onOpenContextPanel,
+  onOpenBlueprintView,
   onResetTarget,
   onRefreshStatus,
   onSendMessage,
@@ -311,11 +539,42 @@ export function ChatPane({
   onCollapse,
 }: ChatPaneProps) {
   const [draftInput, setDraftInput] = useState("")
+  const [confirmResetForPath, setConfirmResetForPath] = useState<string | null>(null)
+  const [expandedStrip, setExpandedStrip] = useState<{ path: string; section: "context" | "blueprint" } | null>(null)
   const scrollContainerRef = useRef<HTMLDivElement | null>(null)
   const composerRef = useRef<HTMLTextAreaElement | null>(null)
   const lastPrefillNonceRef = useRef<number>(0)
 
   const pendingProposals = useMemo(() => proposals.filter(item => item.status === "pending"), [proposals])
+
+  const nodeTitleById = useMemo(() => {
+    const map = new Map<string, string>()
+    for (const node of article?.sidecar.nodes ?? []) {
+      map.set(node.id, node.title || "Untitled section")
+    }
+    return map
+  }, [article?.sidecar.nodes])
+
+  const modelLabelByKey = useMemo(() => {
+    const map = new Map<string, string>()
+    for (const model of agentStatus?.models ?? []) {
+      map.set(encodeModelKey(model), model.name)
+    }
+    return map
+  }, [agentStatus?.models])
+
+  const missingContextPaths = useMemo(
+    () => (article?.contextResolutions ?? []).filter(entry => entry.kind === "missing").map(entry => entry.path),
+    [article?.contextResolutions]
+  )
+
+  const blueprintStatusSummary = useMemo(() => {
+    const counts = { synced: 0, empty: 0, stale: 0, unlinked: 0, draft: 0 }
+    for (const node of article?.sidecar.nodes ?? []) {
+      counts[node.status] += 1
+    }
+    return counts
+  }, [article?.sidecar.nodes])
 
   useEffect(() => {
     if (!composerPrefill || composerPrefill.nonce === lastPrefillNonceRef.current) {
@@ -348,19 +607,6 @@ export function ChatPane({
     }
   }, [composerFocusNonce])
 
-  const groupedModels = useMemo(() => {
-    const groups = new Map<string, { providerName: string; items: AgentModelOption[] }>()
-    for (const model of agentStatus?.models ?? []) {
-      const existing = groups.get(model.providerID)
-      if (existing) {
-        existing.items.push(model)
-      } else {
-        groups.set(model.providerID, { providerName: model.providerName, items: [model] })
-      }
-    }
-    return [...groups.entries()]
-  }, [agentStatus?.models])
-
   const lastMessageText = messages[messages.length - 1]?.text ?? ""
   const lastToolCount = messages[messages.length - 1]?.tools.length ?? 0
 
@@ -377,12 +623,64 @@ export function ChatPane({
   const isRuntimeReady = agentStatus?.state === "ready"
   const canCompose = Boolean(activeFilePath && isRuntimeReady)
   const canSubmit = Boolean(canCompose && draftInput.trim().length > 0 && !isBusy && !isSending)
+  const canResetChat = Boolean(
+    activeFilePath && !isBusy && !isSending && !isResetting && (messages.length > 0 || sessionId !== null)
+  )
+  const isConfirmingReset = Boolean(activeFilePath && confirmResetForPath === activeFilePath && messages.length > 0)
+  const activeExpandedStrip = activeFilePath && expandedStrip?.path === activeFilePath ? expandedStrip.section : null
+
+  useEffect(() => {
+    if (!isConfirmingReset) {
+      return
+    }
+    const handleEscape = (event: globalThis.KeyboardEvent): void => {
+      if (event.key === "Escape") {
+        setConfirmResetForPath(null)
+      }
+    }
+    window.addEventListener("keydown", handleEscape)
+    return () => {
+      window.removeEventListener("keydown", handleEscape)
+    }
+  }, [isConfirmingReset])
+
+  const handleRequestReset = (): void => {
+    if (!activeFilePath || !canResetChat) {
+      return
+    }
+    if (messages.length > 0) {
+      setConfirmResetForPath(current => (current === activeFilePath ? null : activeFilePath))
+      return
+    }
+    void onResetSession().catch(() => {})
+  }
+
+  const handleConfirmReset = async (): Promise<void> => {
+    setConfirmResetForPath(null)
+    try {
+      await onResetSession()
+    } catch {
+      // Error surfaced in ChatPane error banner.
+    }
+  }
+
+  const toggleStripSection = (section: "context" | "blueprint"): void => {
+    if (!activeFilePath) {
+      return
+    }
+    setExpandedStrip(current =>
+      current && current.path === activeFilePath && current.section === section
+        ? null
+        : { path: activeFilePath, section }
+    )
+  }
 
   const handleSubmit = async (promptOverride?: string): Promise<void> => {
     const text = (promptOverride ?? draftInput).trim()
     if (!text || !canCompose || isBusy || isSending) {
       return
     }
+    setConfirmResetForPath(null)
     if (!promptOverride) {
       setDraftInput("")
     }
@@ -418,8 +716,10 @@ export function ChatPane({
         : (agentStatus?.reason ?? "OpenCode unavailable")
 
   const fileName = activeFilePath ? (activeFilePath.split("/").pop() ?? activeFilePath) : null
-  const contextCount = article?.resolvedContextFiles.length ?? 0
-  const nodeCount = article?.sidecar.nodes.length ?? 0
+  const resolvedContextFiles = article?.resolvedContextFiles ?? []
+  const contextCount = resolvedContextFiles.length
+  const blueprintNodes = article?.sidecar.nodes ?? []
+  const nodeCount = blueprintNodes.length
 
   return (
     <aside className="flex h-full flex-col bg-panel text-foreground">
@@ -437,6 +737,28 @@ export function ChatPane({
           </Tooltip>
         </div>
         <div className="flex items-center gap-0.5">
+          <Tooltip
+            content={
+              isBusy
+                ? "Wait for or stop the current turn before starting a new chat"
+                : canResetChat
+                  ? "New chat / reset session"
+                  : "Session is already clean"
+            }
+            side="bottom"
+          >
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              aria-label="New chat session"
+              aria-pressed={isConfirmingReset}
+              disabled={!canResetChat}
+              onClick={handleRequestReset}
+              className={cn(isConfirmingReset && "bg-accent-warm-soft text-accent-warm")}
+            >
+              {isResetting ? <Loader2 className="size-3 animate-spin" /> : <SquarePen className="size-3.5" />}
+            </Button>
+          </Tooltip>
           <Tooltip content="Refresh OpenCode status & models" side="bottom">
             <Button
               variant="ghost"
@@ -456,41 +778,193 @@ export function ChatPane({
         </div>
       </div>
 
-      {/* Model Selector Bar */}
-      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border/80 bg-panel px-3 py-1.5">
-        <label htmlFor="loreloom-model-select" className="shrink-0 font-mono text-[10px] text-muted-foreground">
-          Model
-        </label>
-        <select
-          id="loreloom-model-select"
-          aria-label="Select OpenCode model"
-          disabled={!isRuntimeReady || groupedModels.length === 0 || isBusy}
-          value={selectedModel ? encodeModelKey(selectedModel) : ""}
-          onChange={event => {
-            const decoded = decodeModelKey(event.target.value)
-            if (decoded) {
-              onSelectModel(decoded)
-            }
-          }}
-          className="h-6 min-w-0 flex-1 truncate rounded border border-border bg-surface px-2 font-mono text-[11px] text-foreground focus:border-accent-warm focus:outline-none disabled:cursor-not-allowed disabled:opacity-60"
-        >
-          {groupedModels.length === 0 ? (
-            <option value="">{isLoadingStatus ? "Loading models..." : "No models available"}</option>
-          ) : (
-            groupedModels.map(([providerId, group]) => (
-              <optgroup key={providerId} label={group.providerName}>
-                {group.items.map(model => (
-                  <option key={encodeModelKey(model)} value={encodeModelKey(model)}>
-                    {model.name}
-                    {model.free ? " (free)" : ""}
-                    {model.recommended ? " ★" : ""}
-                  </option>
-                ))}
-              </optgroup>
-            ))
-          )}
-        </select>
+      {/* Lightweight Inline New Chat Confirmation Bar */}
+      {isConfirmingReset ? (
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-accent-warm/30 bg-accent-warm-soft/75 px-3 py-1.5 text-[11px]">
+          <span className="min-w-0 truncate text-foreground">Start a fresh session?</span>
+          <div className="flex shrink-0 items-center gap-1">
+            <Button
+              variant="ghost"
+              size="xs"
+              className="h-5 px-1.5 text-[10px]"
+              disabled={isResetting}
+              onClick={() => setConfirmResetForPath(null)}
+            >
+              Cancel
+            </Button>
+            <Button
+              variant="accent"
+              size="xs"
+              className="h-5 gap-1 px-2 text-[10px]"
+              disabled={isResetting}
+              onClick={() => void handleConfirmReset()}
+            >
+              <RotateCcw className="size-2.5" />
+              <span>Reset</span>
+            </Button>
+          </div>
+        </div>
+      ) : null}
+
+      {/* Searchable Model & Provider Picker Bar */}
+      <div className="flex shrink-0 items-center gap-2 border-b border-border/80 bg-panel px-3 py-1.5">
+        <span className="shrink-0 font-mono text-[10px] text-muted-foreground">Model</span>
+        <ModelPicker
+          models={agentStatus?.models ?? []}
+          selectedModel={selectedModel}
+          pinnedModels={pinnedModels}
+          isLoadingStatus={isLoadingStatus}
+          isRuntimeReady={isRuntimeReady}
+          disabled={isBusy}
+          onSelectModel={onSelectModel}
+          onTogglePinModel={onTogglePinModel}
+          onOpenAiSettings={onOpenAiSettings}
+        />
       </div>
+
+      {/* Active Context Grounding Strip */}
+      {activeFilePath ? (
+        <div className="shrink-0 border-b border-border/70 bg-panel/75">
+          <div className="flex items-center gap-1.5 overflow-x-auto px-3 py-1.5">
+            <button
+              type="button"
+              onClick={() => toggleStripSection("context")}
+              aria-expanded={activeExpandedStrip === "context"}
+              className={cn(
+                "inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 font-mono text-[10px] transition-colors",
+                activeExpandedStrip === "context"
+                  ? "border-accent-warm/50 bg-accent-warm-soft text-accent-warm"
+                  : contextCount > 0
+                    ? "border-border bg-surface text-foreground hover:border-border-strong hover:bg-surface-hover"
+                    : "border-border/80 bg-surface/60 text-muted-foreground hover:border-border-strong hover:text-foreground"
+              )}
+            >
+              <BookMarked className={cn("size-2.5 shrink-0", contextCount > 0 && "text-accent-warm")} />
+              <span>
+                {contextCount} context {contextCount === 1 ? "file" : "files"}
+              </span>
+              {missingContextPaths.length > 0 ? <AlertTriangle className="size-2.5 shrink-0 text-status-warn" /> : null}
+              <ChevronDown
+                className={cn(
+                  "size-2.5 shrink-0 opacity-70 transition-transform",
+                  activeExpandedStrip === "context" && "rotate-180"
+                )}
+              />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => toggleStripSection("blueprint")}
+              aria-expanded={activeExpandedStrip === "blueprint"}
+              className={cn(
+                "inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 font-mono text-[10px] transition-colors",
+                activeExpandedStrip === "blueprint"
+                  ? "border-accent-warm/50 bg-accent-warm-soft text-accent-warm"
+                  : nodeCount > 0
+                    ? "border-border bg-surface text-foreground hover:border-border-strong hover:bg-surface-hover"
+                    : "border-border/80 bg-surface/60 text-muted-foreground hover:border-border-strong hover:text-foreground"
+              )}
+            >
+              <GitBranch className={cn("size-2.5 shrink-0", nodeCount > 0 && "text-accent-warm")} />
+              <span>
+                {nodeCount} blueprint {nodeCount === 1 ? "section" : "sections"}
+              </span>
+              <ChevronDown
+                className={cn(
+                  "size-2.5 shrink-0 opacity-70 transition-transform",
+                  activeExpandedStrip === "blueprint" && "rotate-180"
+                )}
+              />
+            </button>
+          </div>
+
+          {activeExpandedStrip === "context" ? (
+            <div className="border-t border-border/60 bg-background/55 px-3 py-2 text-[11px]">
+              {resolvedContextFiles.length === 0 && missingContextPaths.length === 0 ? (
+                <p className="text-muted-foreground">No context files attached to this article yet.</p>
+              ) : (
+                <ul className="max-h-28 space-y-1 overflow-y-auto">
+                  {resolvedContextFiles.map(filePath => (
+                    <li key={filePath} className="flex items-center gap-1.5 font-mono text-[10px] text-foreground/90">
+                      <FileText className="size-3 shrink-0 text-muted-foreground" />
+                      <span className="truncate" title={filePath}>
+                        {filePath}
+                      </span>
+                    </li>
+                  ))}
+                  {missingContextPaths.map(missingPath => (
+                    <li
+                      key={`missing::${missingPath}`}
+                      className="flex items-center gap-1.5 font-mono text-[10px] text-status-warn"
+                    >
+                      <AlertTriangle className="size-3 shrink-0" />
+                      <span className="truncate line-through" title={`${missingPath} (missing)`}>
+                        {missingPath}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {onOpenContextPanel ? (
+                <button
+                  type="button"
+                  onClick={onOpenContextPanel}
+                  className="mt-2 inline-flex items-center gap-1 text-[10px] font-medium text-accent-warm transition-opacity hover:opacity-80"
+                >
+                  <span>Open Context panel</span>
+                  <ArrowUpRight className="size-3" />
+                </button>
+              ) : null}
+            </div>
+          ) : null}
+
+          {activeExpandedStrip === "blueprint" ? (
+            <div className="border-t border-border/60 bg-background/55 px-3 py-2 text-[11px]">
+              {blueprintNodes.length === 0 ? (
+                <p className="text-muted-foreground">No blueprint sections outlined for this article yet.</p>
+              ) : (
+                <>
+                  <div className="mb-1.5 flex flex-wrap items-center gap-1.5 font-mono text-[10px] text-muted-foreground">
+                    {blueprintStatusSummary.synced > 0 ? (
+                      <span className="text-status-ok">{blueprintStatusSummary.synced} synced</span>
+                    ) : null}
+                    {blueprintStatusSummary.empty > 0 ? <span>{blueprintStatusSummary.empty} empty</span> : null}
+                    {blueprintStatusSummary.stale > 0 ? (
+                      <span className="text-accent-warm">{blueprintStatusSummary.stale} stale</span>
+                    ) : null}
+                    {blueprintStatusSummary.unlinked > 0 ? (
+                      <span className="text-destructive">{blueprintStatusSummary.unlinked} unlinked</span>
+                    ) : null}
+                  </div>
+                  <ul className="max-h-28 space-y-1 overflow-y-auto">
+                    {blueprintNodes.slice(0, 8).map(node => (
+                      <li key={node.id} className="flex items-center justify-between gap-2 text-[10px]">
+                        <span className="truncate text-foreground/90">{node.title || "Untitled section"}</span>
+                        <span className="shrink-0 font-mono text-[9px] text-muted-foreground">{node.status}</span>
+                      </li>
+                    ))}
+                    {blueprintNodes.length > 8 ? (
+                      <li className="font-mono text-[10px] text-muted-foreground">
+                        +{blueprintNodes.length - 8} more sections
+                      </li>
+                    ) : null}
+                  </ul>
+                </>
+              )}
+              {onOpenBlueprintView ? (
+                <button
+                  type="button"
+                  onClick={onOpenBlueprintView}
+                  className="mt-2 inline-flex items-center gap-1 text-[10px] font-medium text-accent-warm transition-opacity hover:opacity-80"
+                >
+                  <span>Open Blueprint view</span>
+                  <ArrowUpRight className="size-3" />
+                </button>
+              ) : null}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
 
       {/* Scrollable Thread / Empty / Setup Area */}
       <div ref={scrollContainerRef} className="min-h-0 flex-1 overflow-y-auto">
@@ -543,7 +1017,12 @@ export function ChatPane({
         ) : (
           <div className="flex flex-col gap-4 px-3 py-3.5">
             {messages.map(message => (
-              <ChatMessageRow key={message.id} message={message} />
+              <ChatMessageRow
+                key={message.id}
+                message={message}
+                nodeTitleById={nodeTitleById}
+                modelLabelByKey={modelLabelByKey}
+              />
             ))}
           </div>
         )}

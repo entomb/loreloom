@@ -823,6 +823,253 @@ describe("AgentService session lifecycle, prompt assembly, and streaming", () =>
     expect(chatAfterCancel.isBusy).toBe(false)
     expect(chatAfterCancel.messages[chatAfterCancel.messages.length - 1]?.status).toBe("cancelled")
   })
+
+  it("resets an idle session via resetSession, rejects 409 during an active turn, and starts a fresh session on next send", async () => {
+    const fixture = await createWorkspaceFixture()
+    cleanups.push(fixture.cleanup)
+
+    const eventQueue = new MockEventQueue<Event>()
+    let sessionCounter = 0
+
+    const mockClient: OpencodeClientLike = {
+      config: {
+        providers: vi.fn<OpencodeClientLike["config"]["providers"]>(async () => ({
+          data: {
+            providers: createMockProviders(),
+            default: { openai: "gpt-6-luna" },
+          },
+        })),
+      },
+      session: {
+        create: vi.fn<OpencodeClientLike["session"]["create"]>(async () => ({
+          data: { id: `ses_reset_${++sessionCounter}` },
+        })),
+        messages: vi.fn<OpencodeClientLike["session"]["messages"]>(async () => ({
+          data: [],
+        })),
+        promptAsync: vi.fn<NonNullable<OpencodeClientLike["session"]["promptAsync"]>>(async () => ({
+          data: undefined,
+        })),
+        abort: vi.fn<OpencodeClientLike["session"]["abort"]>(async () => ({ data: true })),
+      },
+      event: {
+        subscribe: vi.fn<OpencodeClientLike["event"]["subscribe"]>(async options => ({
+          stream: eventQueue.stream(options?.signal),
+        })),
+      },
+    }
+
+    const agentService = new AgentService({
+      workspaceService: fixture.workspaceService,
+      articleStore: fixture.articleStore,
+      proposalStore: fixture.proposalStore,
+      sseHub: fixture.sseHub,
+      getMcpEndpoint: () => ({ url: "http://127.0.0.1:3141/api/mcp", token: "tok" }),
+      binaryResolver: async () => "/usr/local/bin/opencode",
+      opencodeUrl: null,
+      opencodeFactory: async () => ({
+        client: mockClient,
+        serverUrl: "http://127.0.0.1:49998",
+        close: () => {
+          eventQueue.close()
+        },
+      }),
+    })
+    cleanups.push(() => agentService.close())
+
+    // Resetting an article with no persisted sidecar yet succeeds cleanly and preserves lazy creation.
+    const cleanReset = await agentService.resetSession("posts/launch.md")
+    expect(cleanReset).toEqual({ path: "posts/launch.md", previousSessionId: null, reset: true })
+    const sidecarBeforeSend = await fixture.articleStore.getSidecar("posts/launch.md")
+    expect(sidecarBeforeSend.persisted).toBe(false)
+
+    // Start an active turn -> resetSession must reject with 409 without clearing the session.
+    const turn1 = await agentService.sendMessage({
+      path: "posts/launch.md",
+      message: "Draft the opening section.",
+    })
+    expect(turn1.sessionId).toBe("ses_reset_1")
+
+    await expect(agentService.resetSession("posts/launch.md")).rejects.toMatchObject({ statusCode: 409 })
+    const sidecarDuringTurn = await fixture.articleStore.getSidecar("posts/launch.md")
+    expect(sidecarDuringTurn.sidecar.opencodeSessionId).toBe("ses_reset_1")
+
+    // Complete turn 1 so the article becomes idle.
+    eventQueue.push({
+      type: "session.idle",
+      properties: { sessionID: "ses_reset_1" },
+    })
+    await waitForCondition(() =>
+      fixture.events.some(
+        item =>
+          item.event === "agent:status" &&
+          item.data.path === "posts/launch.md" &&
+          item.data.status === "idle" &&
+          !item.data.isBusy
+      )
+    )
+
+    // Reset while idle clears sidecar opencodeSessionId, clears in-memory history, and broadcasts SSE events.
+    fixture.events.length = 0
+    const resetRes = await agentService.resetSession("posts/launch.md")
+    expect(resetRes).toEqual({ path: "posts/launch.md", previousSessionId: "ses_reset_1", reset: true })
+
+    const sidecarAfterReset = await fixture.articleStore.getSidecar("posts/launch.md")
+    expect(sidecarAfterReset).toMatchObject({
+      persisted: true,
+      sidecar: { opencodeSessionId: null },
+    })
+
+    const chatAfterReset = await agentService.getChatState("posts/launch.md")
+    expect(chatAfterReset.sessionId).toBeNull()
+    expect(chatAfterReset.isBusy).toBe(false)
+    expect(chatAfterReset.messages).toEqual([])
+
+    const resetStatusEvent = fixture.events.find(
+      item => item.event === "agent:status" && item.data.path === "posts/launch.md"
+    )
+    expect(resetStatusEvent?.data).toMatchObject({
+      path: "posts/launch.md",
+      status: "reset",
+      sessionId: null,
+      isBusy: false,
+    })
+    const articleUpdatedEvent = fixture.events.find(
+      item => item.event === "article:updated" && item.data.filePath === "posts/launch.md"
+    )
+    expect(articleUpdatedEvent).toBeDefined()
+
+    // Next message allocates a brand-new OpenCode session.
+    const turn2 = await agentService.sendMessage({
+      path: "posts/launch.md",
+      message: "Start fresh with a punchier hook.",
+    })
+    expect(turn2.sessionId).toBe("ses_reset_2")
+  })
+
+  it("serves POST /api/agent/reset returning 409 during active turns and 200 when idle", async () => {
+    const fixture = await createWorkspaceFixture()
+    cleanups.push(fixture.cleanup)
+
+    const eventQueue = new MockEventQueue<Event>()
+    let sessionCounter = 0
+
+    const mockClient: OpencodeClientLike = {
+      config: {
+        providers: vi.fn<OpencodeClientLike["config"]["providers"]>(async () => ({
+          data: {
+            providers: createMockProviders(),
+            default: { openai: "gpt-6-luna" },
+          },
+        })),
+      },
+      session: {
+        create: vi.fn<OpencodeClientLike["session"]["create"]>(async () => ({
+          data: { id: `ses_http_${++sessionCounter}` },
+        })),
+        messages: vi.fn<OpencodeClientLike["session"]["messages"]>(async () => ({
+          data: [],
+        })),
+        promptAsync: vi.fn<NonNullable<OpencodeClientLike["session"]["promptAsync"]>>(async () => ({
+          data: undefined,
+        })),
+        abort: vi.fn<OpencodeClientLike["session"]["abort"]>(async () => ({ data: true })),
+      },
+      event: {
+        subscribe: vi.fn<OpencodeClientLike["event"]["subscribe"]>(async options => ({
+          stream: eventQueue.stream(options?.signal),
+        })),
+      },
+    }
+
+    const agentService = new AgentService({
+      workspaceService: fixture.workspaceService,
+      articleStore: fixture.articleStore,
+      proposalStore: fixture.proposalStore,
+      sseHub: fixture.sseHub,
+      getMcpEndpoint: () => ({ url: "http://127.0.0.1:3141/api/mcp", token: "tok" }),
+      binaryResolver: async () => "/usr/local/bin/opencode",
+      opencodeUrl: null,
+      opencodeFactory: async () => ({
+        client: mockClient,
+        serverUrl: "http://127.0.0.1:49997",
+        close: () => {
+          eventQueue.close()
+        },
+      }),
+    })
+
+    const instance = createApp({
+      mode: "production",
+      heartbeatIntervalMs: 0,
+      sseHub: fixture.sseHub,
+      workspaceService: fixture.workspaceService,
+      articleStore: fixture.articleStore,
+      proposalStore: fixture.proposalStore,
+      mcpServer: fixture.mcpServer,
+      agentService,
+    })
+
+    const server = http.createServer(instance.app)
+    await new Promise<void>((resolve, reject) => {
+      server.once("error", reject)
+      server.listen(0, "127.0.0.1", () => {
+        server.off("error", reject)
+        resolve()
+      })
+    })
+    const { port } = server.address() as AddressInfo
+    instance.setBoundPort(port)
+    cleanups.push(async () => {
+      await instance.agentService.close()
+      await new Promise<void>((resolve, reject) => server.close(err => (err ? reject(err) : resolve())))
+    })
+
+    const baseUrl = `http://127.0.0.1:${port}`
+
+    // Start a turn via HTTP.
+    const startRes = await fetch(`${baseUrl}/api/agent/chat`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ path: "posts/launch.md", message: "Review section flow." }),
+    })
+    expect(startRes.status).toBe(202)
+
+    // Active turn blocks POST /api/agent/reset with 409.
+    const conflictRes = await fetch(`${baseUrl}/api/agent/reset`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ path: "posts/launch.md" }),
+    })
+    expect(conflictRes.status).toBe(409)
+
+    // Finish turn via session.idle, then reset succeeds with 200.
+    eventQueue.push({ type: "session.idle", properties: { sessionID: "ses_http_1" } })
+    await waitForCondition(() =>
+      fixture.events.some(
+        item => item.event === "agent:status" && item.data.path === "posts/launch.md" && !item.data.isBusy
+      )
+    )
+
+    const okRes = await fetch(`${baseUrl}/api/agent/reset`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ path: "posts/launch.md" }),
+    })
+    expect(okRes.status).toBe(200)
+    expect(await okRes.json()).toEqual({
+      path: "posts/launch.md",
+      previousSessionId: "ses_http_1",
+      reset: true,
+    })
+
+    const chatRes = await fetch(`${baseUrl}/api/agent/chat?path=${encodeURIComponent("posts/launch.md")}`)
+    expect(chatRes.status).toBe(200)
+    const chatBody = (await chatRes.json()) as AgentChatResponse
+    expect(chatBody.sessionId).toBeNull()
+    expect(chatBody.messages).toEqual([])
+    expect(chatBody.isBusy).toBe(false)
+  })
 })
 
 describe("formatAgentErrorMessage, resolveOpencodeBinary, and OpencodeV2Client", () => {

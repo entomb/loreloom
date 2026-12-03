@@ -11,6 +11,7 @@ import type {
   AgentStatusResponse,
   ArticleSidecarResponse,
   CancelChatResponse,
+  ResetChatResponse,
   SendChatRequest,
   SendChatResponse,
 } from "../shared/api-contracts.js"
@@ -1056,6 +1057,54 @@ export class AgentService {
 
     this.finalizeTurn(turn, "cancelled")
     return { path: posixPath, cancelled: true }
+  }
+
+  /**
+   * Resets an article's chat session so the next message starts a clean OpenCode thread.
+   * Rejects with 409 when a turn is currently active for that article.
+   */
+  async resetSession(articlePath: string): Promise<ResetChatResponse> {
+    this.syncWorkspaceScope()
+    const article = await this.articleStore.getSidecar(articlePath)
+    const posixPath = article.sidecar.filePath
+
+    if (this.activeTurns.has(posixPath)) {
+      throw new WorkspaceError(
+        "Cannot reset chat session while an agent turn is active. Cancel or wait for it to finish.",
+        409
+      )
+    }
+
+    const existingThread = this.threads.get(posixPath)
+    const previousSessionId = article.sidecar.opencodeSessionId ?? existingThread?.sessionId ?? null
+
+    // Clear the persisted session ID only when a sidecar already exists or holds a session ID to preserve lazy creation.
+    if (article.persisted || article.sidecar.opencodeSessionId !== null) {
+      await this.articleStore.setOpencodeSessionId(posixPath, null)
+    }
+
+    if (previousSessionId) {
+      this.sessionToArticlePath.delete(previousSessionId)
+    }
+    if (existingThread?.sessionId && existingThread.sessionId !== previousSessionId) {
+      this.sessionToArticlePath.delete(existingThread.sessionId)
+    }
+    this.threads.delete(posixPath)
+
+    this.sseHub.broadcast("agent:status", {
+      path: posixPath,
+      sessionId: null,
+      isBusy: false,
+      messageId: null,
+      status: "reset",
+      timestamp: new Date().toISOString(),
+    })
+
+    return {
+      path: posixPath,
+      previousSessionId,
+      reset: true,
+    }
   }
 
   /** Closes the event stream and shuts down any spawned `opencode serve` child process cleanly. */

@@ -333,6 +333,18 @@ export interface CancelChatResponse {
   cancelled: boolean
 }
 
+/** Request payload for POST /api/agent/reset. */
+export interface ResetChatRequest {
+  path: string
+}
+
+/** Response returned by POST /api/agent/reset when an article chat session is cleared. */
+export interface ResetChatResponse {
+  path: string
+  previousSessionId: string | null
+  reset: true
+}
+
 /** Response returned by GET /api/proposals. */
 export interface ProposalListResponse {
   path: string
@@ -377,7 +389,7 @@ export interface SseAgentStatusPayload {
   sessionId: string | null
   isBusy: boolean
   messageId: string | null
-  status: "busy" | "idle" | "cancelled" | "error"
+  status: "busy" | "idle" | "cancelled" | "error" | "reset"
   error?: string
   timestamp: string
 }
