@@ -25,7 +25,14 @@ import type {
   SseProposalUpdatedPayload,
   SseWorkspaceChangedPayload,
 } from "@shared/api-contracts"
-import type { AgentModelRef, BlueprintNode, ChatTarget, EditProposal, ThemeId } from "@shared/domain-types"
+import type {
+  AgentModelRef,
+  BlueprintNode,
+  ChatTarget,
+  ChatUserAction,
+  EditProposal,
+  ThemeId,
+} from "@shared/domain-types"
 import { ActivityRail } from "@/components/activity-rail"
 import type { SidebarView } from "@/components/activity-rail"
 import { BackendSwitcher } from "@/components/backend-switcher"
@@ -96,7 +103,7 @@ function buildGenerateSectionPrompt(node: BlueprintNode, headingLevel: number): 
   const promptDetails = node.prompt.trim() ? `\nNode prompt:\n${node.prompt.trim()}` : ""
   return [
     `Draft or revise ONLY the Blueprint section "${node.title}" (nodeId: ${node.id}, heading: \`${hashes} ${node.title}\`).`,
-    "First read the full Blueprint tree (`get_blueprint`), this section (`get_section`), and any attached context files so your prose matches the article's thesis, voice, and sibling structure without repeating parent or sibling sections.",
+    "Call `get_blueprint` once (returns full blueprint tree + current prose for every section) rather than calling `get_section` repeatedly, and read any attached context files so your prose matches the article's thesis, voice, and sibling structure without repeating parent or sibling sections.",
     `Then call \`propose_section_edit\` for nodeId "${node.id}" with the complete section Markdown starting with \`${hashes} ${node.title}\` and a concise rationale.`,
     promptDetails,
   ]
@@ -116,7 +123,7 @@ function buildGenerateBranchPrompt(rootNode: BlueprintNode, branchNodes: readonl
   return [
     `Expand the Blueprint branch rooted at "${rootNode.title}" (nodeId: ${rootNode.id}) and its child subsections in order:`,
     orderedList,
-    "Read the full Blueprint tree (`get_blueprint`) and attached context files first. Keep each parent and child section distinct without repeating points across siblings.",
+    "Call `get_blueprint` once (returns full blueprint tree + current prose for every section) rather than calling `get_section` repeatedly, and read attached context files first. Keep each parent and child section distinct without repeating points across siblings.",
     "Call `propose_section_edit` once for each node listed above in order, using its exact heading level and nodeId.",
   ].join("\n\n")
 }
@@ -133,7 +140,7 @@ function buildGenerateAllPrompt(targetNodes: readonly BlueprintGenerationNode[])
   return [
     "Generate prose for all remaining empty, stale, or unlinked Blueprint sections in order:",
     orderedList,
-    "Read the full Blueprint tree (`get_blueprint`) and attached context files first so all sections cohere around the article thesis and voice without duplicating sibling content.",
+    "Call `get_blueprint` once (returns full blueprint tree + current prose for every section) rather than calling `get_section` repeatedly, and read attached context files first so all sections cohere around the article thesis and voice without duplicating sibling content.",
     "Call `propose_section_edit` for each listed nodeId in order with its exact heading level and a concise rationale.",
   ].join("\n\n")
 }
@@ -149,7 +156,7 @@ function buildSmoothTransitionsPrompt(orderedNodes: readonly BlueprintGeneration
   return [
     "Review the transitions between consecutive sections in this article (especially after Blueprint reordering):",
     outlineSummary,
-    "Read the Blueprint tree (`get_blueprint`) and inspect consecutive sections (`get_section`). Preserve the writer's voice and core prose; only where a transition is abrupt or references an outdated order, propose light bridging edits via `propose_section_edit`.",
+    "Call `get_blueprint` once (returns full blueprint tree + current prose for every section) rather than calling `get_section` repeatedly. Preserve the writer's voice and core arguments; only where a transition between adjacent sections is abrupt or references an outdated order, propose light bridging edits via `propose_section_edit`.",
   ].join("\n\n")
 }
 
@@ -555,21 +562,6 @@ export function IdeShell() {
     setSearchFocusNonce(nonce => nonce + 1)
   }, [explorerPanelRef, isZenMode])
 
-  const handleOpenContextPanel = useCallback((): void => {
-    if (isZenMode) {
-      setIsZenMode(false)
-    }
-    setSidebarView("explorer")
-    const panel = explorerPanelRef.current
-    if (panel?.isCollapsed()) {
-      panel.expand()
-    }
-  }, [explorerPanelRef, isZenMode])
-
-  const handleOpenBlueprintView = useCallback((): void => {
-    setActiveTab(current => (current === "draft" ? "blueprint" : current))
-  }, [setActiveTab])
-
   const handleTogglePinModel = useCallback(
     (model: AgentModelRef): void => {
       const currentPinned = settings.agent.pinnedModels
@@ -839,9 +831,15 @@ export function IdeShell() {
   const handleGenerateSection = useCallback(
     async (node: BlueprintNode, headingLevel: number): Promise<void> => {
       ensureChatOpen()
-      const nextTarget: ChatTarget = { kind: "node", nodeId: node.id, title: node.title || "Untitled section" }
+      const title = node.title.trim() || "Untitled section"
+      const nextTarget: ChatTarget = { kind: "node", nodeId: node.id, title }
+      const action: ChatUserAction = {
+        kind: "generate-section",
+        label: "Generate section",
+        subject: title,
+      }
       try {
-        await handleSendAgentMessage(buildGenerateSectionPrompt(node, headingLevel), nextTarget)
+        await handleSendAgentMessage(buildGenerateSectionPrompt(node, headingLevel), nextTarget, action)
       } catch {
         // Error surfaced in ChatPane error banner.
       }
@@ -852,9 +850,16 @@ export function IdeShell() {
   const handleGenerateBranch = useCallback(
     async (rootNode: BlueprintNode, branchNodes: BlueprintGenerationNode[]): Promise<void> => {
       ensureChatOpen()
-      const nextTarget: ChatTarget = { kind: "branch", nodeId: rootNode.id, title: rootNode.title || "Branch" }
+      const title = rootNode.title.trim() || "Branch"
+      const nextTarget: ChatTarget = { kind: "branch", nodeId: rootNode.id, title }
+      const count = branchNodes.length
+      const action: ChatUserAction = {
+        kind: "generate-branch",
+        label: "Generate branch",
+        subject: `${title} (${count} ${count === 1 ? "section" : "sections"})`,
+      }
       try {
-        await handleSendAgentMessage(buildGenerateBranchPrompt(rootNode, branchNodes), nextTarget)
+        await handleSendAgentMessage(buildGenerateBranchPrompt(rootNode, branchNodes), nextTarget, action)
       } catch {
         // Error surfaced in ChatPane error banner.
       }
@@ -865,8 +870,14 @@ export function IdeShell() {
   const handleGenerateAll = useCallback(
     async (targetNodes: BlueprintGenerationNode[]): Promise<void> => {
       ensureChatOpen()
+      const count = targetNodes.length
+      const action: ChatUserAction = {
+        kind: "generate-all",
+        label: "Generate all",
+        subject: `${count} ${count === 1 ? "section" : "sections"}`,
+      }
       try {
-        await handleSendAgentMessage(buildGenerateAllPrompt(targetNodes), { kind: "article" })
+        await handleSendAgentMessage(buildGenerateAllPrompt(targetNodes), { kind: "article" }, action)
       } catch {
         // Error surfaced in ChatPane error banner.
       }
@@ -877,8 +888,13 @@ export function IdeShell() {
   const handleSmoothTransitions = useCallback(
     async (orderedNodes: BlueprintGenerationNode[]): Promise<void> => {
       ensureChatOpen()
+      const action: ChatUserAction = {
+        kind: "smooth-transitions",
+        label: "Smooth transitions",
+        subject: "Polish flow between adjacent sections",
+      }
       try {
-        await handleSendAgentMessage(buildSmoothTransitionsPrompt(orderedNodes), { kind: "article" })
+        await handleSendAgentMessage(buildSmoothTransitionsPrompt(orderedNodes), { kind: "article" }, action)
       } catch {
         // Error surfaced in ChatPane error banner.
       }
@@ -1473,8 +1489,6 @@ export function IdeShell() {
                   onTogglePinModel={handleTogglePinModel}
                   onOpenAiSettings={() => handleOpenSettings("ai")}
                   onResetSession={handleResetChatAndNotify}
-                  onOpenContextPanel={handleOpenContextPanel}
-                  onOpenBlueprintView={handleOpenBlueprintView}
                   onResetTarget={handleResetChatTarget}
                   onRefreshStatus={handleRefreshAgentStatus}
                   onSendMessage={handleSendAgentMessage}

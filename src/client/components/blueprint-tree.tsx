@@ -1296,7 +1296,7 @@ export function BlueprintTree({
                     ? agentDisabledReason
                     : linkedSectionCount < 2
                       ? "Draft at least two linked sections before smoothing transitions"
-                      : "Review section transitions (especially after reordering) and propose light bridging edits"
+                      : "Polish transitions between adjacent sections after reordering without rewriting core arguments"
                 }
                 side="bottom"
               >
@@ -1339,9 +1339,10 @@ export function BlueprintTree({
                   </MenuTrigger>
                 </Tooltip>
 
-                <MenuContent align="start" className="w-48">
+                <MenuContent align="start" className="w-52">
                   <MenuItem
                     disabled={!canRunAgentActions || linkedSectionCount < 2}
+                    title="Polish transitions between adjacent sections after reordering without rewriting core arguments"
                     onClick={() => void handleTriggerSmoothTransitions()}
                   >
                     <span className="flex items-center gap-2">

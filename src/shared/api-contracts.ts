@@ -6,6 +6,7 @@ import type {
   ChatMessage,
   ChatTarget,
   ChatToolActivity,
+  ChatUserAction,
   EditProposal,
   HistoryEntry,
   ParsedMarkdownSection,
@@ -314,6 +315,7 @@ export interface SendChatRequest {
   message: string
   model?: AgentModelRef
   target?: ChatTarget
+  action?: ChatUserAction
 }
 
 /** Response returned by POST /api/agent/chat when a turn is started. */

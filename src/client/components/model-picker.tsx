@@ -13,6 +13,9 @@ export interface ModelPickerProps {
   isLoadingStatus: boolean
   isRuntimeReady: boolean
   disabled?: boolean
+  side?: "top" | "bottom"
+  align?: "start" | "center" | "end"
+  variant?: "default" | "composer"
   onSelectModel: (model: AgentModelRef) => void
   onTogglePinModel: (model: AgentModelRef) => void
   onOpenAiSettings: () => void
@@ -134,6 +137,9 @@ export function ModelPicker({
   isLoadingStatus,
   isRuntimeReady,
   disabled = false,
+  side = "top",
+  align = "start",
+  variant = "default",
   onSelectModel,
   onTogglePinModel,
   onOpenAiSettings,
@@ -214,18 +220,36 @@ export function ModelPicker({
     handleOpenChange(false)
   }
 
+  const isComposerVariant = variant === "composer"
+  const triggerTitle = activeModelOption
+    ? `${activeModelOption.providerName} · ${activeModelOption.name}`
+    : selectedModel
+      ? `${selectedModel.providerID} · ${selectedModel.modelID}`
+      : allProvidersDisabled
+        ? "All providers disabled — enable one in Settings"
+        : undefined
+
   return (
     <BasePopover.Root open={open} onOpenChange={handleOpenChange}>
       <BasePopover.Trigger
         type="button"
         disabled={isTriggerDisabled}
+        title={triggerTitle}
         aria-label="Select OpenCode model"
         aria-expanded={open}
         className={cn(
-          "flex h-7 min-w-0 flex-1 items-center justify-between gap-1.5 rounded-md border border-border bg-surface px-2 text-left text-[11px] text-foreground transition-colors outline-none",
-          "hover:border-border-strong hover:bg-surface-hover/70 focus-visible:border-accent-warm focus-visible:ring-1 focus-visible:ring-ring",
+          "flex min-w-0 items-center justify-between gap-1.5 rounded-md border text-left text-[11px] text-foreground transition-colors outline-none",
+          "focus-visible:border-accent-warm focus-visible:ring-1 focus-visible:ring-ring",
           "disabled:cursor-not-allowed disabled:opacity-60",
-          open && "border-accent-warm/80 bg-surface-hover/60"
+          isComposerVariant
+            ? cn(
+                "h-6 max-w-full border-transparent bg-transparent px-1.5 text-muted-foreground hover:border-border/70 hover:bg-surface-hover/75 hover:text-foreground",
+                open && "border-accent-warm/70 bg-surface-hover/70 text-foreground"
+              )
+            : cn(
+                "h-7 flex-1 border-border bg-surface px-2 hover:border-border-strong hover:bg-surface-hover/70",
+                open && "border-accent-warm/80 bg-surface-hover/60"
+              )
         )}
       >
         <div className="flex min-w-0 flex-1 items-center gap-1.5">
@@ -239,14 +263,23 @@ export function ModelPicker({
               title="All providers disabled — enable one in Settings"
               className="truncate text-[11px] text-muted-foreground"
             >
-              All providers disabled — enable one in Settings
+              {isComposerVariant ? "No providers enabled" : "All providers disabled — enable one in Settings"}
             </span>
           ) : activeModelOption ? (
             <>
-              <span className="shrink-0 rounded bg-muted px-1 py-0.2 font-mono text-[9px] text-muted-foreground">
-                {activeModelOption.providerName}
+              {!isComposerVariant ? (
+                <span className="shrink-0 rounded bg-muted px-1 py-0.2 font-mono text-[9px] text-muted-foreground">
+                  {activeModelOption.providerName}
+                </span>
+              ) : null}
+              <span
+                className={cn(
+                  "min-w-0 truncate font-medium",
+                  isComposerVariant ? "text-foreground/90" : "text-foreground"
+                )}
+              >
+                {activeModelOption.name}
               </span>
-              <span className="min-w-0 truncate font-medium text-foreground">{activeModelOption.name}</span>
             </>
           ) : selectedModel ? (
             <span className="min-w-0 truncate font-mono text-[11px] text-foreground">{selectedModel.modelID}</span>
@@ -263,7 +296,7 @@ export function ModelPicker({
               free
             </span>
           ) : null}
-          {activeIsFlash ? (
+          {!isComposerVariant && activeIsFlash ? (
             <span className="hidden items-center gap-0.5 rounded border border-accent-warm/35 bg-accent-warm-soft px-1 py-0.2 font-mono text-[9px] font-medium text-accent-warm sm:inline-flex">
               <Zap className="size-2.5" />
               <span>flash</span>
@@ -279,7 +312,7 @@ export function ModelPicker({
       </BasePopover.Trigger>
 
       <BasePopover.Portal>
-        <BasePopover.Positioner side="bottom" align="end" sideOffset={6} collisionPadding={8} className="z-50">
+        <BasePopover.Positioner side={side} align={align} sideOffset={6} collisionPadding={8} className="z-50">
           <BasePopover.Popup
             className={cn(
               "w-[340px] max-w-[calc(100vw-1.5rem)] overflow-hidden rounded-lg border border-border-strong bg-surface text-foreground shadow-2xl outline-none transition-all duration-100",
@@ -333,7 +366,7 @@ export function ModelPicker({
                 </div>
 
                 {/* Grouped Model List */}
-                <Command.List className="max-h-72 overflow-y-auto p-1.5">
+                <Command.List className="max-h-[min(18rem,calc(100vh-11rem))] overflow-y-auto p-1.5">
                   <Command.Empty className="py-8 text-center text-xs text-muted-foreground">
                     No matching models found.
                   </Command.Empty>

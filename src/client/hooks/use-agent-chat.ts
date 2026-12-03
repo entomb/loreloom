@@ -11,7 +11,7 @@ import type {
   SseProposalCreatedPayload,
   SseProposalUpdatedPayload,
 } from "@shared/api-contracts"
-import type { AgentModelRef, ChatMessage, ChatTarget, EditProposal } from "@shared/domain-types"
+import type { AgentModelRef, ChatMessage, ChatTarget, ChatUserAction, EditProposal } from "@shared/domain-types"
 import { loreloomApi } from "@/lib/api"
 
 const SELECTED_MODEL_STORAGE_KEY = "loreloom:selected-agent-model"
@@ -96,7 +96,7 @@ export interface AgentChatController {
   resetTarget: () => void
   refreshStatus: () => Promise<void>
   reconnectAgent: () => Promise<AgentStatusResponse>
-  sendMessage: (message: string, targetOverride?: ChatTarget) => Promise<void>
+  sendMessage: (message: string, targetOverride?: ChatTarget, action?: ChatUserAction) => Promise<void>
   cancelTurn: () => Promise<void>
   resetSession: () => Promise<void>
   acceptProposal: (proposalId: string) => Promise<AcceptProposalResponse>
@@ -351,7 +351,7 @@ export function useAgentChat(activeFilePath: string | null, options: UseAgentCha
   }, [])
 
   const sendMessage = useCallback(
-    async (rawText: string, targetOverride?: ChatTarget): Promise<void> => {
+    async (rawText: string, targetOverride?: ChatTarget, action?: ChatUserAction): Promise<void> => {
       const currentPath = activeFilePathRef.current
       const trimmed = rawText.trim()
       if (!currentPath || !trimmed) {
@@ -371,6 +371,7 @@ export function useAgentChat(activeFilePath: string | null, options: UseAgentCha
           message: trimmed,
           ...(selectedModel ? { model: selectedModel } : {}),
           target: effectiveTarget,
+          ...(action ? { action } : {}),
         })
 
         if (activeFilePathRef.current === currentPath) {

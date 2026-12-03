@@ -6,7 +6,7 @@ import { z } from "zod"
 import type { BlueprintNode } from "../shared/domain-types.js"
 import type { ArticleStore } from "./article-store.js"
 import type { ProposalStore } from "./proposal-store.js"
-import { SectionReconciler } from "./section-reconciler.js"
+import { orderBlueprintNodesPreOrder, SectionReconciler } from "./section-reconciler.js"
 import type { SseHub } from "./sse-hub.js"
 import type { WorkspaceService } from "./workspace-service.js"
 
@@ -174,6 +174,14 @@ function countOccurrences(haystack: string, needle: string): number {
     offset = idx + needle.length
   }
   return count
+}
+
+function countWords(text: string): number {
+  const trimmed = text.trim()
+  if (!trimmed) {
+    return 0
+  }
+  return trimmed.split(/\s+/).length
 }
 
 /**
@@ -346,14 +354,20 @@ export class LoreloomMcpServer {
       {
         title: "Get Article Blueprint",
         description:
-          "Returns an article's thesis, attached contextPaths, resolved Markdown context files, and the full reconciled BlueprintNode tree with sync statuses.",
+          "Returns an article's thesis, title, preamble, attached contextPaths, resolved Markdown context files, and the full ordered BlueprintNode tree with sync statuses and (by default, includeProse: true) every section's current Markdown prose and word count in one call.",
         inputSchema: {
           articlePath: z.string().min(1).describe("Workspace-relative POSIX path to the article Markdown file."),
+          includeProse: z
+            .boolean()
+            .optional()
+            .describe(
+              "When true (default), includes article preamble and each section's current Markdown, body prose, headingText, and wordCount. Set false for an outline-only read."
+            ),
         },
       },
-      async ({ articlePath }) => {
+      async ({ articlePath, includeProse }) => {
         try {
-          const result = await this.handleGetBlueprint(articlePath)
+          const result = await this.handleGetBlueprint(articlePath, includeProse ?? true)
           return formatToolJson(result)
         } catch (error) {
           return formatToolError(getErrorMessage(error))
@@ -520,31 +534,55 @@ export class LoreloomMcpServer {
     }
   }
 
-  private async handleGetBlueprint(articlePath: string) {
+  private async handleGetBlueprint(articlePath: string, includeProse = true) {
     const article = await this.articleStore.getSidecar(articlePath)
     const gutterByNodeId = new Map(article.sectionGutter.map(item => [item.nodeId, item]))
+    const orderedNodes = orderBlueprintNodesPreOrder(article.sidecar.nodes)
+
+    // Parse preamble once when returning full prose so callers can read the entire article in a single tool call.
+    let preamble: string | undefined = undefined
+    if (includeProse) {
+      const file = await this.workspaceService.readFile(article.sidecar.filePath)
+      preamble = this.sectionReconciler.parseMarkdownSections(file.content).preamble
+    }
 
     return {
       articlePath: article.sidecar.filePath,
       articleId: article.sidecar.articleId || null,
       articleTitle: article.articleTitle,
       thesis: article.sidecar.thesis,
+      ...(includeProse ? { preamble: preamble ?? "" } : {}),
       contextPaths: article.sidecar.contextPaths,
       resolvedContextFiles: article.resolvedContextFiles,
       orderMatchesDraft: article.orderMatchesDraft,
-      nodes: article.sidecar.nodes.map(node => {
+      nodes: orderedNodes.map(node => {
         const gutter = gutterByNodeId.get(node.id)
-        return {
+        const matchedSection =
+          gutter && gutter.sectionIndex !== null ? (article.sections[gutter.sectionIndex] ?? null) : null
+        const baseNode = {
           id: node.id,
           parentId: node.parentId,
           order: node.order,
           depth: gutter?.depth ?? 0,
-          headingLevel: gutter?.headingLevel ?? node.anchor?.headingLevel ?? 2,
+          headingLevel: gutter?.headingLevel ?? matchedSection?.headingLevel ?? node.anchor?.headingLevel ?? 2,
           title: node.title,
           prompt: node.prompt,
           status: node.status,
-          startLine: gutter?.startLine ?? null,
-          endLine: gutter?.endLine ?? null,
+          startLine: gutter?.startLine ?? matchedSection?.startLine ?? null,
+          endLine: gutter?.endLine ?? matchedSection?.endLine ?? null,
+        }
+
+        if (!includeProse) {
+          return baseNode
+        }
+
+        const body = matchedSection?.body ?? ""
+        return {
+          ...baseNode,
+          headingText: matchedSection?.headingText ?? node.anchor?.headingText ?? node.title,
+          markdown: matchedSection?.rawSection ?? "",
+          body,
+          wordCount: countWords(body),
         }
       }),
     }

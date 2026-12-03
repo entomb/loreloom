@@ -559,6 +559,7 @@ export function createApp(options: CreateAppOptions = {}): LoreloomAppInstance {
         message: body.message ?? "",
         ...(body.model ? { model: body.model } : {}),
         ...(body.target ? { target: body.target } : {}),
+        ...(body.action ? { action: body.action } : {}),
       })
       res.status(202).json(response)
     })

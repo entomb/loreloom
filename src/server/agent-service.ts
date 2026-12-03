@@ -24,6 +24,8 @@ import type {
   ChatMessage,
   ChatTarget,
   ChatToolActivity,
+  ChatUserAction,
+  ChatUserActionKind,
 } from "../shared/domain-types.js"
 import type { ArticleStore } from "./article-store.js"
 import { LORELOOM_MCP_TOOL_COUNT } from "./loreloom-mcp-server.js"
@@ -37,7 +39,16 @@ import { WorkspaceError } from "./workspace-service.js"
 
 const OPENCODE_STARTUP_TIMEOUT_MS = 15_000
 const MCP_TOOL_TIMEOUT_MS = 15_000
+const USER_ACTION_MARKER = "[LORELOOM_USER_ACTION]"
 const USER_MESSAGE_MARKER = "[LORELOOM_USER_PROMPT]\n"
+
+const VALID_USER_ACTION_KINDS = new Set<ChatUserActionKind>([
+  "generate-section",
+  "generate-branch",
+  "generate-all",
+  "smooth-transitions",
+  "revise-proposal",
+])
 
 const PREFERRED_FLASH_MODELS = [
   "glm-5.3-flash",
@@ -667,12 +678,52 @@ function mapToolPartToActivity(part: ToolPart): ChatToolActivity {
   }
 }
 
-function extractUserVisiblePrompt(rawText: string): string {
-  const markerIndex = rawText.indexOf(USER_MESSAGE_MARKER)
-  if (markerIndex !== -1) {
-    return rawText.slice(markerIndex + USER_MESSAGE_MARKER.length).trim()
+function normalizeChatUserAction(raw: unknown): ChatUserAction | undefined {
+  if (typeof raw !== "object" || raw === null) {
+    return undefined
   }
-  return rawText.trim()
+  const candidate = raw as Partial<ChatUserAction>
+  if (typeof candidate.kind !== "string" || !VALID_USER_ACTION_KINDS.has(candidate.kind as ChatUserActionKind)) {
+    return undefined
+  }
+  const label = typeof candidate.label === "string" ? candidate.label.trim() : ""
+  if (!label) {
+    return undefined
+  }
+  const subject = typeof candidate.subject === "string" ? candidate.subject.trim() : ""
+  return {
+    kind: candidate.kind as ChatUserActionKind,
+    label,
+    ...(subject ? { subject } : {}),
+  }
+}
+
+function extractUserPromptAndAction(rawText: string): { text: string; action?: ChatUserAction } {
+  const markerIndex = rawText.indexOf(USER_MESSAGE_MARKER)
+  if (markerIndex === -1) {
+    return { text: rawText.trim() }
+  }
+
+  // Only inspect Loreloom's structured header preceding USER_MESSAGE_MARKER so user prose cannot spoof action pills.
+  const headerBlock = rawText.slice(0, markerIndex)
+  const text = rawText.slice(markerIndex + USER_MESSAGE_MARKER.length).trim()
+  let action: ChatUserAction | undefined = undefined
+
+  const actionIndex = headerBlock.lastIndexOf(USER_ACTION_MARKER)
+  if (actionIndex !== -1) {
+    const afterMarker = headerBlock.slice(actionIndex + USER_ACTION_MARKER.length)
+    const lineEnd = afterMarker.indexOf("\n")
+    const rawJson = (lineEnd === -1 ? afterMarker : afterMarker.slice(0, lineEnd)).trim()
+    if (rawJson) {
+      try {
+        action = normalizeChatUserAction(JSON.parse(rawJson))
+      } catch {
+        action = undefined
+      }
+    }
+  }
+
+  return action ? { text, action } : { text }
 }
 
 function formatBlueprintTreeSummary(nodes: readonly BlueprintNode[]): string {
@@ -730,16 +781,17 @@ export function buildAgentTurnPrompts(params: {
   article: ArticleSidecarResponse
   target: ChatTarget
   userMessage: string
+  action?: ChatUserAction
   customSystemInstructions?: string
 }): { system: string; prompt: string } {
-  const { workspacePath, article, target, userMessage, customSystemInstructions } = params
+  const { workspacePath, article, target, userMessage, action, customSystemInstructions } = params
   const sidecar = article.sidecar
 
   const systemLines = [
     "You are Loreloom's collaborative editorial writing partner inside a local-first Markdown studio.",
     "Follow these strict tool rules:",
     "1. Use OpenCode's native file-read and web-search tools to inspect attached context documents, verify claims, and research facts.",
-    "2. ALWAYS use Loreloom's MCP tools (`get_blueprint`, `update_blueprint`, `get_section`, `propose_section_edit`, `propose_selection_edit`) when inspecting or modifying the article blueprint or proposing prose edits.",
+    "2. ALWAYS use Loreloom's MCP tools (`get_blueprint`, `update_blueprint`, `get_section`, `propose_section_edit`, `propose_selection_edit`) when inspecting or modifying the article blueprint or proposing prose edits. Call `get_blueprint` once (returns full blueprint tree + current prose for every section) rather than calling `get_section` repeatedly.",
     "3. NEVER directly write, edit, or overwrite the active article Markdown file on disk with native file-editing tools. Every prose edit MUST go through `propose_section_edit` or `propose_selection_edit` so the writer can accept or reject the diff.",
     "4. Respect parent/child hierarchy (`A -> (B, C)`): when drafting or revising a child section, stay focused on that node's scope without duplicating its parent or sibling sections.",
     "5. Keep your chat responses concise, editorial, and grounded in the article's attached context documents.",
@@ -761,6 +813,7 @@ export function buildAgentTurnPrompts(params: {
       ? article.resolvedContextFiles.map(file => `- ${file}`).join("\n")
       : "(No context files attached.)"
 
+  const normalizedAction = normalizeChatUserAction(action)
   const prompt = [
     "<loreloom_context>",
     `Workspace Root: ${workspacePath ?? "(unknown)"}`,
@@ -775,6 +828,7 @@ export function buildAgentTurnPrompts(params: {
     `Active Target Scope: ${formatTargetScopeSummary(target)}`,
     "</loreloom_context>",
     "",
+    ...(normalizedAction ? [`${USER_ACTION_MARKER}${JSON.stringify(normalizedAction)}`] : []),
     `${USER_MESSAGE_MARKER}${userMessage.trim()}`,
   ].join("\n")
 
@@ -959,7 +1013,11 @@ export class AgentService {
       sessionId: thread.sessionId ?? sessionId,
       isBusy: activeTurn !== null,
       activeMessageId: activeTurn?.assistantMessageId ?? null,
-      messages: thread.messages.map(msg => ({ ...msg, tools: msg.tools.map(tool => ({ ...tool })) })),
+      messages: thread.messages.map(msg => ({
+        ...msg,
+        ...(msg.action ? { action: { ...msg.action } } : {}),
+        tools: msg.tools.map(tool => ({ ...tool })),
+      })),
       proposals,
     }
   }
@@ -1002,6 +1060,7 @@ export class AgentService {
       : null
 
     const target: ChatTarget = request.target ?? { kind: "article" }
+    const action = normalizeChatUserAction(request.action)
     const disabledProviders = currentSettings?.agent.disabledProviders ?? []
     const disabledProviderSet = new Set(disabledProviders.map(id => id.trim().toLowerCase()).filter(Boolean))
     const configuredDefault = currentSettings?.agent.defaultModel ?? null
@@ -1037,6 +1096,7 @@ export class AgentService {
       status: "completed",
       model: selectedModel,
       target,
+      ...(action ? { action } : {}),
       tools: [],
     }
 
@@ -1068,7 +1128,11 @@ export class AgentService {
     this.sseHub.broadcast("agent:message", {
       path: posixPath,
       sessionId,
-      message: { ...userMessage, tools: [] },
+      message: {
+        ...userMessage,
+        ...(userMessage.action ? { action: { ...userMessage.action } } : {}),
+        tools: [],
+      },
       timestamp: now,
     })
     this.sseHub.broadcast("agent:message", {
@@ -1091,6 +1155,7 @@ export class AgentService {
       article,
       target,
       userMessage: messageText,
+      action,
       customSystemInstructions: currentSettings?.agent.customSystemInstructions,
     })
 
@@ -1105,7 +1170,11 @@ export class AgentService {
     return {
       path: posixPath,
       sessionId,
-      userMessage: { ...userMessage, tools: [] },
+      userMessage: {
+        ...userMessage,
+        ...(userMessage.action ? { action: { ...userMessage.action } } : {}),
+        tools: [],
+      },
       assistantMessageId,
       isBusy: true,
     }
@@ -1665,14 +1734,16 @@ export class AgentService {
 
         const createdAt = new Date(info.time.created).toISOString()
         if (info.role === "user") {
+          const parsedUser = extractUserPromptAndAction(textParts)
           hydrated.push({
             id: info.id,
             role: "user",
-            text: extractUserVisiblePrompt(textParts),
+            text: parsedUser.text,
             createdAt,
             completedAt: createdAt,
             status: "completed",
             model: info.model,
+            ...(parsedUser.action ? { action: parsedUser.action } : {}),
             tools: [],
           })
         } else {

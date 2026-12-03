@@ -278,6 +278,21 @@ export interface ChatToolActivity {
 /** Lifecycle status of a chat message in an article thread. */
 export type ChatMessageStatus = "streaming" | "completed" | "cancelled" | "error"
 
+/** Structured kind for auto-generated editorial workflow actions dispatched from the UI. */
+export type ChatUserActionKind =
+  | "generate-section"
+  | "generate-branch"
+  | "generate-all"
+  | "smooth-transitions"
+  | "revise-proposal"
+
+/** Compact human-invoked action metadata rendered as a tool-call-like pill on user chat messages. */
+export interface ChatUserAction {
+  kind: ChatUserActionKind
+  label: string
+  subject?: string
+}
+
 /** Single user or assistant turn in a per-article chat session. */
 export interface ChatMessage {
   id: string
@@ -289,5 +304,6 @@ export interface ChatMessage {
   error?: string
   model?: AgentModelRef
   target?: ChatTarget
+  action?: ChatUserAction
   tools: ChatToolActivity[]
 }

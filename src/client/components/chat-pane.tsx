@@ -4,9 +4,6 @@ import Markdown from "react-markdown"
 import remarkGfm from "remark-gfm"
 import {
   AlertCircle,
-  AlertTriangle,
-  ArrowUpRight,
-  BookMarked,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -16,6 +13,7 @@ import {
   FileText,
   GitBranch,
   Globe,
+  Layers,
   Loader2,
   MessageSquare,
   PanelRightClose,
@@ -26,12 +24,20 @@ import {
   Square,
   SquarePen,
   Terminal,
+  Wand2,
   Wrench,
   X,
   XCircle,
 } from "lucide-react"
 import type { AgentStatusResponse, ArticleSidecarResponse } from "@shared/api-contracts"
-import type { AgentModelRef, ChatMessage, ChatTarget, ChatToolActivity, EditProposal } from "@shared/domain-types"
+import type {
+  AgentModelRef,
+  ChatMessage,
+  ChatTarget,
+  ChatToolActivity,
+  ChatUserAction,
+  EditProposal,
+} from "@shared/domain-types"
 import { ModelPicker } from "@/components/model-picker"
 import { resolveProposalTargetLabel } from "@/components/proposal-diff-review"
 import { Badge } from "@/components/ui/badge"
@@ -70,8 +76,6 @@ export interface ChatPaneProps {
   onTogglePinModel: (model: AgentModelRef) => void
   onOpenAiSettings: () => void
   onResetSession: () => Promise<void>
-  onOpenContextPanel?: () => void
-  onOpenBlueprintView?: () => void
   onResetTarget: () => void
   onRefreshStatus: () => Promise<void>
   onSendMessage: (message: string) => Promise<void>
@@ -341,6 +345,70 @@ function ChatToolPill({ tool, nodeTitleById }: { tool: ChatToolActivity; nodeTit
   )
 }
 
+function UserActionKindIcon({ kind }: { kind: ChatUserAction["kind"] }) {
+  switch (kind) {
+    case "generate-branch": {
+      return <Layers className="size-3 shrink-0 text-accent-warm" />
+    }
+    case "smooth-transitions": {
+      return <Wand2 className="size-3 shrink-0 text-accent-warm" />
+    }
+    case "revise-proposal": {
+      return <FileDiff className="size-3 shrink-0 text-accent-warm" />
+    }
+    default: {
+      return <Sparkles className="size-3 shrink-0 text-accent-warm" />
+    }
+  }
+}
+
+function ChatUserActionPill({ action, promptText }: { action: ChatUserAction; promptText: string }) {
+  const [expanded, setExpanded] = useState(false)
+  const hasPrompt = promptText.trim().length > 0
+
+  return (
+    <div className="w-full overflow-hidden rounded-md border border-accent-warm/30 bg-accent-warm-soft/55 text-[11px] shadow-2xs transition-colors">
+      <button
+        type="button"
+        onClick={() => hasPrompt && setExpanded(open => !open)}
+        disabled={!hasPrompt}
+        aria-expanded={hasPrompt ? expanded : undefined}
+        aria-label={expanded ? `Hide prompt for ${action.label}` : `Show prompt for ${action.label}`}
+        className={cn(
+          "flex w-full items-center gap-1.5 px-2.5 py-1.5 text-left transition-colors",
+          hasPrompt ? "hover:bg-accent-warm-soft/90" : "cursor-default"
+        )}
+      >
+        <UserActionKindIcon kind={action.kind} />
+        <span className="shrink-0 font-medium text-foreground">{action.label}</span>
+        {action.subject ? (
+          <>
+            <span aria-hidden="true" className="shrink-0 text-muted-foreground/60">
+              ·
+            </span>
+            <span className="min-w-0 flex-1 truncate text-muted-foreground" title={action.subject}>
+              {action.subject}
+            </span>
+          </>
+        ) : (
+          <span className="min-w-0 flex-1" />
+        )}
+        {hasPrompt ? (
+          <span className="inline-flex shrink-0 items-center gap-0.5 text-[10px] text-muted-foreground/80">
+            <span className="hidden @[260px]:inline">{expanded ? "Hide" : "Prompt"}</span>
+            {expanded ? <ChevronDown className="size-3" /> : <ChevronRight className="size-3" />}
+          </span>
+        ) : null}
+      </button>
+      {expanded && hasPrompt ? (
+        <div className="border-t border-accent-warm/20 bg-background/55 px-2.5 py-2 text-[11px] leading-relaxed whitespace-pre-wrap break-words text-muted-foreground">
+          {promptText}
+        </div>
+      ) : null}
+    </div>
+  )
+}
+
 function ChatMessageRow({
   message,
   nodeTitleById,
@@ -381,6 +449,9 @@ function ChatMessageRow({
   }
 
   if (message.role === "user") {
+    if (message.action) {
+      return <ChatUserActionPill action={message.action} promptText={message.text} />
+    }
     return (
       <div className="flex flex-col items-end gap-1">
         {message.target && message.target.kind !== "article" ? (
@@ -502,7 +573,7 @@ function AgentSetupCard({
   )
 }
 
-/** Right IDE sidebar hosting the per-article OpenCode streaming chat, searchable model picker, context pills, tool cards, and proposal chips. */
+/** Right IDE sidebar hosting the per-article OpenCode streaming chat, human action pills, tool cards, proposal chips, and unified composer with model picker. */
 export function ChatPane({
   activeFilePath,
   article,
@@ -528,8 +599,6 @@ export function ChatPane({
   onTogglePinModel,
   onOpenAiSettings,
   onResetSession,
-  onOpenContextPanel,
-  onOpenBlueprintView,
   onResetTarget,
   onRefreshStatus,
   onSendMessage,
@@ -542,7 +611,6 @@ export function ChatPane({
 }: ChatPaneProps) {
   const [draftInput, setDraftInput] = useState("")
   const [confirmResetForPath, setConfirmResetForPath] = useState<string | null>(null)
-  const [expandedStrip, setExpandedStrip] = useState<{ path: string; section: "context" | "blueprint" } | null>(null)
   const scrollContainerRef = useRef<HTMLDivElement | null>(null)
   const composerRef = useRef<HTMLTextAreaElement | null>(null)
   const lastPrefillNonceRef = useRef<number>(0)
@@ -564,19 +632,6 @@ export function ChatPane({
     }
     return map
   }, [agentStatus?.models])
-
-  const missingContextPaths = useMemo(
-    () => (article?.contextResolutions ?? []).filter(entry => entry.kind === "missing").map(entry => entry.path),
-    [article?.contextResolutions]
-  )
-
-  const blueprintStatusSummary = useMemo(() => {
-    const counts = { synced: 0, empty: 0, stale: 0, unlinked: 0, draft: 0 }
-    for (const node of article?.sidecar.nodes ?? []) {
-      counts[node.status] += 1
-    }
-    return counts
-  }, [article?.sidecar.nodes])
 
   useEffect(() => {
     if (!composerPrefill || composerPrefill.nonce === lastPrefillNonceRef.current) {
@@ -644,7 +699,6 @@ export function ChatPane({
     activeFilePath && !isBusy && !isSending && !isResetting && (messages.length > 0 || sessionId !== null)
   )
   const isConfirmingReset = Boolean(activeFilePath && confirmResetForPath === activeFilePath && messages.length > 0)
-  const activeExpandedStrip = activeFilePath && expandedStrip?.path === activeFilePath ? expandedStrip.section : null
 
   useEffect(() => {
     if (!isConfirmingReset) {
@@ -679,17 +733,6 @@ export function ChatPane({
     } catch {
       // Error surfaced in ChatPane error banner.
     }
-  }
-
-  const toggleStripSection = (section: "context" | "blueprint"): void => {
-    if (!activeFilePath) {
-      return
-    }
-    setExpandedStrip(current =>
-      current && current.path === activeFilePath && current.section === section
-        ? null
-        : { path: activeFilePath, section }
-    )
   }
 
   const handleSubmit = async (promptOverride?: string): Promise<void> => {
@@ -741,7 +784,7 @@ export function ChatPane({
   const nodeCount = blueprintNodes.length
 
   return (
-    <aside className="flex h-full flex-col bg-panel text-foreground">
+    <aside className="@container flex h-full flex-col bg-panel text-foreground">
       {/* Pane Header */}
       <div className="flex h-9 shrink-0 items-center justify-between border-b border-border/60 px-3">
         <div className="flex min-w-0 items-center gap-2">
@@ -822,167 +865,6 @@ export function ChatPane({
               <span>Reset</span>
             </Button>
           </div>
-        </div>
-      ) : null}
-
-      {/* Searchable Model & Provider Picker Bar */}
-      <div className="flex shrink-0 items-center gap-2 border-b border-border/60 bg-panel px-3 py-1.5">
-        <span className="shrink-0 font-mono text-[10px] text-muted-foreground/80">Model</span>
-        <ModelPicker
-          models={agentStatus?.models ?? []}
-          selectedModel={selectedModel}
-          pinnedModels={pinnedModels}
-          disabledProviders={disabledProviders}
-          isLoadingStatus={isLoadingStatus}
-          isRuntimeReady={isRuntimeReady}
-          disabled={isBusy}
-          onSelectModel={onSelectModel}
-          onTogglePinModel={onTogglePinModel}
-          onOpenAiSettings={onOpenAiSettings}
-        />
-      </div>
-
-      {/* Active Context Grounding Strip */}
-      {activeFilePath ? (
-        <div className="shrink-0 border-b border-border/60 bg-panel/75">
-          <div className="flex items-center gap-1.5 overflow-x-auto px-3 py-1.5">
-            <button
-              type="button"
-              onClick={() => toggleStripSection("context")}
-              aria-expanded={activeExpandedStrip === "context"}
-              className={cn(
-                "inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 font-mono text-[10px] transition-colors",
-                activeExpandedStrip === "context"
-                  ? "border-accent-warm/45 bg-accent-warm-soft text-accent-warm"
-                  : contextCount > 0
-                    ? "border-border/60 bg-background/55 text-foreground/90 hover:border-border-strong hover:bg-surface-hover/65"
-                    : "border-transparent bg-transparent text-muted-foreground/80 hover:border-border/60 hover:bg-surface-hover/50 hover:text-foreground"
-              )}
-            >
-              <BookMarked className={cn("size-2.5 shrink-0", contextCount > 0 && "text-accent-warm")} />
-              <span>
-                {contextCount} context {contextCount === 1 ? "file" : "files"}
-              </span>
-              {missingContextPaths.length > 0 ? <AlertTriangle className="size-2.5 shrink-0 text-status-warn" /> : null}
-              <ChevronDown
-                className={cn(
-                  "size-2.5 shrink-0 opacity-70 transition-transform",
-                  activeExpandedStrip === "context" && "rotate-180"
-                )}
-              />
-            </button>
-
-            <button
-              type="button"
-              onClick={() => toggleStripSection("blueprint")}
-              aria-expanded={activeExpandedStrip === "blueprint"}
-              className={cn(
-                "inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 font-mono text-[10px] transition-colors",
-                activeExpandedStrip === "blueprint"
-                  ? "border-accent-warm/45 bg-accent-warm-soft text-accent-warm"
-                  : nodeCount > 0
-                    ? "border-border/60 bg-background/55 text-foreground/90 hover:border-border-strong hover:bg-surface-hover/65"
-                    : "border-transparent bg-transparent text-muted-foreground/80 hover:border-border/60 hover:bg-surface-hover/50 hover:text-foreground"
-              )}
-            >
-              <GitBranch className={cn("size-2.5 shrink-0", nodeCount > 0 && "text-accent-warm")} />
-              <span>
-                {nodeCount} blueprint {nodeCount === 1 ? "section" : "sections"}
-              </span>
-              <ChevronDown
-                className={cn(
-                  "size-2.5 shrink-0 opacity-70 transition-transform",
-                  activeExpandedStrip === "blueprint" && "rotate-180"
-                )}
-              />
-            </button>
-          </div>
-
-          {activeExpandedStrip === "context" ? (
-            <div className="border-t border-border/60 bg-background/55 px-3 py-2 text-[11px]">
-              {resolvedContextFiles.length === 0 && missingContextPaths.length === 0 ? (
-                <p className="text-muted-foreground">No context files attached to this article yet.</p>
-              ) : (
-                <ul className="max-h-28 space-y-1 overflow-y-auto">
-                  {resolvedContextFiles.map(filePath => (
-                    <li key={filePath} className="flex items-center gap-1.5 font-mono text-[10px] text-foreground/90">
-                      <FileText className="size-3 shrink-0 text-muted-foreground" />
-                      <span className="truncate" title={filePath}>
-                        {filePath}
-                      </span>
-                    </li>
-                  ))}
-                  {missingContextPaths.map(missingPath => (
-                    <li
-                      key={`missing::${missingPath}`}
-                      className="flex items-center gap-1.5 font-mono text-[10px] text-status-warn"
-                    >
-                      <AlertTriangle className="size-3 shrink-0" />
-                      <span className="truncate line-through" title={`${missingPath} (missing)`}>
-                        {missingPath}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-              )}
-              {onOpenContextPanel ? (
-                <button
-                  type="button"
-                  onClick={onOpenContextPanel}
-                  className="mt-2 inline-flex items-center gap-1 text-[10px] font-medium text-accent-warm transition-opacity hover:opacity-80"
-                >
-                  <span>Open Context panel</span>
-                  <ArrowUpRight className="size-3" />
-                </button>
-              ) : null}
-            </div>
-          ) : null}
-
-          {activeExpandedStrip === "blueprint" ? (
-            <div className="border-t border-border/60 bg-background/55 px-3 py-2 text-[11px]">
-              {blueprintNodes.length === 0 ? (
-                <p className="text-muted-foreground">No blueprint sections outlined for this article yet.</p>
-              ) : (
-                <>
-                  <div className="mb-1.5 flex flex-wrap items-center gap-1.5 font-mono text-[10px] text-muted-foreground">
-                    {blueprintStatusSummary.synced > 0 ? (
-                      <span className="text-status-ok">{blueprintStatusSummary.synced} synced</span>
-                    ) : null}
-                    {blueprintStatusSummary.empty > 0 ? <span>{blueprintStatusSummary.empty} empty</span> : null}
-                    {blueprintStatusSummary.stale > 0 ? (
-                      <span className="text-accent-warm">{blueprintStatusSummary.stale} stale</span>
-                    ) : null}
-                    {blueprintStatusSummary.unlinked > 0 ? (
-                      <span className="text-destructive">{blueprintStatusSummary.unlinked} unlinked</span>
-                    ) : null}
-                  </div>
-                  <ul className="max-h-28 space-y-1 overflow-y-auto">
-                    {blueprintNodes.slice(0, 8).map(node => (
-                      <li key={node.id} className="flex items-center justify-between gap-2 text-[10px]">
-                        <span className="truncate text-foreground/90">{node.title || "Untitled section"}</span>
-                        <span className="shrink-0 font-mono text-[9px] text-muted-foreground">{node.status}</span>
-                      </li>
-                    ))}
-                    {blueprintNodes.length > 8 ? (
-                      <li className="font-mono text-[10px] text-muted-foreground">
-                        +{blueprintNodes.length - 8} more sections
-                      </li>
-                    ) : null}
-                  </ul>
-                </>
-              )}
-              {onOpenBlueprintView ? (
-                <button
-                  type="button"
-                  onClick={onOpenBlueprintView}
-                  className="mt-2 inline-flex items-center gap-1 text-[10px] font-medium text-accent-warm transition-opacity hover:opacity-80"
-                >
-                  <span>Open Blueprint view</span>
-                  <ArrowUpRight className="size-3" />
-                </button>
-              ) : null}
-            </div>
-          ) : null}
         </div>
       ) : null}
 
@@ -1157,73 +1039,97 @@ export function ChatPane({
         </div>
       ) : null}
 
-      {/* Composer */}
+      {/* Unified Composer Card */}
       <div className="shrink-0 border-t border-border/60 p-3">
         <div className="elevation-card rounded-md border border-border/70 bg-surface p-2.5 transition-shadow focus-within:border-accent-warm/70 focus-within:shadow-sm">
-          <div className="mb-2 flex items-center justify-between gap-2">
-            <div className="flex min-w-0 items-center gap-1">
+          {target.kind !== "article" ? (
+            <div className="mb-2 flex items-center justify-between gap-1.5">
               <Badge variant="warm" className="max-w-full gap-1 truncate font-mono text-[10px]">
                 <Sparkles className="size-2.5 shrink-0" />
                 <span className="truncate">{formatTargetChipLabel(target)}</span>
               </Badge>
-              {target.kind !== "article" ? (
-                <button
-                  type="button"
-                  aria-label="Reset target to whole article"
-                  onClick={onResetTarget}
-                  className="rounded p-0.5 text-muted-foreground hover:bg-surface-hover hover:text-foreground"
-                >
-                  <X className="size-3" />
-                </button>
-              ) : null}
+              <button
+                type="button"
+                aria-label="Reset target to whole article"
+                onClick={onResetTarget}
+                className="shrink-0 rounded p-0.5 text-muted-foreground hover:bg-surface-hover hover:text-foreground"
+              >
+                <X className="size-3" />
+              </button>
             </div>
-            <span className="shrink-0 font-mono text-[10px] text-muted-foreground">⌘↵</span>
-          </div>
-          <div className="flex items-end gap-2">
-            <textarea
-              ref={composerRef}
-              rows={2}
-              value={draftInput}
-              disabled={!canCompose}
-              onChange={event => setDraftInput(event.target.value)}
-              onKeyDown={handleKeyDown}
-              placeholder={
-                !activeFilePath
-                  ? "Open an article to start drafting with AI..."
-                  : !isRuntimeReady
-                    ? "Connect OpenCode to start chatting..."
-                    : allProvidersDisabled
-                      ? "All providers disabled — enable one in Settings..."
-                      : "Ask to outline, research, or propose an edit..."
-              }
-              aria-label="Article chat prompt"
-              className="max-h-32 min-h-[2.75rem] w-full resize-y bg-transparent text-xs leading-relaxed text-foreground placeholder:text-muted-foreground/75 focus:outline-none disabled:cursor-not-allowed disabled:opacity-70"
-            />
-            {isBusy ? (
-              <Tooltip content="Stop current turn" side="top">
-                <Button
-                  variant="destructive"
-                  size="icon-sm"
-                  disabled={isCancelling}
-                  aria-label="Stop generation"
-                  onClick={() => void onCancelTurn()}
-                >
-                  <Square className="size-3 fill-current" />
-                </Button>
-              </Tooltip>
-            ) : (
-              <Tooltip content="Send message (⌘↵)" side="top">
-                <Button
-                  variant={canSubmit ? "default" : "ghost"}
-                  size="icon-sm"
-                  disabled={!canSubmit}
-                  aria-label="Send message"
-                  onClick={() => void handleSubmit()}
-                >
-                  {isSending ? <Loader2 className="size-3.5 animate-spin" /> : <SendHorizontal className="size-3.5" />}
-                </Button>
-              </Tooltip>
-            )}
+          ) : null}
+
+          <textarea
+            ref={composerRef}
+            rows={2}
+            value={draftInput}
+            disabled={!canCompose}
+            onChange={event => setDraftInput(event.target.value)}
+            onKeyDown={handleKeyDown}
+            placeholder={
+              !activeFilePath
+                ? "Open an article to start drafting with AI..."
+                : !isRuntimeReady
+                  ? "Connect OpenCode to start chatting..."
+                  : allProvidersDisabled
+                    ? "All providers disabled — enable one in Settings..."
+                    : "Ask to outline, research, or propose an edit..."
+            }
+            aria-label="Article chat prompt"
+            className="block max-h-32 min-h-[2.75rem] w-full resize-y bg-transparent text-xs leading-relaxed text-foreground placeholder:text-muted-foreground/75 focus:outline-none disabled:cursor-not-allowed disabled:opacity-70"
+          />
+
+          <div className="mt-1.5 flex items-center justify-between gap-2 border-t border-border/45 pt-1.5">
+            <div className="flex min-w-0 flex-1 items-center">
+              <ModelPicker
+                models={agentStatus?.models ?? []}
+                selectedModel={selectedModel}
+                pinnedModels={pinnedModels}
+                disabledProviders={disabledProviders}
+                isLoadingStatus={isLoadingStatus}
+                isRuntimeReady={isRuntimeReady}
+                disabled={isBusy}
+                side="top"
+                align="start"
+                variant="composer"
+                onSelectModel={onSelectModel}
+                onTogglePinModel={onTogglePinModel}
+                onOpenAiSettings={onOpenAiSettings}
+              />
+            </div>
+
+            <div className="flex shrink-0 items-center gap-1.5">
+              <span className="hidden font-mono text-[10px] text-muted-foreground/70 @[260px]:inline">⌘↵</span>
+              {isBusy ? (
+                <Tooltip content="Stop current turn" side="top">
+                  <Button
+                    variant="destructive"
+                    size="icon-sm"
+                    disabled={isCancelling}
+                    aria-label="Stop generation"
+                    onClick={() => void onCancelTurn()}
+                  >
+                    <Square className="size-3 fill-current" />
+                  </Button>
+                </Tooltip>
+              ) : (
+                <Tooltip content="Send message (⌘↵)" side="top">
+                  <Button
+                    variant={canSubmit ? "default" : "ghost"}
+                    size="icon-sm"
+                    disabled={!canSubmit}
+                    aria-label="Send message"
+                    onClick={() => void handleSubmit()}
+                  >
+                    {isSending ? (
+                      <Loader2 className="size-3.5 animate-spin" />
+                    ) : (
+                      <SendHorizontal className="size-3.5" />
+                    )}
+                  </Button>
+                </Tooltip>
+              )}
+            </div>
           </div>
         </div>
       </div>
