@@ -115,8 +115,8 @@ export function BackendSwitcher({
               <Monitor className="size-3.5 shrink-0 text-muted-foreground" />
               <span className="min-w-0">
                 <span className="block truncate">{localLabel}</span>
-                <span className="block truncate text-[10px] font-normal text-muted-foreground">
-                  Native Windows folders &amp; OpenCode
+                <span className="block truncate text-[10px] font-normal text-foreground-subtle/75">
+                  Windows folders and OpenCode
                 </span>
               </span>
             </span>
@@ -157,8 +157,8 @@ export function BackendSwitcher({
                     <Terminal className="size-3.5 shrink-0 text-accent-warm" />
                     <span className="min-w-0">
                       <span className="block truncate">WSL ({distro})</span>
-                      <span className="block truncate text-[10px] font-normal text-muted-foreground">
-                        Linux folders &amp; OpenCode in {distro}
+                      <span className="block truncate text-[10px] font-normal text-foreground-subtle/75">
+                        Linux folders and OpenCode in {distro}
                       </span>
                     </span>
                   </span>
@@ -167,8 +167,8 @@ export function BackendSwitcher({
               )
             })
           ) : (
-            <div className="px-2 py-1.5 text-[11px] text-muted-foreground">
-              {isLoadingDistros ? "Detecting WSL distros..." : (wslError ?? "No WSL distributions detected.")}
+            <div className="px-2 py-1.5 text-[11px] text-foreground-subtle/70">
+              {isLoadingDistros ? "Checking WSL distros..." : (wslError ?? "No WSL distros found.")}
             </div>
           )}
         </MenuGroup>

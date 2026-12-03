@@ -202,13 +202,9 @@ export function CommandPalette({
             <Command.Input
               autoFocus
               placeholder={
-                mode === "files"
-                  ? "Go to Markdown file by name or path..."
-                  : mode === "themes"
-                    ? `Search ${THEME_DEFINITIONS.length} curated dark & light themes...`
-                    : "Type a command, file name, or theme..."
+                mode === "files" ? "Open a file..." : mode === "themes" ? "Search themes..." : "Type a command..."
               }
-              className="h-10 w-full bg-transparent text-xs text-foreground placeholder:text-muted-foreground focus:outline-none"
+              className="h-10 w-full bg-transparent text-xs text-foreground placeholder:text-foreground-subtle/50 focus:outline-none"
             />
 
             {/* Quick Mode Switcher Pill */}
@@ -251,11 +247,11 @@ export function CommandPalette({
           </div>
 
           <Command.List className="max-h-80 overflow-y-auto p-1.5">
-            <Command.Empty className="py-8 text-center text-xs text-muted-foreground">
+            <Command.Empty className="py-8 text-center text-xs text-foreground-subtle/65">
               {mode === "files"
-                ? "No matching Markdown files."
+                ? "No matching files."
                 : mode === "themes"
-                  ? "No matching color themes."
+                  ? "No matching themes."
                   : "No matching commands."}
             </Command.Empty>
 
@@ -496,7 +492,7 @@ export function CommandPalette({
                   >
                     <span className="flex items-center gap-2">
                       <Copy className="size-3.5 text-muted-foreground" />
-                      <span>Copy Clean Markdown</span>
+                      <span>Copy Markdown</span>
                     </span>
                   </Command.Item>
 

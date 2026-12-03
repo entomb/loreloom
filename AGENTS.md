@@ -53,6 +53,11 @@ Local-first AI writing studio built around a **Blueprint -> Draft -> Polish** lo
 - **Formatting**: `.oxfmtrc.json` enforces 120 print width, 2 spaces, no semicolons, double quotes, ES5 trailing commas (none in JSON), and LF endings.
 - **Structure**: Prefer cohesive classes/services with explicit dependency injection over hidden globals or scattered tiny helpers. Add concise comments explaining invariants, ordering, and non-obvious boundaries.
 
+## UI Copy & Visual Priority
+
+- **Visual priority**: Placeholders, hints, helper captions, and empty states must use visibly lower visual priority (`text-foreground-subtle/60`, `placeholder:text-foreground-subtle/50`, or reduced opacity/weight) so they never compete with real user content.
+- **Plain English copy**: Write UI labels, placeholders, tooltips, helper captions, and empty states in short, plain, normal English. Never use verbose marketing slogans or AI-slop phrasing (such as "Structure the argument before expanding prose", "surgical AI diff review", "delightful", "elevate", or "unlock").
+
 ## Repository Hygiene
 
 - `poc/` and `.poc/` hold the archived legacy prototype for reference only. Never edit, import, or commit anything under them.

@@ -230,17 +230,15 @@ export function SearchPane({
       {!workspace ? (
         <div className="flex-1 overflow-y-auto p-3">
           <div className="rounded-md border border-dashed border-border-strong bg-background/50 p-3.5">
-            <div className="mb-1.5 flex items-center gap-2 text-xs font-medium text-foreground">
+            <div className="mb-1.5 flex items-center gap-2 text-xs font-medium text-foreground-muted">
               <Search className="size-3.5 text-accent-warm" />
-              <span>No workspace open</span>
+              <span>No folder open</span>
             </div>
-            <p className="text-xs leading-relaxed text-muted-foreground">
-              Open a local folder of Markdown files to search across every article and note.
-            </p>
+            <p className="text-xs leading-relaxed text-foreground-subtle/65">Open a folder to search your files.</p>
             <div className="mt-3">
               <Button variant="default" size="sm" className="w-full" onClick={onOpenWorkspacePicker}>
                 <FolderOpen className="size-3.5" />
-                <span>Open Workspace Folder</span>
+                <span>Open folder</span>
               </Button>
             </div>
           </div>
@@ -267,9 +265,9 @@ export function SearchPane({
                     setQuery("")
                   }
                 }}
-                placeholder="Search in workspace..."
+                placeholder="Search files..."
                 aria-label="Search across workspace Markdown files"
-                className="min-w-0 flex-1 bg-transparent text-xs text-foreground placeholder:text-muted-foreground focus:outline-none"
+                className="min-w-0 flex-1 bg-transparent text-xs text-foreground placeholder:text-foreground-subtle/50 focus:outline-none"
               />
 
               {query ? (
@@ -333,16 +331,13 @@ export function SearchPane({
           <div className="min-h-0 flex-1 overflow-y-auto py-1.5">
             {!hasActiveQuery ? (
               <div className="px-3 py-6 text-center">
-                <p className="text-xs text-muted-foreground">
-                  Search plain Markdown across <span className="font-medium text-foreground">{workspace.name}</span>.
-                </p>
-                <p className="mt-1 font-mono text-[10px] text-muted-foreground/80">
-                  Literal matching · skips .loreloom &amp; .git
+                <p className="text-xs text-foreground-subtle/65">
+                  Search files in <span className="font-medium text-foreground-muted">{workspace.name}</span>.
                 </p>
               </div>
             ) : result && fileResults.length === 0 && !isSearching ? (
-              <div className="px-3 py-6 text-center text-xs text-muted-foreground">
-                No matches for <span className="font-mono text-foreground">&ldquo;{query}&rdquo;</span>.
+              <div className="px-3 py-6 text-center text-xs text-foreground-subtle/65">
+                No matches for <span className="font-mono text-foreground-muted">&ldquo;{query}&rdquo;</span>.
               </div>
             ) : (
               <div className="space-y-1 px-1.5">

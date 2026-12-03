@@ -12,7 +12,6 @@ import {
   Loader2,
   RefreshCw,
   Share,
-  Sparkles,
 } from "lucide-react"
 import { Group, Panel, Separator } from "react-resizable-panels"
 import type { ArticleSidecarResponse, ReorderDraftResponse, WorkspaceFileResponse } from "@shared/api-contracts"
@@ -230,37 +229,24 @@ export function WorkspacePane({
   const renderBlueprintContent = () => {
     if (!activeFile) {
       return (
-        <div className="min-h-0 flex-1 overflow-y-auto">
-          <div className="mx-auto flex w-full max-w-2xl flex-col gap-5 px-8 py-12">
-            <div className="flex items-center gap-2">
-              <Badge variant="warm">Blueprint View</Badge>
-              <span className="font-mono text-[11px] text-muted-foreground">1:1 Markdown section tree</span>
-            </div>
-            <h1 className="font-serif text-3xl font-medium tracking-tight text-foreground">
-              Structure the argument before expanding prose
-            </h1>
-            <p className="max-w-xl text-sm leading-relaxed text-muted-foreground">
-              Select a Markdown article from the Explorer or press{" "}
-              <kbd className="rounded border border-border bg-muted px-1 py-0.5 font-mono text-[11px] text-foreground">
-                ⌘P
-              </kbd>{" "}
-              to inspect or edit its Blueprint Tree. Outlines persist lazily under{" "}
-              <code className="rounded bg-muted px-1 py-0.5 font-mono text-xs text-foreground">
-                .loreloom/articles/
-              </code>{" "}
-              while keeping your <code className="rounded bg-muted px-1 py-0.5 font-mono text-xs">.md</code> files
-              completely clean.
-            </p>
-          </div>
+        <div className="flex min-h-0 flex-1 flex-col items-center justify-center px-6 py-12 text-center">
+          <p className="text-sm font-medium text-foreground-muted">No file open</p>
+          <p className="mt-1.5 text-xs text-foreground-subtle/65">
+            Select a Markdown file from the Explorer or press{" "}
+            <kbd className="rounded border border-border/70 bg-muted/60 px-1 py-0.5 font-mono text-[10px] text-foreground-muted">
+              ⌘P
+            </kbd>{" "}
+            to view its outline.
+          </p>
         </div>
       )
     }
 
     if (isLoadingArticle || !article) {
       return (
-        <div className="flex flex-1 items-center justify-center gap-2 text-xs text-muted-foreground">
+        <div className="flex flex-1 items-center justify-center gap-2 text-xs text-foreground-subtle/70">
           <Loader2 className="size-4 animate-spin" />
-          <span>Reconciling Blueprint Tree...</span>
+          <span>Loading outline...</span>
         </div>
       )
     }
@@ -299,49 +285,24 @@ export function WorkspacePane({
   const renderDraftContent = () => {
     if (isLoadingFile) {
       return (
-        <div className="flex flex-1 items-center justify-center gap-2 text-xs text-muted-foreground">
+        <div className="flex flex-1 items-center justify-center gap-2 text-xs text-foreground-subtle/70">
           <Loader2 className="size-4 animate-spin" />
-          <span>Loading Markdown file...</span>
+          <span>Loading file...</span>
         </div>
       )
     }
 
     if (!activeFile) {
       return (
-        <div className="min-h-0 flex-1 overflow-y-auto">
-          <div className="mx-auto flex w-full max-w-[68ch] flex-col gap-5 px-8 py-12">
-            <div className="flex items-center gap-2">
-              <Badge variant="muted">Draft View</Badge>
-              <span className="font-mono text-[11px] text-muted-foreground">Select a Markdown file to edit</span>
-            </div>
-
-            <h1 className="font-serif text-4xl font-medium leading-tight tracking-tight text-foreground">
-              Clean Markdown prose, with surgical AI diff review
-            </h1>
-
-            <p className="font-serif text-lg leading-relaxed text-muted-foreground">
-              Select an article from the Explorer or open one quickly with{" "}
-              <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground">
-                ⌘P
-              </kbd>
-              . Loreloom keeps your{" "}
-              <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground">.md</code> files
-              readable in any editor while linking headings directly to your Blueprint Tree.
-            </p>
-
-            <div className="mt-2 rounded-md border border-border bg-surface/65 p-4 text-xs text-muted-foreground">
-              <div className="mb-1.5 flex items-center gap-1.5 font-medium text-foreground">
-                <Sparkles className="size-3.5 text-accent-warm" />
-                <span>Zero silent overwrites</span>
-              </div>
-              Every rewrite proposed from a blueprint node or highlighted passage opens as an explicit accept/reject
-              diff before touching disk, with automatic snapshots in{" "}
-              <code className="rounded bg-muted px-1 py-0.5 font-mono text-[11px] text-foreground">
-                .loreloom/history.git
-              </code>
-              .
-            </div>
-          </div>
+        <div className="flex min-h-0 flex-1 flex-col items-center justify-center px-6 py-12 text-center">
+          <p className="text-sm font-medium text-foreground-muted">Open a file to start writing</p>
+          <p className="mt-1.5 text-xs text-foreground-subtle/65">
+            Pick a Markdown file from the Explorer or press{" "}
+            <kbd className="rounded border border-border/70 bg-muted/60 px-1 py-0.5 font-mono text-[10px] text-foreground-muted">
+              ⌘P
+            </kbd>
+            .
+          </p>
         </div>
       )
     }
@@ -410,18 +371,15 @@ export function WorkspacePane({
 
             <span
               title={activeFile?.path ?? undefined}
-              className="hidden truncate font-mono text-[11px] text-muted-foreground/80 sm:inline"
+              className="hidden truncate font-mono text-[11px] text-foreground-subtle/70 sm:inline"
             >
-              {activeFile ? activeFile.path : "No active article"}
+              {activeFile ? activeFile.path : "No file open"}
             </span>
           </div>
 
           <div className="flex shrink-0 items-center gap-1.5">
             {activeFile && pendingProposals.length > 0 ? (
-              <Tooltip
-                content={diffReviewOpen ? "Collapse Pending Diff Review" : "Open Pending Diff Review"}
-                side="bottom"
-              >
+              <Tooltip content={diffReviewOpen ? "Hide pending diffs" : "Show pending diffs"} side="bottom">
                 <Button
                   variant="accent"
                   size="xs"
@@ -457,7 +415,7 @@ export function WorkspacePane({
                 </span>
 
                 <Menu>
-                  <Tooltip content="Export Article (Markdown, HTML, Download)" side="bottom">
+                  <Tooltip content="Export" side="bottom">
                     <MenuTrigger
                       aria-label="Export article"
                       className="inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-xs font-medium text-muted-foreground/85 transition-colors outline-none hover:bg-surface-hover/80 hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring"
@@ -472,7 +430,7 @@ export function WorkspacePane({
                     <MenuItem onClick={onExportMarkdown}>
                       <span className="flex items-center gap-2">
                         <Copy className="size-3.5 text-muted-foreground" />
-                        <span>Copy Clean Markdown</span>
+                        <span>Copy Markdown</span>
                       </span>
                     </MenuItem>
                     <MenuItem onClick={onExportHtml}>

@@ -204,8 +204,8 @@ export function HistoryDrawer({
                     .loreloom/history.git
                   </Badge>
                 </div>
-                <BaseDialog.Description className="mt-0.5 truncate font-mono text-[11px] text-muted-foreground">
-                  {activeFilePath ?? "Select a Markdown article to inspect its isolated version timeline."}
+                <BaseDialog.Description className="mt-0.5 truncate font-mono text-[11px] text-foreground-subtle/70">
+                  {activeFilePath ?? "Open a file to view history."}
                 </BaseDialog.Description>
               </div>
 
@@ -219,13 +219,10 @@ export function HistoryDrawer({
             </div>
 
             {!activeFilePath ? (
-              <div className="flex flex-1 flex-col items-center justify-center gap-2 px-6 text-center text-xs text-muted-foreground">
+              <div className="flex flex-1 flex-col items-center justify-center gap-2 px-6 text-center text-xs text-foreground-subtle/65">
                 <History className="size-6 opacity-40" />
-                <p>No active article selected.</p>
-                <p className="max-w-sm text-[11px]">
-                  Open any Markdown file from the Explorer to save checkpoints, inspect diffs, and restore prior
-                  versions.
-                </p>
+                <p className="font-medium text-foreground-muted">No file open</p>
+                <p className="max-w-sm text-[11px]">Open a file to save checkpoints and compare versions.</p>
               </div>
             ) : (
               <>
@@ -241,9 +238,9 @@ export function HistoryDrawer({
                       type="text"
                       value={checkpointMessage}
                       onChange={event => setCheckpointMessage(event.target.value)}
-                      placeholder="Checkpoint note (optional, e.g. Tightened intro hook)..."
+                      placeholder="Checkpoint note (optional)..."
                       disabled={isCreatingCheckpoint}
-                      className="h-8 min-w-0 flex-1 rounded-md border border-border bg-background px-2.5 text-xs text-foreground placeholder:text-muted-foreground focus:border-accent-warm focus:outline-none"
+                      className="h-8 min-w-0 flex-1 rounded-md border border-border bg-background px-2.5 text-xs text-foreground placeholder:text-foreground-subtle/50 focus:border-accent-warm focus:outline-none"
                     />
                     <Button
                       type="submit"
@@ -262,9 +259,7 @@ export function HistoryDrawer({
                   </div>
 
                   {isDraftDirty ? (
-                    <p className="text-[11px] text-accent-warm">
-                      Unsaved draft edits will be saved to disk before creating the checkpoint.
-                    </p>
+                    <p className="text-[11px] text-accent-warm">Unsaved changes will be saved first.</p>
                   ) : null}
 
                   {error ? (
@@ -315,13 +310,10 @@ export function HistoryDrawer({
 
                     <div className="min-h-0 flex-1 overflow-y-auto p-1.5">
                       {entries.length === 0 && !isLoadingList ? (
-                        <div className="flex flex-col items-center justify-center gap-1.5 px-3 py-10 text-center text-xs text-muted-foreground">
+                        <div className="flex flex-col items-center justify-center gap-1.5 px-3 py-10 text-center text-xs text-foreground-subtle/65">
                           <GitCommitHorizontal className="size-5 opacity-45" />
-                          <p className="font-medium text-foreground/80">No snapshots yet</p>
-                          <p className="text-[11px] leading-relaxed">
-                            Click <span className="font-medium text-foreground">Save checkpoint</span> above to record
-                            your first version.
-                          </p>
+                          <p className="font-medium text-foreground-muted">No checkpoints yet</p>
+                          <p className="text-[11px] leading-relaxed">Save a checkpoint above to record a version.</p>
                         </div>
                       ) : (
                         <ul className="space-y-1">
@@ -436,9 +428,9 @@ export function HistoryDrawer({
                             Restore <code className="font-mono">{activeFilePath}</code> to{" "}
                             <code className="font-mono text-accent-warm">{selectedEntry.shortSha}</code>?
                           </p>
-                          <p className="text-[11px] text-muted-foreground">
-                            Appends a new restore commit so no history is lost.
-                            {isDraftDirty ? " Unsaved editor edits will be replaced." : ""}
+                          <p className="text-[11px] text-foreground-subtle/75">
+                            Creates a new restore commit so history is kept.
+                            {isDraftDirty ? " Unsaved edits will be replaced." : ""}
                           </p>
                         </div>
                         <div className="flex items-center gap-1.5">
@@ -474,22 +466,22 @@ export function HistoryDrawer({
                     {/* Diff Body */}
                     <div className="min-h-0 flex-1 overflow-auto">
                       {!selectedEntry ? (
-                        <div className="flex h-full items-center justify-center p-6 text-xs text-muted-foreground">
-                          Select a version on the left to inspect its diff.
+                        <div className="flex h-full items-center justify-center p-6 text-xs text-foreground-subtle/65">
+                          Select a version to view changes.
                         </div>
                       ) : isLoadingDiff ? (
-                        <div className="flex h-full items-center justify-center gap-2 p-6 text-xs text-muted-foreground">
+                        <div className="flex h-full items-center justify-center gap-2 p-6 text-xs text-foreground-subtle/65">
                           <Loader2 className="size-4 animate-spin" />
-                          <span>Computing diff...</span>
+                          <span>Loading diff...</span>
                         </div>
                       ) : diffLines.length === 0 ? (
-                        <div className="flex h-full flex-col items-center justify-center gap-1.5 p-6 text-center text-xs text-muted-foreground">
+                        <div className="flex h-full flex-col items-center justify-center gap-1.5 p-6 text-center text-xs text-foreground-subtle/65">
                           <Check className="size-5 text-status-ok" />
-                          <p className="font-medium text-foreground/85">No differences</p>
+                          <p className="font-medium text-foreground-muted">No changes</p>
                           <p className="text-[11px]">
                             {against === "current"
-                              ? `Current draft matches revision ${selectedEntry.shortSha}.`
-                              : "This revision matches its parent snapshot."}
+                              ? `Matches current file (${selectedEntry.shortSha}).`
+                              : "Matches previous version."}
                           </p>
                         </div>
                       ) : (

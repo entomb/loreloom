@@ -93,11 +93,11 @@ const QUICK_PROMPTS = [
     prompt: "Read the attached context files and propose a clear Blueprint outline for this article.",
   },
   {
-    label: "Review structure & gaps",
+    label: "Find gaps in draft",
     prompt: "Review the current Blueprint and draft sections, and point out missing arguments or weak transitions.",
   },
   {
-    label: "Tighten opening",
+    label: "Tighten the opening",
     prompt: "Read the opening section and propose a tighter, sharper rewrite using propose_section_edit.",
   },
 ]
@@ -561,9 +561,10 @@ function AgentSetupCard({
         <div>curl -fsSL https://opencode.ai/install | bash</div>
         <div>opencode auth login</div>
       </div>
-      <p className="mt-2 text-[11px] leading-relaxed text-muted-foreground">
-        Or set <code className="rounded bg-muted px-1 py-0.5 font-mono text-[10px]">OPENCODE_URL</code> before starting
-        Loreloom to attach to an existing server.
+      <p className="mt-2 text-[11px] leading-relaxed text-foreground-subtle/75">
+        Or set{" "}
+        <code className="rounded bg-muted px-1 py-0.5 font-mono text-[10px] text-foreground-muted">OPENCODE_URL</code>{" "}
+        before starting Loreloom.
       </p>
       <Button variant="secondary" size="sm" className="mt-3 w-full gap-1.5" disabled={isLoading} onClick={onRetry}>
         <RefreshCw className={cn("size-3", isLoading && "animate-spin")} />
@@ -778,10 +779,6 @@ export function ChatPane({
         : (agentStatus?.reason ?? "OpenCode unavailable")
 
   const fileName = activeFilePath ? (activeFilePath.split("/").pop() ?? activeFilePath) : null
-  const resolvedContextFiles = article?.resolvedContextFiles ?? []
-  const contextCount = resolvedContextFiles.length
-  const blueprintNodes = article?.sidecar.nodes ?? []
-  const nodeCount = blueprintNodes.length
 
   return (
     <aside className="@container flex h-full flex-col bg-panel text-foreground">
@@ -800,13 +797,7 @@ export function ChatPane({
         </div>
         <div className="flex items-center gap-0.5 text-muted-foreground/75">
           <Tooltip
-            content={
-              isBusy
-                ? "Wait for or stop the current turn before starting a new chat"
-                : canResetChat
-                  ? "New chat / reset session"
-                  : "Session is already clean"
-            }
+            content={isBusy ? "Wait for the current reply to finish" : canResetChat ? "New chat" : "Already empty"}
             side="bottom"
           >
             <Button
@@ -821,7 +812,7 @@ export function ChatPane({
               {isResetting ? <Loader2 className="size-3 animate-spin" /> : <SquarePen className="size-3.5" />}
             </Button>
           </Tooltip>
-          <Tooltip content="Refresh OpenCode status & models" side="bottom">
+          <Tooltip content="Refresh status & models" side="bottom">
             <Button
               variant="ghost"
               size="icon-sm"
@@ -874,44 +865,34 @@ export function ChatPane({
           <AgentSetupCard status={agentStatus} isLoading={isLoadingStatus} onRetry={() => void onRefreshStatus()} />
         ) : !activeFilePath ? (
           <div className="flex h-full flex-col items-center justify-center px-5 py-8 text-center">
-            <div className="mb-3 flex size-9 items-center justify-center rounded-lg border border-border bg-surface text-accent-warm">
-              <MessageSquare className="size-4" />
-            </div>
-            <h2 className="text-xs font-medium text-foreground">Per-article agent session</h2>
-            <p className="mt-1.5 max-w-[26ch] text-xs leading-relaxed text-muted-foreground">
-              Open a Markdown article from the Explorer to start a persistent OpenCode writing thread.
-            </p>
+            <MessageSquare className="mb-2.5 size-5 text-foreground-subtle/45" />
+            <p className="text-xs text-foreground-subtle/65">Open a file to chat.</p>
           </div>
         ) : isLoadingChat ? (
-          <div className="flex h-full items-center justify-center gap-2 text-xs text-muted-foreground">
+          <div className="flex h-full items-center justify-center gap-2 text-xs text-foreground-subtle/70">
             <Loader2 className="size-3.5 animate-spin text-accent-warm" />
-            <span>Loading thread...</span>
+            <span>Loading chat...</span>
           </div>
         ) : messages.length === 0 ? (
           <div className="flex flex-col gap-4 px-4 py-6">
             <div className="flex flex-col items-center text-center">
-              <div className="mb-2.5 flex size-8 items-center justify-center rounded-lg border border-border bg-surface text-accent-warm">
-                <Sparkles className="size-4" />
-              </div>
-              <h2 className="text-xs font-medium text-foreground">{fileName}</h2>
-              <p className="mt-1 max-w-[28ch] text-[11px] leading-relaxed text-muted-foreground">
-                Grounded in {contextCount} context {contextCount === 1 ? "file" : "files"} and {nodeCount} blueprint{" "}
-                {nodeCount === 1 ? "section" : "sections"}. Edits arrive as reviewable proposals.
+              <Sparkles className="mb-2 size-4 text-accent-warm/70" />
+              <h2 className="text-xs font-medium text-foreground-muted">{fileName}</h2>
+              <p className="mt-1 max-w-[26ch] text-xs leading-relaxed text-foreground-subtle/65">
+                Ask to outline, draft, or edit this file.
               </p>
             </div>
 
             <div className="flex flex-col gap-1.5">
-              <span className="font-mono text-[10px] tracking-wider text-muted-foreground uppercase">Quick starts</span>
               {QUICK_PROMPTS.map(item => (
                 <button
                   key={item.label}
                   type="button"
                   disabled={!canCompose || isBusy}
                   onClick={() => void handleSubmit(item.prompt)}
-                  className="rounded-md border border-border bg-surface px-2.5 py-2 text-left text-xs text-foreground transition-colors hover:border-border-strong hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-50"
+                  className="rounded-md border border-border/70 bg-surface/75 px-2.5 py-2 text-left text-xs text-foreground-muted transition-colors hover:border-border-strong hover:bg-surface-hover hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
                 >
-                  <div className="font-medium">{item.label}</div>
-                  <div className="mt-0.5 line-clamp-2 text-[11px] text-muted-foreground">{item.prompt}</div>
+                  {item.label}
                 </button>
               ))}
             </div>
@@ -1068,15 +1049,15 @@ export function ChatPane({
             onKeyDown={handleKeyDown}
             placeholder={
               !activeFilePath
-                ? "Open an article to start drafting with AI..."
+                ? "Open a file to chat..."
                 : !isRuntimeReady
-                  ? "Connect OpenCode to start chatting..."
+                  ? "Connect OpenCode to chat..."
                   : allProvidersDisabled
-                    ? "All providers disabled — enable one in Settings..."
-                    : "Ask to outline, research, or propose an edit..."
+                    ? "Enable a provider in Settings..."
+                    : "Ask about this file..."
             }
             aria-label="Article chat prompt"
-            className="block max-h-32 min-h-[2.75rem] w-full resize-y bg-transparent text-xs leading-relaxed text-foreground placeholder:text-muted-foreground/75 focus:outline-none disabled:cursor-not-allowed disabled:opacity-70"
+            className="block max-h-32 min-h-[2.75rem] w-full resize-y bg-transparent text-xs leading-relaxed text-foreground placeholder:text-foreground-subtle/50 focus:outline-none disabled:cursor-not-allowed disabled:opacity-70"
           />
 
           <div className="mt-1.5 flex items-center justify-between gap-2 border-t border-border/45 pt-1.5">
@@ -1099,7 +1080,7 @@ export function ChatPane({
             </div>
 
             <div className="flex shrink-0 items-center gap-1.5">
-              <span className="hidden font-mono text-[10px] text-muted-foreground/70 @[260px]:inline">⌘↵</span>
+              <span className="hidden font-mono text-[10px] text-foreground-subtle/55 @[260px]:inline">⌘↵</span>
               {isBusy ? (
                 <Tooltip content="Stop current turn" side="top">
                   <Button

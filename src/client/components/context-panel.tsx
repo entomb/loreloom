@@ -223,21 +223,15 @@ export function ContextPanel({
       ) : null}
 
       {!activeFilePath ? (
-        <p className="text-[11px] leading-relaxed text-muted-foreground">
-          Select an article to attach workspace folders or{" "}
-          <code className="rounded bg-muted px-1 py-0.5 font-mono text-[10px] text-foreground">.md</code> files as
-          persistent context.
-        </p>
+        <p className="text-[11px] leading-relaxed text-foreground-subtle/65">Open a file to attach reference notes.</p>
       ) : isLoading && !article ? (
-        <div className="flex items-center gap-1.5 py-1.5 text-[11px] text-muted-foreground">
+        <div className="flex items-center gap-1.5 py-1.5 text-[11px] text-foreground-subtle/65">
           <Loader2 className="size-3 animate-spin" />
-          <span>Loading context...</span>
+          <span>Loading...</span>
         </div>
       ) : attachedPaths.length === 0 ? (
         <div className="space-y-2">
-          <p className="text-[11px] leading-relaxed text-muted-foreground">
-            Attach brand voice, product specs, or research folders for this article.
-          </p>
+          <p className="text-[11px] leading-relaxed text-foreground-subtle/65">No context files attached.</p>
           <Button
             variant="secondary"
             size="xs"
@@ -246,7 +240,7 @@ export function ContextPanel({
             onClick={handleOpenPicker}
           >
             <Plus className="size-3" />
-            <span>Attach context...</span>
+            <span>Attach files</span>
           </Button>
         </div>
       ) : (
@@ -319,8 +313,8 @@ export function ContextPanel({
               <BookMarked className="size-4 text-accent-warm" />
               <span>Attach Context</span>
             </DialogTitle>
-            <DialogDescription className="mt-1">
-              Choose folders or Markdown files to include as persistent reference context for{" "}
+            <DialogDescription className="mt-1 text-foreground-subtle/75">
+              Choose folders or files to use as reference for{" "}
               <code className="rounded bg-muted px-1 py-0.5 font-mono text-[11px] text-foreground">
                 {activeFilePath}
               </code>
@@ -335,9 +329,9 @@ export function ContextPanel({
                 type="text"
                 value={searchQuery}
                 onChange={event => setSearchQuery(event.target.value)}
-                placeholder="Filter folders and .md files..."
+                placeholder="Filter files..."
                 aria-label="Filter context entries"
-                className="w-full bg-transparent text-xs text-foreground outline-none placeholder:text-muted-foreground"
+                className="w-full bg-transparent text-xs text-foreground outline-none placeholder:text-foreground-subtle/50"
               />
               {searchQuery ? (
                 <button
@@ -363,10 +357,8 @@ export function ContextPanel({
 
           <div className="max-h-72 overflow-y-auto p-2">
             {filteredEntries.length === 0 ? (
-              <div className="px-3 py-8 text-center text-xs text-muted-foreground">
-                {selectableEntries.length === 0
-                  ? "No other folders or Markdown files exist in this workspace yet."
-                  : "No matching folders or Markdown files."}
+              <div className="px-3 py-8 text-center text-xs text-foreground-subtle/65">
+                {selectableEntries.length === 0 ? "No other files in this folder." : "No matching files."}
               </div>
             ) : (
               <div className="space-y-0.5">

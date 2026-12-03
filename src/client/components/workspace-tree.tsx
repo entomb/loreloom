@@ -176,7 +176,7 @@ function InlineCreateForm({ request, onCancel, onCreateFile, onCreateFolder }: I
           }}
           placeholder={request.kind === "file" ? "launch-post.md" : "research"}
           aria-label={request.kind === "file" ? "New file name" : "New folder name"}
-          className="h-7 flex-1 rounded border border-accent-warm/60 bg-background px-2 font-mono text-xs text-foreground placeholder:text-muted-foreground focus:outline-none"
+          className="h-7 flex-1 rounded border border-accent-warm/60 bg-background px-2 font-mono text-xs text-foreground placeholder:text-foreground-subtle/50 focus:outline-none"
         />
         <Button type="submit" variant="default" size="xs">
           Add
@@ -405,9 +405,7 @@ export function WorkspaceTree({
         className="flex-1 overflow-y-auto px-1.5 py-1.5 focus:outline-none"
       >
         {items.length === 0 ? (
-          <div className="px-3 py-6 text-center text-xs text-muted-foreground">
-            No Markdown files or folders yet. Create your first note above.
-          </div>
+          <div className="px-3 py-6 text-center text-xs text-foreground-subtle/65">No files yet.</div>
         ) : (
           items.map(item => {
             const data = item.getItemData()
@@ -520,11 +518,11 @@ export function WorkspaceTree({
           onDragLeave={() => setIsRootDragOver(false)}
           onDrop={event => void handleRootDrop(event)}
           className={cn(
-            "mt-2 flex min-h-8 items-center justify-center rounded-sm border border-dashed border-transparent px-2 text-[10px] text-muted-foreground transition-colors",
+            "mt-2 flex min-h-8 items-center justify-center rounded-sm border border-dashed border-transparent px-2 text-[10px] text-foreground-subtle/65 transition-colors",
             isRootDragOver && "border-accent-warm bg-accent-warm-soft/50 text-foreground"
           )}
         >
-          {isRootDragOver ? "Drop here to move to workspace root" : null}
+          {isRootDragOver ? "Drop to move to root" : null}
         </div>
       </div>
 

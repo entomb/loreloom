@@ -214,7 +214,7 @@ export function DraftEditor({
         underline: false,
       }),
       Placeholder.configure({
-        placeholder: "Start writing in plain Markdown...",
+        placeholder: "Start writing...",
       }),
       Markdown.configure({
         indentation: { style: "space", size: 2 },
@@ -1002,7 +1002,7 @@ export function DraftEditor({
               </Tooltip>
             </>
           ) : (
-            <span className="ml-1 font-mono text-[10px] text-muted-foreground">Plain Markdown source</span>
+            <span className="ml-1 font-mono text-[10px] text-foreground-subtle/60">Markdown source</span>
           )}
         </div>
 
@@ -1079,7 +1079,7 @@ export function DraftEditor({
             }}
             placeholder="https://example.com"
             aria-label="Link URL"
-            className="h-6 min-w-0 flex-1 rounded border border-border bg-background px-2 font-mono text-xs text-foreground outline-none focus:border-ring"
+            className="h-6 min-w-0 flex-1 rounded border border-border bg-background px-2 font-mono text-xs text-foreground placeholder:text-foreground-subtle/50 outline-none focus:border-ring"
           />
           <Button type="submit" variant="default" size="xs">
             Apply
@@ -1111,9 +1111,9 @@ export function DraftEditor({
           <div className="flex min-w-0 items-center gap-2">
             <AlertTriangle className="size-4 shrink-0 text-status-warn" />
             <span className="leading-snug">
-              <strong className="font-medium">External changes detected</strong> on{" "}
+              <strong className="font-medium">File changed on disk:</strong>{" "}
               <code className="rounded bg-background/70 px-1 py-0.5 font-mono text-[11px]">{file.path}</code>. Autosave
-              is paused so your unsaved edits stay safe.
+              is paused.
             </span>
           </div>
           <div className="flex shrink-0 items-center gap-1.5">
@@ -1168,10 +1168,7 @@ export function DraftEditor({
 
             <div className="min-h-0 flex-1 overflow-y-auto px-1.5 py-1.5">
               {sectionGutter.length === 0 ? (
-                <p className="px-2 py-4 text-[11px] leading-relaxed text-muted-foreground">
-                  Add <code className="rounded bg-muted px-1 py-0.5 font-mono text-[10px]">##</code> headings or outline
-                  nodes in Blueprint to navigate sections here.
-                </p>
+                <p className="px-2 py-4 text-[11px] leading-relaxed text-foreground-subtle/65">No headings yet.</p>
               ) : (
                 <ul className="space-y-0.5">
                   {sectionGutter.map(item => {
@@ -1260,7 +1257,7 @@ export function DraftEditor({
                     className="shrink-0"
                   >
                     <Sparkles className="size-3" />
-                    <span>Ask AI about selection</span>
+                    <span>Ask AI</span>
                     <kbd className="ml-0.5 rounded border border-accent-warm/30 bg-background/60 px-1 font-mono text-[9px]">
                       ⇧⌘L
                     </kbd>
@@ -1295,8 +1292,8 @@ export function DraftEditor({
                   autoCapitalize="off"
                   autoCorrect="off"
                   aria-label={`Markdown source for ${file.path}`}
-                  placeholder="# Start writing in Markdown..."
-                  className="min-h-[60vh] w-full flex-1 resize-none bg-transparent p-4 font-mono text-[13px] leading-relaxed text-foreground outline-none"
+                  placeholder="Start writing..."
+                  className="min-h-[60vh] w-full flex-1 resize-none bg-transparent p-4 font-mono text-[13px] leading-relaxed text-foreground placeholder:text-foreground-subtle/50 outline-none"
                 />
               </div>
             </div>
@@ -1325,7 +1322,7 @@ export function DraftEditor({
                       className="inline-flex items-center gap-1.5 rounded-sm bg-accent-warm-soft px-2 py-1 text-[11px] font-medium text-accent-warm transition-colors hover:bg-accent-warm/25"
                     >
                       <Sparkles className="size-3" />
-                      <span>Ask AI / Comment</span>
+                      <span>Ask AI</span>
                       <kbd className="rounded border border-accent-warm/30 bg-background/70 px-1 font-mono text-[9px] text-accent-warm">
                         ⇧⌘L
                       </kbd>

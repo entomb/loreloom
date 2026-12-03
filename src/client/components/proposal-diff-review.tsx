@@ -230,7 +230,7 @@ export function resolveProposalTargetLabel(proposal: EditProposal, article: Arti
   if (proposal.kind === "selection") {
     const preview = proposal.originalText.trim().replace(/\s+/g, " ")
     if (!preview) {
-      return "Highlighted selection"
+      return "Selected text"
     }
     return `Selection: "${preview.length > 42 ? `${preview.slice(0, 41)}…` : preview}"`
   }
@@ -469,66 +469,67 @@ export function ProposalDiffReview({
             </div>
           ) : null}
 
-          {/* Metadata & Rationale Row */}
-          <div className="flex flex-wrap items-start justify-between gap-2 border-t border-border/70 bg-panel/35 px-3 py-2 text-xs">
-            <div className="min-w-0 flex-1 space-y-1">
-              <div className="flex flex-wrap items-center gap-1.5">
-                <Badge variant="outline" className="font-mono text-[9px] uppercase">
-                  {activeProposal.kind}
-                </Badge>
+          {/* Metadata & Full-Width Rationale Sub-Header */}
+          <div className="border-t border-border/70 bg-panel/35 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5">
+              <div className="flex min-w-0 items-center gap-2">
+                <span className="truncate font-medium text-foreground">{targetLabel}</span>
                 {isNewSection ? (
-                  <Badge variant="warm" className="font-mono text-[9px]">
+                  <Badge variant="warm" className="shrink-0 font-mono text-[10px]">
                     New section
                   </Badge>
+                ) : activeProposal.kind === "selection" ? (
+                  <Badge variant="outline" className="shrink-0 font-mono text-[10px] text-foreground-subtle">
+                    Selection
+                  </Badge>
                 ) : null}
-                <span className="truncate font-medium text-foreground">{targetLabel}</span>
               </div>
-              {activeProposal.rationale ? (
-                <p className="text-[11px] leading-relaxed text-muted-foreground">{activeProposal.rationale}</p>
-              ) : null}
+
+              <div className="flex shrink-0 items-center gap-1.5">
+                <Tooltip content="Apply edit and save a history snapshot" side="top">
+                  <Button
+                    variant="default"
+                    size="xs"
+                    disabled={isAnyProcessing}
+                    onClick={() => void onAcceptProposal(activeProposal.id)}
+                    className="bg-status-ok text-white hover:bg-status-ok/90"
+                  >
+                    {isProcessingActive ? <Loader2 className="size-3 animate-spin" /> : <Check className="size-3" />}
+                    <span>Accept</span>
+                  </Button>
+                </Tooltip>
+
+                <Tooltip content="Discard this proposal" side="top">
+                  <Button
+                    variant="outline"
+                    size="xs"
+                    disabled={isAnyProcessing}
+                    onClick={() => void onRejectProposal(activeProposal.id)}
+                  >
+                    <X className="size-3" />
+                    <span>Reject</span>
+                  </Button>
+                </Tooltip>
+
+                <Tooltip content="Ask chat to revise this edit" side="top">
+                  <Button
+                    variant="ghost"
+                    size="xs"
+                    disabled={isAnyProcessing}
+                    onClick={() => onReviseProposal(activeProposal, targetLabel)}
+                  >
+                    <MessageSquare className="size-3" />
+                    <span>Revise in chat</span>
+                  </Button>
+                </Tooltip>
+              </div>
             </div>
 
-            <div className="flex shrink-0 items-center gap-1.5">
-              <Tooltip
-                content="Apply to .md, sync Blueprint status, and record commit in .loreloom/history.git"
-                side="top"
-              >
-                <Button
-                  variant="default"
-                  size="xs"
-                  disabled={isAnyProcessing}
-                  onClick={() => void onAcceptProposal(activeProposal.id)}
-                  className="bg-status-ok text-white hover:bg-status-ok/90"
-                >
-                  {isProcessingActive ? <Loader2 className="size-3 animate-spin" /> : <Check className="size-3" />}
-                  <span>Accept</span>
-                </Button>
-              </Tooltip>
-
-              <Tooltip content="Discard proposal without touching disk or history" side="top">
-                <Button
-                  variant="outline"
-                  size="xs"
-                  disabled={isAnyProcessing}
-                  onClick={() => void onRejectProposal(activeProposal.id)}
-                >
-                  <X className="size-3" />
-                  <span>Reject</span>
-                </Button>
-              </Tooltip>
-
-              <Tooltip content="Target this edit in Chat and ask for revisions" side="top">
-                <Button
-                  variant="ghost"
-                  size="xs"
-                  disabled={isAnyProcessing}
-                  onClick={() => onReviseProposal(activeProposal, targetLabel)}
-                >
-                  <MessageSquare className="size-3" />
-                  <span>Revise in chat</span>
-                </Button>
-              </Tooltip>
-            </div>
+            {activeProposal.rationale ? (
+              <div className="mx-4 mb-3 rounded-md border border-border/50 bg-panel/60 px-3.5 py-2.5 text-xs leading-relaxed text-foreground-muted">
+                {activeProposal.rationale}
+              </div>
+            ) : null}
           </div>
 
           {/* Diff Code / Prose Canvas */}
@@ -572,11 +573,11 @@ export function ProposalDiffReview({
               </div>
             ) : (
               <div className="grid grid-cols-2 divide-x divide-border">
-                <div className="border-b border-border bg-panel/50 px-2.5 py-1 text-[10px] font-semibold text-muted-foreground uppercase">
-                  Current Draft
+                <div className="border-b border-border bg-panel/50 px-2.5 py-1 text-[10px] font-semibold text-foreground-subtle uppercase">
+                  Current
                 </div>
-                <div className="border-b border-border bg-panel/50 px-2.5 py-1 text-[10px] font-semibold text-muted-foreground uppercase">
-                  Proposed Edit
+                <div className="border-b border-border bg-panel/50 px-2.5 py-1 text-[10px] font-semibold text-foreground-subtle uppercase">
+                  Proposed
                 </div>
                 {diffData.split.map(row => (
                   <div

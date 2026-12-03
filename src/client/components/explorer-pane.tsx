@@ -88,7 +88,7 @@ export function ExplorerPane({
         <div className="flex items-center gap-0.5 text-muted-foreground/75">
           {workspace ? (
             <>
-              <Tooltip content="New Markdown File" side="bottom">
+              <Tooltip content="New file" side="bottom">
                 <Button
                   variant="ghost"
                   size="icon-sm"
@@ -99,7 +99,7 @@ export function ExplorerPane({
                 </Button>
               </Tooltip>
 
-              <Tooltip content="New Folder" side="bottom">
+              <Tooltip content="New folder" side="bottom">
                 <Button
                   variant="ghost"
                   size="icon-sm"
@@ -110,7 +110,7 @@ export function ExplorerPane({
                 </Button>
               </Tooltip>
 
-              <Tooltip content="Collapse All Folders" side="bottom">
+              <Tooltip content="Collapse folders" side="bottom">
                 <Button
                   variant="ghost"
                   size="icon-sm"
@@ -121,7 +121,7 @@ export function ExplorerPane({
                 </Button>
               </Tooltip>
 
-              <Tooltip content="Switch Workspace Folder (⌘O)" side="bottom">
+              <Tooltip content="Switch folder (⌘O)" side="bottom">
                 <Button
                   variant="ghost"
                   size="icon-sm"
@@ -166,9 +166,9 @@ export function ExplorerPane({
       {/* Tree or Empty Workspace State */}
       <div className="flex min-h-0 flex-1 flex-col">
         {isLoadingWorkspace && !workspace ? (
-          <div className="flex flex-1 items-center justify-center gap-2 text-xs text-muted-foreground">
+          <div className="flex flex-1 items-center justify-center gap-2 text-xs text-foreground-subtle/65">
             <Loader2 className="size-3.5 animate-spin" />
-            <span>Loading workspace...</span>
+            <span>Loading...</span>
           </div>
         ) : workspace ? (
           <WorkspaceTree
@@ -189,20 +189,17 @@ export function ExplorerPane({
         ) : (
           <div className="flex-1 overflow-y-auto p-3">
             <div className="rounded-md border border-dashed border-border-strong bg-background/50 p-3.5">
-              <div className="mb-2 flex items-center gap-2 text-xs font-medium text-foreground">
+              <div className="mb-1.5 flex items-center gap-2 text-xs font-medium text-foreground-muted">
                 <FolderOpen className="size-3.5 text-accent-warm" />
                 <span>No folder open</span>
               </div>
-              <p className="text-xs leading-relaxed text-muted-foreground">
-                Open any local folder of plain{" "}
-                <code className="rounded bg-muted px-1 py-0.5 font-mono text-[11px] text-foreground">.md</code> files.
-                Loreloom keeps studio metadata inside{" "}
-                <code className="rounded bg-muted px-1 py-0.5 font-mono text-[11px] text-foreground">.loreloom/</code>.
+              <p className="text-xs leading-relaxed text-foreground-subtle/65">
+                Open a folder of Markdown files to get started.
               </p>
               <div className="mt-3">
                 <Button variant="default" size="sm" className="w-full" onClick={onOpenWorkspacePicker}>
                   <FolderOpen className="size-3.5" />
-                  <span>Open Workspace Folder</span>
+                  <span>Open folder</span>
                 </Button>
               </div>
             </div>

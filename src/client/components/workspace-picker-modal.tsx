@@ -157,9 +157,9 @@ function WorkspacePickerBody({
           type="text"
           value={pathInput}
           onChange={event => setPathInput(event.target.value)}
-          placeholder="/path/to/your/writing-folder"
+          placeholder="/path/to/folder"
           aria-label="Workspace directory path"
-          className="h-8 flex-1 rounded-md border border-border-strong bg-background px-2.5 font-mono text-xs text-foreground placeholder:text-muted-foreground focus:border-accent-warm focus:outline-none"
+          className="h-8 flex-1 rounded-md border border-border-strong bg-background px-2.5 font-mono text-xs text-foreground placeholder:text-foreground-subtle/50 focus:border-accent-warm focus:outline-none"
         />
         {showOsFolderPicker ? (
           <Button
@@ -247,9 +247,9 @@ function WorkspacePickerBody({
 
         <div className="max-h-56 overflow-y-auto p-1">
           {isBrowsing ? (
-            <div className="flex items-center justify-center gap-2 py-8 text-xs text-muted-foreground">
+            <div className="flex items-center justify-center gap-2 py-8 text-xs text-foreground-subtle/65">
               <Loader2 className="size-3.5 animate-spin" />
-              <span>Scanning folders...</span>
+              <span>Loading folders...</span>
             </div>
           ) : browseData && browseData.directories.length > 0 ? (
             <ul className="space-y-0.5">
@@ -301,7 +301,7 @@ function WorkspacePickerBody({
               })}
             </ul>
           ) : (
-            <div className="py-8 text-center text-xs text-muted-foreground">No visible subfolders here.</div>
+            <div className="py-8 text-center text-xs text-foreground-subtle/65">No subfolders here.</div>
           )}
         </div>
       </div>
@@ -372,10 +372,8 @@ export function WorkspacePickerModal({
             <FolderOpen className="size-4 shrink-0 text-accent-warm" />
             <div className="min-w-0">
               <DialogTitle className="text-sm font-semibold">Open Workspace Folder</DialogTitle>
-              <DialogDescription className="text-[11px]">
-                Choose any local folder of Markdown files. Loreloom initializes{" "}
-                <code className="font-mono text-[10px] text-foreground">.loreloom/</code> without altering your{" "}
-                <code className="font-mono text-[10px] text-foreground">.md</code> files.
+              <DialogDescription className="text-[11px] text-foreground-subtle/75">
+                Choose a local folder of Markdown files.
               </DialogDescription>
             </div>
           </div>

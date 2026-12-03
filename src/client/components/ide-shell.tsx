@@ -898,7 +898,7 @@ export function IdeShell() {
       const action: ChatUserAction = {
         kind: "smooth-transitions",
         label: "Smooth transitions",
-        subject: "Polish flow between adjacent sections",
+        subject: "Smooth section transitions",
       }
       try {
         await handleSendAgentMessage(buildSmoothTransitionsPrompt(orderedNodes), { kind: "article" }, action)
@@ -1235,11 +1235,11 @@ export function IdeShell() {
             <button
               type="button"
               onClick={() => openCommandPalette("files")}
-              className="hidden h-7 w-72 items-center justify-between rounded-md border border-border/60 bg-background/55 px-2.5 text-xs text-muted-foreground/85 transition-colors hover:border-border-strong hover:bg-background/80 hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring md:flex"
+              className="hidden h-7 w-72 items-center justify-between rounded-md border border-border/60 bg-background/55 px-2.5 text-xs text-foreground-subtle/70 transition-colors hover:border-border-strong hover:bg-background/80 hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring md:flex"
             >
               <span className="flex items-center gap-1.5">
                 <CommandIcon className="size-3" />
-                <span>Go to file or command...</span>
+                <span>Search files or commands...</span>
               </span>
               <span className="flex items-center gap-1">
                 <kbd className="rounded border border-border/60 bg-muted/80 px-1 py-0.5 font-mono text-[10px]">⌘P</kbd>
@@ -1618,7 +1618,7 @@ export function IdeShell() {
               {activeFile ? (
                 <>
                   <span className="hidden text-border-strong md:inline">|</span>
-                  <Tooltip content="Toggle isolated Git History (⌘H)" side="top">
+                  <Tooltip content="Article History (⌘H)" side="top">
                     <button
                       type="button"
                       onClick={toggleHistory}
@@ -1653,11 +1653,7 @@ export function IdeShell() {
               ) : null}
 
               <Tooltip
-                content={
-                  allProvidersDisabled
-                    ? "All providers disabled — open AI & Providers Settings"
-                    : "Focus AI Writing Assistant (⌘J)"
-                }
+                content={allProvidersDisabled ? "All providers disabled — open Settings" : "Focus Chat (⌘J)"}
                 side="top"
               >
                 <button
@@ -1757,11 +1753,11 @@ export function IdeShell() {
         >
           <DialogContent className="max-w-md p-5" aria-label="Unsaved changes confirmation">
             <DialogTitle className="text-sm font-semibold text-foreground">Save changes before closing?</DialogTitle>
-            <DialogDescription className="mt-1.5 text-xs leading-relaxed text-muted-foreground">
+            <DialogDescription className="mt-1.5 text-xs leading-relaxed text-foreground-subtle/75">
               <span className="font-mono text-foreground">
                 {activeFile ? getBasename(activeFile.path) : "This file"}
               </span>{" "}
-              has unsaved edits that haven&apos;t finished syncing to disk.
+              has unsaved changes.
             </DialogDescription>
 
             <div className="mt-5 flex items-center justify-end gap-2">

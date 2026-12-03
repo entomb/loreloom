@@ -363,9 +363,7 @@ export function SkillsSettingsSection({
         <div className="flex items-baseline justify-between gap-2">
           <div>
             <h3 className="text-xs font-semibold text-foreground">Active &amp; Installed Skills</h3>
-            <p className="mt-0.5 text-[11px] text-muted-foreground">
-              Enabled skills guide the writing assistant on every turn. Disabled skills never enter agent context.
-            </p>
+            <p className="mt-0.5 text-[11px] text-foreground-subtle/75">Enabled skills apply to every chat turn.</p>
           </div>
           <div className="flex shrink-0 items-center gap-2">
             <span className="font-mono text-[11px] text-muted-foreground">{activeSkillsCount} active</span>
@@ -398,10 +396,8 @@ export function SkillsSettingsSection({
             ))}
           </div>
         ) : (
-          <div className="rounded-md border border-dashed border-border bg-panel/30 px-3.5 py-3 text-[11px] text-muted-foreground">
-            {isLoading
-              ? "Scanning installed and workspace skills..."
-              : "No Loreloom-installed or workspace skills yet. Install a writing skill from skills.sh below or enable a local skill."}
+          <div className="rounded-md border border-dashed border-border bg-panel/30 px-3.5 py-3 text-[11px] text-foreground-subtle/70">
+            {isLoading ? "Loading skills..." : "No installed or workspace skills yet."}
           </div>
         )}
 
@@ -423,9 +419,7 @@ export function SkillsSettingsSection({
               />
               <div className="min-w-0">
                 <div className="truncate text-xs font-medium text-foreground">Local Auto-Discovered Skills</div>
-                <div className="truncate text-[11px] text-muted-foreground">
-                  Off by default — enable only the writing skills you want
-                </div>
+                <div className="truncate text-[11px] text-foreground-subtle/75">Off by default.</div>
               </div>
             </div>
             <span className="shrink-0 font-mono text-[11px] text-muted-foreground">{localSummary}</span>
@@ -441,14 +435,14 @@ export function SkillsSettingsSection({
                       type="text"
                       value={localSearch}
                       onChange={event => setLocalSearch(event.target.value)}
-                      placeholder="Filter local skills by name, description, or source..."
+                      placeholder="Filter local skills..."
                       aria-label="Filter local skills"
-                      className="h-8 w-full rounded-md border border-border bg-background pr-3 pl-8 text-xs text-foreground placeholder:text-muted-foreground outline-none focus:border-ring"
+                      className="h-8 w-full rounded-md border border-border bg-background pr-3 pl-8 text-xs text-foreground placeholder:text-foreground-subtle/50 outline-none focus:border-ring"
                     />
                   </div>
 
                   {filteredLocalSkills.length === 0 ? (
-                    <div className="py-4 text-center text-[11px] text-muted-foreground">
+                    <div className="py-4 text-center text-[11px] text-foreground-subtle/70">
                       No local skills match &ldquo;{localSearch}&rdquo;.
                     </div>
                   ) : (
@@ -485,8 +479,8 @@ export function SkillsSettingsSection({
       <section className="space-y-3 border-t border-border/80 pt-5">
         <div>
           <h3 className="text-xs font-semibold text-foreground">Discover on skills.sh</h3>
-          <p className="mt-0.5 text-[11px] text-muted-foreground">
-            Search open writing skills and install them cleanly into Loreloom without altering your other tools.
+          <p className="mt-0.5 text-[11px] text-foreground-subtle/75">
+            Search and install writing skills into Loreloom.
           </p>
         </div>
 
@@ -497,9 +491,9 @@ export function SkillsSettingsSection({
               type="text"
               value={catalogInput}
               onChange={event => setCatalogInput(event.target.value)}
-              placeholder="Search skills.sh (e.g. anti ai, copywriting, editorial)..."
+              placeholder="Search skills.sh..."
               aria-label="Search skills.sh"
-              className="h-8 w-full rounded-md border border-border bg-background pr-3 pl-8 text-xs text-foreground placeholder:text-muted-foreground outline-none focus:border-ring"
+              className="h-8 w-full rounded-md border border-border bg-background pr-3 pl-8 text-xs text-foreground placeholder:text-foreground-subtle/50 outline-none focus:border-ring"
             />
           </div>
           <Button type="submit" variant="outline" size="sm" disabled={isSearching || !catalogInput.trim()}>
@@ -622,8 +616,8 @@ export function SkillsSettingsSection({
             })}
           </div>
         ) : searchQuery.trim() && !searchError ? (
-          <div className="rounded-md border border-dashed border-border bg-panel/30 px-3.5 py-4 text-center text-[11px] text-muted-foreground">
-            No skills found on skills.sh for &ldquo;{searchQuery.trim()}&rdquo;.
+          <div className="rounded-md border border-dashed border-border bg-panel/30 px-3.5 py-4 text-center text-[11px] text-foreground-subtle/70">
+            No skills found for &ldquo;{searchQuery.trim()}&rdquo;.
           </div>
         ) : null}
       </section>

@@ -73,97 +73,97 @@ const KEYBOARD_SHORTCUTS: readonly ShortcutItem[] = [
   {
     category: "Navigation & Files",
     action: "Command Palette",
-    description: "Search commands, views, export tools, and themes",
+    description: "Search commands, files, and themes",
     keys: ["⌘K"],
   },
   {
     category: "Navigation & Files",
     action: "Quick Open File",
-    description: "Fuzzy jump to any Markdown file or open tab",
+    description: "Jump to any file or open tab",
     keys: ["⌘P"],
   },
   {
     category: "Navigation & Files",
     action: "Search in Workspace",
-    description: "Full-text literal search across workspace Markdown files",
+    description: "Search text across workspace files",
     keys: ["⇧⌘F"],
   },
   {
     category: "Navigation & Files",
     action: "Open Workspace Folder",
-    description: "Open or switch local Markdown folder",
+    description: "Open or switch local folder",
     keys: ["⌘O"],
   },
   {
     category: "Navigation & Files",
-    action: "Open Settings & Theme Studio",
-    description: "Configure themes, typography, autosave, and AI providers",
+    action: "Open Settings",
+    description: "Open themes, editor, and AI settings",
     keys: ["⌘,"],
   },
   {
     category: "Navigation & Files",
     action: "Close Active Tab",
-    description: "Close the currently active article tab",
+    description: "Close the current tab",
     keys: ["⌘W"],
   },
   {
     category: "Views & Layout",
     action: "Switch to Blueprint View",
-    description: "Focus the hierarchical section outline tree",
+    description: "Show section outline",
     keys: ["⌘1"],
   },
   {
     category: "Views & Layout",
     action: "Switch to Split View",
-    description: "Inspect Blueprint and Draft side by side",
+    description: "Show outline and draft side by side",
     keys: ["⌘2"],
   },
   {
     category: "Views & Layout",
     action: "Switch to Draft View",
-    description: "Focus the TipTap Rich / Source Markdown editor",
+    description: "Show Markdown editor",
     keys: ["⌘3"],
   },
   {
     category: "Views & Layout",
     action: "Toggle Left Sidebar",
-    description: "Collapse or expand Explorer / Search pane",
+    description: "Show or hide Explorer / Search",
     keys: ["⌘B"],
   },
   {
     category: "Views & Layout",
-    action: "Toggle AI Chat Panel",
-    description: "Collapse or expand the Article Chat sidebar",
+    action: "Toggle Chat Panel",
+    description: "Show or hide Chat",
     keys: ["⌘J"],
   },
   {
     category: "Views & Layout",
     action: "Toggle Article History",
-    description: "Open isolated Git snapshots, diffs, and restore drawer",
+    description: "Open file history and diffs",
     keys: ["⌘H"],
   },
   {
     category: "Views & Layout",
     action: "Zen Focus Mode",
-    description: "Hide chrome and sidebars for distraction-free drafting",
+    description: "Hide sidebars for focus",
     keys: ["⇧⌘Z"],
   },
   {
     category: "Writing & AI",
-    action: "Save Draft to Disk",
-    description: "Write active Markdown file immediately (auto-checkpoints when enabled)",
+    action: "Save Draft",
+    description: "Save the current file to disk",
     keys: ["⌘S"],
   },
   {
     category: "Writing & AI",
     action: "Ask AI About Selection",
-    description: "Attach the highlighted passage in Draft directly to Chat",
+    description: "Send selected text to Chat",
     keys: ["⇧⌘L"],
   },
   {
     category: "Writing & AI",
     action: "Send Chat Message",
-    description: "Submit your prompt in the AI Chat composer",
+    description: "Send message in Chat",
     keys: ["⌘Enter"],
   },
 ]
@@ -177,31 +177,31 @@ const NAV_ITEMS: ReadonlyArray<{
   {
     id: "appearance",
     label: "Appearance",
-    subtitle: `${THEME_DEFINITIONS.length} IDE themes, fonts & reading width`,
+    subtitle: `${THEME_DEFINITIONS.length} themes, fonts, and width`,
     icon: Palette,
   },
   {
     id: "editor",
     label: "Editor & Workflow",
-    subtitle: "Autosave, default views & checkpoints",
+    subtitle: "Autosave, views, and checkpoints",
     icon: SlidersHorizontal,
   },
   {
     id: "ai",
     label: "AI & Providers",
-    subtitle: "Providers, default model & OpenCode runtime",
+    subtitle: "Providers, default model, and OpenCode",
     icon: Sparkles,
   },
   {
     id: "skills",
     label: "Skills",
-    subtitle: "Writing skills, local discovery & skills.sh",
+    subtitle: "Installed and local writing skills",
     icon: BookOpen,
   },
   {
     id: "shortcuts",
     label: "Keyboard Shortcuts",
-    subtitle: "Complete studio hotkey reference",
+    subtitle: "Studio hotkeys",
     icon: Keyboard,
   },
 ]
@@ -244,8 +244,8 @@ const PROSE_WIDTH_OPTIONS: ReadonlyArray<{ id: ProseWidth; label: string; detail
 ]
 
 const DENSITY_OPTIONS: ReadonlyArray<{ id: UiDensity; label: string; detail: string }> = [
-  { id: "comfortable", label: "Comfortable", detail: "Balanced studio padding" },
-  { id: "compact", label: "Compact", detail: "Tighter IDE chrome" },
+  { id: "comfortable", label: "Comfortable", detail: "Standard spacing" },
+  { id: "compact", label: "Compact", detail: "Tighter spacing" },
 ]
 
 const AUTOSAVE_DELAY_OPTIONS: ReadonlyArray<{ value: AutosaveDelayMs; label: string }> = [
@@ -343,7 +343,7 @@ function ToggleSwitch({
     <div className="flex items-center justify-between gap-4 rounded-md border border-border bg-panel/45 px-3.5 py-2.5">
       <div className="min-w-0">
         <div className="text-xs font-medium text-foreground">{label}</div>
-        <p className="mt-0.5 text-[11px] leading-snug text-muted-foreground">{description}</p>
+        <p className="mt-0.5 text-[11px] leading-snug text-foreground-subtle/75">{description}</p>
       </div>
       <SwitchControl checked={checked} onCheckedChange={onCheckedChange} ariaLabel={label} disabled={disabled} />
     </div>
@@ -807,7 +807,7 @@ function SettingsModalBody({
             </span>
             <div className="min-w-0">
               <div className="text-xs font-semibold text-foreground">Studio Settings</div>
-              <div className="font-mono text-[10px] text-muted-foreground">⌘, to toggle</div>
+              <div className="font-mono text-[10px] text-foreground-subtle/70">⌘, to toggle</div>
             </div>
           </div>
 
@@ -875,7 +875,7 @@ function SettingsModalBody({
         <header className="flex shrink-0 items-center justify-between gap-3 border-b border-border px-5 py-3.5">
           <div className="min-w-0">
             <h2 className="text-sm font-semibold text-foreground">{activeNavMeta?.label}</h2>
-            <p className="text-[11px] text-muted-foreground">{activeNavMeta?.subtitle}</p>
+            <p className="text-[11px] text-foreground-subtle/75">{activeNavMeta?.subtitle}</p>
           </div>
           <div className="flex shrink-0 items-center gap-2">
             {isSaving ? (
@@ -923,9 +923,7 @@ function SettingsModalBody({
                 <div className="flex items-center justify-between gap-2">
                   <div>
                     <h3 className="text-xs font-semibold text-foreground">Color Theme</h3>
-                    <p className="text-[11px] text-muted-foreground">
-                      Loreloom Editorial presets and authentic upstream VS Code palettes — click to preview live.
-                    </p>
+                    <p className="text-[11px] text-foreground-subtle/75">Click a theme to apply.</p>
                   </div>
                   <Badge variant="muted" className="shrink-0 font-mono text-[10px]">
                     {filteredThemes.length === THEME_DEFINITIONS.length
@@ -978,7 +976,7 @@ function SettingsModalBody({
                       onChange={event => setThemeSearch(event.target.value)}
                       placeholder="Search themes..."
                       aria-label="Search color themes"
-                      className="h-7 w-full rounded-md border border-border bg-panel/70 pr-7 pl-7.5 text-xs text-foreground placeholder:text-muted-foreground focus:border-accent-warm/70 focus:outline-none focus:ring-1 focus:ring-ring"
+                      className="h-7 w-full rounded-md border border-border bg-panel/70 pr-7 pl-7.5 text-xs text-foreground placeholder:text-foreground-subtle/50 focus:border-accent-warm/70 focus:outline-none focus:ring-1 focus:ring-ring"
                     />
                     {themeSearch ? (
                       <button
@@ -1006,7 +1004,7 @@ function SettingsModalBody({
                   </div>
                 ) : (
                   <div className="flex flex-col items-center justify-center gap-2 rounded-lg border border-dashed border-border bg-panel/30 py-8 text-center">
-                    <p className="text-xs text-muted-foreground">No color themes match &ldquo;{themeSearch}&rdquo;.</p>
+                    <p className="text-xs text-foreground-subtle/70">No themes match &ldquo;{themeSearch}&rdquo;.</p>
                     <Button
                       variant="outline"
                       size="xs"
@@ -1055,9 +1053,7 @@ function SettingsModalBody({
                 <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-border bg-panel/45 px-3.5 py-2.5">
                   <div>
                     <div className="text-xs font-medium text-foreground">Editor Font Size</div>
-                    <p className="text-[11px] text-muted-foreground">
-                      Applied live to the Draft prose editor (14px–20px).
-                    </p>
+                    <p className="text-[11px] text-foreground-subtle/75">Draft editor size (14px–20px).</p>
                   </div>
                   <div className="flex items-center gap-2">
                     <Button
@@ -1157,7 +1153,7 @@ function SettingsModalBody({
                   checked={settings.editor.showSourceLineNumbers}
                   onCheckedChange={next => void onUpdateSettings({ editor: { showSourceLineNumbers: next } })}
                   label="Show Source Mode Line Numbers"
-                  description="Display a synchronized line-number gutter when editing raw Markdown source."
+                  description="Show line numbers in Source mode."
                 />
               </section>
             </div>
@@ -1171,8 +1167,8 @@ function SettingsModalBody({
                 <ToggleSwitch
                   checked={settings.editor.autosaveEnabled}
                   onCheckedChange={next => void onUpdateSettings({ editor: { autosaveEnabled: next } })}
-                  label="Enable Debounced Autosave"
-                  description="Automatically persist Markdown edits after a brief pause in typing."
+                  label="Autosave"
+                  description="Save edits automatically after you pause typing."
                 />
 
                 <div
@@ -1183,9 +1179,7 @@ function SettingsModalBody({
                 >
                   <div>
                     <div className="text-xs font-medium text-foreground">Autosave Delay</div>
-                    <p className="text-[11px] text-muted-foreground">
-                      Wait time after your last keystroke before saving to disk.
-                    </p>
+                    <p className="text-[11px] text-foreground-subtle/75">Wait time before saving.</p>
                   </div>
                   <div className="flex items-center gap-1 rounded-md border border-border bg-panel p-0.5">
                     {AUTOSAVE_DELAY_OPTIONS.map(option => {
@@ -1215,7 +1209,7 @@ function SettingsModalBody({
                   checked={settings.editor.autoCheckpointOnSave}
                   onCheckedChange={next => void onUpdateSettings({ editor: { autoCheckpointOnSave: next } })}
                   label="Auto-Checkpoint on Manual Save"
-                  description="Create an isolated Git snapshot in .loreloom/history.git whenever you save with ⌘S or Save."
+                  description="Save a history snapshot on manual save (⌘S)."
                 />
               </section>
 
@@ -1225,8 +1219,8 @@ function SettingsModalBody({
                 <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-border bg-panel/45 px-3.5 py-2.5">
                   <div>
                     <div className="text-xs font-medium text-foreground">Default Center View</div>
-                    <p className="text-[11px] text-muted-foreground">
-                      Initial view when opening Loreloom (switch anytime with ⌘1, ⌘2, ⌘3).
+                    <p className="text-[11px] text-foreground-subtle/75">
+                      View shown on startup (switch with ⌘1, ⌘2, ⌘3).
                     </p>
                   </div>
                   <div className="flex items-center gap-1 rounded-md border border-border bg-panel p-0.5">
@@ -1255,9 +1249,7 @@ function SettingsModalBody({
                 <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-border bg-panel/45 px-3.5 py-2.5">
                   <div>
                     <div className="text-xs font-medium text-foreground">Default Diff Review Layout</div>
-                    <p className="text-[11px] text-muted-foreground">
-                      How pending AI edit proposals open inside the diff review panel.
-                    </p>
+                    <p className="text-[11px] text-foreground-subtle/75">Default layout for pending diffs.</p>
                   </div>
                   <div className="flex items-center gap-1 rounded-md border border-border bg-panel p-0.5">
                     {DIFF_LAYOUT_OPTIONS.map(option => {
@@ -1330,8 +1322,8 @@ function SettingsModalBody({
                 <div className="flex items-baseline justify-between gap-2">
                   <div>
                     <h3 className="text-xs font-semibold text-foreground">Providers</h3>
-                    <p className="mt-0.5 text-[11px] text-muted-foreground">
-                      Enable or disable providers shown in Loreloom. API keys remain in OpenCode.
+                    <p className="mt-0.5 text-[11px] text-foreground-subtle/75">
+                      Choose which providers appear in Loreloom. API keys stay in OpenCode.
                     </p>
                   </div>
                   {discoveredProviders.length > 0 ? (
@@ -1373,18 +1365,18 @@ function SettingsModalBody({
                     })}
                   </div>
                 ) : (
-                  <div className="rounded-md border border-dashed border-border bg-panel/30 px-3.5 py-3 text-[11px] text-muted-foreground">
-                    No providers discovered yet. Authenticate a provider via{" "}
+                  <div className="rounded-md border border-dashed border-border bg-panel/30 px-3.5 py-3 text-[11px] text-foreground-subtle/75">
+                    No providers found. Run{" "}
                     <code className="rounded bg-muted px-1 py-0.5 font-mono text-[10px] text-foreground">
                       opencode auth login
-                    </code>{" "}
-                    and click <strong className="font-medium text-foreground">Reconnect</strong>.
+                    </code>
+                    , then click <strong className="font-medium text-foreground">Reconnect</strong>.
                   </div>
                 )}
 
                 {allProvidersDisabled ? (
-                  <p className="px-1 text-[11px] text-muted-foreground">
-                    All providers are disabled. Enable at least one provider to use AI chat.
+                  <p className="px-1 text-[11px] text-foreground-subtle/75">
+                    All providers are disabled. Enable at least one to use chat.
                   </p>
                 ) : null}
               </section>
@@ -1395,9 +1387,7 @@ function SettingsModalBody({
                   <label htmlFor="settings-default-model" className="text-xs font-medium text-foreground">
                     Default Model
                   </label>
-                  <p className="mt-0.5 text-[11px] text-muted-foreground">
-                    Used for new chat sessions when no model is chosen.
-                  </p>
+                  <p className="mt-0.5 text-[11px] text-foreground-subtle/75">Used for new chat sessions.</p>
                 </div>
                 <select
                   id="settings-default-model"
@@ -1441,8 +1431,8 @@ function SettingsModalBody({
                   onToggle={() => setPinnedDisclosureOpen(open => !open)}
                 >
                   <div className="space-y-2.5">
-                    <p className="text-[11px] text-muted-foreground">
-                      Pin frequently used models to keep them at the top of the chat model picker.
+                    <p className="text-[11px] text-foreground-subtle/75">
+                      Keep favorite models at the top of the model picker.
                     </p>
 
                     {visiblePinnedModels.length > 0 ? (
@@ -1484,15 +1474,15 @@ function SettingsModalBody({
                             type="text"
                             value={modelSearch}
                             onChange={event => setModelSearch(event.target.value)}
-                            placeholder="Search enabled models to pin or unpin..."
+                            placeholder="Filter models..."
                             aria-label="Filter models to pin"
-                            className="h-8 w-full rounded-md border border-border bg-background pr-3 pl-8 text-xs text-foreground placeholder:text-muted-foreground outline-none focus:border-ring"
+                            className="h-8 w-full rounded-md border border-border bg-background pr-3 pl-8 text-xs text-foreground placeholder:text-foreground-subtle/50 outline-none focus:border-ring"
                           />
                         </div>
 
                         <div className="max-h-44 divide-y divide-border/50 overflow-y-auto rounded-md border border-border bg-background/50">
                           {filteredModels.length === 0 ? (
-                            <div className="px-3 py-4 text-center text-[11px] text-muted-foreground">
+                            <div className="px-3 py-4 text-center text-[11px] text-foreground-subtle/70">
                               No models match &ldquo;{modelSearch}&rdquo;.
                             </div>
                           ) : (
@@ -1535,10 +1525,10 @@ function SettingsModalBody({
                         </div>
                       </div>
                     ) : (
-                      <p className="text-[11px] text-muted-foreground">
+                      <p className="text-[11px] text-foreground-subtle/70">
                         {allProvidersDisabled
-                          ? "Enable a provider above to browse and pin models."
-                          : "Connect OpenCode to browse and pin available models."}
+                          ? "Enable a provider above to browse models."
+                          : "Connect OpenCode to browse models."}
                       </p>
                     )}
                   </div>
@@ -1553,8 +1543,8 @@ function SettingsModalBody({
                 >
                   <div className="space-y-2">
                     <div className="flex items-center justify-between gap-2">
-                      <label htmlFor="settings-system-instructions" className="text-[11px] text-muted-foreground">
-                        Appended to the editorial system prompt on every article chat turn.
+                      <label htmlFor="settings-system-instructions" className="text-[11px] text-foreground-subtle/75">
+                        Added to every chat turn.
                       </label>
                       {instructionsDirty ? (
                         <Button variant="secondary" size="xs" onClick={() => void handleSaveInstructions()}>
@@ -1577,8 +1567,8 @@ function SettingsModalBody({
                           void handleSaveInstructions()
                         }
                       }}
-                      placeholder="e.g., Favor crisp active verbs, concrete technical examples, and concise paragraphs. Avoid filler transitions."
-                      className="w-full resize-y rounded-md border border-border bg-background p-2.5 text-xs leading-relaxed text-foreground placeholder:text-muted-foreground outline-none focus:border-ring"
+                      placeholder="Optional style notes for the assistant..."
+                      className="w-full resize-y rounded-md border border-border bg-background p-2.5 text-xs leading-relaxed text-foreground placeholder:text-foreground-subtle/50 outline-none focus:border-ring"
                     />
                   </div>
                 </SettingsDisclosure>
@@ -1631,7 +1621,7 @@ function SettingsModalBody({
                             })
                           }
                           placeholder="/usr/local/bin/opencode (optional)"
-                          className="h-8 w-full rounded-md border border-border bg-background px-2.5 font-mono text-[11px] text-foreground placeholder:text-muted-foreground/70 outline-none focus:border-ring"
+                          className="h-8 w-full rounded-md border border-border bg-background px-2.5 font-mono text-[11px] text-foreground placeholder:text-foreground-subtle/50 outline-none focus:border-ring"
                         />
                       </div>
 
@@ -1653,7 +1643,7 @@ function SettingsModalBody({
                             })
                           }
                           placeholder="http://127.0.0.1:4096 (optional)"
-                          className="h-8 w-full rounded-md border border-border bg-background px-2.5 font-mono text-[11px] text-foreground placeholder:text-muted-foreground/70 outline-none focus:border-ring"
+                          className="h-8 w-full rounded-md border border-border bg-background px-2.5 font-mono text-[11px] text-foreground placeholder:text-foreground-subtle/50 outline-none focus:border-ring"
                         />
                       </div>
                     </div>
@@ -1692,15 +1682,15 @@ function SettingsModalBody({
                   type="text"
                   value={shortcutSearch}
                   onChange={event => setShortcutSearch(event.target.value)}
-                  placeholder="Filter keyboard shortcuts by action or key..."
+                  placeholder="Filter shortcuts..."
                   aria-label="Filter keyboard shortcuts"
-                  className="h-8 w-full rounded-md border border-border bg-background pr-3 pl-8 text-xs text-foreground placeholder:text-muted-foreground outline-none focus:border-ring"
+                  className="h-8 w-full rounded-md border border-border bg-background pr-3 pl-8 text-xs text-foreground placeholder:text-foreground-subtle/50 outline-none focus:border-ring"
                 />
               </div>
 
               {shortcutsByCategory.length === 0 ? (
-                <div className="py-10 text-center text-xs text-muted-foreground">
-                  No keyboard shortcuts match &ldquo;{shortcutSearch}&rdquo;.
+                <div className="py-10 text-center text-xs text-foreground-subtle/70">
+                  No shortcuts match &ldquo;{shortcutSearch}&rdquo;.
                 </div>
               ) : (
                 <div className="space-y-4">
@@ -1717,7 +1707,7 @@ function SettingsModalBody({
                           >
                             <div className="min-w-0">
                               <div className="text-xs font-medium text-foreground">{item.action}</div>
-                              <div className="text-[11px] text-muted-foreground">{item.description}</div>
+                              <div className="text-[11px] text-foreground-subtle/75">{item.description}</div>
                             </div>
                             <div className="flex shrink-0 items-center gap-1">
                               {item.keys.map(key => (
@@ -1737,7 +1727,7 @@ function SettingsModalBody({
                 </div>
               )}
 
-              <p className="text-[11px] text-muted-foreground">
+              <p className="text-[11px] text-foreground-subtle/70">
                 On Windows and Linux, use{" "}
                 <kbd className="rounded border border-border bg-muted px-1 font-mono text-[10px]">Ctrl</kbd> in place of{" "}
                 <kbd className="rounded border border-border bg-muted px-1 font-mono text-[10px]">⌘</kbd>.

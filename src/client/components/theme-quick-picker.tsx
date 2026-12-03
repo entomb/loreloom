@@ -5,7 +5,7 @@ import { Check, Palette, Search, X } from "lucide-react"
 import type { ThemeId } from "@shared/domain-types"
 import { Tooltip } from "@/components/ui/tooltip"
 import type { ThemeDefinition } from "@/lib/themes"
-import { DARK_THEMES, LIGHT_THEMES, THEME_DEFINITIONS } from "@/lib/themes"
+import { DARK_THEMES, LIGHT_THEMES } from "@/lib/themes"
 import { cn } from "@/lib/utils"
 
 export interface ThemeQuickPickerProps {
@@ -129,9 +129,9 @@ export function ThemeQuickPicker({
                 value={query}
                 onChange={event => setQuery(event.target.value)}
                 onKeyDown={handleKeyDown}
-                placeholder={`Search ${THEME_DEFINITIONS.length} themes...`}
+                placeholder="Search themes..."
                 aria-label="Filter themes"
-                className="h-6 w-full bg-transparent text-xs text-foreground placeholder:text-muted-foreground focus:outline-none"
+                className="h-6 w-full bg-transparent text-xs text-foreground placeholder:text-foreground-subtle/50 focus:outline-none"
               />
               {query ? (
                 <button
@@ -148,7 +148,7 @@ export function ThemeQuickPicker({
             {/* Scrollable Dark / Light Grouped List */}
             <div className="max-h-72 overflow-y-auto p-1">
               {totalMatches === 0 ? (
-                <div className="py-6 text-center text-xs text-muted-foreground">No matching themes.</div>
+                <div className="py-6 text-center text-xs text-foreground-subtle/65">No matching themes.</div>
               ) : (
                 <>
                   {filteredDark.length > 0 ? (

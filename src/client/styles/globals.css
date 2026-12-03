@@ -319,8 +319,8 @@
   float: left;
   height: 0;
   pointer-events: none;
-  color: var(--muted-foreground);
-  opacity: 0.7;
+  color: var(--foreground-subtle);
+  opacity: 0.5;
 }
 
 .loreloom-editor .tiptap strong {

@@ -323,8 +323,8 @@ export function ModelPicker({
             {open && allProvidersDisabled ? (
               <div className="flex flex-col items-center gap-2.5 bg-surface px-4 py-6 text-center text-foreground">
                 <p className="text-xs font-medium text-foreground">All providers disabled</p>
-                <p className="text-[11px] leading-relaxed text-muted-foreground">
-                  All providers disabled — enable one in Settings
+                <p className="text-[11px] leading-relaxed text-foreground-subtle/75">
+                  Enable a provider in Settings to use chat.
                 </p>
                 <button
                   type="button"
@@ -347,9 +347,9 @@ export function ModelPicker({
                     autoFocus
                     value={search}
                     onValueChange={setSearch}
-                    placeholder="Search models, IDs, or providers..."
+                    placeholder="Search models..."
                     aria-label="Search OpenCode models"
-                    className="h-9 w-full bg-transparent text-xs text-foreground placeholder:text-muted-foreground focus:outline-none"
+                    className="h-9 w-full bg-transparent text-xs text-foreground placeholder:text-foreground-subtle/50 focus:outline-none"
                   />
                   {search ? (
                     <button
@@ -367,8 +367,8 @@ export function ModelPicker({
 
                 {/* Grouped Model List */}
                 <Command.List className="max-h-[min(18rem,calc(100vh-11rem))] overflow-y-auto p-1.5">
-                  <Command.Empty className="py-8 text-center text-xs text-muted-foreground">
-                    No matching models found.
+                  <Command.Empty className="py-8 text-center text-xs text-foreground-subtle/65">
+                    No matching models.
                   </Command.Empty>
 
                   {pinnedModelOptions.length > 0 ? (
