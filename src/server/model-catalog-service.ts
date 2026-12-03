@@ -461,6 +461,9 @@ export function inferModelFamilyGroup(model: {
   if (/\bminimax\b|minimax[-_.\s]/i.test(primarySignals)) {
     return "MiniMax"
   }
+  if (/(?:^|[\s/_-])(?:hunyuan|hy(?:$|[-_.\s\d]))/i.test(primarySignals)) {
+    return "HY"
+  }
 
   // Fallback to provider hint only when model text carries no recognizable family token.
   const providerLower = model.providerID?.trim().toLowerCase() ?? ""
@@ -482,6 +485,9 @@ export function inferModelFamilyGroup(model: {
   if (providerLower === "mistral" || providerLower === "mistralai") {
     return "Mistral"
   }
+  if (providerLower === "hunyuan") {
+    return "HY"
+  }
 
   return "Other"
 }
@@ -501,9 +507,9 @@ function extractVersionTuple(model: Pick<AgentModelOption, "modelID" | "name">):
       // Drop parameter sizes and context windows such as 70b, 1.5b, 128k, 1m.
       .replace(/\b\d+(?:\.\d+)?[bmkt]\b/g, "")
 
-    // Match dotted versions (`4.5`, `2.0`), dashed versions (`4-5`, `3-5`), or single version ints (`o3`, `qwen3`).
+    // Match dotted versions (`4.5`, `2.0`), dashed versions (`4-5`, `3-5`), or single version ints (`o3`, `qwen3`, `hy4`).
     const match =
-      /(?:^|[^a-z])(?:v|gpt[-_\s]?|claude[-_\s]?(?:sonnet|opus|haiku)?[-_\s]?|gemini[-_\s]?|qwen|llama[-_\s]?|grok[-_\s]?|glm[-_\s]?|o)(\d+(?:[.-]\d+)*)/.exec(
+      /(?:^|[^a-z])(?:v|gpt[-_\s]?|claude[-_\s]?(?:sonnet|opus|haiku)?[-_\s]?|gemini[-_\s]?|qwen|llama[-_\s]?|grok[-_\s]?|glm[-_\s]?|hy[-_\s]?|kimi[-_\s]?k?|minimax[-_\s]?m?|o)(\d+(?:[.-]\d+)*)/.exec(
         cleaned
       ) ?? /\b(\d+(?:[.-]\d+)*)\b/.exec(cleaned)
 

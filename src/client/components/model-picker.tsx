@@ -22,12 +22,26 @@ export interface ModelPickerProps {
   onOpenAiSettings: () => void
 }
 
-type GroupByMode = "family" | "provider"
-type FilterChip = "all" | "free" | "reasoning"
+export type ModelFilterChip = "all" | "free" | "flash"
 
 const MAX_RECOMMENDED_MODELS = 6
-const MAJOR_FAMILY_ORDER = ["Claude", "GPT", "Gemini", "DeepSeek", "Qwen", "Llama", "Grok", "Mistral"] as const
+const MAJOR_FAMILY_ORDER = [
+  "Claude",
+  "GPT",
+  "Gemini",
+  "DeepSeek",
+  "Qwen",
+  "GLM",
+  "Kimi",
+  "MiniMax",
+  "HY",
+  "Llama",
+  "Grok",
+  "Mistral",
+] as const
 const MAJOR_FAMILY_RANK = new Map<string, number>(MAJOR_FAMILY_ORDER.map((family, idx) => [family, idx]))
+const SPOTLIGHT_FRONTIER_FAMILIES = new Set(["HY", "MiniMax", "Kimi", "GLM"])
+const EXCLUDED_RECOMMENDED_PATTERN = /\bfable\b|\bastra\b/i
 
 const ITEM_CLASS =
   "group/item flex cursor-pointer items-center justify-between gap-2 rounded-md px-2 py-1.5 text-xs text-foreground outline-none transition-colors data-[selected=true]:bg-surface-hover"
@@ -39,9 +53,55 @@ function encodeModelKey(model: AgentModelRef): string {
   return `${model.providerID}::${model.modelID}`
 }
 
-function isFlashModel(model: Pick<AgentModelOption, "modelID" | "name">): boolean {
+export function isFlashModel(model: Pick<AgentModelOption, "modelID" | "name">): boolean {
   const haystack = `${model.modelID} ${model.name}`.toLowerCase()
   return haystack.includes("flash")
+}
+
+export function filterPickerModels(
+  models: readonly AgentModelOption[],
+  filterChip: ModelFilterChip,
+  isSearching: boolean
+): AgentModelOption[] {
+  return models.filter(model => {
+    if (!isSearching && (model.status === "deprecated" || model.supportsTools === false)) {
+      return false
+    }
+    if (filterChip === "free" && !model.free) {
+      return false
+    }
+    if (filterChip === "flash" && !isFlashModel(model)) {
+      return false
+    }
+    return true
+  })
+}
+
+function isExcludedFromRecommended(model: Pick<AgentModelOption, "modelID" | "name" | "rawFamily">): boolean {
+  return (
+    EXCLUDED_RECOMMENDED_PATTERN.test(model.modelID) ||
+    EXCLUDED_RECOMMENDED_PATTERN.test(model.name) ||
+    (typeof model.rawFamily === "string" && EXCLUDED_RECOMMENDED_PATTERN.test(model.rawFamily))
+  )
+}
+
+function findNewestSpotlightModel(eligible: readonly AgentModelOption[]): AgentModelOption | null {
+  let best: AgentModelOption | null = null
+  for (const candidate of eligible) {
+    if (!SPOTLIGHT_FRONTIER_FAMILIES.has(candidate.family || "Other")) {
+      continue
+    }
+    if (!best) {
+      best = candidate
+      continue
+    }
+    const candidateDate = candidate.releaseDate ?? null
+    const bestDate = best.releaseDate ?? null
+    if (candidateDate && (!bestDate || candidateDate > bestDate)) {
+      best = candidate
+    }
+  }
+  return best
 }
 
 function formatReleaseHint(releaseDate?: string | null): string | null {
@@ -61,13 +121,18 @@ function getNormalizedModelBaseKey(model: AgentModelOption): string {
   return `${model.family ?? "Other"}::${base.replace(/(\d)\.(\d)/g, "$1-$2")}`
 }
 
-function selectRecommendedModels(
+/**
+ * Selects up to `MAX_RECOMMENDED_MODELS` balanced recommendations across frontier families,
+ * excluding internal `fable`/`astra` aliases and ensuring at least one slot from `HY`/`MiniMax`/`Kimi`/`GLM`.
+ */
+export function selectRecommendedModels(
   models: readonly AgentModelOption[],
-  excludedKeys: ReadonlySet<string>
+  excludedKeys: ReadonlySet<string> = new Set()
 ): AgentModelOption[] {
   const eligible = models.filter(
     item =>
       !excludedKeys.has(encodeModelKey(item)) &&
+      !isExcludedFromRecommended(item) &&
       item.status !== "deprecated" &&
       item.supportsTools !== false &&
       item.status !== "alpha"
@@ -148,12 +213,25 @@ function selectRecommendedModels(
     }
   }
 
+  // Guarantee at least one slot for the newest eligible HY/MiniMax/Kimi/GLM model when available.
+  const hasSpotlightModel = picked.some(item => SPOTLIGHT_FRONTIER_FAMILIES.has(item.family || "Other"))
+  if (!hasSpotlightModel) {
+    const spotlightModel = findNewestSpotlightModel(eligible)
+    if (spotlightModel) {
+      if (picked.length < MAX_RECOMMENDED_MODELS) {
+        picked.push(spotlightModel)
+      } else {
+        picked[picked.length - 1] = spotlightModel
+      }
+    }
+  }
+
   return picked
 }
 
 interface ModelRowProps {
   model: AgentModelOption
-  valuePrefix: "pinned" | "recent" | "recommended" | "family" | "provider"
+  valuePrefix: "pinned" | "recent" | "recommended" | "family"
   isSelected: boolean
   isPinned: boolean
   showProviderName?: boolean
@@ -269,7 +347,7 @@ function ModelOptionRow({
 
 /**
  * Searchable, keyboard-navigable `cmdk` popover for selecting an OpenCode provider/model,
- * organized by Pinned, Recent, Recommended, and Family/Provider groups with quick filters.
+ * organized by Pinned, Recent, Recommended, and Family groups with quick filters.
  */
 export function ModelPicker({
   models,
@@ -289,8 +367,7 @@ export function ModelPicker({
 }: ModelPickerProps) {
   const [open, setOpen] = useState(false)
   const [search, setSearch] = useState("")
-  const [groupBy, setGroupBy] = useState<GroupByMode>("family")
-  const [filterChip, setFilterChip] = useState<FilterChip>("all")
+  const [filterChip, setFilterChip] = useState<ModelFilterChip>("all")
 
   const disabledProviderSet = useMemo(
     () => new Set(disabledProviders.map(id => id.trim().toLowerCase()).filter(Boolean)),
@@ -305,19 +382,7 @@ export function ModelPicker({
   const isSearching = search.trim().length > 0
 
   const filteredModels = useMemo(
-    () =>
-      enabledModels.filter(model => {
-        if (!isSearching && (model.status === "deprecated" || model.supportsTools === false)) {
-          return false
-        }
-        if (filterChip === "free" && !model.free) {
-          return false
-        }
-        if (filterChip === "reasoning" && !model.reasoning) {
-          return false
-        }
-        return true
-      }),
+    () => filterPickerModels(enabledModels, filterChip, isSearching),
     [enabledModels, filterChip, isSearching]
   )
 
@@ -424,24 +489,6 @@ export function ModelPicker({
     })
   }, [filteredModels])
 
-  const providerGroups = useMemo(() => {
-    const groups = new Map<string, { id: string; label: string; items: AgentModelOption[] }>()
-    for (const model of filteredModels) {
-      const existing = groups.get(model.providerID)
-      if (existing) {
-        existing.items.push(model)
-      } else {
-        groups.set(model.providerID, {
-          id: model.providerID,
-          label: model.providerName,
-          items: [model],
-        })
-      }
-    }
-    return [...groups.values()].toSorted((a, b) => a.label.localeCompare(b.label, undefined, { sensitivity: "base" }))
-  }, [filteredModels])
-
-  const catalogGroups = groupBy === "family" ? familyGroups : providerGroups
   const isTriggerDisabled = disabled || !isRuntimeReady || (models.length === 0 && !allProvidersDisabled)
   const activeIsFlash = activeModelOption ? isFlashModel(activeModelOption) : false
 
@@ -604,14 +651,14 @@ export function ModelPicker({
                   )}
                 </div>
 
-                {/* Compact Group & Filter Bar */}
+                {/* Compact Filter Bar */}
                 <div className="flex items-center justify-between gap-2 border-b border-border/70 bg-panel/45 px-2.5 py-1.5">
                   <div role="group" aria-label="Filter models" className="flex items-center gap-1">
                     {(
                       [
                         { id: "all", label: "All" },
                         { id: "free", label: "Free" },
-                        { id: "reasoning", label: "Reasoning" },
+                        { id: "flash", label: "Flash" },
                       ] as const
                     ).map(chip => {
                       const active = filterChip === chip.id
@@ -630,36 +677,6 @@ export function ModelPicker({
                           )}
                         >
                           {chip.label}
-                        </button>
-                      )
-                    })}
-                  </div>
-
-                  <div
-                    role="group"
-                    aria-label="Group models by"
-                    className="flex items-center rounded border border-border/70 bg-surface p-0.5"
-                  >
-                    {(
-                      [
-                        { id: "family", label: "Family" },
-                        { id: "provider", label: "Provider" },
-                      ] as const
-                    ).map(mode => {
-                      const active = groupBy === mode.id
-                      return (
-                        <button
-                          key={mode.id}
-                          type="button"
-                          aria-pressed={active}
-                          onMouseDown={event => event.preventDefault()}
-                          onClick={() => setGroupBy(mode.id)}
-                          className={cn(
-                            "rounded-sm px-1.5 py-0.5 text-[10px] font-medium transition-colors",
-                            active ? "bg-surface-hover text-foreground" : "text-muted-foreground hover:text-foreground"
-                          )}
-                        >
-                          {mode.label}
                         </button>
                       )
                     })}
@@ -777,12 +794,11 @@ export function ModelPicker({
                     </Command.Group>
                   ) : null}
 
-                  {catalogGroups.map(group => {
+                  {familyGroups.map(group => {
                     const freeCount = group.items.filter(item => item.free).length
-                    const valuePrefix = groupBy === "family" ? "family" : "provider"
                     return (
                       <Command.Group
-                        key={`${valuePrefix}::${group.id}`}
+                        key={`family::${group.id}`}
                         heading={
                           <span className="flex items-center justify-between gap-2">
                             <span className="truncate">{group.label}</span>
@@ -798,12 +814,12 @@ export function ModelPicker({
                           const key = encodeModelKey(model)
                           return (
                             <ModelOptionRow
-                              key={`${valuePrefix}::${key}`}
+                              key={`family::${key}`}
                               model={model}
-                              valuePrefix={valuePrefix}
+                              valuePrefix="family"
                               isSelected={key === selectedKey}
                               isPinned={pinnedKeySet.has(key)}
-                              showProviderName={groupBy === "family"}
+                              showProviderName
                               onSelect={() => handleSelect(model)}
                               onTogglePin={() =>
                                 onTogglePinModel({ providerID: model.providerID, modelID: model.modelID })

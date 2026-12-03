@@ -244,7 +244,40 @@ describe("ModelCatalogService, inferModelFamilyGroup, and compareModelsNewestFir
     expect(inferModelFamilyGroup({ modelID: "meta-llama/llama-3.3-70b", name: "Llama 3.3 70B" })).toBe("Llama")
     expect(inferModelFamilyGroup({ modelID: "x-ai/grok-3", name: "Grok 3" })).toBe("Grok")
     expect(inferModelFamilyGroup({ modelID: "mistralai/codestral-latest", name: "Codestral" })).toBe("Mistral")
+    expect(
+      inferModelFamilyGroup({
+        modelID: "hy4-flash-free",
+        name: "HY 4 Flash",
+        rawFamily: "hy-flash-free",
+        providerID: "opencode",
+      })
+    ).toBe("HY")
+    expect(
+      inferModelFamilyGroup({
+        modelID: "hy3-free",
+        name: "HY 3",
+        rawFamily: "hy-free",
+        providerID: "opencode",
+      })
+    ).toBe("HY")
+    expect(inferModelFamilyGroup({ modelID: "tencent/hunyuan-turbos", name: "Hunyuan TurboS" })).toBe("HY")
+    expect(inferModelFamilyGroup({ modelID: "openrouter/hybrid-1", name: "Hybrid 1" })).toBe("Other")
     expect(inferModelFamilyGroup({ modelID: "custom-writer-v1", name: "Custom Writer" })).toBe("Other")
+  })
+
+  it("sorts hy4 ahead of hy3 when releaseDate is absent", () => {
+    const base = {
+      providerID: "opencode",
+      providerName: "OpenCode",
+      free: true,
+      releaseDate: null,
+      status: "active" as const,
+    }
+    const sorted = [
+      { ...base, modelID: "hy3-free", name: "HY 3" },
+      { ...base, modelID: "hy4-flash-free", name: "HY 4 Flash" },
+    ].toSorted(compareModelsNewestFirst)
+    expect(sorted.map(item => item.modelID)).toEqual(["hy4-flash-free", "hy3-free"])
   })
 
   it("sorts models newest-first: active/beta/alpha before deprecated, releaseDate desc, numeric version desc, name asc", () => {
