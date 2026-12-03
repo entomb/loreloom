@@ -1,4 +1,12 @@
-import type { EditorFontFamily, ProseWidth, StudioSettings, ThemeId } from "@shared/domain-types"
+import type { StudioSettings, ThemeId } from "@shared/domain-types"
+import {
+  clampEditorFontSize,
+  DEFAULT_THEME_ID,
+  EDITOR_FONT_CSS,
+  isValidThemeId,
+  PROSE_WIDTH_CSS,
+  THEME_VARS_CACHE_STORAGE_KEY,
+} from "@shared/settings-schema"
 import type { ShikiThemeId } from "@/lib/shiki-palettes"
 import { SHIKI_WORKBENCH_PALETTES } from "@/lib/shiki-palettes"
 import type { ResolvedThemeTokens, ShikiThemeMapOptions } from "@/lib/shiki-theme-mapper"
@@ -29,11 +37,15 @@ export interface ThemeDefinition {
   swatches: ThemeSwatchPalette
 }
 
-export const DEFAULT_THEME_ID: ThemeId = "nord"
-
-export const SETTINGS_CACHE_STORAGE_KEY = "loreloom-settings-cache"
-export const THEME_VARS_CACHE_STORAGE_KEY = "loreloom-theme-vars-cache"
-export const LEGACY_THEME_STORAGE_KEY = "loreloom-theme"
+export {
+  DEFAULT_STUDIO_SETTINGS,
+  DEFAULT_THEME_ID,
+  EDITOR_FONT_CSS,
+  LEGACY_THEME_STORAGE_KEY,
+  PROSE_WIDTH_CSS,
+  SETTINGS_CACHE_STORAGE_KEY,
+  THEME_VARS_CACHE_STORAGE_KEY,
+} from "@shared/settings-schema"
 
 /** Curated Editorial light signature palette (Loreloom Light: crisp linen paper with deep indigo ink, terracotta & sage). */
 const LORELOOM_LIGHT_TOKENS: ResolvedThemeTokens = {
@@ -360,56 +372,12 @@ export const THEME_BY_ID: Record<ThemeId, ThemeDefinition> = Object.fromEntries(
 export const DARK_THEMES: readonly ThemeDefinition[] = THEME_DEFINITIONS.filter(theme => theme.mode === "dark")
 export const LIGHT_THEMES: readonly ThemeDefinition[] = THEME_DEFINITIONS.filter(theme => theme.mode === "light")
 
-export const PROSE_WIDTH_CSS: Record<ProseWidth, string> = {
-  narrow: "64ch",
-  comfortable: "72ch",
-  wide: "88ch",
-  full: "100%",
-}
-
-export const EDITOR_FONT_CSS: Record<EditorFontFamily, string> = {
-  serif: "var(--font-serif)",
-  sans: "var(--font-sans)",
-  mono: "var(--font-mono)",
-}
-
-export const DEFAULT_STUDIO_SETTINGS: StudioSettings = {
-  theme: DEFAULT_THEME_ID,
-  editor: {
-    fontFamily: "serif",
-    fontSize: 16,
-    proseWidth: "comfortable",
-    uiDensity: "comfortable",
-    showSourceLineNumbers: true,
-    autosaveEnabled: true,
-    autosaveDelayMs: 1200,
-    defaultView: "blueprint",
-    defaultDiffLayout: "unified",
-    autoCheckpointOnSave: false,
-  },
-  agent: {
-    defaultModel: null,
-    pinnedModels: [],
-    recentModels: [],
-    disabledProviders: [],
-    enabledSkillIds: [],
-    customSystemInstructions: "",
-    opencodeBinaryOverride: "",
-    opencodeUrlOverride: "",
-  },
-  updates: {
-    checkOnStartup: true,
-    includePrereleases: false,
-    dismissedVersion: null,
-  },
-}
-
 /** Type guard verifying that an arbitrary string is a supported curated Loreloom ThemeId. */
 export function isThemeId(value: unknown): value is ThemeId {
-  return typeof value === "string" && Object.hasOwn(THEME_BY_ID, value)
+  return isValidThemeId(value)
 }
 
-/** Returns metadata and resolved CSS tokens for a ThemeId, falling back safely to Obsidian. */
+/** Returns metadata and resolved CSS tokens for a ThemeId, falling back safely to Nord. */
 export function getThemeDefinition(themeId: ThemeId): ThemeDefinition {
   return THEME_BY_ID[themeId] ?? THEME_BY_ID[DEFAULT_THEME_ID]
 }
@@ -453,7 +421,7 @@ export function applyStudioTheme(themeId: ThemeId, root: HTMLElement = document.
 /** Applies active theme, appearance mode, UI density, and editor CSS variables to `document.documentElement`. */
 export function applyStudioSettingsToDocument(settings: StudioSettings): void {
   const root = document.documentElement
-  const clampedFontSize = Math.max(14, Math.min(20, Math.round(settings.editor.fontSize)))
+  const clampedFontSize = clampEditorFontSize(settings.editor.fontSize)
 
   applyStudioTheme(settings.theme, root)
   root.dataset.density = settings.editor.uiDensity

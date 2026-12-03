@@ -6,97 +6,35 @@ import type {
   SseSettingsUpdatedPayload,
 } from "@shared/api-contracts"
 import type { StudioSettings, StudioSettingsPatch, ThemeId } from "@shared/domain-types"
+import {
+  DEFAULT_LIGHT_THEME_ID,
+  DEFAULT_STUDIO_SETTINGS,
+  DEFAULT_THEME_ID,
+  LEGACY_THEME_STORAGE_KEY,
+  mergeStudioSettings,
+  parseSettingsPatch,
+  resolveLegacyThemeId,
+  SETTINGS_CACHE_STORAGE_KEY,
+} from "@shared/settings-schema"
 import { loreloomApi } from "@/lib/api"
 import type { ThemeAppearanceMode } from "@/lib/themes"
-import {
-  applyStudioSettingsToDocument,
-  DEFAULT_STUDIO_SETTINGS,
-  getThemeDefinition,
-  isThemeId,
-  LEGACY_THEME_STORAGE_KEY,
-  SETTINGS_CACHE_STORAGE_KEY,
-} from "@/lib/themes"
-
-function mergeClientSettings(base: StudioSettings, patch: StudioSettingsPatch): StudioSettings {
-  return {
-    theme: patch.theme ?? base.theme,
-    editor: {
-      ...base.editor,
-      ...patch.editor,
-    },
-    agent: {
-      ...base.agent,
-      ...patch.agent,
-      defaultModel:
-        patch.agent?.defaultModel !== undefined
-          ? patch.agent.defaultModel
-            ? { ...patch.agent.defaultModel }
-            : null
-          : base.agent.defaultModel,
-      pinnedModels:
-        patch.agent?.pinnedModels !== undefined && Array.isArray(patch.agent.pinnedModels)
-          ? patch.agent.pinnedModels.map(item => ({ ...item }))
-          : base.agent.pinnedModels,
-      recentModels:
-        patch.agent?.recentModels !== undefined && Array.isArray(patch.agent.recentModels)
-          ? patch.agent.recentModels.map(item => ({ ...item }))
-          : base.agent.recentModels,
-      disabledProviders:
-        patch.agent?.disabledProviders !== undefined && Array.isArray(patch.agent.disabledProviders)
-          ? patch.agent.disabledProviders
-              .filter((item): item is string => typeof item === "string")
-              .map(item => item.trim().toLowerCase())
-              .filter(Boolean)
-          : base.agent.disabledProviders,
-      enabledSkillIds:
-        patch.agent?.enabledSkillIds !== undefined && Array.isArray(patch.agent.enabledSkillIds)
-          ? [
-              ...new Set(
-                patch.agent.enabledSkillIds
-                  .filter((item): item is string => typeof item === "string")
-                  .map(item => item.trim())
-                  .filter(Boolean)
-              ),
-            ]
-          : base.agent.enabledSkillIds,
-    },
-    updates: {
-      checkOnStartup:
-        typeof patch.updates?.checkOnStartup === "boolean" ? patch.updates.checkOnStartup : base.updates.checkOnStartup,
-      includePrereleases:
-        typeof patch.updates?.includePrereleases === "boolean"
-          ? patch.updates.includePrereleases
-          : base.updates.includePrereleases,
-      dismissedVersion:
-        patch.updates?.dismissedVersion !== undefined
-          ? typeof patch.updates.dismissedVersion === "string" && patch.updates.dismissedVersion.trim().length > 0
-            ? patch.updates.dismissedVersion.trim().replace(/^v/i, "")
-            : null
-          : base.updates.dismissedVersion,
-    },
-  }
-}
+import { applyStudioSettingsToDocument, getThemeDefinition } from "@/lib/themes"
 
 function readCachedSettings(): StudioSettings {
   try {
     const raw = window.localStorage.getItem(SETTINGS_CACHE_STORAGE_KEY)
     if (raw) {
-      const parsed = JSON.parse(raw) as Partial<StudioSettings>
-      const theme: ThemeId = isThemeId(parsed.theme) ? parsed.theme : DEFAULT_STUDIO_SETTINGS.theme
-      return mergeClientSettings(DEFAULT_STUDIO_SETTINGS, {
-        theme,
-        editor: parsed.editor,
-        agent: parsed.agent,
-        updates: parsed.updates,
-      })
+      const parsed = JSON.parse(raw) as unknown
+      return mergeStudioSettings(
+        DEFAULT_STUDIO_SETTINGS,
+        parseSettingsPatch(parsed, { strict: false, scope: "global" })
+      )
     }
 
     const legacy = window.localStorage.getItem(LEGACY_THEME_STORAGE_KEY)
-    if (legacy === "light") {
-      return { ...DEFAULT_STUDIO_SETTINGS, theme: "warm-paper" }
-    }
-    if (isThemeId(legacy)) {
-      return { ...DEFAULT_STUDIO_SETTINGS, theme: legacy }
+    const resolvedLegacy = resolveLegacyThemeId(legacy)
+    if (resolvedLegacy) {
+      return mergeStudioSettings(DEFAULT_STUDIO_SETTINGS, { theme: resolvedLegacy })
     }
   } catch {
     // Fall back to factory defaults when localStorage is restricted.
@@ -224,7 +162,8 @@ export function useSettings(options: UseSettingsOptions = {}): SettingsControlle
     async (patch: StudioSettingsPatch, scope?: SettingsScope): Promise<SettingsResponse | null> => {
       const seq = ++mutationSeqRef.current
       const previous = settingsRef.current
-      const optimistic = mergeClientSettings(previous, patch)
+      const sanitizedPatch = parseSettingsPatch(patch, { strict: false, scope: scope ?? "global" })
+      const optimistic = mergeStudioSettings(previous, sanitizedPatch)
 
       settingsRef.current = optimistic
       setSettings(optimistic)
@@ -290,7 +229,7 @@ export function useSettings(options: UseSettingsOptions = {}): SettingsControlle
 
   const toggleThemeMode = useCallback(async (): Promise<void> => {
     const currentDef = getThemeDefinition(settingsRef.current.theme)
-    const nextTheme: ThemeId = currentDef.mode === "dark" ? "loreloom-light" : "nord"
+    const nextTheme: ThemeId = currentDef.mode === "dark" ? DEFAULT_LIGHT_THEME_ID : DEFAULT_THEME_ID
     await updateSettings({ theme: nextTheme })
   }, [updateSettings])
 

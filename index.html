@@ -13,55 +13,29 @@
     />
     <script>
       ;(function () {
-        var LIGHT_THEMES = {
-          "loreloom-light": true,
-          "warm-paper": true,
-          "catppuccin-latte": true,
-          "rose-pine-dawn": true,
-          "github-light": true,
-          "solarized-light": true,
-          "gruvbox-light-medium": true,
-          "everforest-light": true,
+        var BOOT = __LORELOOM_BOOT_THEME_CONFIG__
+        var LIGHT_THEMES = {}
+        var VALID_THEMES = {}
+        for (var li = 0; li < BOOT.lightThemes.length; li += 1) {
+          LIGHT_THEMES[BOOT.lightThemes[li]] = true
         }
-        var VALID_THEMES = {
-          "loreloom-light": true,
-          obsidian: true,
-          "warm-paper": true,
-          "catppuccin-mocha": true,
-          "catppuccin-macchiato": true,
-          "catppuccin-frappe": true,
-          "tokyo-night": true,
-          nord: true,
-          dracula: true,
-          "rose-pine": true,
-          "rose-pine-moon": true,
-          "gruvbox-dark-medium": true,
-          "one-dark-pro": true,
-          "github-dark": true,
-          "solarized-dark": true,
-          "kanagawa-wave": true,
-          "everforest-dark": true,
-          vesper: true,
-          "catppuccin-latte": true,
-          "rose-pine-dawn": true,
-          "github-light": true,
-          "solarized-light": true,
-          "gruvbox-light-medium": true,
-          "everforest-light": true,
+        for (var vi = 0; vi < BOOT.validThemes.length; vi += 1) {
+          VALID_THEMES[BOOT.validThemes[vi]] = true
         }
-        var FONT_MAP = { serif: "var(--font-serif)", sans: "var(--font-sans)", mono: "var(--font-mono)" }
-        var WIDTH_MAP = { narrow: "64ch", comfortable: "72ch", wide: "88ch", full: "100%" }
+        var FONT_MAP = BOOT.fontMap
+        var WIDTH_MAP = BOOT.widthMap
+        var DEFAULT_THEME = BOOT.defaultTheme
+        var DEFAULT_MODE = LIGHT_THEMES[DEFAULT_THEME] ? "light" : "dark"
 
         try {
           var root = document.documentElement
-          var prefersLight = window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches
-          var theme = prefersLight ? "loreloom-light" : "nord"
-          var density = "comfortable"
-          var fontFamily = "serif"
-          var fontSize = 16
-          var proseWidth = "comfortable"
+          var theme = DEFAULT_THEME
+          var density = BOOT.defaults.density
+          var fontFamily = BOOT.defaults.fontFamily
+          var fontSize = BOOT.defaults.fontSize
+          var proseWidth = BOOT.defaults.proseWidth
 
-          var cachedRaw = localStorage.getItem("loreloom-settings-cache")
+          var cachedRaw = localStorage.getItem(BOOT.storageKeys.settingsCache)
           if (cachedRaw) {
             var cached = JSON.parse(cachedRaw)
             if (cached && VALID_THEMES[cached.theme]) {
@@ -75,17 +49,20 @@
                 fontFamily = cached.editor.fontFamily
               }
               if (typeof cached.editor.fontSize === "number" && isFinite(cached.editor.fontSize)) {
-                fontSize = Math.max(14, Math.min(20, Math.round(cached.editor.fontSize)))
+                fontSize = Math.max(
+                  BOOT.defaults.minFontSize,
+                  Math.min(BOOT.defaults.maxFontSize, Math.round(cached.editor.fontSize))
+                )
               }
               if (WIDTH_MAP[cached.editor.proseWidth]) {
                 proseWidth = cached.editor.proseWidth
               }
             }
           } else {
-            var legacy = localStorage.getItem("loreloom-theme")
-            if (legacy === "light") {
-              theme = "loreloom-light"
-            } else if (VALID_THEMES[legacy]) {
+            var legacy = localStorage.getItem(BOOT.storageKeys.legacyTheme)
+            if (legacy && BOOT.legacyThemeAliases[legacy]) {
+              theme = BOOT.legacyThemeAliases[legacy]
+            } else if (legacy && VALID_THEMES[legacy]) {
               theme = legacy
             }
           }
@@ -98,7 +75,7 @@
           root.style.colorScheme = mode
 
           // Rehydrate cached resolved theme CSS custom properties synchronously for zero-flash startup.
-          var varsRaw = localStorage.getItem("loreloom-theme-vars-cache")
+          var varsRaw = localStorage.getItem(BOOT.storageKeys.themeVarsCache)
           if (varsRaw) {
             var varsCache = JSON.parse(varsRaw)
             if (varsCache && varsCache.theme === theme && varsCache.vars && typeof varsCache.vars === "object") {
@@ -117,9 +94,9 @@
           root.style.setProperty("--editor-font-size", fontSize + "px")
           root.style.setProperty("--editor-prose-max-width", WIDTH_MAP[proseWidth])
         } catch (_err) {
-          document.documentElement.classList.add("dark")
-          document.documentElement.dataset.theme = "obsidian"
-          document.documentElement.dataset.mode = "dark"
+          document.documentElement.classList.toggle("dark", DEFAULT_MODE === "dark")
+          document.documentElement.dataset.theme = DEFAULT_THEME
+          document.documentElement.dataset.mode = DEFAULT_MODE
         }
       })()
     </script>

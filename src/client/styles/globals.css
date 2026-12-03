@@ -3,54 +3,54 @@
 @custom-variant dark (&:is(.dark *, [data-mode="dark"] *));
 
 /*
- * Fallback semantic tokens (Warm Paper light on :root, Obsidian dark on .dark).
+ * Fallback semantic tokens (Loreloom Light on :root, Nord dark on .dark).
  * Active theme palettes — including all curated @shikijs/themes upstream VS Code
  * workbench themes — are applied dynamically to document.documentElement by
  * applyStudioTheme() and cached in localStorage for zero-flash startup.
  */
 :root,
-[data-theme="warm-paper"] {
+[data-theme="loreloom-light"] {
   color-scheme: light;
-  --chrome-rail: #e7e4dc;
-  --chrome-titlebar: #ece9e2;
-  --chrome-tabs: #eeece5;
-  --panel: #f2f0ea;
-  --background: #faf9f6;
+  --chrome-rail: #e6dfd4;
+  --chrome-titlebar: #ede7dd;
+  --chrome-tabs: #f0ebe2;
+  --panel: #f2ede4;
+  --background: #fbf9f5;
   --surface: #ffffff;
   --surface-elevated: #ffffff;
-  --surface-hover: #ebe8e0;
-  --foreground: #18181b;
-  --foreground-muted: #666560;
-  --foreground-subtle: #7c7b75;
-  --muted: #eceae4;
-  --muted-foreground: #666560;
-  --border: #e2dfd7;
-  --border-strong: #d0ccc0;
-  --primary: #18181b;
-  --primary-foreground: #faf9f6;
-  --secondary: #eae7df;
-  --secondary-foreground: #27272a;
-  --accent: #e8e4da;
-  --accent-foreground: #18181b;
-  --accent-warm: #a86c1c;
+  --surface-hover: #ede7dc;
+  --foreground: #1d2436;
+  --foreground-muted: #556078;
+  --foreground-subtle: #727d94;
+  --muted: #eee9e0;
+  --muted-foreground: #556078;
+  --border: #dcd4c8;
+  --border-strong: #c4baa9;
+  --primary: #1d2436;
+  --primary-foreground: #fbf9f5;
+  --secondary: #ebe5da;
+  --secondary-foreground: #1d2436;
+  --accent: #e7e1d6;
+  --accent-foreground: #1d2436;
+  --accent-warm: #cf4e2b;
   --accent-warm-fg: #ffffff;
-  --accent-warm-soft: rgba(168, 108, 28, 0.12);
-  --destructive: #c43d34;
+  --accent-warm-soft: rgba(207, 78, 43, 0.13);
+  --destructive: #c43e33;
   --destructive-foreground: #ffffff;
-  --ring: #a86c1c;
-  --status-ok: #2f855a;
-  --status-warn: #b7791f;
-  --status-error: #c53030;
-  --diff-add-bg: rgba(47, 133, 90, 0.11);
-  --diff-add-highlight: rgba(47, 133, 90, 0.24);
-  --diff-remove-bg: rgba(197, 48, 48, 0.1);
-  --diff-remove-highlight: rgba(197, 48, 48, 0.22);
-  --code-bg: #f0ede5;
-  --selection-bg: rgba(168, 108, 28, 0.22);
-  --scrollbar-thumb: rgba(102, 101, 96, 0.28);
-  --scrollbar-thumb-hover: rgba(102, 101, 96, 0.48);
-  --shadow-card: 0 1px 2px rgba(24, 24, 27, 0.045);
-  --shadow-elevated: 0 4px 12px -2px rgba(24, 24, 27, 0.09), 0 1px 2px rgba(24, 24, 27, 0.05);
+  --ring: #cf4e2b;
+  --status-ok: #2f8f63;
+  --status-warn: #c98512;
+  --status-error: #c43e33;
+  --diff-add-bg: rgba(47, 143, 99, 0.12);
+  --diff-add-highlight: rgba(47, 143, 99, 0.25);
+  --diff-remove-bg: rgba(196, 62, 51, 0.12);
+  --diff-remove-highlight: rgba(196, 62, 51, 0.25);
+  --code-bg: #f2ede4;
+  --selection-bg: rgba(207, 78, 43, 0.22);
+  --scrollbar-thumb: rgba(29, 36, 54, 0.2);
+  --scrollbar-thumb-hover: rgba(29, 36, 54, 0.38);
+  --shadow-card: 0 1px 2px rgba(29, 36, 54, 0.06);
+  --shadow-elevated: 0 6px 16px -4px rgba(29, 36, 54, 0.12), 0 1px 3px rgba(29, 36, 54, 0.06);
   --radius: 0.4rem;
   --editor-font-family: var(--font-serif);
   --editor-font-size: 16px;
@@ -58,47 +58,47 @@
 }
 
 .dark,
-[data-theme="obsidian"] {
+[data-theme="nord"] {
   color-scheme: dark;
-  --chrome-rail: #09090c;
-  --chrome-titlebar: #0d0d11;
-  --chrome-tabs: #14141b;
-  --panel: #111116;
-  --background: #18181f;
-  --surface: #21212a;
-  --surface-elevated: #282833;
-  --surface-hover: #292934;
-  --foreground: #ededef;
-  --foreground-muted: #8f8f9b;
-  --foreground-subtle: #72727e;
-  --muted: #1b1b23;
-  --muted-foreground: #8f8f9b;
-  --border: #2a2a35;
-  --border-strong: #3c3c4b;
-  --primary: #ededef;
-  --primary-foreground: #111113;
-  --secondary: #23232c;
-  --secondary-foreground: #e4e4e7;
-  --accent: #272731;
-  --accent-foreground: #f4f4f5;
-  --accent-warm: #d99b43;
-  --accent-warm-fg: #111116;
-  --accent-warm-soft: rgba(217, 155, 67, 0.14);
-  --destructive: #e05d52;
-  --destructive-foreground: #ffffff;
-  --ring: #d99b43;
-  --status-ok: #48bb78;
-  --status-warn: #ecc94b;
-  --status-error: #f56565;
-  --diff-add-bg: rgba(72, 187, 120, 0.13);
-  --diff-add-highlight: rgba(72, 187, 120, 0.28);
-  --diff-remove-bg: rgba(245, 101, 101, 0.13);
-  --diff-remove-highlight: rgba(245, 101, 101, 0.28);
-  --code-bg: #14141a;
-  --selection-bg: rgba(217, 155, 67, 0.26);
-  --scrollbar-thumb: rgba(141, 141, 150, 0.26);
-  --scrollbar-thumb-hover: rgba(141, 141, 150, 0.46);
-  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.28);
+  --chrome-rail: #232931;
+  --chrome-titlebar: #252b34;
+  --chrome-tabs: #2b313b;
+  --panel: #282e38;
+  --background: #2e3440;
+  --surface: #3b4252;
+  --surface-elevated: #434b5d;
+  --surface-hover: #3b4252;
+  --foreground: #d8dee9;
+  --foreground-muted: #9ba1ac;
+  --foreground-subtle: #838994;
+  --muted: #343a48;
+  --muted-foreground: #9ba1ac;
+  --border: #3b4252;
+  --border-strong: #575e6d;
+  --primary: #d8dee9;
+  --primary-foreground: #232931;
+  --secondary: #3e4556;
+  --secondary-foreground: #d8dee9;
+  --accent: #3b4252;
+  --accent-foreground: #d8dee9;
+  --accent-warm: #88c0d0;
+  --accent-warm-fg: #232931;
+  --accent-warm-soft: rgba(136, 192, 208, 0.15);
+  --destructive: #c8777f;
+  --destructive-foreground: #232931;
+  --ring: #88c0d0;
+  --status-ok: #a3be8c;
+  --status-warn: #ebcb8b;
+  --status-error: #c8777f;
+  --diff-add-bg: rgba(129, 161, 193, 0.13);
+  --diff-add-highlight: rgba(129, 161, 193, 0.27);
+  --diff-remove-bg: rgba(191, 97, 106, 0.14);
+  --diff-remove-highlight: rgba(191, 97, 106, 0.28);
+  --code-bg: #4c566a;
+  --selection-bg: rgba(136, 192, 208, 0.26);
+  --scrollbar-thumb: rgba(155, 161, 172, 0.28);
+  --scrollbar-thumb-hover: rgba(155, 161, 172, 0.48);
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.3);
   --shadow-elevated: 0 6px 16px -4px rgba(0, 0, 0, 0.5), 0 1px 3px rgba(0, 0, 0, 0.3);
 }
 

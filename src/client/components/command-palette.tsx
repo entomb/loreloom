@@ -29,6 +29,7 @@ import {
   X,
 } from "lucide-react"
 import type { RecentWorkspace, ThemeId, WorkspaceTreeNode } from "@shared/domain-types"
+import { DEFAULT_LIGHT_THEME_ID, DEFAULT_THEME_ID } from "@shared/settings-schema"
 import type { SettingsSection } from "@/components/settings-modal"
 import type { WorkspaceTab } from "@/components/workspace-pane"
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog"
@@ -697,7 +698,9 @@ export function CommandPalette({
                         <Moon className="size-3.5 text-accent-warm" />
                       )}
                       <span>
-                        {activeThemeDef.mode === "dark" ? "Switch to Warm Paper (Light)" : "Switch to Obsidian (Dark)"}
+                        {activeThemeDef.mode === "dark"
+                          ? `Switch to ${getThemeDefinition(DEFAULT_LIGHT_THEME_ID).name} (Light)`
+                          : `Switch to ${getThemeDefinition(DEFAULT_THEME_ID).name} (Dark)`}
                       </span>
                     </span>
                     <span className="font-mono text-[10px] text-muted-foreground capitalize">

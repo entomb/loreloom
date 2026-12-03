@@ -1,10 +1,24 @@
 import path from "node:path"
 import tailwindcss from "@tailwindcss/vite"
 import react from "@vitejs/plugin-react"
+import type { Plugin } from "vite"
 import { defineConfig } from "vite"
+import { getBootThemeConfig } from "./src/shared/settings-schema.js"
+
+const BOOT_THEME_CONFIG_PLACEHOLDER = "__LORELOOM_BOOT_THEME_CONFIG__"
+
+function loreloomBootThemePlugin(): Plugin {
+  return {
+    name: "loreloom-boot-theme-config",
+    transformIndexHtml(html) {
+      const serialized = JSON.stringify(getBootThemeConfig()).replace(/</g, String.raw`\u003c`)
+      return html.replace(BOOT_THEME_CONFIG_PLACEHOLDER, serialized)
+    },
+  }
+}
 
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  plugins: [react(), tailwindcss(), loreloomBootThemePlugin()],
   resolve: {
     alias: {
       "@": path.resolve(import.meta.dirname, "src/client"),
