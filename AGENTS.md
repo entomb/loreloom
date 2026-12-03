@@ -48,6 +48,11 @@ Local-first AI writing studio built around a **Blueprint → Draft → Polish** 
 | `npm run dist:win`       | Build Windows x64 NSIS installer + portable `.exe`                              |
 | `npm run dist:mac`       | Build macOS Apple Silicon `.dmg` (`arm64`)                                      |
 | `npm run dist:linux`     | Build Linux `.deb` (`amd64` + `arm64`) and `.AppImage` (`x86_64`)               |
+| `npm run release`        | Run interactive `release-it` flow (check, bump, commit, tag, push)              |
+| `npm run release:minor`  | Cut a non-interactive minor release via `release-it`                            |
+| `npm run release:patch`  | Cut a non-interactive patch release via `release-it`                            |
+| `npm run release:major`  | Cut a non-interactive major release via `release-it`                            |
+| `npm run release:dry`    | Dry-run a minor release without modifying git or pushing                        |
 | `npm run themes:sync`    | Regenerate `src/client/lib/shiki-palettes.ts` from `@shikijs/themes`            |
 | `npm run format`         | Format repository with `oxfmt`                                                  |
 | `npm run format:check`   | Verify formatting without modifying files                                       |

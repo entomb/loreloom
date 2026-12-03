@@ -48,7 +48,14 @@ npm run dist:linux  # Linux (.deb amd64/arm64 + AppImage x86_64)
 npm run dist:dir    # Unpacked smoke build
 ```
 
-Maintainers can cut multi-platform releases via the **Release Desktop App** GitHub Actions workflow (`.github/workflows/release.yml`), either manually through `workflow_dispatch` with a semver version or by pushing a `v*` tag.
+Maintainers cut releases from `main` with `release-it`, which runs checks, bumps `package.json`, commits, tags `v*`, and pushes to trigger `.github/workflows/release.yml` (building all 6 installers and publishing the GitHub Release; `workflow_dispatch` remains available as a manual fallback):
+
+```bash
+npm run release        # Interactive version bump, commit, tag, and push
+npm run release:minor  # Non-interactive minor release
+npm run release:patch  # Non-interactive patch release
+npm run release:dry    # Preview a minor release without committing or pushing
+```
 
 ## Docs & License
 

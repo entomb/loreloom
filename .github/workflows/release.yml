@@ -86,6 +86,11 @@ jobs:
             fi
             PRERELEASE="${INPUT_PRERELEASE:-false}"
           else
+            PKG_VERSION="$(node -p "require('./package.json').version")"
+            if [[ "${PKG_VERSION}" != "${VERSION}" ]]; then
+              echo "::error::package.json version (${PKG_VERSION}) does not match tag ${TAG} (expected ${VERSION}). Cut releases with 'npm run release' so package.json and tags stay in sync."
+              exit 1
+            fi
             if [[ "${VERSION}" == *-* ]]; then
               PRERELEASE="true"
             else
@@ -203,7 +208,8 @@ jobs:
           npm run lint
           npm test
 
-      - name: Stamp release version
+      - name: Stamp release version (manual dispatch only)
+        if: github.event_name == 'workflow_dispatch'
         shell: bash
         env:
           RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
