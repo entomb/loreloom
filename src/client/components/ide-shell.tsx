@@ -14,6 +14,8 @@ import {
   Settings,
   Sparkles,
   Sun,
+  Terminal,
+  X,
 } from "lucide-react"
 import { Group, Panel, Separator, useGroupRef, usePanelRef } from "react-resizable-panels"
 import type {
@@ -26,6 +28,7 @@ import type {
 import type { AgentModelRef, BlueprintNode, ChatTarget, EditProposal, ThemeId } from "@shared/domain-types"
 import { ActivityRail } from "@/components/activity-rail"
 import type { SidebarView } from "@/components/activity-rail"
+import { BackendSwitcher } from "@/components/backend-switcher"
 import type { BlueprintGenerationNode } from "@/components/blueprint-tree"
 import { ChatPane } from "@/components/chat-pane"
 import type { ComposerPrefillRequest } from "@/components/chat-pane"
@@ -47,10 +50,12 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/compone
 import { Tooltip, TooltipProvider } from "@/components/ui/tooltip"
 import { useAgentChat } from "@/hooks/use-agent-chat"
 import { useArticle } from "@/hooks/use-article"
+import { useDesktopBackend } from "@/hooks/use-desktop-backend"
 import { useHistory } from "@/hooks/use-history"
 import { useServerStatus } from "@/hooks/use-server-status"
 import { useSettings } from "@/hooks/use-settings"
 import { useWorkspace } from "@/hooks/use-workspace"
+import { formatBrowserRuntimeHostLabel } from "@/lib/desktop-bridge"
 import { copyArticleHtml, copyCleanMarkdown, copyTextToClipboard, downloadMarkdownFile } from "@/lib/export-article"
 import { getThemeDefinition } from "@/lib/themes"
 import { cn } from "@/lib/utils"
@@ -153,6 +158,7 @@ function buildSmoothTransitionsPrompt(orderedNodes: readonly BlueprintGeneration
  * Zen Focus Mode, article export actions, interactive status bar, and keyboard shortcuts.
  */
 export function IdeShell() {
+  const desktopBackend = useDesktopBackend()
   const workspaceController = useWorkspace()
   const settingsController = useSettings({
     workspacePath: workspaceController.workspace?.path ?? null,
@@ -1489,10 +1495,28 @@ export function IdeShell() {
           </div>
         ) : null}
 
+        {/* Transient Backend Switch Error Notice (when switching outside Workspace Picker) */}
+        {desktopBackend.switchError && !pickerOpen ? (
+          <div
+            role="alert"
+            className="fixed right-4 bottom-9 z-50 flex max-w-md items-start gap-2 rounded-md border border-destructive/40 bg-surface/95 px-3 py-2 text-xs text-destructive shadow-lg backdrop-blur-md"
+          >
+            <span className="flex-1 leading-relaxed">{desktopBackend.switchError}</span>
+            <button
+              type="button"
+              onClick={() => desktopBackend.clearSwitchError()}
+              aria-label="Dismiss backend switch error"
+              className="rounded p-0.5 text-destructive/80 transition-colors hover:bg-destructive/15 hover:text-destructive"
+            >
+              <X className="size-3.5" />
+            </button>
+          </div>
+        ) : null}
+
         {/* Interactive Bottom Status Bar */}
         {!isZenMode ? (
           <footer className="flex h-7 shrink-0 items-center justify-between gap-2 border-t border-border bg-panel px-2.5 font-mono text-[10px] text-muted-foreground select-none">
-            {/* Left Group: Connection, Workspace & Git History */}
+            {/* Left Group: Connection, Host Runtime, Workspace & Git History */}
             <div className="flex min-w-0 items-center gap-2">
               <Tooltip content={`Local studio · 127.0.0.1${health ? ` · v${health.version}` : ""}`} side="top">
                 <span className="flex shrink-0 items-center gap-1.5 px-1">
@@ -1500,6 +1524,35 @@ export function IdeShell() {
                   <span>{connectionLabel}</span>
                 </span>
               </Tooltip>
+
+              {desktopBackend.isElectron && desktopBackend.backendState ? (
+                <>
+                  <span className="text-border-strong">|</span>
+                  <BackendSwitcher
+                    backendState={desktopBackend.backendState}
+                    wslDistros={desktopBackend.wslDistros}
+                    wslError={desktopBackend.wslError}
+                    isLoadingDistros={desktopBackend.isLoadingDistros}
+                    isSwitching={desktopBackend.isSwitching}
+                    onSwitchBackend={target => desktopBackend.switchBackend(target)}
+                    onRefreshDistros={() => desktopBackend.refreshDistros()}
+                    variant="statusbar"
+                  />
+                </>
+              ) : formatBrowserRuntimeHostLabel(health) ? (
+                <>
+                  <span className="text-border-strong">|</span>
+                  <Tooltip
+                    content={`Backend running inside Windows Subsystem for Linux${health?.wslDistro ? ` (${health.wslDistro})` : ""}`}
+                    side="top"
+                  >
+                    <span className="inline-flex shrink-0 items-center gap-1 px-1 py-0.5 text-muted-foreground">
+                      <Terminal className="size-2.5 shrink-0 text-accent-warm" />
+                      <span>{formatBrowserRuntimeHostLabel(health)}</span>
+                    </span>
+                  </Tooltip>
+                </>
+              ) : null}
 
               {workspaceController.workspace ? (
                 <>
@@ -1682,6 +1735,7 @@ export function IdeShell() {
           currentWorkspace={workspaceController.workspace}
           recents={workspaceController.recents}
           onOpenWorkspace={handleOpenWorkspace}
+          desktopBackend={desktopBackend}
         />
 
         <CommandPalette

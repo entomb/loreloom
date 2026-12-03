@@ -1247,6 +1247,78 @@ describe("formatAgentErrorMessage, resolveOpencodeBinary, and OpencodeV2Client",
     expect(resolvedFallback).not.toBeNull()
   })
 
+  it("resolves opencode.exe and opencode.cmd across Windows user directories and OPENCODE_BIN", async () => {
+    const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "loreloom-win32-bin-"))
+    cleanups.push(() => fs.rm(tempDir, { recursive: true, force: true }))
+
+    const userProfile = path.join(tempDir, "user")
+    const localAppData = path.join(tempDir, "local-appdata")
+    const appData = path.join(tempDir, "roaming-appdata")
+    const userOpencodeBinDir = path.join(userProfile, ".opencode", "bin")
+    const localOpencodeBinDir = path.join(localAppData, "opencode", "bin")
+    const npmBinDir = path.join(appData, "npm")
+    const customDir = path.join(tempDir, "custom")
+
+    await fs.mkdir(userOpencodeBinDir, { recursive: true })
+    await fs.mkdir(localOpencodeBinDir, { recursive: true })
+    await fs.mkdir(npmBinDir, { recursive: true })
+    await fs.mkdir(customDir, { recursive: true })
+
+    const npmCmd = path.join(npmBinDir, "opencode.cmd")
+    await fs.writeFile(npmCmd, "@echo off\r\necho opencode\r\n", "utf8")
+
+    const resolvedFromNpm = await resolveOpencodeBinary(
+      {
+        PATH: "",
+        USERPROFILE: userProfile,
+        LOCALAPPDATA: localAppData,
+        APPDATA: appData,
+      },
+      { platform: "win32", homeDir: userProfile }
+    )
+    expect(resolvedFromNpm).toBe(npmCmd)
+
+    const localExe = path.join(localOpencodeBinDir, "opencode.exe")
+    await fs.writeFile(localExe, "fake-exe", "utf8")
+    const resolvedFromLocalAppData = await resolveOpencodeBinary(
+      {
+        PATH: "",
+        USERPROFILE: userProfile,
+        LOCALAPPDATA: localAppData,
+        APPDATA: appData,
+      },
+      { platform: "win32", homeDir: userProfile }
+    )
+    expect(resolvedFromLocalAppData).toBe(localExe)
+
+    const userExe = path.join(userOpencodeBinDir, "opencode.exe")
+    await fs.writeFile(userExe, "fake-exe", "utf8")
+    const resolvedFromUserProfile = await resolveOpencodeBinary(
+      {
+        PATH: "",
+        USERPROFILE: userProfile,
+        LOCALAPPDATA: localAppData,
+        APPDATA: appData,
+      },
+      { platform: "win32", homeDir: userProfile }
+    )
+    expect(resolvedFromUserProfile).toBe(userExe)
+
+    const explicitExe = path.join(customDir, "opencode.exe")
+    await fs.writeFile(explicitExe, "fake-exe", "utf8")
+    const resolvedExplicitWin = await resolveOpencodeBinary(
+      {
+        PATH: "",
+        USERPROFILE: userProfile,
+        LOCALAPPDATA: localAppData,
+        APPDATA: appData,
+        OPENCODE_BIN: explicitExe,
+      },
+      { platform: "win32", homeDir: userProfile }
+    )
+    expect(resolvedExplicitWin).toBe(explicitExe)
+  })
+
   it("drives OpenCode v2 HTTP API, dynamic MCP registration, SSE translation, permissions, hydration, and abort", async () => {
     const fixture = await createWorkspaceFixture()
     cleanups.push(fixture.cleanup)

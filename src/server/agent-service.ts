@@ -287,13 +287,13 @@ function isOpencodeV2Version(version: string | null): boolean {
   return Boolean(version && /(?:^|\s)v?2\./i.test(version))
 }
 
-async function isExecutableFile(candidatePath: string): Promise<boolean> {
+async function isExecutableFile(candidatePath: string, platform: NodeJS.Platform = process.platform): Promise<boolean> {
   try {
     const stat = await fs.stat(candidatePath)
     if (!stat.isFile()) {
       return false
     }
-    if (process.platform === "win32") {
+    if (platform === "win32") {
       return true
     }
     await fs.access(candidatePath, fs.constants.X_OK)
@@ -303,10 +303,18 @@ async function isExecutableFile(candidatePath: string): Promise<boolean> {
   }
 }
 
+function needsWindowsShell(binaryPath: string): boolean {
+  return process.platform === "win32" && /\.(cmd|bat)$/i.test(binaryPath)
+}
+
 async function readBinaryVersion(candidatePath: string): Promise<string | null> {
   return new Promise(resolve => {
     let output = ""
-    const proc = spawn(candidatePath, ["--version"], { stdio: ["ignore", "pipe", "pipe"] })
+    const proc = spawn(candidatePath, ["--version"], {
+      stdio: ["ignore", "pipe", "pipe"],
+      windowsHide: true,
+      shell: needsWindowsShell(candidatePath),
+    })
     const timer = setTimeout(() => {
       proc.kill("SIGTERM")
       resolve(null)
@@ -349,42 +357,78 @@ async function allocateFreeLoopbackPort(): Promise<number> {
   })
 }
 
+/** Injectable platform and home directory overrides for deterministic binary lookup tests. */
+export interface ResolveOpencodeBinaryOptions {
+  platform?: NodeJS.Platform
+  homeDir?: string
+}
+
 /**
  * Searches `OPENCODE_BIN`, `PATH`, and common user bin directories (`~/.opencode/bin`,
- * `~/.local/bin`, `~/.bun/bin`, and `~/.nvm/versions/node/<ver>/bin`) for an `opencode`
- * binary. Prefers the primary `opencode` installation (v2 or v1) and falls back to
- * `opencode-v1` when `opencode` is absent.
+ * `~/.local/bin`, `~/.bun/bin`, `~/.nvm/versions/node/<ver>/bin`, plus Windows
+ * `%USERPROFILE%\\.opencode\\bin`, `%LOCALAPPDATA%\\opencode\\bin`, and `%APPDATA%\\npm`)
+ * for an `opencode` binary. Prefers the primary `opencode` installation (v2 or v1) and
+ * falls back to `opencode-v1` on POSIX when `opencode` is absent.
  */
-export async function resolveOpencodeBinary(env: NodeJS.ProcessEnv = process.env): Promise<string | null> {
+export async function resolveOpencodeBinary(
+  env: NodeJS.ProcessEnv = process.env,
+  options: ResolveOpencodeBinaryOptions = {}
+): Promise<string | null> {
+  const platform = options.platform ?? process.platform
   const explicitBin = env.OPENCODE_BIN?.trim()
-  if (explicitBin && (await isExecutableFile(explicitBin))) {
+  if (explicitBin && (await isExecutableFile(explicitBin, platform))) {
     return explicitBin
   }
 
-  const primaryNames = process.platform === "win32" ? ["opencode.exe", "opencode.cmd", "opencode"] : ["opencode"]
-  const fallbackNames = process.platform === "win32" ? [] : ["opencode-v1"]
+  const isWin32 = platform === "win32"
+  const primaryNames = isWin32 ? ["opencode.exe", "opencode.cmd", "opencode"] : ["opencode"]
+  const fallbackNames = isWin32 ? [] : ["opencode-v1"]
   const candidateDirs: string[] = []
 
-  const pathEntries = (env.PATH ?? "").split(path.delimiter).filter(Boolean)
+  const rawPath = isWin32 ? (env.PATH ?? env.Path ?? "") : (env.PATH ?? "")
+  const pathDelimiter = isWin32 ? ";" : ":"
+  const pathEntries = rawPath.split(pathDelimiter).filter(Boolean)
   candidateDirs.push(...pathEntries)
 
-  const homeDir = os.homedir()
-  candidateDirs.push(
-    path.join(homeDir, ".opencode", "bin"),
-    path.join(homeDir, ".local", "bin"),
-    path.join(homeDir, ".bun", "bin")
-  )
+  const homeDir = options.homeDir ?? (isWin32 ? env.USERPROFILE?.trim() || os.homedir() : os.homedir())
 
-  // Include nvm node bin directories (newest version first) for non-login shells.
-  const nvmDir = path.join(homeDir, ".nvm", "versions", "node")
-  try {
-    const versions = await fs.readdir(nvmDir)
-    const sortedVersions = versions.toSorted((a, b) => b.localeCompare(a, undefined, { numeric: true }))
-    for (const version of sortedVersions) {
-      candidateDirs.push(path.join(nvmDir, version, "bin"))
+  if (isWin32) {
+    const userProfile = env.USERPROFILE?.trim() || homeDir
+    candidateDirs.push(path.join(userProfile, ".opencode", "bin"))
+
+    const localAppData = env.LOCALAPPDATA?.trim()
+    if (localAppData) {
+      candidateDirs.push(path.join(localAppData, "opencode", "bin"))
+    } else {
+      candidateDirs.push(path.join(userProfile, "AppData", "Local", "opencode", "bin"))
     }
-  } catch {
-    // ~/.nvm is optional; ignore when absent.
+
+    const appData = env.APPDATA?.trim()
+    if (appData) {
+      candidateDirs.push(path.join(appData, "npm"))
+    } else {
+      candidateDirs.push(path.join(userProfile, "AppData", "Roaming", "npm"))
+    }
+
+    candidateDirs.push(path.join(userProfile, ".local", "bin"), path.join(userProfile, ".bun", "bin"))
+  } else {
+    candidateDirs.push(
+      path.join(homeDir, ".opencode", "bin"),
+      path.join(homeDir, ".local", "bin"),
+      path.join(homeDir, ".bun", "bin")
+    )
+
+    // Include nvm node bin directories (newest version first) for non-login shells.
+    const nvmDir = path.join(homeDir, ".nvm", "versions", "node")
+    try {
+      const versions = await fs.readdir(nvmDir)
+      const sortedVersions = versions.toSorted((a, b) => b.localeCompare(a, undefined, { numeric: true }))
+      for (const version of sortedVersions) {
+        candidateDirs.push(path.join(nvmDir, version, "bin"))
+      }
+    } catch {
+      // ~/.nvm is optional; ignore when absent.
+    }
   }
 
   const seenDirs = new Set<string>()
@@ -399,7 +443,7 @@ export async function resolveOpencodeBinary(env: NodeJS.ProcessEnv = process.env
 
     for (const binName of primaryNames) {
       const candidate = path.join(normalized, binName)
-      if (await isExecutableFile(candidate)) {
+      if (await isExecutableFile(candidate, platform)) {
         return candidate
       }
     }
@@ -407,7 +451,7 @@ export async function resolveOpencodeBinary(env: NodeJS.ProcessEnv = process.env
     if (!legacyFallback) {
       for (const binName of fallbackNames) {
         const candidate = path.join(normalized, binName)
-        if (await isExecutableFile(candidate)) {
+        if (await isExecutableFile(candidate, platform)) {
           legacyFallback = candidate
           break
         }
@@ -1372,6 +1416,8 @@ export class AgentService {
     const proc = spawn(params.binaryPath, ["serve", "--hostname=127.0.0.1", `--port=${freePort}`], {
       env: childEnv,
       stdio: ["ignore", "pipe", "pipe"],
+      windowsHide: true,
+      shell: needsWindowsShell(params.binaryPath),
     })
 
     const startup = await new Promise<{ serverUrl: string; serverPassword: string | null }>((resolve, reject) => {

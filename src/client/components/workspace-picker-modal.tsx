@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useState } from "react"
 import type { FormEvent } from "react"
-import { ArrowUp, Check, Clock, Folder, FolderOpen, Home, Loader2, Sparkles, X } from "lucide-react"
+import { ArrowUp, Check, Clock, Folder, FolderOpen, FolderSearch, Home, Loader2, Sparkles, X } from "lucide-react"
 import type { DirectoryBrowseResponse } from "@shared/api-contracts"
 import type { RecentWorkspace, WorkspaceInfo } from "@shared/domain-types"
+import { BackendSwitcher } from "@/components/backend-switcher"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog"
+import type { DesktopBackendController } from "@/hooks/use-desktop-backend"
 import { loreloomApi } from "@/lib/api"
 import { cn } from "@/lib/utils"
 
@@ -15,6 +17,7 @@ export interface WorkspacePickerModalProps {
   currentWorkspace: WorkspaceInfo | null
   recents: RecentWorkspace[]
   onOpenWorkspace: (dirPath: string) => Promise<void>
+  desktopBackend?: DesktopBackendController
 }
 
 function formatRecentTime(isoTimestamp: string): string {
@@ -43,14 +46,24 @@ interface WorkspacePickerBodyProps {
   recents: RecentWorkspace[]
   onClose: () => void
   onOpenWorkspace: (dirPath: string) => Promise<void>
+  desktopBackend?: DesktopBackendController
 }
 
-function WorkspacePickerBody({ currentWorkspace, recents, onClose, onOpenWorkspace }: WorkspacePickerBodyProps) {
+function WorkspacePickerBody({
+  currentWorkspace,
+  recents,
+  onClose,
+  onOpenWorkspace,
+  desktopBackend,
+}: WorkspacePickerBodyProps) {
   const [pathInput, setPathInput] = useState(currentWorkspace?.path ?? "")
   const [browseData, setBrowseData] = useState<DirectoryBrowseResponse | null>(null)
   const [isBrowsing, setIsBrowsing] = useState(true)
   const [isOpening, setIsOpening] = useState(false)
+  const [isPickingOsFolder, setIsPickingOsFolder] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const showOsFolderPicker = Boolean(desktopBackend?.isElectron && desktopBackend.backendState?.target.kind === "local")
+  const displayedError = error ?? desktopBackend?.switchError ?? null
 
   const loadDirectory = useCallback(async (targetPath?: string): Promise<void> => {
     setIsBrowsing(true)
@@ -117,6 +130,25 @@ function WorkspacePickerBody({ currentWorkspace, recents, onClose, onOpenWorkspa
     void handleOpenPath(pathInput)
   }
 
+  const handlePickOsFolder = useCallback(async (): Promise<void> => {
+    if (!desktopBackend) {
+      return
+    }
+    setIsPickingOsFolder(true)
+    setError(null)
+    try {
+      const selectedPath = await desktopBackend.pickFolder()
+      if (selectedPath) {
+        setPathInput(selectedPath)
+        await handleOpenPath(selectedPath)
+      }
+    } catch (pickError) {
+      setError(pickError instanceof Error ? pickError.message : "Unable to open OS folder picker")
+    } finally {
+      setIsPickingOsFolder(false)
+    }
+  }, [desktopBackend, handleOpenPath])
+
   return (
     <div className="flex flex-col gap-4 p-4">
       {/* Direct Path Input */}
@@ -129,18 +161,35 @@ function WorkspacePickerBody({ currentWorkspace, recents, onClose, onOpenWorkspa
           aria-label="Workspace directory path"
           className="h-8 flex-1 rounded-md border border-border-strong bg-background px-2.5 font-mono text-xs text-foreground placeholder:text-muted-foreground focus:border-accent-warm focus:outline-none"
         />
-        <Button type="submit" variant="default" size="sm" disabled={isOpening || !pathInput.trim()}>
+        {showOsFolderPicker ? (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={isOpening || isPickingOsFolder || desktopBackend?.isSwitching}
+            onClick={() => void handlePickOsFolder()}
+          >
+            {isPickingOsFolder ? <Loader2 className="size-3.5 animate-spin" /> : <FolderSearch className="size-3.5" />}
+            <span>Browse OS Folder…</span>
+          </Button>
+        ) : null}
+        <Button
+          type="submit"
+          variant="default"
+          size="sm"
+          disabled={isOpening || isPickingOsFolder || !pathInput.trim()}
+        >
           {isOpening ? <Loader2 className="size-3.5 animate-spin" /> : null}
           <span>Open</span>
         </Button>
       </form>
 
-      {error ? (
+      {displayedError ? (
         <div
           role="alert"
           className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive"
         >
-          {error}
+          {displayedError}
         </div>
       ) : null}
 
@@ -313,14 +362,15 @@ export function WorkspacePickerModal({
   currentWorkspace,
   recents,
   onOpenWorkspace,
+  desktopBackend,
 }: WorkspacePickerModalProps) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-xl p-0" aria-label="Open Workspace Folder">
-        <div className="flex items-center justify-between border-b border-border px-4 py-3">
-          <div className="flex items-center gap-2">
-            <FolderOpen className="size-4 text-accent-warm" />
-            <div>
+        <div className="flex items-center justify-between gap-2 border-b border-border px-4 py-3">
+          <div className="flex min-w-0 items-center gap-2">
+            <FolderOpen className="size-4 shrink-0 text-accent-warm" />
+            <div className="min-w-0">
               <DialogTitle className="text-sm font-semibold">Open Workspace Folder</DialogTitle>
               <DialogDescription className="text-[11px]">
                 Choose any local folder of Markdown files. Loreloom initializes{" "}
@@ -330,14 +380,28 @@ export function WorkspacePickerModal({
             </div>
           </div>
 
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            aria-label="Close workspace picker"
-            onClick={() => onOpenChange(false)}
-          >
-            <X className="size-3.5" />
-          </Button>
+          <div className="flex shrink-0 items-center gap-1.5">
+            {desktopBackend?.isElectron && desktopBackend.backendState ? (
+              <BackendSwitcher
+                backendState={desktopBackend.backendState}
+                wslDistros={desktopBackend.wslDistros}
+                wslError={desktopBackend.wslError}
+                isLoadingDistros={desktopBackend.isLoadingDistros}
+                isSwitching={desktopBackend.isSwitching}
+                onSwitchBackend={target => desktopBackend.switchBackend(target)}
+                onRefreshDistros={() => desktopBackend.refreshDistros()}
+                variant="header"
+              />
+            ) : null}
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              aria-label="Close workspace picker"
+              onClick={() => onOpenChange(false)}
+            >
+              <X className="size-3.5" />
+            </Button>
+          </div>
         </div>
 
         {open ? (
@@ -346,6 +410,7 @@ export function WorkspacePickerModal({
             recents={recents}
             onClose={() => onOpenChange(false)}
             onOpenWorkspace={onOpenWorkspace}
+            desktopBackend={desktopBackend}
           />
         ) : null}
       </DialogContent>

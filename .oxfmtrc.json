@@ -19,6 +19,7 @@
     "**/build/**",
     "**/out/**",
     "**/dist/**",
+    "**/release/**",
     "**/coverage/**",
     "poc/**",
     ".poc/**",

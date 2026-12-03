@@ -17,6 +17,7 @@
     "**/build/**",
     "**/out/**",
     "**/dist/**",
+    "**/release/**",
     "**/coverage/**",
     "poc/**",
     ".poc/**",
@@ -89,7 +90,11 @@
       }
     },
     {
-      "files": ["src/server/**/*.{js,mjs,cjs,ts,mts,cts}", "*.config.{js,mjs,cjs,ts,mts,cts}"],
+      "files": [
+        "src/server/**/*.{js,mjs,cjs,ts,mts,cts}",
+        "src/electron/**/*.{js,mjs,cjs,ts,mts,cts}",
+        "*.config.{js,mjs,cjs,ts,mts,cts}"
+      ],
       "env": {
         "node": true
       }

@@ -27,6 +27,9 @@ export interface HealthResponse {
   mode: ServerMode
   uptimeSeconds: number
   timestamp: string
+  platform: string
+  isWsl: boolean
+  wslDistro: string | null
 }
 
 /** Standard JSON error envelope returned by API routes and security guards. */

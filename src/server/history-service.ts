@@ -469,6 +469,7 @@ export class HistoryService {
       env: buildSanitizedEnv({}),
       maxBuffer: GIT_MAX_BUFFER_BYTES,
       encoding: "utf8",
+      windowsHide: true,
     })
     return stdout
   }
@@ -496,6 +497,7 @@ export class HistoryService {
       }),
       maxBuffer: GIT_MAX_BUFFER_BYTES,
       encoding: "utf8",
+      windowsHide: true,
     })
     return stdout
   }

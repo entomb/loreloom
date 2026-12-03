@@ -109,7 +109,86 @@ export interface RunningServer {
   agentService: AgentService
   host: string
   port: number
+  mode: ServerMode
   close: () => Promise<void>
+}
+
+export interface ServerCliOptions {
+  port?: number
+  host?: string
+  mode?: ServerMode
+}
+
+const ALLOWED_BIND_HOSTS = new Set(["127.0.0.1", "localhost", "::1"])
+
+function resolveRuntimeInfo(env: NodeJS.ProcessEnv = process.env): {
+  platform: string
+  isWsl: boolean
+  wslDistro: string | null
+} {
+  const rawDistro = env.WSL_DISTRO_NAME?.trim() || null
+  const isWsl = Boolean(rawDistro || env.WSL_INTEROP?.trim())
+  return {
+    platform: process.platform,
+    isWsl,
+    wslDistro: rawDistro,
+  }
+}
+
+function parsePortValue(rawPort: string, sourceLabel: string): number {
+  const parsed = Number(rawPort)
+  if (!Number.isInteger(parsed) || parsed < 0 || parsed > 65535) {
+    throw new Error(`Invalid ${sourceLabel}: ${rawPort}`)
+  }
+  return parsed
+}
+
+function validateBindHost(rawHost: string): string {
+  const trimmed = rawHost.trim().toLowerCase()
+  if (!ALLOWED_BIND_HOSTS.has(trimmed)) {
+    throw new Error(`Refusing to bind non-loopback host "${rawHost}". Allowed hosts: 127.0.0.1, localhost, ::1.`)
+  }
+  return trimmed
+}
+
+/** Parses `--port`, `--host`, and `--mode` CLI flags passed to the standalone server entry point. */
+export function parseServerCliArgs(argv: readonly string[]): ServerCliOptions {
+  const parsed: ServerCliOptions = {}
+
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i]
+    if (!arg) {
+      continue
+    }
+
+    if (arg === "--port" || arg.startsWith("--port=")) {
+      const value = arg === "--port" ? argv[++i] : arg.slice("--port=".length)
+      if (!value) {
+        throw new Error("Missing value for --port flag")
+      }
+      parsed.port = parsePortValue(value, "--port flag")
+      continue
+    }
+
+    if (arg === "--host" || arg.startsWith("--host=")) {
+      const value = arg === "--host" ? argv[++i] : arg.slice("--host=".length)
+      if (!value) {
+        throw new Error("Missing value for --host flag")
+      }
+      parsed.host = validateBindHost(value)
+      continue
+    }
+
+    if (arg === "--mode" || arg.startsWith("--mode=")) {
+      const value = arg === "--mode" ? argv[++i] : arg.slice("--mode=".length)
+      if (value !== "production" && value !== "development") {
+        throw new Error(`Invalid --mode flag: ${value ?? "(missing)"}. Expected "production" or "development".`)
+      }
+      parsed.mode = value
+    }
+  }
+
+  return parsed
 }
 
 function resolveDefaultClientDistDir(): string {
@@ -206,6 +285,7 @@ export function createApp(options: CreateAppOptions = {}): LoreloomAppInstance {
   app.use(express.json({ limit: "2mb" }))
 
   app.get("/api/health", (_req: Request, res: Response<HealthResponse>) => {
+    const runtime = resolveRuntimeInfo()
     res.status(200).json({
       status: "ok",
       app: "loreloom",
@@ -213,6 +293,9 @@ export function createApp(options: CreateAppOptions = {}): LoreloomAppInstance {
       mode,
       uptimeSeconds: Math.floor((Date.now() - startedAtMs) / 1000),
       timestamp: new Date().toISOString(),
+      platform: runtime.platform,
+      isWsl: runtime.isWsl,
+      wslDistro: runtime.wslDistro,
     })
   })
 
@@ -596,9 +679,11 @@ export function createApp(options: CreateAppOptions = {}): LoreloomAppInstance {
 
 /**
  * Attaches either Vite dev middleware (development) or static dist/client serving (production)
- * and listens strictly on 127.0.0.1.
+ * and listens strictly on a loopback host (defaulting to 127.0.0.1).
  */
-export async function startServer(options: CreateAppOptions & { port?: number } = {}): Promise<RunningServer> {
+export async function startServer(
+  options: CreateAppOptions & { port?: number; host?: string } = {}
+): Promise<RunningServer> {
   const instance = createApp(options)
   const {
     app,
@@ -614,6 +699,7 @@ export async function startServer(options: CreateAppOptions & { port?: number } 
     mode,
     clientDistDir,
   } = instance
+  const requestedHost = options.host ? validateBindHost(options.host) : LOOPBACK_HOST
   const requestedPort = options.port ?? parsePortEnv(process.env.PORT)
 
   let closeVite: (() => Promise<void>) | null = null
@@ -633,7 +719,7 @@ export async function startServer(options: CreateAppOptions & { port?: number } 
   const server = http.createServer(app)
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject)
-    server.listen(requestedPort, LOOPBACK_HOST, () => {
+    server.listen(requestedPort, requestedHost, () => {
       server.off("error", reject)
       resolve()
     })
@@ -674,8 +760,9 @@ export async function startServer(options: CreateAppOptions & { port?: number } 
     settingsService,
     mcpServer,
     agentService,
-    host: LOOPBACK_HOST,
+    host: requestedHost,
     port: boundPort,
+    mode,
     close,
   }
 }
@@ -709,11 +796,7 @@ function parsePortEnv(rawPort: string | undefined): number {
   if (rawPort === undefined || rawPort.trim() === "") {
     return DEFAULT_PORT
   }
-  const parsed = Number(rawPort)
-  if (!Number.isInteger(parsed) || parsed < 0 || parsed > 65535) {
-    throw new Error(`Invalid PORT environment variable: ${rawPort}`)
-  }
-  return parsed
+  return parsePortValue(rawPort, "PORT environment variable")
 }
 
 function isExecutedDirectly(): boolean {
@@ -725,10 +808,13 @@ function isExecutedDirectly(): boolean {
 }
 
 if (isExecutedDirectly()) {
-  const running = await startServer()
-  console.info(
-    `Loreloom (${process.env.NODE_ENV === "production" ? "production" : "development"}) listening at http://${running.host}:${running.port}`
-  )
+  const cliOptions = parseServerCliArgs(process.argv.slice(2))
+  const running = await startServer(cliOptions)
+  const urlHost = running.host.includes(":") ? `[${running.host}]` : running.host
+  const url = `http://${urlHost}:${running.port}`
+  console.info(`Loreloom (${running.mode}) listening at ${url}`)
+  // Machine-parseable readiness line consumed by the Electron WSL backend supervisor.
+  process.stdout.write(`LORELOOM_READY ${JSON.stringify({ url, port: running.port, mode: running.mode })}\n`)
 
   let shuttingDown = false
   const handleShutdown = (): void => {

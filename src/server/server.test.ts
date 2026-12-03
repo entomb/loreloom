@@ -2,7 +2,7 @@ import http from "node:http"
 import type { AddressInfo } from "node:net"
 import { afterEach, describe, expect, it } from "vitest"
 import type { HealthResponse } from "../shared/api-contracts.js"
-import { createApp } from "./index.js"
+import { createApp, parseServerCliArgs } from "./index.js"
 import type { SseHub } from "./sse-hub.js"
 
 interface TestServerHandle {
@@ -96,6 +96,46 @@ describe("Loreloom Express server", () => {
     expect(payload.mode).toBe("production")
     expect(typeof payload.uptimeSeconds).toBe("number")
     expect(Number.isNaN(Date.parse(payload.timestamp))).toBe(false)
+    expect(payload.platform).toBe(process.platform)
+    expect(typeof payload.isWsl).toBe("boolean")
+    expect(payload.wslDistro).toBe(process.env.WSL_DISTRO_NAME?.trim() || null)
+  })
+
+  it("reports WSL metadata on GET /api/health when WSL_DISTRO_NAME is set and parses CLI flags", async () => {
+    const previousDistro = process.env.WSL_DISTRO_NAME
+    process.env.WSL_DISTRO_NAME = "Ubuntu-24.04"
+    try {
+      const handle = await startTestServer()
+      activeServers.push(handle)
+
+      const response = await fetch(`${handle.baseUrl}/api/health`)
+      expect(response.status).toBe(200)
+
+      const payload = (await response.json()) as HealthResponse
+      expect(payload).toMatchObject({
+        isWsl: true,
+        wslDistro: "Ubuntu-24.04",
+      })
+    } finally {
+      if (previousDistro === undefined) {
+        delete process.env.WSL_DISTRO_NAME
+      } else {
+        process.env.WSL_DISTRO_NAME = previousDistro
+      }
+    }
+
+    expect(parseServerCliArgs(["--port", "0", "--host", "127.0.0.1", "--mode", "production"])).toEqual({
+      port: 0,
+      host: "127.0.0.1",
+      mode: "production",
+    })
+    expect(parseServerCliArgs(["--port=4123", "--host=localhost", "--mode=development"])).toEqual({
+      port: 4123,
+      host: "localhost",
+      mode: "development",
+    })
+    expect(() => parseServerCliArgs(["--host", "0.0.0.0"])).toThrow(/non-loopback/i)
+    expect(() => parseServerCliArgs(["--mode", "invalid"])).toThrow(/Invalid --mode/i)
   })
 
   it("returns 404 JSON for unknown /api routes", async () => {

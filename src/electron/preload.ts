@@ -1,0 +1,30 @@
+import { contextBridge, ipcRenderer } from "electron"
+import type {
+  BackendState,
+  BackendTarget,
+  DesktopBridge,
+  DesktopIpcChannelMap,
+  WslDistroListResult,
+} from "../shared/desktop-types.js"
+
+/*
+ * Keep channel literals compile-time checked against DESKTOP_IPC_CHANNELS without runtime
+ * relative imports so this preload runs cleanly with Electron sandbox: true.
+ */
+const CHANNELS: DesktopIpcChannelMap = {
+  pickFolder: "loreloom:pick-folder",
+  getBackendState: "loreloom:backend-state",
+  listWslDistros: "loreloom:list-wsl-distros",
+  switchBackend: "loreloom:switch-backend",
+}
+
+const desktopBridge: DesktopBridge = {
+  isElectron: true,
+  platform: process.platform,
+  pickFolder: () => ipcRenderer.invoke(CHANNELS.pickFolder) as Promise<string | null>,
+  getBackendState: () => ipcRenderer.invoke(CHANNELS.getBackendState) as Promise<BackendState>,
+  listWslDistros: () => ipcRenderer.invoke(CHANNELS.listWslDistros) as Promise<WslDistroListResult>,
+  switchBackend: (target: BackendTarget) => ipcRenderer.invoke(CHANNELS.switchBackend, target) as Promise<BackendState>,
+}
+
+contextBridge.exposeInMainWorld("loreloomDesktop", desktopBridge)

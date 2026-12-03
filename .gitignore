@@ -7,7 +7,7 @@ poc/
 node_modules/
 out/
 dist/
-build/
+release/
 coverage/
 .cache/
 
