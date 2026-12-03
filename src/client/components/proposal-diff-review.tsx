@@ -5,7 +5,7 @@ import {
   AlertCircle,
   Check,
   ChevronDown,
-  ChevronRight,
+  ChevronUp,
   Columns2,
   FileDiff,
   Loader2,
@@ -21,6 +21,12 @@ import { Tooltip } from "@/components/ui/tooltip"
 import { cn } from "@/lib/utils"
 
 type DiffViewMode = DefaultDiffLayout
+
+// Shared Accept (high-contrast positive green) and Reject (softer red outline) styles used in both collapsed and expanded bars.
+const ACCEPT_PROPOSAL_BUTTON_CLASS =
+  "border-transparent bg-status-ok font-semibold text-white hover:bg-status-ok/90 dark:text-chrome-rail"
+const REJECT_PROPOSAL_BUTTON_CLASS =
+  "border-status-error/35 bg-status-error/10 text-status-error hover:border-status-error/55 hover:bg-status-error/20 hover:text-status-error"
 
 export interface ProposalDiffReviewProps {
   proposals: EditProposal[]
@@ -325,10 +331,13 @@ export function ProposalDiffReview({
   return (
     <section
       aria-label="Pending AI diff review"
-      className="shrink-0 border-b border-accent-warm/35 bg-surface/95 text-foreground shadow-xs"
+      className={cn(
+        "border-t border-accent-warm/35 bg-surface/95 text-foreground shadow-xs",
+        expanded ? "flex h-full min-h-0 flex-col" : "shrink-0"
+      )}
     >
       {/* Collapsible Banner Header */}
-      <div className="flex items-center justify-between gap-2 bg-accent-warm-soft/70 px-3 py-1.5">
+      <div className="loreloom-diff-review-header flex shrink-0 items-center justify-between gap-2 px-3 py-1.5">
         <button
           type="button"
           onClick={() => onExpandedChange(!expanded)}
@@ -338,7 +347,7 @@ export function ProposalDiffReview({
           {expanded ? (
             <ChevronDown className="size-3.5 shrink-0 text-accent-warm" />
           ) : (
-            <ChevronRight className="size-3.5 shrink-0 text-accent-warm" />
+            <ChevronUp className="size-3.5 shrink-0 text-accent-warm" />
           )}
           <FileDiff className="size-3.5 shrink-0 text-accent-warm" />
           <span className="shrink-0 whitespace-nowrap text-xs font-semibold text-foreground">Pending Diff Review</span>
@@ -363,6 +372,7 @@ export function ProposalDiffReview({
                 size="xs"
                 disabled={isAnyProcessing}
                 onClick={() => void onAcceptProposal(activeProposal.id)}
+                className={ACCEPT_PROPOSAL_BUTTON_CLASS}
               >
                 {isProcessingActive ? <Loader2 className="size-3 animate-spin" /> : <Check className="size-3" />}
                 <span>Accept</span>
@@ -372,6 +382,7 @@ export function ProposalDiffReview({
                 size="xs"
                 disabled={isAnyProcessing}
                 onClick={() => void onRejectProposal(activeProposal.id)}
+                className={REJECT_PROPOSAL_BUTTON_CLASS}
               >
                 <X className="size-3" />
                 <span>Reject</span>
@@ -383,7 +394,7 @@ export function ProposalDiffReview({
               aria-label="Diff layout"
               className="flex items-center gap-0.5 rounded-md border border-border bg-panel p-0.5"
             >
-              <Tooltip content="Unified diff view" side="bottom">
+              <Tooltip content="Unified diff view" side="top">
                 <button
                   type="button"
                   onClick={() => setViewMode("unified")}
@@ -399,7 +410,7 @@ export function ProposalDiffReview({
                   <span>Unified</span>
                 </button>
               </Tooltip>
-              <Tooltip content="Side-by-side diff view" side="bottom">
+              <Tooltip content="Side-by-side diff view" side="top">
                 <button
                   type="button"
                   onClick={() => setViewMode("split")}
@@ -424,7 +435,7 @@ export function ProposalDiffReview({
       {error ? (
         <div
           role="alert"
-          className="flex items-center justify-between gap-2 border-t border-status-error/30 bg-status-error/10 px-3 py-1.5 text-[11px] text-status-error"
+          className="flex shrink-0 items-center justify-between gap-2 border-t border-status-error/30 bg-status-error/10 px-3 py-1.5 text-[11px] text-status-error"
         >
           <div className="flex min-w-0 items-center gap-1.5">
             <AlertCircle className="size-3.5 shrink-0" />
@@ -442,10 +453,10 @@ export function ProposalDiffReview({
       ) : null}
 
       {expanded ? (
-        <div className="flex flex-col">
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
           {/* Multi-Proposal Switcher Strip */}
           {pendingProposals.length > 1 ? (
-            <div className="flex items-center gap-1 overflow-x-auto border-t border-border/70 bg-panel/60 px-3 py-1.5">
+            <div className="flex shrink-0 items-center gap-1 overflow-x-auto border-t border-border/70 bg-panel/60 px-3 py-1.5">
               {pendingProposals.map((item, idx) => {
                 const isSelected = item.id === activeProposal.id
                 const label = resolveProposalTargetLabel(item, article)
@@ -470,7 +481,7 @@ export function ProposalDiffReview({
           ) : null}
 
           {/* Metadata & Full-Width Rationale Sub-Header */}
-          <div className="border-t border-border/70 bg-panel/35 text-xs">
+          <div className="shrink-0 border-t border-border/70 bg-panel/35 text-xs">
             <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5">
               <div className="flex min-w-0 items-center gap-2">
                 <span className="truncate font-medium text-foreground">{targetLabel}</span>
@@ -492,7 +503,7 @@ export function ProposalDiffReview({
                     size="xs"
                     disabled={isAnyProcessing}
                     onClick={() => void onAcceptProposal(activeProposal.id)}
-                    className="bg-status-ok text-white hover:bg-status-ok/90"
+                    className={ACCEPT_PROPOSAL_BUTTON_CLASS}
                   >
                     {isProcessingActive ? <Loader2 className="size-3 animate-spin" /> : <Check className="size-3" />}
                     <span>Accept</span>
@@ -505,6 +516,7 @@ export function ProposalDiffReview({
                     size="xs"
                     disabled={isAnyProcessing}
                     onClick={() => void onRejectProposal(activeProposal.id)}
+                    className={REJECT_PROPOSAL_BUTTON_CLASS}
                   >
                     <X className="size-3" />
                     <span>Reject</span>
@@ -533,7 +545,7 @@ export function ProposalDiffReview({
           </div>
 
           {/* Diff Code / Prose Canvas */}
-          <div className="max-h-72 overflow-y-auto border-t border-border bg-background/85 font-mono text-[11px] leading-relaxed">
+          <div className="min-h-0 flex-1 overflow-y-auto border-t border-border bg-background/85 font-mono text-[11px] leading-relaxed">
             {viewMode === "unified" ? (
               <div className="divide-y divide-border/25">
                 {diffData.unified.map(row => (

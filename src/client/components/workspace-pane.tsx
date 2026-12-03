@@ -112,7 +112,6 @@ export function WorkspacePane({
   openTabs,
   dirtyFilePath,
   pendingProposalsByPath,
-  wordCount,
   activeFile,
   isLoadingFile,
   lastSyncedAt,
@@ -326,6 +325,46 @@ export function WorkspacePane({
     )
   }
 
+  const hasPendingProposals = Boolean(activeFile && pendingProposals.length > 0)
+
+  const renderCenterSurface = () => {
+    if (activeTab === "blueprint") {
+      return renderBlueprintContent()
+    }
+    if (activeTab === "draft") {
+      return renderDraftContent()
+    }
+    return (
+      <Group id="loreloom-center-split" orientation="horizontal" className="h-full min-h-0 w-full">
+        <Panel id="split-blueprint" defaultSize="44%" minSize="28%">
+          <div className="flex h-full min-h-0 flex-col overflow-hidden">{renderBlueprintContent()}</div>
+        </Panel>
+        <Separator className="ide-resize-handle" aria-label="Resize Blueprint and Draft split" />
+        <Panel id="split-draft" defaultSize="56%" minSize="32%">
+          <div className="flex h-full min-h-0 flex-col overflow-hidden">{renderDraftContent()}</div>
+        </Panel>
+      </Group>
+    )
+  }
+
+  const renderDiffReview = () => (
+    <ProposalDiffReview
+      proposals={pendingProposals}
+      article={article}
+      selectedProposalId={selectedProposalId}
+      expanded={diffReviewOpen}
+      defaultLayout={defaultDiffLayout}
+      processingProposalId={processingProposalId}
+      error={proposalError}
+      onExpandedChange={onDiffReviewOpenChange}
+      onSelectProposal={onSelectProposal}
+      onAcceptProposal={onAcceptProposal}
+      onRejectProposal={onRejectProposal}
+      onReviseProposal={onReviseProposal}
+      onClearError={onClearProposalError}
+    />
+  )
+
   return (
     <main className="flex h-full min-w-0 flex-col bg-background text-foreground">
       {/* Multi-File Editor Tab Bar */}
@@ -352,8 +391,8 @@ export function WorkspacePane({
         }}
         className="flex min-h-0 flex-1 flex-col"
       >
-        <div className="flex h-9 shrink-0 items-center justify-between gap-3 border-b border-border/60 bg-background px-3">
-          <div className="flex min-w-0 items-center gap-3">
+        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-border/60 bg-background p-3">
+          <div className="flex min-w-0 items-center">
             <TabsList aria-label="Workspace view">
               <TabsTrigger value="blueprint">
                 <GitBranch className="size-3.5" />
@@ -368,17 +407,10 @@ export function WorkspacePane({
                 <span>Draft</span>
               </TabsTrigger>
             </TabsList>
-
-            <span
-              title={activeFile?.path ?? undefined}
-              className="hidden truncate font-mono text-[11px] text-foreground-subtle/70 sm:inline"
-            >
-              {activeFile ? activeFile.path : "No file open"}
-            </span>
           </div>
 
           <div className="flex shrink-0 items-center gap-1.5">
-            {activeFile && pendingProposals.length > 0 ? (
+            {hasPendingProposals ? (
               <Tooltip content={diffReviewOpen ? "Hide pending diffs" : "Show pending diffs"} side="bottom">
                 <Button
                   variant="accent"
@@ -410,10 +442,6 @@ export function WorkspacePane({
 
             {activeFile ? (
               <>
-                <span className="hidden px-1 font-mono text-[10px] text-muted-foreground/80 xl:inline">
-                  {wordCount} {wordCount === 1 ? "word" : "words"}
-                </span>
-
                 <Menu>
                   <Tooltip content="Export" side="bottom">
                     <MenuTrigger
@@ -471,43 +499,25 @@ export function WorkspacePane({
           </div>
         </div>
 
-        {/* Pending AI Edit Proposal Diff Review Banner/Panel */}
-        {activeFile && pendingProposals.length > 0 ? (
-          <ProposalDiffReview
-            proposals={pendingProposals}
-            article={article}
-            selectedProposalId={selectedProposalId}
-            expanded={diffReviewOpen}
-            defaultLayout={defaultDiffLayout}
-            processingProposalId={processingProposalId}
-            error={proposalError}
-            onExpandedChange={onDiffReviewOpenChange}
-            onSelectProposal={onSelectProposal}
-            onAcceptProposal={onAcceptProposal}
-            onRejectProposal={onRejectProposal}
-            onReviseProposal={onReviseProposal}
-            onClearError={onClearProposalError}
-          />
-        ) : null}
-
-        {/* Center Content Surface: Blueprint, Draft, or Resizable Split */}
-        <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-          {activeTab === "blueprint" ? (
-            renderBlueprintContent()
-          ) : activeTab === "draft" ? (
-            renderDraftContent()
-          ) : (
-            <Group id="loreloom-center-split" orientation="horizontal" className="h-full min-h-0 w-full">
-              <Panel id="split-blueprint" defaultSize="44%" minSize="28%">
-                <div className="flex h-full min-h-0 flex-col overflow-hidden">{renderBlueprintContent()}</div>
+        {/* Center Content Surface + Bottom Pending Diff Review Split */}
+        {hasPendingProposals && diffReviewOpen ? (
+          <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+            <Group id="loreloom-center-diff-split" orientation="vertical" className="h-full min-h-0 w-full">
+              <Panel id="center-editor" defaultSize="58%" minSize="25%">
+                <div className="flex h-full min-h-0 flex-col overflow-hidden">{renderCenterSurface()}</div>
               </Panel>
-              <Separator className="ide-resize-handle" aria-label="Resize Blueprint and Draft split" />
-              <Panel id="split-draft" defaultSize="56%" minSize="32%">
-                <div className="flex h-full min-h-0 flex-col overflow-hidden">{renderDraftContent()}</div>
+              <Separator className="ide-resize-handle-horizontal" aria-label="Resize editor and diff review split" />
+              <Panel id="center-diff-review" defaultSize="42%" minSize="20%" maxSize="75%">
+                <div className="flex h-full min-h-0 flex-col overflow-hidden">{renderDiffReview()}</div>
               </Panel>
             </Group>
-          )}
-        </div>
+          </div>
+        ) : (
+          <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+            <div className="flex min-h-0 flex-1 flex-col overflow-hidden">{renderCenterSurface()}</div>
+            {hasPendingProposals ? renderDiffReview() : null}
+          </div>
+        )}
       </Tabs>
     </main>
   )
