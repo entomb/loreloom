@@ -15,6 +15,7 @@ import type {
   SendChatRequest,
   SendChatResponse,
 } from "../shared/api-contracts.js"
+import { CHAT_USER_ACTION_KINDS } from "../shared/domain-types.js"
 import type {
   AgentMcpStatus,
   AgentModelOption,
@@ -44,16 +45,34 @@ const OPENCODE_STARTUP_TIMEOUT_MS = 15_000
 const MCP_TOOL_TIMEOUT_MS = 15_000
 const MAX_SKILL_BODY_CHARS = 4_000
 const MAX_TOTAL_SKILLS_CHARS = 12_000
+const MAX_TURN_SKILL_IDS = 20
 const USER_ACTION_MARKER = "[LORELOOM_USER_ACTION]"
 const USER_MESSAGE_MARKER = "[LORELOOM_USER_PROMPT]\n"
 
-const VALID_USER_ACTION_KINDS = new Set<ChatUserActionKind>([
-  "generate-section",
-  "generate-branch",
-  "generate-all",
-  "smooth-transitions",
-  "revise-proposal",
-])
+const VALID_USER_ACTION_KINDS = new Set<ChatUserActionKind>(CHAT_USER_ACTION_KINDS)
+
+function normalizeTurnSkillIds(raw: unknown): string[] {
+  if (!Array.isArray(raw)) {
+    return []
+  }
+  const deduped: string[] = []
+  const seen = new Set<string>()
+  for (const item of raw) {
+    if (typeof item !== "string" || item.includes("\0")) {
+      continue
+    }
+    const trimmed = item.trim()
+    if (!trimmed || seen.has(trimmed)) {
+      continue
+    }
+    seen.add(trimmed)
+    deduped.push(trimmed)
+    if (deduped.length >= MAX_TURN_SKILL_IDS) {
+      break
+    }
+  }
+  return deduped
+}
 
 const PREFERRED_FLASH_MODELS = [
   "glm-5.3-flash",
@@ -1228,7 +1247,10 @@ export class AgentService {
       timestamp: now,
     })
 
-    const enabledSkills = this.skillsService ? await this.skillsService.getEnabledSkills().catch(() => []) : []
+    const turnSkillIds = normalizeTurnSkillIds(request.skillIds)
+    const activeSkills = this.skillsService
+      ? await this.skillsService.getActiveSkills(turnSkillIds).catch(() => [])
+      : []
 
     const { system, prompt } = buildAgentTurnPrompts({
       workspacePath,
@@ -1237,7 +1259,7 @@ export class AgentService {
       userMessage: messageText,
       action,
       customSystemInstructions: currentSettings?.agent.customSystemInstructions,
-      activeSkills: enabledSkills.map(item => ({
+      activeSkills: activeSkills.map(item => ({
         id: item.skill.id,
         name: item.skill.name,
         description: item.skill.description,

@@ -1,0 +1,310 @@
+import type { ChatTarget, ChatUserAction, ChatUserActionKind } from "@shared/domain-types"
+
+/** Lightweight Blueprint section reference extracted from `#Section` composer chips. */
+export interface ChatCommandSectionRef {
+  nodeId: string
+  title: string
+}
+
+/** Definition for a native `/` command available in the article chat composer. */
+export interface ChatCommandDefinition {
+  id: string
+  slash: `/${string}`
+  label: string
+  description: string
+  actionKind: ChatUserActionKind
+}
+
+/** Compact anti-AI-slop editorial rubric embedded into native `/de-slop` prompts. */
+export const DESLOP_RUBRIC = `Strip AI writing tells from the target prose while preserving the writer's voice, facts, technical precision, and Markdown structure.
+
+### Voice & Diff Discipline
+- **Minimum effective edit**: Rewrite only passages that read like AI slop. Leave clean human prose, code blocks, links, quotes, and exact technical terms untouched; if a passage is clean, propose no edit.
+- **Preserve voice & truth**: Keep the writer's opinions, bluntness, humor, uncertainty, and register. Never invent facts, soften strong claims, or synonym-cycle clear terms.
+- **Targeted diff proposals**: Use \`propose_selection_edit\` for localized fixes or \`propose_section_edit\` for section-wide cleanup. Preserve ATX headings and lists unless decorative formatting is the slop.
+
+### AI Tells to Cut or Rewrite
+1. **Inflated diction & copula avoidance**: Cut buzzwords (*delve, leverage, foster, robust, tapestry, realm, pivotal, testament, paradigm shift*) and filler adverbs (*crucially, fundamentally, undeniably, literally*). Replace puffed-up copulas (*serves as, stands as, marks, boasts, features*) with *is*, *has*, or direct verbs.
+2. **Binary contrasts & negative listing**: Rewrite *"It's not X, it's Y"*, *"Not only X, but Y"*, and *"Not A. Not B. C."* by stating Y or C directly.
+3. **Rule-of-three padding**: Break forced triads of adjectives or clauses down to the 1–2 specifics that carry weight.
+4. **Throat-clearing & tidy closers**: Cut setup openers (*"Here's the thing," "In today's world," "It's worth noting," "At its core"*) and recap or fake-profound endings (*"In conclusion," "Ultimately,"* mic-drop aphorisms). Start on the point; end on the last concrete detail or action.
+5. **Superficial analysis & weasel attribution**: Cut trailing \`-ing\` commentary (*"highlighting," "underscoring," "reflecting"*) and vague authority (*"experts agree," "studies show"*); name mechanisms, numbers, and sources.
+6. **Cadence, punctuation & formatting slop**: Fix metronomic sentence lengths and stacked fragments (*"X. And Y. That's it."*). Quota em dashes; cut lowercase colon-reveals (*"The secret: X"*), mid-sentence bolding, and emoji bullets.
+7. **False neutrality & sycophancy**: Cut hedging seesaws (*"While X has merits, it is also vital to consider Y"*), flattering setups, and chatbot meta-commentary; trust the reader without telling them what matters.`
+
+/** Ordered list of built-in `/` chat commands. */
+export const CHAT_COMMANDS: readonly ChatCommandDefinition[] = [
+  {
+    id: "de-slop",
+    slash: "/de-slop",
+    label: "De-slop prose",
+    description: "Strip AI writing tells while keeping voice and facts",
+    actionKind: "de-slop",
+  },
+  {
+    id: "smooth-transitions",
+    slash: "/smooth-transitions",
+    label: "Smooth transitions",
+    description: "Bridge abrupt jumps between Blueprint sections",
+    actionKind: "smooth-transitions",
+  },
+  {
+    id: "generate-all",
+    slash: "/generate-all",
+    label: "Generate all sections",
+    description: "Draft remaining empty, stale, or unlinked sections",
+    actionKind: "generate-all",
+  },
+  {
+    id: "analyze",
+    slash: "/analyze",
+    label: "Analyze structure",
+    description: "Critique argument flow, gaps, and weak claims",
+    actionKind: "analyze",
+  },
+  {
+    id: "outline",
+    slash: "/outline",
+    label: "Propose outline",
+    description: "Refine the Blueprint from thesis and context",
+    actionKind: "outline",
+  },
+  {
+    id: "tighten",
+    slash: "/tighten",
+    label: "Tighten prose",
+    description: "Trim filler by ~20–30% while keeping voice",
+    actionKind: "tighten",
+  },
+]
+
+/** Returns all built-in `/` chat commands in display order. */
+export function listChatCommands(): readonly ChatCommandDefinition[] {
+  return CHAT_COMMANDS
+}
+
+/** Filters built-in `/` chat commands by partial command name, label, or description. */
+export function filterChatCommands(query: string): ChatCommandDefinition[] {
+  const normalized = query.trim().replace(/^\/+/, "").toLowerCase()
+  if (!normalized) {
+    return [...CHAT_COMMANDS]
+  }
+  return CHAT_COMMANDS.filter(
+    cmd =>
+      cmd.id.toLowerCase().includes(normalized) ||
+      cmd.label.toLowerCase().includes(normalized) ||
+      cmd.description.toLowerCase().includes(normalized)
+  )
+}
+
+/** Looks up a built-in `/` chat command by id or slash token (case-insensitive). */
+export function findChatCommand(nameOrSlash: string): ChatCommandDefinition | undefined {
+  const normalized = nameOrSlash.trim().replace(/^\/+/, "").toLowerCase()
+  if (!normalized) {
+    return undefined
+  }
+  return CHAT_COMMANDS.find(cmd => cmd.id.toLowerCase() === normalized)
+}
+
+/** Parses a leading `/command` token from plain text when no command chip was inserted. */
+export function parseLeadingSlashCommand(
+  rawText: string
+): { command: ChatCommandDefinition; remainder: string } | null {
+  const trimmedStart = rawText.trimStart()
+  if (!trimmedStart.startsWith("/")) {
+    return null
+  }
+  const match = /^\/([a-z0-9-]+)(?:\s+([\s\S]*))?$/i.exec(trimmedStart)
+  if (!match?.[1]) {
+    return null
+  }
+  const command = findChatCommand(match[1])
+  if (!command) {
+    return null
+  }
+  return {
+    command,
+    remainder: (match[2] ?? "").trim(),
+  }
+}
+
+function dedupeSectionRefs(refs: readonly ChatCommandSectionRef[] | undefined): ChatCommandSectionRef[] {
+  if (!refs || refs.length === 0) {
+    return []
+  }
+  const seen = new Set<string>()
+  const result: ChatCommandSectionRef[] = []
+  for (const ref of refs) {
+    const nodeId = ref.nodeId.trim()
+    if (!nodeId || seen.has(nodeId)) {
+      continue
+    }
+    seen.add(nodeId)
+    result.push({
+      nodeId,
+      title: ref.title.trim() || "Untitled section",
+    })
+  }
+  return result
+}
+
+function formatScopeSummary(
+  target: ChatTarget | undefined,
+  sectionRefs: readonly ChatCommandSectionRef[]
+): {
+  promptScope: string
+  subjectLabel: string
+  isSelection: boolean
+  isMultiSection: boolean
+} {
+  if (target?.kind === "selection") {
+    const refSuffix =
+      sectionRefs.length > 0
+        ? ` Also consider referenced section${sectionRefs.length === 1 ? "" : "s"}: ${sectionRefs
+            .map(item => `"${item.title}" (nodeId: ${item.nodeId})`)
+            .join(", ")}.`
+        : ""
+    return {
+      promptScope: `Target the highlighted selection in the active turn context.${refSuffix}`,
+      subjectLabel: "Selection",
+      isSelection: true,
+      isMultiSection: sectionRefs.length > 1,
+    }
+  }
+
+  if (target?.kind === "node") {
+    return {
+      promptScope: `Target ONLY Blueprint section "${target.title}" (nodeId: ${target.nodeId}). Inspect it with \`get_blueprint\` or \`get_section\`.`,
+      subjectLabel: target.title || "Section",
+      isSelection: false,
+      isMultiSection: false,
+    }
+  }
+
+  if (target?.kind === "branch") {
+    return {
+      promptScope: `Target the Blueprint branch rooted at "${target.title}" (nodeId: ${target.nodeId}) and its child subsections. Inspect via \`get_blueprint\`.`,
+      subjectLabel: `Branch: ${target.title || "Branch"}`,
+      isSelection: false,
+      isMultiSection: true,
+    }
+  }
+
+  if (sectionRefs.length === 1 && sectionRefs[0]) {
+    const single = sectionRefs[0]
+    return {
+      promptScope: `Target ONLY Blueprint section "${single.title}" (nodeId: ${single.nodeId}). Inspect it with \`get_blueprint\` or \`get_section\`.`,
+      subjectLabel: single.title,
+      isSelection: false,
+      isMultiSection: false,
+    }
+  }
+
+  if (sectionRefs.length > 1) {
+    const list = sectionRefs.map(item => `- "${item.title}" (nodeId: ${item.nodeId})`).join("\n")
+    return {
+      promptScope: `Target these referenced Blueprint sections:\n${list}\nInspect via \`get_blueprint\` (or \`get_section\`).`,
+      subjectLabel: `${sectionRefs.length} sections`,
+      isSelection: false,
+      isMultiSection: true,
+    }
+  }
+
+  return {
+    promptScope: "Target the full article. Call `get_blueprint` once to inspect all sections and current prose.",
+    subjectLabel: "Full article",
+    isSelection: false,
+    isMultiSection: false,
+  }
+}
+
+function truncateInline(value: string, maxLength = 48): string {
+  const singleLine = value.trim().replace(/\s+/g, " ")
+  if (singleLine.length <= maxLength) {
+    return singleLine
+  }
+  return `${singleLine.slice(0, maxLength - 1)}…`
+}
+
+function buildCommandPromptBody(command: ChatCommandDefinition, scope: ReturnType<typeof formatScopeSummary>): string {
+  switch (command.id) {
+    case "de-slop": {
+      const toolHint = scope.isSelection
+        ? "Inspect surrounding context with `get_blueprint` or `get_section` if needed, then propose targeted fixes using `propose_selection_edit` (or `propose_section_edit` if a wider section rewrite is cleaner)."
+        : "Inspect the target prose via `get_blueprint` or `get_section`, then propose targeted diffs using `propose_section_edit` (or `propose_selection_edit` for localized fixes)."
+      return [`Run a native \`/de-slop\` pass on the active article.`, scope.promptScope, toolHint, DESLOP_RUBRIC].join(
+        "\n\n"
+      )
+    }
+    case "smooth-transitions": {
+      return [
+        "Review transitions between consecutive Blueprint sections in the active article.",
+        scope.promptScope,
+        "Call `get_blueprint` once (returns the full blueprint tree and current prose for every section) rather than calling `get_section` repeatedly. Preserve the writer's voice and core arguments; only where a transition between adjacent sections is abrupt or references an outdated order, propose light bridging edits via `propose_section_edit`.",
+      ].join("\n\n")
+    }
+    case "generate-all": {
+      return [
+        "Draft prose for all remaining empty, stale, or unlinked Blueprint sections in order.",
+        scope.promptScope,
+        "Call `get_blueprint` once (returns the full blueprint tree and current prose for every section) and read attached context files first so every section aligns with the article thesis and voice without duplicating sibling content. Call `propose_section_edit` for each section in order with its exact heading level and a concise rationale.",
+      ].join("\n\n")
+    }
+    case "analyze": {
+      return [
+        "Critique the active article's argument flow, gaps, weak claims, unsupported assertions, and redundancy against its thesis and attached context files.",
+        scope.promptScope,
+        "Call `get_blueprint` once and read the attached context files first. Provide structured editorial feedback in chat ONLY — do NOT call `propose_section_edit`, `propose_selection_edit`, or `update_blueprint` unless the writer explicitly asked for edits.",
+      ].join("\n\n")
+    }
+    case "outline": {
+      return [
+        "Propose or refine the active article's Blueprint structure from its thesis and attached context files.",
+        scope.promptScope,
+        "Call `get_blueprint` once and read the attached context files first, then apply the updated section hierarchy and concise per-section prompts via `update_blueprint`. Do not draft full prose unless explicitly asked.",
+      ].join("\n\n")
+    }
+    case "tighten": {
+      const editTool = scope.isSelection
+        ? "`propose_selection_edit` (or `propose_section_edit` if a full section rewrite is cleaner)"
+        : "`propose_section_edit` or `propose_selection_edit`"
+      return [
+        "Tighten the target prose by roughly 20–30% by trimming filler, repetition, and throat-clearing while preserving the writer's voice, facts, technical precision, and Markdown structure.",
+        scope.promptScope,
+        `Inspect the target via \`get_blueprint\` or \`get_section\`, then propose concise diff edits via ${editTool}. If a passage is already lean, leave it untouched.`,
+      ].join("\n\n")
+    }
+    default: {
+      return [command.description, scope.promptScope].join("\n\n")
+    }
+  }
+}
+
+/**
+ * Expands a native `/` command into the structured agent prompt and compact
+ * `ChatUserAction` pill metadata while preserving any trailing user instructions.
+ */
+export function buildChatCommandSubmission(params: {
+  command: ChatCommandDefinition
+  userNote?: string
+  target?: ChatTarget
+  sectionTargets?: readonly ChatCommandSectionRef[]
+}): { prompt: string; action: ChatUserAction } {
+  const { command, userNote, target, sectionTargets } = params
+  const cleanNote = userNote?.trim() ?? ""
+  const uniqueSections = dedupeSectionRefs(sectionTargets)
+  const scope = formatScopeSummary(target, uniqueSections)
+  const body = buildCommandPromptBody(command, scope)
+
+  const prompt = cleanNote ? `${body}\n\nWriter note:\n${cleanNote}` : body
+  const subject = cleanNote ? `${scope.subjectLabel} · ${truncateInline(cleanNote)}` : scope.subjectLabel
+
+  return {
+    prompt,
+    action: {
+      kind: command.actionKind,
+      label: command.slash,
+      subject,
+    },
+  }
+}

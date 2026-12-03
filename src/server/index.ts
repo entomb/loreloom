@@ -74,6 +74,7 @@ import { FileConflictError, WorkspaceError, WorkspaceService } from "./workspace
 const APP_VERSION = readPackageVersion()
 const LOOPBACK_HOST = "127.0.0.1"
 const DEFAULT_PORT = 3141
+const MAX_CHAT_TURN_SKILL_IDS = 20
 
 export interface CreateAppOptions {
   mode?: ServerMode
@@ -232,6 +233,35 @@ function readQueryString(value: unknown): string | undefined {
     return value
   }
   return undefined
+}
+
+function parseOptionalTurnSkillIds(raw: unknown): string[] | undefined {
+  if (raw === undefined) {
+    return undefined
+  }
+  if (!Array.isArray(raw)) {
+    throw new WorkspaceError("Invalid skillIds: expected an array.", 400)
+  }
+
+  const deduped: string[] = []
+  const seen = new Set<string>()
+  for (const item of raw) {
+    if (typeof item !== "string" || item.includes("\0")) {
+      throw new WorkspaceError("Invalid skillIds[]: expected a non-empty string.", 400)
+    }
+    const trimmed = item.trim()
+    if (!trimmed) {
+      throw new WorkspaceError("Invalid skillIds[]: expected a non-empty string.", 400)
+    }
+    if (!seen.has(trimmed)) {
+      seen.add(trimmed)
+      deduped.push(trimmed)
+      if (deduped.length >= MAX_CHAT_TURN_SKILL_IDS) {
+        break
+      }
+    }
+  }
+  return deduped
 }
 
 function asyncRoute<ResBody>(
@@ -658,12 +688,14 @@ export function createApp(options: CreateAppOptions = {}): LoreloomAppInstance {
     "/api/agent/chat",
     asyncRoute<SendChatResponse>(async (req, res) => {
       const body = (req.body ?? {}) as Partial<SendChatRequest>
+      const skillIds = parseOptionalTurnSkillIds(body.skillIds)
       const response = await agentService.sendMessage({
         path: body.path ?? "",
         message: body.message ?? "",
         ...(body.model ? { model: body.model } : {}),
         ...(body.target ? { target: body.target } : {}),
         ...(body.action ? { action: body.action } : {}),
+        ...(skillIds && skillIds.length > 0 ? { skillIds } : {}),
       })
       res.status(202).json(response)
     })

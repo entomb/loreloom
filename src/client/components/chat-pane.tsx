@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useRef, useState } from "react"
-import type { KeyboardEvent } from "react"
 import Markdown from "react-markdown"
 import remarkGfm from "remark-gfm"
 import {
@@ -9,16 +8,20 @@ import {
   ChevronDown,
   ChevronRight,
   Copy,
+  Eraser,
   FileDiff,
   FileText,
   GitBranch,
   Globe,
   Layers,
+  ListTree,
   Loader2,
   MessageSquare,
   PanelRightClose,
   RefreshCw,
   RotateCcw,
+  ScanSearch,
+  Scissors,
   SendHorizontal,
   Sparkles,
   Square,
@@ -36,20 +39,20 @@ import type {
   ChatTarget,
   ChatToolActivity,
   ChatUserAction,
+  DiscoveredSkill,
   EditProposal,
+  SectionGutterItem,
 } from "@shared/domain-types"
+import { ChatComposer } from "@/components/chat-composer"
+import type { ChatComposerHandle, ChatComposerSubmission, ComposerPrefillRequest } from "@/components/chat-composer"
 import { ModelPicker } from "@/components/model-picker"
 import { resolveProposalTargetLabel } from "@/components/proposal-diff-review"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Tooltip } from "@/components/ui/tooltip"
+import type { SendChatMessageOptions } from "@/hooks/use-agent-chat"
 import { copyTextToClipboard } from "@/lib/export-article"
 import { cn } from "@/lib/utils"
-
-export interface ComposerPrefillRequest {
-  text: string
-  nonce: number
-}
 
 export interface ChatPaneProps {
   activeFilePath: string | null
@@ -60,6 +63,7 @@ export interface ChatPaneProps {
   pinnedModels: readonly AgentModelRef[]
   recentModels?: readonly AgentModelRef[]
   disabledProviders?: readonly string[]
+  skills?: readonly DiscoveredSkill[]
   sessionId: string | null
   messages: ChatMessage[]
   proposals: EditProposal[]
@@ -79,7 +83,7 @@ export interface ChatPaneProps {
   onResetSession: () => Promise<void>
   onResetTarget: () => void
   onRefreshStatus: () => Promise<void>
-  onSendMessage: (message: string) => Promise<void>
+  onSendMessage: (message: string, options?: SendChatMessageOptions) => Promise<void>
   onCancelTurn: () => Promise<void>
   onReviewProposal: (proposalId: string) => void
   onAcceptProposal: (proposalId: string) => Promise<void>
@@ -357,6 +361,18 @@ function UserActionKindIcon({ kind }: { kind: ChatUserAction["kind"] }) {
     case "revise-proposal": {
       return <FileDiff className="size-3 shrink-0 text-accent-warm" />
     }
+    case "de-slop": {
+      return <Eraser className="size-3 shrink-0 text-accent-warm" />
+    }
+    case "analyze": {
+      return <ScanSearch className="size-3 shrink-0 text-accent-warm" />
+    }
+    case "outline": {
+      return <ListTree className="size-3 shrink-0 text-accent-warm" />
+    }
+    case "tighten": {
+      return <Scissors className="size-3 shrink-0 text-accent-warm" />
+    }
     default: {
       return <Sparkles className="size-3 shrink-0 text-accent-warm" />
     }
@@ -585,6 +601,7 @@ export function ChatPane({
   pinnedModels,
   recentModels = [],
   disabledProviders = [],
+  skills = [],
   sessionId,
   messages,
   proposals,
@@ -612,13 +629,34 @@ export function ChatPane({
   onClearError,
   onCollapse,
 }: ChatPaneProps) {
-  const [draftInput, setDraftInput] = useState("")
+  const [hasComposerContent, setHasComposerContent] = useState(false)
   const [confirmResetForPath, setConfirmResetForPath] = useState<string | null>(null)
   const scrollContainerRef = useRef<HTMLDivElement | null>(null)
-  const composerRef = useRef<HTMLTextAreaElement | null>(null)
-  const lastPrefillNonceRef = useRef<number>(0)
+  const composerRef = useRef<ChatComposerHandle | null>(null)
 
   const pendingProposals = useMemo(() => proposals.filter(item => item.status === "pending"), [proposals])
+
+  const composerSections = useMemo((): SectionGutterItem[] => {
+    if (!article) {
+      return []
+    }
+    if (article.sectionGutter.length > 0) {
+      return article.sectionGutter
+    }
+    return article.sidecar.nodes.map((node, index) => ({
+      nodeId: node.id,
+      parentId: node.parentId,
+      order: node.order ?? index,
+      depth: 0,
+      title: node.title || "Untitled section",
+      status: node.status,
+      headingLevel: 2,
+      headingPath: [node.title || "Untitled section"],
+      startLine: null,
+      endLine: null,
+      sectionIndex: null,
+    }))
+  }, [article])
 
   const nodeTitleById = useMemo(() => {
     const map = new Map<string, string>()
@@ -635,37 +673,6 @@ export function ChatPane({
     }
     return map
   }, [agentStatus?.models])
-
-  useEffect(() => {
-    if (!composerPrefill || composerPrefill.nonce === lastPrefillNonceRef.current) {
-      return
-    }
-    lastPrefillNonceRef.current = composerPrefill.nonce
-    setDraftInput(composerPrefill.text)
-    const frame = window.requestAnimationFrame(() => {
-      const el = composerRef.current
-      if (el) {
-        el.focus()
-        const end = el.value.length
-        el.setSelectionRange(end, end)
-      }
-    })
-    return () => {
-      window.cancelAnimationFrame(frame)
-    }
-  }, [composerPrefill])
-
-  useEffect(() => {
-    if (composerFocusNonce === 0) {
-      return
-    }
-    const frame = window.requestAnimationFrame(() => {
-      composerRef.current?.focus()
-    })
-    return () => {
-      window.cancelAnimationFrame(frame)
-    }
-  }, [composerFocusNonce])
 
   const lastMessageText = messages[messages.length - 1]?.text ?? ""
   const lastToolCount = messages[messages.length - 1]?.tools.length ?? 0
@@ -697,7 +704,7 @@ export function ChatPane({
     isRuntimeReady && (agentStatus?.models.length ?? 0) > 0 && enabledModelCount === 0
   )
   const canCompose = Boolean(activeFilePath && isRuntimeReady && !allProvidersDisabled)
-  const canSubmit = Boolean(canCompose && draftInput.trim().length > 0 && !isBusy && !isSending)
+  const canSubmit = Boolean(canCompose && hasComposerContent && !isBusy && !isSending)
   const canResetChat = Boolean(
     activeFilePath && !isBusy && !isSending && !isResetting && (messages.length > 0 || sessionId !== null)
   )
@@ -738,29 +745,28 @@ export function ChatPane({
     }
   }
 
-  const handleSubmit = async (promptOverride?: string): Promise<void> => {
-    const text = (promptOverride ?? draftInput).trim()
-    if (!text || !canCompose || isBusy || isSending) {
+  const handleComposerSubmit = async (submission: ChatComposerSubmission): Promise<void> => {
+    if (!canCompose || isBusy || isSending) {
       return
     }
     setConfirmResetForPath(null)
-    if (!promptOverride) {
-      setDraftInput("")
-    }
-    try {
-      await onSendMessage(text)
-    } catch {
-      // Restore draft if submission failed so the writer doesn't lose text.
-      if (!promptOverride) {
-        setDraftInput(text)
-      }
-    }
+    await onSendMessage(submission.message, {
+      target: submission.targetOverride,
+      action: submission.action,
+      skillIds: submission.skillIds,
+    })
   }
 
-  const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>): void => {
-    if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
-      event.preventDefault()
-      void handleSubmit()
+  const handleQuickPromptSubmit = async (prompt: string): Promise<void> => {
+    const trimmed = prompt.trim()
+    if (!trimmed || !canCompose || isBusy || isSending) {
+      return
+    }
+    setConfirmResetForPath(null)
+    try {
+      await onSendMessage(trimmed)
+    } catch {
+      // Error surfaced in ChatPane error banner.
     }
   }
 
@@ -891,7 +897,7 @@ export function ChatPane({
                   key={item.label}
                   type="button"
                   disabled={!canCompose || isBusy}
-                  onClick={() => void handleSubmit(item.prompt)}
+                  onClick={() => void handleQuickPromptSubmit(item.prompt)}
                   className="rounded-md border border-border/70 bg-surface/75 px-2.5 py-2 text-left text-xs text-foreground-muted transition-colors hover:border-border-strong hover:bg-surface-hover hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   {item.label}
@@ -1042,13 +1048,10 @@ export function ChatPane({
             </div>
           ) : null}
 
-          <textarea
+          <ChatComposer
             ref={composerRef}
-            rows={2}
-            value={draftInput}
             disabled={!canCompose}
-            onChange={event => setDraftInput(event.target.value)}
-            onKeyDown={handleKeyDown}
+            isSubmitBlocked={isBusy || isSending}
             placeholder={
               !activeFilePath
                 ? "Open a file to chat..."
@@ -1056,10 +1059,15 @@ export function ChatPane({
                   ? "Connect OpenCode to chat..."
                   : allProvidersDisabled
                     ? "Enable a provider in Settings..."
-                    : "Ask about this file..."
+                    : "Ask about this file... (/ commands, # sections, $ skills)"
             }
-            aria-label="Article chat prompt"
-            className="block max-h-32 min-h-[2.75rem] w-full resize-y bg-transparent text-xs leading-relaxed text-foreground placeholder:text-foreground-subtle/50 focus:outline-none disabled:cursor-not-allowed disabled:opacity-70"
+            skills={skills}
+            sections={composerSections}
+            target={target}
+            focusNonce={composerFocusNonce}
+            prefill={composerPrefill}
+            onCanSubmitChange={setHasComposerContent}
+            onSubmit={handleComposerSubmit}
           />
 
           <div className="mt-1.5 flex items-center justify-between gap-2 border-t border-border/45 pt-1.5">
@@ -1083,7 +1091,9 @@ export function ChatPane({
             </div>
 
             <div className="flex shrink-0 items-center gap-1.5">
-              <span className="hidden font-mono text-[10px] text-foreground-subtle/55 @[260px]:inline">⌘↵</span>
+              <span className="hidden text-[10px] text-foreground-subtle/55 @[310px]:inline">
+                Enter to send · Shift+Enter for newline
+              </span>
               {isBusy ? (
                 <Tooltip content="Stop current turn" side="top">
                   <Button
@@ -1097,13 +1107,13 @@ export function ChatPane({
                   </Button>
                 </Tooltip>
               ) : (
-                <Tooltip content="Send message (⌘↵)" side="top">
+                <Tooltip content="Send message (Enter)" side="top">
                   <Button
                     variant={canSubmit ? "default" : "ghost"}
                     size="icon-sm"
                     disabled={!canSubmit}
                     aria-label="Send message"
-                    onClick={() => void handleSubmit()}
+                    onClick={() => void composerRef.current?.submit()}
                   >
                     {isSending ? (
                       <Loader2 className="size-3.5 animate-spin" />

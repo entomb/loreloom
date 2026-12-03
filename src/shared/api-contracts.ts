@@ -318,6 +318,8 @@ export interface SendChatRequest {
   model?: AgentModelRef
   target?: ChatTarget
   action?: ChatUserAction
+  /** Optional turn-scoped skill IDs invoked inline via `$skill` in chat. */
+  skillIds?: string[]
 }
 
 /** Response returned by POST /api/agent/chat when a turn is started. */

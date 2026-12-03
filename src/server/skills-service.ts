@@ -773,14 +773,23 @@ export class SkillsService {
 
   /** Returns all currently enabled skills with their parsed instruction bodies for `AgentService` injection. */
   async getEnabledSkills(): Promise<EnabledSkillContent[]> {
+    return this.getActiveSkills()
+  }
+
+  /**
+   * Returns all globally enabled skills plus any turn-scoped `turnSkillIds` (deduped)
+   * with their parsed instruction bodies for `AgentService` injection.
+   */
+  async getActiveSkills(turnSkillIds: readonly string[] = []): Promise<EnabledSkillContent[]> {
     const listed = await this.listSkills()
-    const enabledSkills = listed.skills.filter(item => item.enabled)
-    if (enabledSkills.length === 0) {
+    const turnSkillSet = new Set(turnSkillIds.map(id => id.trim()).filter(Boolean))
+    const selectedSkills = listed.skills.filter(item => item.enabled || turnSkillSet.has(item.id))
+    if (selectedSkills.length === 0) {
       return []
     }
 
     const results: EnabledSkillContent[] = []
-    for (const skill of enabledSkills) {
+    for (const skill of selectedSkills) {
       try {
         const content = await readBoundedUtf8(skill.filePath)
         const parsed = parseSkillMarkdown(content, skill.name)

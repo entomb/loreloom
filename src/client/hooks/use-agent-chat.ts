@@ -65,6 +65,12 @@ function upsertProposal(proposals: readonly EditProposal[], incoming: EditPropos
   return next
 }
 
+export interface SendChatMessageOptions {
+  target?: ChatTarget
+  action?: ChatUserAction
+  skillIds?: readonly string[]
+}
+
 export interface UseAgentChatOptions {
   /** Optional user-configured default model from StudioSettings. */
   defaultModelOverride?: AgentModelRef | null
@@ -96,7 +102,7 @@ export interface AgentChatController {
   resetTarget: () => void
   refreshStatus: () => Promise<void>
   reconnectAgent: () => Promise<AgentStatusResponse>
-  sendMessage: (message: string, targetOverride?: ChatTarget, action?: ChatUserAction) => Promise<void>
+  sendMessage: (message: string, options?: SendChatMessageOptions) => Promise<void>
   cancelTurn: () => Promise<void>
   resetSession: () => Promise<void>
   acceptProposal: (proposalId: string) => Promise<AcceptProposalResponse>
@@ -351,17 +357,20 @@ export function useAgentChat(activeFilePath: string | null, options: UseAgentCha
   }, [])
 
   const sendMessage = useCallback(
-    async (rawText: string, targetOverride?: ChatTarget, action?: ChatUserAction): Promise<void> => {
+    async (rawText: string, sendOptions: SendChatMessageOptions = {}): Promise<void> => {
       const currentPath = activeFilePathRef.current
       const trimmed = rawText.trim()
       if (!currentPath || !trimmed) {
         return
       }
 
+      const { target: targetOverride, action, skillIds } = sendOptions
       const effectiveTarget = targetOverride ?? target
       if (targetOverride) {
         setTargetState({ path: currentPath, target: targetOverride })
       }
+
+      const normalizedSkillIds = [...new Set((skillIds ?? []).map(id => id.trim()).filter(Boolean))]
 
       setIsSending(true)
       setError(null)
@@ -372,6 +381,7 @@ export function useAgentChat(activeFilePath: string | null, options: UseAgentCha
           ...(selectedModel ? { model: selectedModel } : {}),
           target: effectiveTarget,
           ...(action ? { action } : {}),
+          ...(normalizedSkillIds.length > 0 ? { skillIds: normalizedSkillIds } : {}),
         })
 
         if (activeFilePathRef.current === currentPath) {

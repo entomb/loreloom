@@ -351,13 +351,21 @@ export interface ChatToolActivity {
 /** Lifecycle status of a chat message in an article thread. */
 export type ChatMessageStatus = "streaming" | "completed" | "cancelled" | "error"
 
+/** Canonical list of structured editorial workflow action kinds dispatched from the UI. */
+export const CHAT_USER_ACTION_KINDS = [
+  "generate-section",
+  "generate-branch",
+  "generate-all",
+  "smooth-transitions",
+  "revise-proposal",
+  "de-slop",
+  "analyze",
+  "outline",
+  "tighten",
+] as const
+
 /** Structured kind for auto-generated editorial workflow actions dispatched from the UI. */
-export type ChatUserActionKind =
-  | "generate-section"
-  | "generate-branch"
-  | "generate-all"
-  | "smooth-transitions"
-  | "revise-proposal"
+export type ChatUserActionKind = (typeof CHAT_USER_ACTION_KINDS)[number]
 
 /** Compact human-invoked action metadata rendered as a tool-call-like pill on user chat messages. */
 export interface ChatUserAction {

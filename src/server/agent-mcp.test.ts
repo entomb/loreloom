@@ -2384,6 +2384,30 @@ describe("formatAgentErrorMessage, resolveOpencodeBinary, and OpencodeV2Client",
     expect(capturedSystems[1]).toContain("Never use 'delve'")
     expect(capturedSystems[1]).not.toContain("SECRET_LOCAL_SKILL_INSTRUCTION_SHOULD_NOT_APPEAR")
 
+    // 3b. Ad-hoc turn `skillIds` injects a disabled skill for that turn only (deduped with enabled skills).
+    await agentService.sendMessage({
+      path: "posts/launch.md",
+      message: "Apply $disabled-local here.",
+      skillIds: ["local:disabled-local", "loreloom:anti-ai", "local:disabled-local"],
+    })
+    await waitForCondition(() => capturedSystems.length === 3)
+    expect(capturedSystems[2]).toContain("<loreloom_active_skills>")
+    expect(capturedSystems[2]).toContain('id="loreloom:anti-ai"')
+    expect(capturedSystems[2]).toContain('id="local:disabled-local"')
+    expect(capturedSystems[2]).toContain("SECRET_LOCAL_SKILL_INSTRUCTION_SHOULD_NOT_APPEAR")
+    expect(capturedSystems[2]!.match(/id="local:disabled-local"/g)).toHaveLength(1)
+    expect(capturedSystems[2]!.match(/id="loreloom:anti-ai"/g)).toHaveLength(1)
+
+    // Subsequent turn without `skillIds` keeps global disabled isolation intact.
+    await agentService.sendMessage({
+      path: "posts/launch.md",
+      message: "Normal follow-up turn.",
+    })
+    await waitForCondition(() => capturedSystems.length === 4)
+    expect(capturedSystems[3]).toContain('id="loreloom:anti-ai"')
+    expect(capturedSystems[3]).not.toContain('id="local:disabled-local"')
+    expect(capturedSystems[3]).not.toContain("SECRET_LOCAL_SKILL_INSTRUCTION_SHOULD_NOT_APPEAR")
+
     // 4. Long enabled skill body is safely capped and points to `read_skill`.
     const article = await fixture.articleStore.getSidecar("posts/launch.md")
     const longBuilt = buildAgentTurnPrompts({

@@ -544,6 +544,71 @@
   font-weight: 600;
 }
 
+/* TipTap article chat composer with inline /, $, # chips */
+.loreloom-chat-composer .tiptap {
+  min-height: 2.75rem;
+  max-height: 8rem;
+  overflow-y: auto;
+  font-family: var(--font-sans);
+  font-size: 0.75rem;
+  line-height: 1.625;
+  color: var(--foreground);
+  caret-color: var(--accent-warm);
+  outline: none;
+  word-break: break-word;
+}
+
+.loreloom-chat-composer .tiptap p {
+  margin: 0;
+}
+
+.loreloom-chat-composer .tiptap p + p {
+  margin-top: 0.25rem;
+}
+
+.loreloom-chat-composer .tiptap p.is-editor-empty:first-child::before {
+  content: attr(data-placeholder);
+  float: left;
+  height: 0;
+  pointer-events: none;
+  color: var(--foreground-subtle);
+  opacity: 0.5;
+}
+
+.loreloom-chat-composer .tiptap span[data-type="mention"] {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 4px;
+  padding: 0 0.32rem;
+  margin: 0 0.08rem;
+  font-size: 0.7rem;
+  line-height: 1.45;
+  vertical-align: baseline;
+  user-select: none;
+}
+
+.loreloom-chat-composer .tiptap span[data-type="mention"][data-mention-suggestion-char="/"] {
+  border: 1px solid color-mix(in srgb, var(--accent-warm) 38%, transparent);
+  background-color: var(--accent-warm-soft);
+  color: var(--accent-warm);
+  font-family: var(--font-mono);
+  font-weight: 500;
+}
+
+.loreloom-chat-composer .tiptap span[data-type="mention"][data-mention-suggestion-char="$"] {
+  border: 1px solid var(--border-strong);
+  background-color: color-mix(in srgb, var(--primary) 8%, transparent);
+  color: var(--foreground);
+  font-family: var(--font-mono);
+}
+
+.loreloom-chat-composer .tiptap span[data-type="mention"][data-mention-suggestion-char="#"] {
+  border: 1px solid var(--border-strong);
+  background-color: var(--secondary);
+  color: var(--secondary-foreground);
+  font-weight: 500;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

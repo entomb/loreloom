@@ -39,7 +39,7 @@ import type { SidebarView } from "@/components/activity-rail"
 import { BackendSwitcher } from "@/components/backend-switcher"
 import type { BlueprintGenerationNode } from "@/components/blueprint-tree"
 import { ChatPane } from "@/components/chat-pane"
-import type { ComposerPrefillRequest } from "@/components/chat-pane"
+import type { ComposerPrefillRequest } from "@/components/chat-composer"
 import { CommandPalette } from "@/components/command-palette"
 import type { PaletteMode } from "@/components/command-palette"
 import type { DraftJumpTarget } from "@/components/draft-editor"
@@ -893,7 +893,7 @@ export function IdeShell() {
         subject: title,
       }
       try {
-        await handleSendAgentMessage(buildGenerateSectionPrompt(node, headingLevel), nextTarget, action)
+        await handleSendAgentMessage(buildGenerateSectionPrompt(node, headingLevel), { target: nextTarget, action })
       } catch {
         // Error surfaced in ChatPane error banner.
       }
@@ -913,7 +913,7 @@ export function IdeShell() {
         subject: `${title} (${count} ${count === 1 ? "section" : "sections"})`,
       }
       try {
-        await handleSendAgentMessage(buildGenerateBranchPrompt(rootNode, branchNodes), nextTarget, action)
+        await handleSendAgentMessage(buildGenerateBranchPrompt(rootNode, branchNodes), { target: nextTarget, action })
       } catch {
         // Error surfaced in ChatPane error banner.
       }
@@ -931,7 +931,7 @@ export function IdeShell() {
         subject: `${count} ${count === 1 ? "section" : "sections"}`,
       }
       try {
-        await handleSendAgentMessage(buildGenerateAllPrompt(targetNodes), { kind: "article" }, action)
+        await handleSendAgentMessage(buildGenerateAllPrompt(targetNodes), { target: { kind: "article" }, action })
       } catch {
         // Error surfaced in ChatPane error banner.
       }
@@ -948,7 +948,10 @@ export function IdeShell() {
         subject: "Smooth section transitions",
       }
       try {
-        await handleSendAgentMessage(buildSmoothTransitionsPrompt(orderedNodes), { kind: "article" }, action)
+        await handleSendAgentMessage(buildSmoothTransitionsPrompt(orderedNodes), {
+          target: { kind: "article" },
+          action,
+        })
       } catch {
         // Error surfaced in ChatPane error banner.
       }
@@ -1509,6 +1512,7 @@ export function IdeShell() {
                   pinnedModels={settings.agent.pinnedModels}
                   recentModels={settings.agent.recentModels}
                   disabledProviders={settings.agent.disabledProviders}
+                  skills={skillsController.skills}
                   sessionId={agentChatController.sessionId}
                   messages={agentChatController.messages}
                   proposals={agentChatController.proposals}
