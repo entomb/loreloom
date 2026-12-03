@@ -280,6 +280,7 @@ export function WorkspacePane({
         file={activeFile}
         sectionGutter={article?.sectionGutter ?? []}
         jumpTarget={jumpTarget}
+        defaultGutterOpen={activeTab !== "split"}
         forceSyncNonce={forceSyncNonce}
         onJumpToBlueprintNode={handleJumpToBlueprintNode}
         onTargetSelection={onTargetSelection}

@@ -67,6 +67,8 @@ export interface DraftEditorProps {
   file: WorkspaceFileResponse
   sectionGutter?: SectionGutterItem[]
   jumpTarget?: DraftJumpTarget | null
+  /** Controls the initial/auto-synced state of the Section Outline gutter (collapsed by default in Split view). */
+  defaultGutterOpen?: boolean
   /** Incremented after an explicit history restore so the editor adopts restored disk content cleanly. */
   forceSyncNonce?: number
   onJumpToBlueprintNode?: (nodeId: string) => void
@@ -123,6 +125,7 @@ export function DraftEditor({
   file,
   sectionGutter = [],
   jumpTarget = null,
+  defaultGutterOpen = true,
   forceSyncNonce = 0,
   onJumpToBlueprintNode,
   onTargetSelection,
@@ -139,9 +142,17 @@ export function DraftEditor({
   const [conflictFile, setConflictFile] = useState<WorkspaceFileResponse | null>(null)
   const [linkBarOpen, setLinkBarOpen] = useState(false)
   const [linkUrlInput, setLinkUrlInput] = useState("")
-  const [gutterOpen, setGutterOpen] = useState(true)
+  const [gutterOpen, setGutterOpen] = useState(defaultGutterOpen)
   const [activeGutterNodeId, setActiveGutterNodeId] = useState<string | null>(null)
   const [sourceSelection, setSourceSelection] = useState("")
+
+  const prevDefaultGutterOpenRef = useRef(defaultGutterOpen)
+  useEffect(() => {
+    if (prevDefaultGutterOpenRef.current !== defaultGutterOpen) {
+      prevDefaultGutterOpenRef.current = defaultGutterOpen
+      setGutterOpen(defaultGutterOpen)
+    }
+  }, [defaultGutterOpen])
 
   const filePathRef = useRef(file.path)
   const draftContentRef = useRef(draftContent)
