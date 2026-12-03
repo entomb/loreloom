@@ -486,6 +486,103 @@ describe("LoreloomMcpServer tools and Streamable HTTP auth", () => {
     expect(diskAfterPropose).toBe(originalDiskMarkdown)
   })
 
+  it("auto-prepends the target section heading in propose_section_edit when omitted while preserving explicit headings", async () => {
+    const fixture = await createWorkspaceFixture()
+    cleanups.push(fixture.cleanup)
+
+    await fixture.articleStore.ensureSidecar("posts/launch.md")
+
+    const mcp = fixture.mcpServer.createMcpServer()
+    const client = new Client({ name: "vitest-mcp-heading-guard", version: "0.1.0" })
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
+    await mcp.connect(serverTransport)
+    await client.connect(clientTransport)
+    cleanups.push(async () => {
+      await client.close()
+      await mcp.close()
+    })
+
+    const bpRes = await client.callTool({
+      name: "get_blueprint",
+      arguments: { articlePath: "posts/launch.md" },
+    })
+    const bpJson = JSON.parse((bpRes.content as Array<{ text: string }>)[0]!.text) as {
+      nodes: Array<{ id: string; title: string; headingLevel: number }>
+    }
+    const h2Node = bpJson.nodes[0]!
+    const h3ChildNode = bpJson.nodes[1]!
+    expect(h3ChildNode.title).toBe("Zero Frontmatter Lock-in")
+    expect(h3ChildNode.headingLevel).toBe(3)
+
+    // 1. Body-only Markdown for an existing H3 section auto-prepends its exact `### ...` heading line.
+    const bodyOnlyRes = await client.callTool({
+      name: "propose_section_edit",
+      arguments: {
+        articlePath: "posts/launch.md",
+        nodeId: h3ChildNode.id,
+        markdown: "Studio sidecars stay inside `.loreloom/`, leaving every `.md` file clean and portable.",
+        rationale: "Tighten body prose without repeating the heading.",
+      },
+    })
+    expect(Boolean(bodyOnlyRes.isError)).toBe(false)
+    const bodyOnlyJson = JSON.parse((bodyOnlyRes.content as Array<{ text: string }>)[0]!.text) as {
+      proposalId: string
+    }
+    expect(fixture.proposalStore.getProposal(bodyOnlyJson.proposalId)?.proposedText).toBe(
+      "### Zero Frontmatter Lock-in\n\nStudio sidecars stay inside `.loreloom/`, leaving every `.md` file clean and portable."
+    )
+
+    // 2. Body-only Markdown for a newly planned unanchored H3 subsection uses its tree heading level.
+    await client.callTool({
+      name: "update_blueprint",
+      arguments: {
+        articlePath: "posts/launch.md",
+        operations: [
+          {
+            op: "add",
+            id: "sec_planned_child",
+            parentId: h2Node.id,
+            title: "Git-Friendly Diffs",
+            prompt: "Explain why section-isolated diffs keep git history clean.",
+          },
+        ],
+      },
+    })
+    const unanchoredRes = await client.callTool({
+      name: "propose_section_edit",
+      arguments: {
+        articlePath: "posts/launch.md",
+        nodeId: "sec_planned_child",
+        markdown: "Only approved section blocks change on disk, keeping every `git diff` surgical.",
+        rationale: "Draft planned subsection prose.",
+      },
+    })
+    expect(Boolean(unanchoredRes.isError)).toBe(false)
+    const unanchoredJson = JSON.parse((unanchoredRes.content as Array<{ text: string }>)[0]!.text) as {
+      proposalId: string
+    }
+    expect(fixture.proposalStore.getProposal(unanchoredJson.proposalId)?.proposedText).toBe(
+      "### Git-Friendly Diffs\n\nOnly approved section blocks change on disk, keeping every `git diff` surgical."
+    )
+
+    // 3. Explicit leading ATX heading is preserved verbatim without duplication or rewriting.
+    const explicitMarkdown = "## Why Local First — Revised\n\nPlain Markdown files stay durable across tools.\n"
+    const explicitRes = await client.callTool({
+      name: "propose_section_edit",
+      arguments: {
+        articlePath: "posts/launch.md",
+        nodeId: h2Node.id,
+        markdown: explicitMarkdown,
+        rationale: "Revise heading and body explicitly.",
+      },
+    })
+    expect(Boolean(explicitRes.isError)).toBe(false)
+    const explicitJson = JSON.parse((explicitRes.content as Array<{ text: string }>)[0]!.text) as {
+      proposalId: string
+    }
+    expect(fixture.proposalStore.getProposal(explicitJson.proposalId)?.proposedText).toBe(explicitMarkdown)
+  })
+
   it("enforces ephemeral Bearer authentication on /api/mcp and serves Streamable HTTP JSON-RPC", async () => {
     const fixture = await createWorkspaceFixture()
     cleanups.push(fixture.cleanup)

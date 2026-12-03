@@ -512,7 +512,7 @@ export class SectionReconciler {
   /**
    * Reconciles existing BlueprintNodes against a Markdown article using a 3-pass matcher:
    * Pass 1 (Exact Path / unanchored exact title), Pass 2 (Renamed Heading via contentHash & similarity),
-   * Pass 3 (Positional Fallback), followed by auto-recovery for deleted (`unlinked`) and new (`synced`) sections.
+   * Pass 3 (Positional Fallback), followed by auto-recovery for deleted (`unlinked`) and new (`empty`/`synced`) sections.
    */
   reconcile(
     existingNodes: readonly BlueprintNode[],
@@ -748,13 +748,15 @@ export class SectionReconciler {
       }
       const newId = idGenerator()
       const parentId = section.parentIndex !== null ? (sectionToNode.get(section.parentIndex) ?? null) : null
+      // Headings with no trimmed body start `empty` immediately so virtual and persisted reconciliation agree.
+      const bodyIsEmpty = section.body.trim().length === 0 || section.contentHash === EMPTY_BODY_HASH
       const newNode: BlueprintNode = {
         id: newId,
         parentId,
         order: section.order,
         title: section.headingText,
         prompt: "",
-        status: "synced",
+        status: bodyIsEmpty ? "empty" : "synced",
         anchor: makeAnchor(section),
       }
       recordMatch(newId, idx)

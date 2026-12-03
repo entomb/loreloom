@@ -328,7 +328,7 @@ export function ProposalDiffReview({
       className="shrink-0 border-b border-accent-warm/35 bg-surface/95 text-foreground shadow-xs"
     >
       {/* Collapsible Banner Header */}
-      <div className="flex flex-wrap items-center justify-between gap-2 bg-accent-warm-soft/70 px-3 py-1.5">
+      <div className="flex items-center justify-between gap-2 bg-accent-warm-soft/70 px-3 py-1.5">
         <button
           type="button"
           onClick={() => onExpandedChange(!expanded)}
@@ -341,12 +341,14 @@ export function ProposalDiffReview({
             <ChevronRight className="size-3.5 shrink-0 text-accent-warm" />
           )}
           <FileDiff className="size-3.5 shrink-0 text-accent-warm" />
-          <span className="text-xs font-semibold text-foreground">Pending Diff Review</span>
-          <Badge variant="warm" className="font-mono text-[10px]">
+          <span className="shrink-0 whitespace-nowrap text-xs font-semibold text-foreground">Pending Diff Review</span>
+          <Badge variant="warm" className="shrink-0 whitespace-nowrap font-mono text-[10px]">
             {pendingProposals.length} pending
           </Badge>
-          <span className="hidden truncate font-mono text-[11px] text-muted-foreground sm:inline">{targetLabel}</span>
-          <span className="hidden shrink-0 items-center gap-1 font-mono text-[10px] md:inline-flex">
+          <span className="hidden min-w-0 truncate font-mono text-[11px] text-muted-foreground sm:inline">
+            {targetLabel}
+          </span>
+          <span className="hidden shrink-0 whitespace-nowrap items-center gap-1 font-mono text-[10px] md:inline-flex">
             <span className="text-status-ok">+{diffData.additions}</span>
             <span className="text-status-error">-{diffData.deletions}</span>
           </span>

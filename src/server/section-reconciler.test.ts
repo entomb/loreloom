@@ -540,6 +540,34 @@ describe("SectionReconciler pure Markdown parsing, reconciliation, and reorderin
       /Blueprint node not found/
     )
   })
+
+  it("marks newly discovered empty-body headings as empty immediately during initial reconciliation", () => {
+    const markdown = [
+      "# Fresh Draft",
+      "",
+      "## Written Intro",
+      "",
+      "Real prose lives here.",
+      "",
+      "## Empty Outline Heading",
+      "",
+      "### Whitespace Only Child",
+      "   ",
+      "",
+      "## Closing Summary",
+      "",
+      "Final paragraph.",
+      "",
+    ].join("\n")
+
+    const initial = reconciler.reconcile([], markdown, { idGenerator: makeSequentialIdGenerator() })
+    expect(initial.nodes.map(node => ({ title: node.title, status: node.status }))).toEqual([
+      { title: "Written Intro", status: "synced" },
+      { title: "Empty Outline Heading", status: "empty" },
+      { title: "Whitespace Only Child", status: "empty" },
+      { title: "Closing Summary", status: "synced" },
+    ])
+  })
 })
 
 describe("ArticleStore & HTTP routes for Blueprint, Reorder-Draft, and Reconcile", () => {
@@ -874,5 +902,36 @@ describe("ArticleStore & HTTP routes for Blueprint, Reorder-Draft, and Reconcile
       await new Promise(resolve => setTimeout(resolve, 50))
     }
     expect(finalFollowUp).toMatchObject({ status: "unlinked", anchor: null })
+  })
+
+  it("reports empty status for empty-body headings on initial unpersisted GET /api/article", async () => {
+    const { baseUrl, workspaceService } = await setupHttpWorkspace()
+
+    await workspaceService.createFile(
+      "posts/virtual-empty.md",
+      [
+        "# Virtual Empty Check",
+        "",
+        "## Populated Section",
+        "",
+        "Concrete prose in this section.",
+        "",
+        "## Empty Heading",
+        "",
+        "### Empty Nested Heading",
+        "",
+      ].join("\n")
+    )
+
+    const res = await fetch(`${baseUrl}/api/article?path=${encodeURIComponent("posts/virtual-empty.md")}`)
+    expect(res.status).toBe(200)
+    const article = (await res.json()) as ArticleSidecarResponse
+
+    expect(article.persisted).toBe(false)
+    expect(article.sidecar.nodes.map(node => ({ title: node.title, status: node.status }))).toEqual([
+      { title: "Populated Section", status: "synced" },
+      { title: "Empty Heading", status: "empty" },
+      { title: "Empty Nested Heading", status: "empty" },
+    ])
   })
 })

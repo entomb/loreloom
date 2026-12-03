@@ -12,6 +12,7 @@ import type { WorkspaceService } from "./workspace-service.js"
 
 const MCP_SERVER_NAME = "loreloom"
 const MCP_SERVER_VERSION = "0.1.0"
+const ATX_HEADING_LINE_RE = /^ {0,3}#{1,6}[ \t]+(.+?)(?:[ \t]+#+[ \t]*)?$/
 
 /** Number of Loreloom MCP tools registered on every server instance. */
 export const LORELOOM_MCP_TOOL_COUNT = 5
@@ -173,6 +174,24 @@ function countOccurrences(haystack: string, needle: string): number {
     offset = idx + needle.length
   }
   return count
+}
+
+/**
+ * Ensures `propose_section_edit` payloads always retain a leading ATX heading line.
+ * When the caller already starts with an ATX heading (`## ...`), returns the exact Markdown untouched;
+ * otherwise prepends the target section's heading at its anchored/tree level.
+ */
+function ensureSectionHeading(markdown: string, headingLevel: number, headingText: string): string {
+  const firstNonEmptyLine = markdown.replaceAll("\r\n", "\n").trimStart().split("\n")[0] ?? ""
+  if (ATX_HEADING_LINE_RE.test(firstNonEmptyLine)) {
+    return markdown
+  }
+
+  const clampedLevel = Math.max(1, Math.min(6, headingLevel))
+  const safeTitle = headingText.trim() || "Untitled section"
+  const headingLine = `${"#".repeat(clampedLevel)} ${safeTitle}`
+  const trimmedBody = markdown.replaceAll("\r\n", "\n").trim()
+  return trimmedBody.length > 0 ? `${headingLine}\n\n${trimmedBody}` : headingLine
 }
 
 function applyBlueprintOperations(
@@ -637,6 +656,11 @@ export class LoreloomMcpServer {
     const matchedSection =
       gutterItem && gutterItem.sectionIndex !== null ? (article.sections[gutterItem.sectionIndex] ?? null) : null
     const originalText = matchedSection?.rawSection ?? ""
+    const targetHeadingLevel =
+      gutterItem?.headingLevel ?? matchedSection?.headingLevel ?? node.anchor?.headingLevel ?? 2
+    const targetHeadingText =
+      matchedSection?.headingText || node.title || node.anchor?.headingText || "Untitled section"
+    const proposedText = ensureSectionHeading(markdown, targetHeadingLevel, targetHeadingText)
 
     const proposal = await this.proposalStore.createProposal({
       articleId: article.sidecar.articleId,
@@ -644,7 +668,7 @@ export class LoreloomMcpServer {
       kind: "section",
       nodeId: node.id,
       originalText,
-      proposedText: markdown,
+      proposedText,
       rationale,
     })
 

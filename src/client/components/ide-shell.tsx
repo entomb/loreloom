@@ -154,7 +154,10 @@ function buildSmoothTransitionsPrompt(orderedNodes: readonly BlueprintGeneration
  */
 export function IdeShell() {
   const workspaceController = useWorkspace()
-  const settingsController = useSettings({ workspacePath: workspaceController.workspace?.path ?? null })
+  const settingsController = useSettings({
+    workspacePath: workspaceController.workspace?.path ?? null,
+    isWorkspaceLoading: workspaceController.isLoadingWorkspace,
+  })
   const {
     settings,
     setTheme: setStudioTheme,

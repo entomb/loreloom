@@ -326,7 +326,7 @@ function ThemeCard({ theme, selected, onSelect }: { theme: ThemeDefinition; sele
       onClick={onSelect}
       aria-pressed={selected}
       className={cn(
-        "group flex flex-col gap-2 rounded-lg border p-2.5 text-left transition-all outline-none focus-visible:ring-2 focus-visible:ring-ring",
+        "group flex flex-col gap-1.5 rounded-lg border p-2 text-left transition-all outline-none focus-visible:ring-2 focus-visible:ring-ring",
         selected
           ? "border-accent-warm bg-accent-warm-soft/45 ring-1 ring-accent-warm/70"
           : "border-border bg-panel/50 hover:border-border-strong hover:bg-surface-hover/55"
@@ -335,7 +335,7 @@ function ThemeCard({ theme, selected, onSelect }: { theme: ThemeDefinition; sele
       {/* Live 4-color IDE window & swatch preview */}
       <div
         aria-hidden="true"
-        className="flex flex-col gap-1.5 overflow-hidden rounded-md border p-2"
+        className="flex flex-col gap-1 overflow-hidden rounded-md border p-1.5"
         style={{
           backgroundColor: theme.swatches.bg,
           borderColor: theme.swatches.border,
@@ -350,15 +350,15 @@ function ThemeCard({ theme, selected, onSelect }: { theme: ThemeDefinition; sele
         </div>
         <div className="grid grid-cols-4 gap-1 pt-0.5">
           <span
-            className="h-2.5 rounded-[3px] border"
+            className="h-2 rounded-[3px] border"
             style={{ backgroundColor: theme.swatches.bg, borderColor: theme.swatches.border }}
           />
           <span
-            className="h-2.5 rounded-[3px] border"
+            className="h-2 rounded-[3px] border"
             style={{ backgroundColor: theme.swatches.surface, borderColor: theme.swatches.border }}
           />
-          <span className="h-2.5 rounded-[3px]" style={{ backgroundColor: theme.swatches.accent }} />
-          <span className="h-2.5 rounded-[3px]" style={{ backgroundColor: theme.swatches.text }} />
+          <span className="h-2 rounded-[3px]" style={{ backgroundColor: theme.swatches.accent }} />
+          <span className="h-2 rounded-[3px]" style={{ backgroundColor: theme.swatches.text }} />
         </div>
       </div>
 
@@ -395,7 +395,7 @@ export function SettingsModal(props: SettingsModalProps) {
     <Dialog open={props.open} onOpenChange={props.onOpenChange}>
       <DialogContent
         viewportClassName="items-center pt-4"
-        className="flex h-[82vh] max-h-[700px] max-w-4xl flex-col p-0"
+        className="flex h-[86vh] max-h-[760px] max-w-4xl flex-col p-0"
         aria-label="Studio Settings"
       >
         <DialogTitle className="sr-only">Loreloom Studio Settings</DialogTitle>
@@ -713,7 +713,7 @@ function SettingsModalBody({
                   </Badge>
                 </div>
 
-                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                   {THEME_DEFINITIONS.map(themeDef => (
                     <ThemeCard
                       key={themeDef.id}

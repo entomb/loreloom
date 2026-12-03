@@ -76,9 +76,19 @@ function writeCachedSettings(settings: StudioSettings): void {
   }
 }
 
+function resolveWorkspaceKeyFromSettingsPath(workspaceSettingsPath: string | null): string | null {
+  if (!workspaceSettingsPath) {
+    return null
+  }
+  const stripped = workspaceSettingsPath.replace(/[/\\]\.loreloom[/\\]settings\.json$/, "")
+  return stripped.length > 0 && stripped !== workspaceSettingsPath ? stripped : null
+}
+
 export interface UseSettingsOptions {
   /** Active workspace path so workspace-level `.loreloom/settings.json` overrides reload cleanly on switch. */
   workspacePath?: string | null
+  /** Defers the initial fetch while workspace bootstrap/switching is in flight to prevent duplicate boot calls. */
+  isWorkspaceLoading?: boolean
 }
 
 export interface SettingsController {
@@ -104,6 +114,7 @@ export interface SettingsController {
  */
 export function useSettings(options: UseSettingsOptions = {}): SettingsController {
   const workspaceKey = options.workspacePath ?? "__global__"
+  const isWorkspaceLoading = options.isWorkspaceLoading ?? false
   const [settings, setSettings] = useState<StudioSettings>(() => readCachedSettings())
   const [loadedWorkspaceKey, setLoadedWorkspaceKey] = useState<string | null>(null)
   const [isSaving, setIsSaving] = useState(false)
@@ -114,6 +125,7 @@ export function useSettings(options: UseSettingsOptions = {}): SettingsControlle
 
   const settingsRef = useRef(settings)
   const mutationSeqRef = useRef(0)
+  const lastFetchedWorkspaceKeyRef = useRef<string | null>(null)
 
   useEffect(() => {
     settingsRef.current = settings
@@ -130,8 +142,15 @@ export function useSettings(options: UseSettingsOptions = {}): SettingsControlle
     setError(null)
   }, [])
 
-  // Fetch authoritative merged settings on boot and whenever the active workspace changes.
+  // Fetch authoritative merged settings once on boot (after workspace hydration) and whenever the workspace changes.
   useEffect(() => {
+    if (isWorkspaceLoading) {
+      return
+    }
+    if (lastFetchedWorkspaceKeyRef.current === workspaceKey) {
+      return
+    }
+
     const controller = new AbortController()
     const requestSeq = mutationSeqRef.current
     const targetWorkspaceKey = workspaceKey
@@ -139,29 +158,30 @@ export function useSettings(options: UseSettingsOptions = {}): SettingsControlle
     void loreloomApi
       .getSettings(controller.signal)
       .then(response => {
-        if (controller.signal.aborted || requestSeq !== mutationSeqRef.current) {
+        if (controller.signal.aborted) {
           return
         }
-        applyServerResponse(response)
+        if (requestSeq === mutationSeqRef.current) {
+          applyServerResponse(response)
+        }
+        const resolvedKey = resolveWorkspaceKeyFromSettingsPath(response.workspaceSettingsPath) ?? targetWorkspaceKey
+        lastFetchedWorkspaceKeyRef.current = resolvedKey
+        setLoadedWorkspaceKey(resolvedKey)
       })
       .catch(loadError => {
         if (controller.signal.aborted) {
           return
         }
         setError(loadError instanceof Error ? loadError.message : "Failed to load studio settings")
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) {
-          setLoadedWorkspaceKey(targetWorkspaceKey)
-        }
+        setLoadedWorkspaceKey(targetWorkspaceKey)
       })
 
     return () => {
       controller.abort()
     }
-  }, [applyServerResponse, workspaceKey])
+  }, [applyServerResponse, isWorkspaceLoading, workspaceKey])
 
-  const isLoading = loadedWorkspaceKey !== workspaceKey
+  const isLoading = isWorkspaceLoading || loadedWorkspaceKey !== workspaceKey
 
   const updateSettings = useCallback(
     async (patch: StudioSettingsPatch, scope?: SettingsScope): Promise<SettingsResponse | null> => {

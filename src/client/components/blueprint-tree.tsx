@@ -33,6 +33,7 @@ import {
   Loader2,
   MessageSquarePlus,
   MessageSquareText,
+  MoreHorizontal,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -51,6 +52,7 @@ import type {
 } from "@shared/domain-types"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import { Menu, MenuContent, MenuItem, MenuTrigger } from "@/components/ui/menu"
 import { Tooltip } from "@/components/ui/tooltip"
 import { cn } from "@/lib/utils"
 
@@ -1069,10 +1071,10 @@ export function BlueprintTree({
     : "Wait for the current AI turn to finish"
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-background">
+    <div className="@container flex min-h-0 flex-1 flex-col overflow-hidden bg-background">
       {/* Blueprint Toolbar */}
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border/80 bg-panel/40 px-3 py-1.5">
-        <div className="flex flex-wrap items-center gap-1.5">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-1.5 border-b border-border/80 bg-panel/40 px-2.5 py-1.5 @[480px]:gap-2 @[480px]:px-3">
+        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
           <Button variant="secondary" size="xs" onClick={() => handleAddSection(null)}>
             <Plus className="size-3" />
             <span>Add section</span>
@@ -1101,64 +1103,124 @@ export function BlueprintTree({
             </Tooltip>
           ) : null}
 
-          {onSmoothTransitions ? (
+          {/* Secondary actions inline at >= 480px */}
+          <div className="hidden items-center gap-1.5 @[480px]:flex">
+            {onSmoothTransitions ? (
+              <Tooltip
+                content={
+                  !canRunAgentActions
+                    ? agentDisabledReason
+                    : linkedSectionCount < 2
+                      ? "Draft at least two linked sections before smoothing transitions"
+                      : "Review section transitions (especially after reordering) and propose light bridging edits"
+                }
+                side="bottom"
+              >
+                <Button
+                  variant="ghost"
+                  size="xs"
+                  disabled={!canRunAgentActions || linkedSectionCount < 2}
+                  onClick={() => void handleTriggerSmoothTransitions()}
+                >
+                  <Wand2 className="size-3" />
+                  <span>Smooth transitions</span>
+                </Button>
+              </Tooltip>
+            ) : null}
+
             <Tooltip
               content={
-                !canRunAgentActions
-                  ? agentDisabledReason
-                  : linkedSectionCount < 2
-                    ? "Draft at least two linked sections before smoothing transitions"
-                    : "Review section transitions (especially after reordering) and propose light bridging edits"
+                article.orderMatchesDraft
+                  ? "Blueprint section order and heading levels match Draft"
+                  : "Deterministically reorder Markdown headings & adjust levels to match Blueprint without changing prose"
               }
               side="bottom"
             >
               <Button
-                variant="ghost"
+                variant={article.orderMatchesDraft ? "ghost" : "accent"}
                 size="xs"
-                disabled={!canRunAgentActions || linkedSectionCount < 2}
-                onClick={() => void handleTriggerSmoothTransitions()}
+                disabled={article.orderMatchesDraft || isReordering || localNodes.length === 0}
+                onClick={() => void handleSyncOrderToDraft()}
               >
-                <Wand2 className="size-3" />
-                <span>Smooth transitions</span>
+                {isReordering ? <Loader2 className="size-3 animate-spin" /> : <ArrowDownUp className="size-3" />}
+                <span>Sync order to Draft</span>
               </Button>
             </Tooltip>
-          ) : null}
 
-          <Tooltip
-            content={
-              article.orderMatchesDraft
-                ? "Blueprint section order and heading levels match Draft"
-                : "Deterministically reorder Markdown headings & adjust levels to match Blueprint without changing prose"
-            }
-            side="bottom"
-          >
-            <Button
-              variant={article.orderMatchesDraft ? "ghost" : "accent"}
-              size="xs"
-              disabled={article.orderMatchesDraft || isReordering || localNodes.length === 0}
-              onClick={() => void handleSyncOrderToDraft()}
-            >
-              {isReordering ? <Loader2 className="size-3 animate-spin" /> : <ArrowDownUp className="size-3" />}
-              <span>Sync order to Draft</span>
-            </Button>
-          </Tooltip>
+            <Tooltip content="Re-parse Markdown headings and reconcile Blueprint nodes from Draft" side="bottom">
+              <Button variant="ghost" size="xs" disabled={isReconciling} onClick={() => void handleResyncFromDraft()}>
+                <RefreshCw className={cn("size-3", isReconciling && "animate-spin")} />
+                <span>Re-sync from Draft</span>
+              </Button>
+            </Tooltip>
+          </div>
 
-          <Tooltip content="Re-parse Markdown headings and reconcile Blueprint nodes from Draft" side="bottom">
-            <Button variant="ghost" size="xs" disabled={isReconciling} onClick={() => void handleResyncFromDraft()}>
-              <RefreshCw className={cn("size-3", isReconciling && "animate-spin")} />
-              <span>Re-sync from Draft</span>
-            </Button>
-          </Tooltip>
+          {/* Compact overflow menu for secondary toolbar actions below 480px */}
+          <div className="inline-flex items-center @[480px]:hidden">
+            <Menu>
+              <Tooltip content="More Blueprint actions" side="bottom">
+                <MenuTrigger
+                  aria-label="More blueprint actions"
+                  className={cn(
+                    "relative inline-flex h-6 w-6 items-center justify-center rounded-md border border-transparent text-muted-foreground transition-colors outline-none hover:bg-surface-hover hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring",
+                    !article.orderMatchesDraft &&
+                      localNodes.length > 0 &&
+                      "border-accent-warm/35 bg-accent-warm-soft text-accent-warm"
+                  )}
+                >
+                  <MoreHorizontal className="size-3.5" />
+                </MenuTrigger>
+              </Tooltip>
+
+              <MenuContent align="start" className="w-52">
+                {onSmoothTransitions ? (
+                  <MenuItem
+                    disabled={!canRunAgentActions || linkedSectionCount < 2}
+                    onClick={() => void handleTriggerSmoothTransitions()}
+                  >
+                    <span className="flex items-center gap-2">
+                      <Wand2 className="size-3.5 text-muted-foreground" />
+                      <span>Smooth transitions</span>
+                    </span>
+                  </MenuItem>
+                ) : null}
+
+                <MenuItem
+                  disabled={article.orderMatchesDraft || isReordering || localNodes.length === 0}
+                  onClick={() => void handleSyncOrderToDraft()}
+                >
+                  <span className="flex items-center gap-2">
+                    {isReordering ? (
+                      <Loader2 className="size-3.5 animate-spin text-accent-warm" />
+                    ) : (
+                      <ArrowDownUp className="size-3.5 text-accent-warm" />
+                    )}
+                    <span>Sync order to Draft</span>
+                  </span>
+                </MenuItem>
+
+                <MenuItem disabled={isReconciling} onClick={() => void handleResyncFromDraft()}>
+                  <span className="flex items-center gap-2">
+                    <RefreshCw className={cn("size-3.5 text-muted-foreground", isReconciling && "animate-spin")} />
+                    <span>Re-sync from Draft</span>
+                  </span>
+                </MenuItem>
+              </MenuContent>
+            </Menu>
+          </div>
         </div>
 
-        <div className="flex items-center gap-1.5">
+        <div className="flex shrink-0 items-center gap-1.5">
           {unlinkedCount > 0 ? (
-            <Badge variant="outline" className="border-destructive/40 bg-destructive/10 font-mono text-destructive">
+            <Badge
+              variant="outline"
+              className="hidden border-destructive/40 bg-destructive/10 font-mono text-destructive @[480px]:inline-flex"
+            >
               {unlinkedCount} unlinked
             </Badge>
           ) : null}
           {staleCount > 0 ? (
-            <Badge variant="warm" className="font-mono">
+            <Badge variant="warm" className="hidden font-mono @[480px]:inline-flex">
               {staleCount} stale
             </Badge>
           ) : null}
@@ -1169,7 +1231,7 @@ export function BlueprintTree({
             </span>
           ) : null}
 
-          <div className="ml-1 flex items-center gap-0.5">
+          <div className="flex items-center gap-0.5 @[480px]:ml-1">
             <Tooltip content="Expand all sections" side="bottom">
               <Button variant="ghost" size="icon-sm" aria-label="Expand all sections" onClick={() => tree.expandAll()}>
                 <ChevronsUpDown className="size-3.5" />
@@ -1192,9 +1254,9 @@ export function BlueprintTree({
 
       {/* Status Filter Pills Strip */}
       {localNodes.length > 0 ? (
-        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border/70 bg-panel/25 px-3 py-1.5">
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-1.5 border-b border-border/70 bg-panel/25 px-2.5 py-1.5 @[480px]:gap-2 @[480px]:px-3">
           <div
-            className="flex flex-wrap items-center gap-1"
+            className="flex min-w-0 flex-nowrap items-center gap-1 overflow-x-auto @[480px]:flex-wrap @[480px]:overflow-visible"
             role="group"
             aria-label="Filter blueprint sections by status"
           >
@@ -1208,7 +1270,7 @@ export function BlueprintTree({
                   aria-pressed={isSelected}
                   onClick={() => handleSelectStatusFilter(pill.id)}
                   className={cn(
-                    "inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] transition-colors outline-none focus-visible:ring-1 focus-visible:ring-ring",
+                    "inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border px-1.5 py-0.5 text-[10px] transition-colors outline-none focus-visible:ring-1 focus-visible:ring-ring @[480px]:px-2",
                     isSelected
                       ? "border-accent-warm/50 bg-accent-warm-soft font-medium text-accent-warm"
                       : "border-border/80 bg-surface/70 text-muted-foreground hover:border-border-strong hover:text-foreground"
@@ -1231,7 +1293,7 @@ export function BlueprintTree({
               <button
                 type="button"
                 onClick={() => handleSelectStatusFilter("all")}
-                className="ml-0.5 inline-flex items-center gap-1 rounded-full border border-border-strong bg-surface px-2 py-0.5 text-[10px] font-medium text-foreground transition-colors hover:bg-surface-hover"
+                className="ml-0.5 inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-border-strong bg-surface px-2 py-0.5 text-[10px] font-medium text-foreground transition-colors hover:bg-surface-hover"
               >
                 <X className="size-2.5" />
                 <span>Clear filter</span>
@@ -1267,7 +1329,7 @@ export function BlueprintTree({
 
       {/* Scrollable Blueprint Workspace */}
       <div className="min-h-0 flex-1 overflow-y-auto">
-        <div className="mx-auto flex w-full max-w-3xl flex-col gap-4 px-5 py-5">
+        <div className="mx-auto flex w-full max-w-3xl flex-col gap-3 px-3 py-3.5 @[480px]:gap-4 @[480px]:px-5 @[480px]:py-5">
           {/* Article Title & Thesis Card */}
           <div className="rounded-md border border-border bg-surface/75 px-3.5 py-3">
             <div className="mb-1.5 flex items-center justify-between gap-2">
@@ -1452,118 +1514,128 @@ export function BlueprintTree({
                         </div>
                       ) : null}
 
-                      {/* Card Header Row */}
-                      <div className="flex items-center gap-1.5 px-2.5 py-2">
-                        {/* Dedicated Drag Handle so inputs/textareas stay selectable */}
-                        <button
-                          type="button"
-                          {...(isFiltered ? {} : item.getDragHandleProps())}
-                          disabled={isFiltered}
-                          aria-label={isFiltered ? `Drag disabled while filtered` : `Drag ${node.title}`}
-                          title={
-                            isFiltered
-                              ? "Clear status filter to drag-reorder sections"
-                              : "Drag to reorder or nest under another section"
-                          }
-                          onClick={event => event.stopPropagation()}
-                          className={cn(
-                            "flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground/70 transition-colors",
-                            isFiltered
-                              ? "cursor-not-allowed opacity-35"
-                              : "cursor-grab hover:bg-surface-hover hover:text-foreground active:cursor-grabbing"
-                          )}
-                        >
-                          <GripVertical className="size-3.5" />
-                        </button>
-
-                        {/* Children Expand/Collapse Toggle */}
-                        {hasChildren && !isFiltered ? (
+                      {/* Card Header: 2 clean rows below 480px container width, single row at >= 480px */}
+                      <div className="flex flex-col gap-1.5 px-2.5 py-2 @[480px]:flex-row @[480px]:items-center">
+                        {/* Row 1: drag handle, collapse toggle, heading level, title input, Diff chip, status pill */}
+                        <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                          {/* Dedicated Drag Handle so inputs/textareas stay selectable */}
                           <button
                             type="button"
-                            aria-label={
-                              isExpanded ? `Collapse children of ${node.title}` : `Expand children of ${node.title}`
+                            {...(isFiltered ? {} : item.getDragHandleProps())}
+                            disabled={isFiltered}
+                            aria-label={isFiltered ? `Drag disabled while filtered` : `Drag ${node.title}`}
+                            title={
+                              isFiltered
+                                ? "Clear status filter to drag-reorder sections"
+                                : "Drag to reorder or nest under another section"
                             }
-                            onClick={event => {
-                              event.stopPropagation()
-                              if (isExpanded) {
-                                item.collapse()
-                              } else {
-                                item.expand()
-                              }
-                            }}
-                            className="flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-surface-hover hover:text-foreground"
-                          >
-                            {isExpanded ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
-                          </button>
-                        ) : (
-                          <span className="flex size-5 shrink-0 items-center justify-center text-muted-foreground/40">
-                            {level > 0 ? (
-                              <CornerDownRight className="size-3" />
-                            ) : (
-                              <span className="size-1.5 rounded-full bg-border-strong" />
+                            onClick={event => event.stopPropagation()}
+                            className={cn(
+                              "flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground/70 transition-colors",
+                              isFiltered
+                                ? "cursor-not-allowed opacity-35"
+                                : "cursor-grab hover:bg-surface-hover hover:text-foreground active:cursor-grabbing"
                             )}
-                          </span>
-                        )}
+                          >
+                            <GripVertical className="size-3.5" />
+                          </button>
 
-                        {/* Heading Level Pill */}
-                        <span className="shrink-0 rounded border border-border bg-muted/80 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-muted-foreground">
-                          H{headingLevel}
-                        </span>
-
-                        {/* Editable Section Title */}
-                        <input
-                          ref={el => {
-                            if (el) {
-                              titleInputRefs.current.set(node.id, el)
-                            } else {
-                              titleInputRefs.current.delete(node.id)
-                            }
-                          }}
-                          type="text"
-                          value={node.title}
-                          onChange={event => handleTitleChange(node.id, event.target.value)}
-                          onBlur={flushTextPersist}
-                          onClick={event => event.stopPropagation()}
-                          onKeyDown={event => {
-                            // Keep tree arrow/backspace hotkeys from hijacking text editing inside the input.
-                            event.stopPropagation()
-                            if (event.key === "Enter") {
-                              event.currentTarget.blur()
-                            }
-                          }}
-                          aria-label={`Section title for ${node.title || "untitled section"}`}
-                          placeholder="Section heading..."
-                          className="min-w-0 flex-1 rounded bg-transparent px-1.5 py-0.5 text-sm font-medium text-foreground placeholder:text-muted-foreground/60 hover:bg-background/50 focus:bg-background focus:ring-1 focus:ring-ring focus:outline-none"
-                        />
-
-                        {/* Pending Proposal Chip */}
-                        {pendingProposal && onReviewProposal ? (
-                          <Tooltip content="Review pending AI diff for this section" side="top">
+                          {/* Children Expand/Collapse Toggle */}
+                          {hasChildren && !isFiltered ? (
                             <button
                               type="button"
+                              aria-label={
+                                isExpanded ? `Collapse children of ${node.title}` : `Expand children of ${node.title}`
+                              }
                               onClick={event => {
                                 event.stopPropagation()
-                                onReviewProposal(pendingProposal.id)
+                                if (isExpanded) {
+                                  item.collapse()
+                                } else {
+                                  item.expand()
+                                }
                               }}
-                              className="inline-flex shrink-0 items-center gap-1 rounded border border-accent-warm/45 bg-accent-warm-soft px-1.5 py-0.5 font-mono text-[10px] font-medium text-accent-warm transition-colors hover:bg-accent-warm/20"
+                              className="flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-surface-hover hover:text-foreground"
                             >
-                              <FileDiff className="size-2.5" />
-                              <span>Diff</span>
+                              {isExpanded ? (
+                                <ChevronDown className="size-3.5" />
+                              ) : (
+                                <ChevronRight className="size-3.5" />
+                              )}
                             </button>
-                          </Tooltip>
-                        ) : null}
+                          ) : (
+                            <span className="flex size-5 shrink-0 items-center justify-center text-muted-foreground/40">
+                              {level > 0 ? (
+                                <CornerDownRight className="size-3" />
+                              ) : (
+                                <span className="size-1.5 rounded-full bg-border-strong" />
+                              )}
+                            </span>
+                          )}
 
-                        {/* Status Badge */}
-                        <Badge
-                          variant="outline"
-                          title={statusMeta.title}
-                          className={cn("shrink-0 font-mono text-[10px]", statusMeta.className)}
+                          {/* Heading Level Pill */}
+                          <span className="shrink-0 rounded border border-border bg-muted/80 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-muted-foreground">
+                            H{headingLevel}
+                          </span>
+
+                          {/* Editable Section Title */}
+                          <input
+                            ref={el => {
+                              if (el) {
+                                titleInputRefs.current.set(node.id, el)
+                              } else {
+                                titleInputRefs.current.delete(node.id)
+                              }
+                            }}
+                            type="text"
+                            value={node.title}
+                            onChange={event => handleTitleChange(node.id, event.target.value)}
+                            onBlur={flushTextPersist}
+                            onClick={event => event.stopPropagation()}
+                            onKeyDown={event => {
+                              // Keep tree arrow/backspace hotkeys from hijacking text editing inside the input.
+                              event.stopPropagation()
+                              if (event.key === "Enter") {
+                                event.currentTarget.blur()
+                              }
+                            }}
+                            aria-label={`Section title for ${node.title || "untitled section"}`}
+                            placeholder="Section heading..."
+                            className="min-w-0 flex-1 rounded bg-transparent px-1.5 py-0.5 text-sm font-medium text-foreground placeholder:text-muted-foreground/60 hover:bg-background/50 focus:bg-background focus:ring-1 focus:ring-ring focus:outline-none"
+                          />
+
+                          {/* Pending Proposal Chip */}
+                          {pendingProposal && onReviewProposal ? (
+                            <Tooltip content="Review pending AI diff for this section" side="top">
+                              <button
+                                type="button"
+                                onClick={event => {
+                                  event.stopPropagation()
+                                  onReviewProposal(pendingProposal.id)
+                                }}
+                                className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded border border-accent-warm/45 bg-accent-warm-soft px-1.5 py-0.5 font-mono text-[10px] font-medium text-accent-warm transition-colors hover:bg-accent-warm/20"
+                              >
+                                <FileDiff className="size-2.5" />
+                                <span>Diff</span>
+                              </button>
+                            </Tooltip>
+                          ) : null}
+
+                          {/* Status Badge */}
+                          <Badge
+                            variant="outline"
+                            title={statusMeta.title}
+                            className={cn("shrink-0 whitespace-nowrap font-mono text-[10px]", statusMeta.className)}
+                          >
+                            {statusMeta.label}
+                          </Badge>
+                        </div>
+
+                        {/* Row 2 on narrow (<480px): wrapped compact action strip; inline right on wide (>=480px) */}
+                        <div
+                          className="flex flex-wrap items-center gap-0.5 border-t border-border/50 pt-1.5 @[480px]:shrink-0 @[480px]:flex-nowrap @[480px]:border-t-0 @[480px]:pt-0"
+                          onClick={event => event.stopPropagation()}
                         >
-                          {statusMeta.label}
-                        </Badge>
-
-                        {/* Quick Actions */}
-                        <div className="flex shrink-0 items-center gap-0.5" onClick={event => event.stopPropagation()}>
                           {onGenerateSection ? (
                             <Tooltip
                               content={
@@ -1668,7 +1740,7 @@ export function BlueprintTree({
                                 type="button"
                                 aria-label={`Outdent ${node.title}`}
                                 onClick={() => handleOutdentNode(node.id)}
-                                className="hidden rounded p-1 text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground sm:inline-flex"
+                                className="inline-flex rounded p-1 text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground"
                               >
                                 <ArrowLeftToLine className="size-3.5" />
                               </button>
@@ -1681,7 +1753,7 @@ export function BlueprintTree({
                                 type="button"
                                 aria-label={`Indent ${node.title}`}
                                 onClick={() => handleIndentNode(node.id)}
-                                className="hidden rounded p-1 text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground sm:inline-flex"
+                                className="inline-flex rounded p-1 text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground"
                               >
                                 <ArrowRightToLine className="size-3.5" />
                               </button>
@@ -1775,19 +1847,7 @@ export function BlueprintTree({
                           onClick={event => event.stopPropagation()}
                           className="border-t border-border/60 bg-panel/45 px-3 py-2"
                         >
-                          <div className="mb-1 flex items-center justify-between gap-2 font-mono text-[10px] text-muted-foreground">
-                            <span>Draft prose preview</span>
-                            {isLinkedToDraft && gutterItem ? (
-                              <button
-                                type="button"
-                                onClick={() => onJumpToDraftSection(gutterItem)}
-                                className="inline-flex items-center gap-0.5 text-accent-warm transition-opacity hover:opacity-80"
-                              >
-                                <span>Edit in Draft</span>
-                                <ArrowUpRight className="size-2.5" />
-                              </button>
-                            ) : null}
-                          </div>
+                          <div className="mb-1 font-mono text-[10px] text-muted-foreground">Draft prose preview</div>
                           <div className="loreloom-chat-md max-h-28 overflow-y-auto rounded border border-border/60 bg-background/70 px-2.5 py-2 text-xs leading-relaxed text-foreground/90">
                             <Markdown remarkPlugins={[remarkGfm]}>{sectionBody}</Markdown>
                           </div>

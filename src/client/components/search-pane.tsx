@@ -21,7 +21,8 @@ import { loreloomApi } from "@/lib/api"
 import { cn } from "@/lib/utils"
 
 const SEARCH_DEBOUNCE_MS = 180
-const MAX_SNIPPET_CHARS = 96
+const MAX_LEADING_CONTEXT_CHARS = 14
+const MAX_TRAILING_CONTEXT_CHARS = 80
 
 export interface SearchMatchSelection {
   filePath: string
@@ -64,16 +65,9 @@ function buildHighlightedSnippet(match: WorkspaceSearchMatch): HighlightedSnippe
   const start = Math.max(0, column - 1)
   const end = Math.min(lineText.length, start + Math.max(1, matchLength))
 
-  let windowStart = 0
-  let windowEnd = lineText.length
-  if (lineText.length > MAX_SNIPPET_CHARS) {
-    const contextBudget = Math.max(16, Math.floor((MAX_SNIPPET_CHARS - (end - start)) / 2))
-    windowStart = Math.max(0, start - contextBudget)
-    windowEnd = Math.min(lineText.length, windowStart + MAX_SNIPPET_CHARS)
-    if (windowEnd - windowStart < MAX_SNIPPET_CHARS) {
-      windowStart = Math.max(0, windowEnd - MAX_SNIPPET_CHARS)
-    }
-  }
+  // Keep leading context compact so the highlighted match token always stays visible in a 240px sidebar.
+  const windowStart = Math.max(0, start - MAX_LEADING_CONTEXT_CHARS)
+  const windowEnd = Math.min(lineText.length, end + MAX_TRAILING_CONTEXT_CHARS)
 
   return {
     prefixEllipsis: windowStart > 0,
