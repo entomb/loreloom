@@ -72,7 +72,7 @@ export interface ChatComposerProps {
   onSubmit: (submission: ChatComposerSubmission) => Promise<void>
 }
 
-type SuggestionKind = "command" | "skill" | "section"
+export type SuggestionKind = "command" | "skill" | "section"
 
 interface MentionAttrsPayload {
   id: string
@@ -102,20 +102,30 @@ type ActiveSuggestionState =
       command: (attrs: MentionAttrsPayload) => void
     }
 
-function filterSkillsForQuery(skills: readonly DiscoveredSkill[], query: string): DiscoveredSkill[] {
+/** Filters discovered skills to only enabled entries matching the `$` autocomplete query. */
+export function filterSkillsForQuery(skills: readonly DiscoveredSkill[], query: string): DiscoveredSkill[] {
+  const enabledSkills = skills.filter(skill => skill.enabled)
   const normalized = query.trim().toLowerCase()
-  const filtered = normalized
-    ? skills.filter(
-        skill =>
-          skill.name.toLowerCase().includes(normalized) ||
-          skill.id.toLowerCase().includes(normalized) ||
-          skill.description.toLowerCase().includes(normalized) ||
-          skill.sourceLabel.toLowerCase().includes(normalized)
-      )
-    : [...skills]
+  if (!normalized) {
+    return enabledSkills
+  }
+  return enabledSkills.filter(
+    skill =>
+      skill.name.toLowerCase().includes(normalized) ||
+      skill.id.toLowerCase().includes(normalized) ||
+      skill.description.toLowerCase().includes(normalized) ||
+      skill.sourceLabel.toLowerCase().includes(normalized)
+  )
+}
 
-  // Surface globally enabled skills first while preserving discovery order within each group.
-  return filtered.toSorted((a, b) => Number(b.enabled) - Number(a.enabled))
+/** Returns the plain-English empty-state message for an active suggestion popup. */
+export function getSuggestionEmptyMessage(kind: SuggestionKind, options?: { hasEnabledSkills?: boolean }): string {
+  if (kind === "skill") {
+    return options?.hasEnabledSkills
+      ? "No matching enabled skills."
+      : "No enabled skills. Turn on skills in Settings → Skills."
+  }
+  return `No matching ${getSuggestionHeaderLabel(kind).toLowerCase()}.`
 }
 
 function filterSectionsForQuery(sections: readonly SectionGutterItem[], query: string): SectionGutterItem[] {
@@ -335,6 +345,7 @@ export function ChatComposer({
 }: ChatComposerProps) {
   const [activeSuggestion, setActiveSuggestion] = useState<ActiveSuggestionState | null>(null)
   const [selectedIndex, setSelectedIndex] = useState(0)
+  const enabledSkills = useMemo(() => skills.filter(skill => skill.enabled), [skills])
 
   const targetRef = useRef(target)
   const disabledRef = useRef(disabled)
@@ -695,10 +706,10 @@ export function ChatComposer({
     if (!editor) {
       return
     }
-    COMPOSER_CONTEXT.set(editor, { placeholder, skills, sections })
+    COMPOSER_CONTEXT.set(editor, { placeholder, skills: enabledSkills, sections })
     // Re-evaluate Placeholder decoration when connection/file status changes the placeholder text.
     editor.view.dispatch(editor.state.tr)
-  }, [editor, placeholder, sections, skills])
+  }, [editor, enabledSkills, placeholder, sections])
 
   useEffect(() => {
     if (!editor || !prefill || prefill.nonce === lastPrefillNonceRef.current) {
@@ -762,7 +773,9 @@ export function ChatComposer({
           <div className="max-h-56 overflow-y-auto p-1">
             {activeSuggestion.items.length === 0 ? (
               <div className="px-2 py-2 text-[11px] text-foreground-subtle/70">
-                No matching {getSuggestionHeaderLabel(activeSuggestion.kind).toLowerCase()}.
+                {getSuggestionEmptyMessage(activeSuggestion.kind, {
+                  hasEnabledSkills: enabledSkills.length > 0,
+                })}
               </div>
             ) : activeSuggestion.kind === "command" ? (
               activeSuggestion.items.map((item, index) => {
@@ -825,14 +838,9 @@ export function ChatComposer({
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center justify-between gap-1.5">
                         <span className="truncate font-mono text-[11px] font-medium text-foreground">${item.name}</span>
-                        <div className="flex shrink-0 items-center gap-1">
-                          {item.enabled ? (
-                            <span className="rounded bg-status-ok/15 px-1 py-px text-[9px] font-medium text-status-ok">
-                              Enabled
-                            </span>
-                          ) : null}
-                          <span className="truncate text-[9px] text-foreground-subtle/75">{item.sourceLabel}</span>
-                        </div>
+                        <span className="shrink-0 truncate text-[9px] text-foreground-subtle/75">
+                          {item.sourceLabel}
+                        </span>
                       </div>
                       {item.description ? (
                         <p className="truncate text-[10px] text-muted-foreground">{item.description}</p>
