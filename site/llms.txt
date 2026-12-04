@@ -1,0 +1,90 @@
+# Loreloom
+
+> The AI Markdown editor for developers who write — the local-first plan-and-diff workflow you use for code, tuned for blog posts, technical docs, and long-form Markdown with section blueprints, inline AI rewrites, and isolated change history.
+
+Loreloom is an open-source (MIT), zero-telemetry, self-service desktop and local web application. It runs completely locally on plain Markdown folders with no Loreloom cloud servers, no user accounts, no analytics, and zero outbound network requests on launch.
+
+- Repository: https://github.com/entomb/loreloom
+- Releases: https://github.com/entomb/loreloom/releases
+- Latest Release: https://github.com/entomb/loreloom/releases/latest
+- License: MIT (https://github.com/entomb/loreloom/blob/main/LICENSE)
+
+## Who It Is For
+
+Developers, technical writers, and engineers who already use AI-assisted coding workflows (plan/spec first, inline review comments, explicit accept/reject diffs, Git history) and want the same precision when writing blog posts, RFCs, ADRs, documentation, and long-form Markdown — without locking drafts into proprietary databases or losing structure inside linear chat threads.
+
+## Core Workflow & Features
+
+- **Plain Markdown workspaces**: Open any local folder. User `.md` files remain clean, standard, and metadata-free (existing YAML front matter is preserved verbatim). Loreloom stores blueprints, context links, proposals, and session IDs inside `<workspace>/.loreloom/` with an auto-written `.loreloom/.gitignore` (`*`).
+- **Two-way Blueprint sync**: Plan articles as a nested hierarchical outline (`Blueprint Tree`) with per-section writing prompts, word counts, and sync status (`empty`, `draft`, `synced`, `stale`, `unlinked`) mapped 1:1 to Markdown headings. Drag to reorder headings deterministically in Markdown, or edit `.md` directly with automatic 3-pass heading reconciliation and recovery.
+- **Draft Editor with lossless Markdown guard**: Rich TipTap editor with Source toggle supporting GFM tables, images, task lists, footnotes, and YAML front-matter preservation. Any file containing Markdown constructs outside the rich editor's lossless round-trip set automatically opens in Source mode by default to protect formatting.
+- **Inline comments & diff-reviewed AI edits**: Highlight any passage to leave an inline rewrite comment, or target the full document or a `#section` chip in Article Chat. Every AI rewrite surfaces as an explicit accept/reject diff (Unified or Split view) with rationale before touching disk.
+- **Per-article attached context**: Attach workspace folders or `.md` reference files (brand voice, product specs, research notes) as persistent context for an article without turning those files into blueprint articles.
+- **Built-in writing commands & Agent Skills**: Includes built-in chat commands such as `/de-slop` (cut generic filler), `/smooth-transitions` (reconnect reordered sections), `/tighten` (trim wordiness), `/analyze`, `/outline`, and `/generate-all`, plus local `SKILL.md` discovery and optional `skills.sh` installs invoked via `$skill`. Workspace skills default to disabled until explicitly enabled.
+- **Isolated per-article Git history**: Automatic snapshots before overwrites and on accepted proposals are stored in an isolated Git directory (`.loreloom/history.git`, excluding `.loreloom/` and `.git/`), giving per-article diffs and one-click restore without colliding with your project repository's `.git` folder.
+- **Studio views & themes**: Switch between Blueprint, Split, Draft, Diff Review, History, and Zen Focus views, plus 24 bundled light and dark themes (including Nord, Catppuccin, Tokyo Night, Solarized, Gruvbox, Rosé Pine, and Warm Paper).
+- **Cross-platform desktop & Windows WSL**: Desktop builds for macOS (ARM), Windows (x64 installer and portable), and Linux (`.deb` x64/ARM and `.AppImage` x64). On Windows, switch directly from the status bar between a native local backend and any installed WSL distribution with Node.js 22+.
+
+## AI Runtime & Permission Boundary
+
+- **OpenCode v2 backend only**: Loreloom connects to your locally installed and configured OpenCode CLI binary (https://opencode.ai) and supports any model provider you already configured in OpenCode (Anthropic, OpenAI, Google, local models, etc.). There are no plans to add other agent runtimes such as Claude Code, Codex, or Antigravity.
+- **Works offline without AI**: OpenCode is optional. Editing, Blueprints, two-way sync, isolated revision history, search, and all 24 themes work completely offline without installing OpenCode.
+- **No credential handling**: Loreloom never stores, reads, or manages your LLM accounts or API keys; credentials stay strictly inside OpenCode's auth store.
+- **Restricted MCP tool surface**: Direct file and shell mutation tools (`edit`, `write`, `apply_patch`, `patch`, `bash`, `shell`) are denied, and session permission replies default to deny for anything other than Loreloom's 6 MCP tools on Loreloom-owned sessions, fenced to the active workspace:
+  - `get_blueprint`: read article thesis, attached context paths, and ordered Blueprint tree
+  - `update_blueprint`: add, edit, nest, reorder, or remove Blueprint nodes
+  - `get_section`: read a section's prompt, surrounding structure, and current Markdown prose
+  - `propose_section_edit`: create a pending diff proposal targeting a specific Blueprint section
+  - `propose_selection_edit`: create a pending diff proposal targeting a highlighted text selection
+  - `read_skill`: read an enabled skill's `SKILL.md` instructions
+
+## Privacy, Telemetry & Network Policy
+
+- **Zero telemetry**: Loreloom does not track installs, usage, crashes, or events, and bundles all UI fonts (SIL OFL) and themes locally.
+- **Zero unsolicited outbound calls on launch**: Startup makes zero external network requests.
+- **Explicit / opt-in outbound requests only**:
+  - AI chat turns: sent by your local OpenCode binary to the provider you configured (Loreloom is not responsible for OpenCode's own behavior or tracking).
+  - GitHub Releases update checks: off by default (`updates.checkOnStartup: false`); triggered manually or by opting in via Settings.
+  - `models.dev` model catalog enrichment: off by default (`agent.enrichModelsFromCatalog: false`); opt-in via Settings.
+  - `skills.sh` remote skill search and install: triggered only when the user searches or installs a remote skill.
+
+## Security Model
+
+- **Loopback-only local server**: Express 5 server binds strictly to `127.0.0.1` with `HostGuard` validating loopback `Host`, origin-pinned `Origin`, and `X-Loreloom-Client` headers on `/api/*`.
+- **Hardened Electron shell**: `contextIsolation: true`, `nodeIntegration: false`, `sandbox: true`, strict CSP, deny-all runtime permission handler, origin-pinned navigation, and IPC `event.senderFrame` origin checks.
+- **Untrusted folder safety**: Workspace `.loreloom/settings.json` may override only `theme` and `editor.*` (`agent.*` and `updates.*` are global-only in `~/.config/loreloom/settings.json`). Filesystem and skill operations reject path traversal, invalid article IDs, and symlink escapes. Isolated Git operations pass hardened flags (`core.hooksPath`, `core.fsmonitor=false`, `--no-verify`, `--no-textconv --no-ext-diff`), timeouts, and verify user-global ownership in `~/.config/loreloom/history-owners.json`.
+
+## Storage Layout
+
+- **Workspace-local (`<workspace>/.loreloom/`)**: `workspace.json` (article path-to-ID index), `settings.json` (visual/editor overrides only), `.gitignore` (`*`), `articles/<article-id>.json` (lazy per-article blueprint, context paths, section anchors, OpenCode session ID), `proposals/` (pending diffs), `skills/` (workspace skills, disabled by default), `.trash/` (soft-deleted files), and `history.git/` (isolated Git history).
+- **User-global (`~/.config/loreloom/`, respecting `$XDG_CONFIG_HOME`)**: `settings.json` (global settings), `ui-state.json` (persisted tabs/recents/layout), `history-owners.json` (history repo ownership registry), `models-dev-cache.json` (opt-in 24h catalog cache), and `skills/` (managed `skills.sh` installs).
+
+## Download & Quick Start
+
+Desktop installers (unsigned — macOS Gatekeeper / Windows SmartScreen warnings are expected; every GitHub Release includes a `SHA256SUMS` file for verification):
+
+- macOS (ARM `.dmg`): https://github.com/entomb/loreloom/releases/latest
+- Windows Installer (x64 `.exe`): https://github.com/entomb/loreloom/releases/latest
+- Windows Portable (x64 `.exe`): https://github.com/entomb/loreloom/releases/latest
+- Linux Debian / Ubuntu (x64 and ARM `.deb`): https://github.com/entomb/loreloom/releases/latest
+- Linux Universal (x64 `.AppImage`): https://github.com/entomb/loreloom/releases/latest
+
+Run from source (requires Node.js 22+):
+
+```bash
+git clone https://github.com/entomb/loreloom.git
+cd loreloom
+npm install
+npm run dev
+```
+
+Or launch the Electron desktop app locally with `npm run electron:dev`.
+
+## Documentation Links
+
+- [README](https://github.com/entomb/loreloom/blob/main/README.md): Overview, quick start, data and network policy, security summary, and troubleshooting.
+- [Security Policy](https://github.com/entomb/loreloom/blob/main/SECURITY.md): Threat model, security boundaries, and private vulnerability reporting.
+- [Architecture & Agent Guide](https://github.com/entomb/loreloom/blob/main/AGENTS.md): Module map, request lifecycles, data invariants, and build/test commands.
+- [Contributing](https://github.com/entomb/loreloom/blob/main/CONTRIBUTING.md): Development workflow, testing instructions, and pull request guidelines.
+- [Changelog](https://github.com/entomb/loreloom/blob/main/CHANGELOG.md): Version history and unreleased changes.
+- [Historical v0.1 PRD](https://github.com/entomb/loreloom/blob/main/PRD.md): Original v0.1 problem statement, user stories, and section reconciliation rationale.
