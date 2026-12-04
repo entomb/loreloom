@@ -13,7 +13,7 @@ Any other runtime permission prompt on a Loreloom-owned session defaults to deny
 ## Tools the assistant can use
 
 - **Native read and search:** OpenCode can read attached context files and search workspace files (`read`, `grep`, `glob`, and `websearch` when configured in OpenCode).
-- **Loreloom MCP tools:** Loreloom runs a local loopback MCP endpoint (`/api/mcp`) authenticated with an ephemeral per-run Bearer token and fenced to the active workspace (`X-Loreloom-Workspace`). Only these 8 tools are auto-approved:
+- **Loreloom MCP tools:** fenced to the active workspace on loopback. Only these 8 tools are auto-approved:
   - `get_blueprint` and `get_section` to inspect outline structure and current prose
   - `update_blueprint` to refine section hierarchy and prompts
   - `propose_section_edit` and `propose_selection_edit` to queue reviewable diffs

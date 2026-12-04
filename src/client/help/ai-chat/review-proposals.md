@@ -9,7 +9,7 @@ Pending edits open in the **Pending Diff Review** panel. It shows:
 - the assistant's reason for the change, and
 - **Accept** and **Reject** buttons.
 
-Choose **Unified** in the diff header to see changes in one interleaved column, or **Split** to compare the original and proposed text side by side. Click the display button next to them (`Side`, `Bottom`, or `Modal`) to cycle between **Side Drawer** (right slide-over overlay, default), **Bottom** (docked, resizable split below the editor), and **Modal** (wide centered dialog)—clicking it also updates your saved default. You can also open or close the review anytime from the **`N pending diffs`** button in the center toolbar or the collapsed **Pending Diff Review** bar at the bottom of the center pane. For full details on every display and layout option, see [Editor, layout, and diff review](../settings-and-data/editor-workflow.md).
+The diff header switches **Unified** / **Split** layout and **Side** / **Bottom** / **Modal** display; changing the display saves it as your default. The **`N pending diffs`** button in the center toolbar opens and closes the review anytime. See [Editor, layout, and diff review](../settings-and-data/editor-workflow.md) for what each mode does.
 
 ## Accept, reject, or revise
 
