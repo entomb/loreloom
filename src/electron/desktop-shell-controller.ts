@@ -1,5 +1,6 @@
 import fsp from "node:fs/promises"
 import type { BackendState, BackendTarget, WslDistroListResult } from "../shared/desktop-types.js"
+import { MAX_UI_SCALE, MIN_UI_SCALE } from "../shared/settings-schema.js"
 import { atomicWriteJsonFile } from "../server/lib/atomic-fs.js"
 import type { BackendLifecycleEvent } from "./backend-manager.js"
 
@@ -22,6 +23,7 @@ export interface DesktopWindowHost {
   sendBackendStateChanged: (state: BackendState) => void
   openExternal: (url: string) => Promise<void> | void
   showOpenDirectoryDialog: () => Promise<string | null>
+  setZoomFactor: (factor: number) => void
 }
 
 /** Minimal `BackendManager` surface consumed by `DesktopShellController`. */
@@ -288,6 +290,18 @@ export class DesktopShellController {
     }
 
     return nextState
+  }
+
+  /** Applies a clamped native Chromium zoom factor (`0.5`–`2.0`) for authorized renderer frames. */
+  handleSetZoomFactor(senderUrl: string | null | undefined, rawFactor: unknown): void {
+    this.assertAllowedIpcSender(senderUrl)
+    if (typeof rawFactor !== "number" || !Number.isFinite(rawFactor)) {
+      throw new Error("Invalid zoom factor.")
+    }
+    const minFactor = MIN_UI_SCALE / 100
+    const maxFactor = MAX_UI_SCALE / 100
+    const clamped = Math.max(minFactor, Math.min(maxFactor, rawFactor))
+    this.windowHost.setZoomFactor(clamped)
   }
 
   /** Stops the backend and releases event subscriptions cleanly on app quit. */

@@ -231,6 +231,15 @@ export type ThemeId = (typeof THEME_IDS)[number]
 /** Font family preset applied to the Draft prose editor. */
 export type EditorFontFamily = "serif" | "sans" | "mono"
 
+/** Monospace font family preset applied to Source mode, code blocks, and diff views. */
+export type EditorMonoFontFamily = "jetbrains" | "system" | "typewriter"
+
+/** Simplified size preset applied across both Markdown prose and monospace inner content. */
+export type EditorContentFontSize = "small" | "medium" | "large"
+
+/** Discrete whole-app interface zoom/scale percentage steps. */
+export type UiScale = 50 | 67 | 75 | 90 | 100 | 110 | 125 | 133 | 150 | 167 | 200
+
 /** Maximum readable column width preset for the Draft editor. */
 export type ProseWidth = "narrow" | "comfortable" | "wide" | "full"
 
@@ -249,9 +258,11 @@ export type DefaultDiffLayout = "unified" | "split"
 /** Writer-configurable typography, layout, autosave, and workflow preferences. */
 export interface EditorSettings {
   fontFamily: EditorFontFamily
+  monoFontFamily: EditorMonoFontFamily
   fontSize: number
   proseWidth: ProseWidth
   uiDensity: UiDensity
+  uiScale: UiScale
   showSourceLineNumbers: boolean
   autosaveEnabled: boolean
   autosaveDelayMs: AutosaveDelayMs

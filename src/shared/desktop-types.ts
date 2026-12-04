@@ -30,6 +30,7 @@ export const DESKTOP_IPC_CHANNELS = {
   listWslDistros: "loreloom:list-wsl-distros",
   switchBackend: "loreloom:switch-backend",
   backendStateChanged: "loreloom:backend-state-changed",
+  setZoomFactor: "loreloom:set-zoom-factor",
 } as const
 
 export type DesktopIpcChannelMap = typeof DESKTOP_IPC_CHANNELS
@@ -42,5 +43,6 @@ export interface DesktopBridge {
   getBackendState: () => Promise<BackendState>
   listWslDistros: () => Promise<WslDistroListResult>
   switchBackend: (target: BackendTarget) => Promise<BackendState>
+  setZoomFactor: (factor: number) => Promise<void>
   onBackendStateChanged: (listener: (state: BackendState) => void) => () => void
 }

@@ -6,13 +6,16 @@ import type {
   AutosaveDelayMs,
   DefaultCenterView,
   DefaultDiffLayout,
+  EditorContentFontSize,
   EditorFontFamily,
+  EditorMonoFontFamily,
   EditorSettings,
   ProseWidth,
   StudioSettings,
   StudioSettingsPatch,
   ThemeId,
   UiDensity,
+  UiScale,
   UpdateSettings,
   UpdateSettingsPatch,
 } from "./domain-types.js"
@@ -49,6 +52,9 @@ export const LEGACY_THEME_ALIASES: Readonly<Record<string, ThemeId>> = {
 
 export const MIN_EDITOR_FONT_SIZE = 14
 export const MAX_EDITOR_FONT_SIZE = 20
+export const DEFAULT_UI_SCALE: UiScale = 100
+export const MIN_UI_SCALE: UiScale = 50
+export const MAX_UI_SCALE: UiScale = 200
 export const MAX_CUSTOM_INSTRUCTIONS_LENGTH = 10_000
 export const MAX_PINNED_MODELS = 50
 export const MAX_RECENT_MODELS = 5
@@ -57,17 +63,42 @@ export const MAX_ENABLED_SKILL_IDS = 100
 export const MAX_DISMISSED_VERSION_LENGTH = 64
 
 export const EDITOR_FONT_FAMILIES = ["serif", "sans", "mono"] as const satisfies readonly EditorFontFamily[]
+export const EDITOR_MONO_FONT_FAMILIES = [
+  "jetbrains",
+  "system",
+  "typewriter",
+] as const satisfies readonly EditorMonoFontFamily[]
+export const EDITOR_CONTENT_FONT_SIZES = [
+  "small",
+  "medium",
+  "large",
+] as const satisfies readonly EditorContentFontSize[]
+export const UI_SCALE_STEPS = [50, 67, 75, 90, 100, 110, 125, 133, 150, 167, 200] as const satisfies readonly UiScale[]
 export const PROSE_WIDTHS = ["narrow", "comfortable", "wide", "full"] as const satisfies readonly ProseWidth[]
 export const UI_DENSITIES = ["compact", "comfortable"] as const satisfies readonly UiDensity[]
 export const AUTOSAVE_DELAYS_MS = [800, 1200, 3000] as const satisfies readonly AutosaveDelayMs[]
 export const DEFAULT_CENTER_VIEWS = ["blueprint", "split", "draft"] as const satisfies readonly DefaultCenterView[]
 export const DEFAULT_DIFF_LAYOUTS = ["unified", "split"] as const satisfies readonly DefaultDiffLayout[]
 
-/** Canonical CSS font-family stack variable map for editor typography presets. */
+/** Canonical CSS font-family stack variable map for editor prose typography presets. */
 export const EDITOR_FONT_CSS: Readonly<Record<EditorFontFamily, string>> = {
   serif: "var(--font-serif)",
   sans: "var(--font-sans)",
-  mono: "var(--font-mono)",
+  mono: "var(--editor-mono-font-family)",
+}
+
+/** Canonical CSS font-family stack map for inner IDE monospace content (Source, code blocks, diffs). */
+export const EDITOR_MONO_FONT_CSS: Readonly<Record<EditorMonoFontFamily, string>> = {
+  jetbrains: "var(--font-mono)",
+  system: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace',
+  typewriter: '"Courier Prime", "Courier New", Courier, ui-monospace, monospace',
+}
+
+/** Canonical numeric px values behind the Small / Medium / Large inner IDE content size presets. */
+export const EDITOR_FONT_SIZE_PRESETS: Readonly<Record<EditorContentFontSize, number>> = {
+  small: 14,
+  medium: 16,
+  large: 18,
 }
 
 /** Canonical CSS max-width map for prose column width presets. */
@@ -106,9 +137,11 @@ export interface SettingFieldDescriptor {
 export const SETTINGS_FIELD_DESCRIPTORS = {
   theme: { key: "theme", workspaceOverridable: true },
   "editor.fontFamily": { key: "editor.fontFamily", workspaceOverridable: true },
+  "editor.monoFontFamily": { key: "editor.monoFontFamily", workspaceOverridable: true },
   "editor.fontSize": { key: "editor.fontSize", workspaceOverridable: true },
   "editor.proseWidth": { key: "editor.proseWidth", workspaceOverridable: true },
   "editor.uiDensity": { key: "editor.uiDensity", workspaceOverridable: true },
+  "editor.uiScale": { key: "editor.uiScale", workspaceOverridable: true },
   "editor.showSourceLineNumbers": { key: "editor.showSourceLineNumbers", workspaceOverridable: true },
   "editor.autosaveEnabled": { key: "editor.autosaveEnabled", workspaceOverridable: true },
   "editor.autosaveDelayMs": { key: "editor.autosaveDelayMs", workspaceOverridable: true },
@@ -160,6 +193,43 @@ export function resolveLegacyThemeId(raw: unknown): ThemeId | null {
 /** Clamps and rounds an editor font size into the supported `[14, 20]` px range. */
 export function clampEditorFontSize(value: number): number {
   return Math.max(MIN_EDITOR_FONT_SIZE, Math.min(MAX_EDITOR_FONT_SIZE, Math.round(value)))
+}
+
+/** Maps a numeric editor font size to the nearest Small / Medium / Large content preset. */
+export function resolveContentFontSizePreset(fontSize: number): EditorContentFontSize {
+  const clamped = clampEditorFontSize(fontSize)
+  if (clamped <= 14) {
+    return "small"
+  }
+  if (clamped >= 18) {
+    return "large"
+  }
+  return "medium"
+}
+
+/** Snaps any finite zoom percentage to the nearest canonical step in `UI_SCALE_STEPS`. */
+export function normalizeUiScale(value: number): UiScale {
+  if (!Number.isFinite(value)) {
+    return DEFAULT_UI_SCALE
+  }
+  let closest: UiScale = UI_SCALE_STEPS[0]
+  let smallestDelta = Math.abs(value - closest)
+  for (const candidate of UI_SCALE_STEPS) {
+    const delta = Math.abs(value - candidate)
+    if (delta < smallestDelta) {
+      closest = candidate
+      smallestDelta = delta
+    }
+  }
+  return closest
+}
+
+/** Steps `current` one notch down (`-1`) or up (`1`) along `UI_SCALE_STEPS`, clamping at the bounds. */
+export function stepUiScale(current: number, direction: -1 | 1): UiScale {
+  const normalized = normalizeUiScale(current)
+  const currentIndex = UI_SCALE_STEPS.indexOf(normalized)
+  const nextIndex = Math.max(0, Math.min(UI_SCALE_STEPS.length - 1, currentIndex + direction))
+  return UI_SCALE_STEPS[nextIndex] ?? DEFAULT_UI_SCALE
 }
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
@@ -261,11 +331,17 @@ export const ThemeIdSchema = z.enum(THEME_IDS)
 /** Canonical Zod schema for `EditorFontFamily`. */
 export const EditorFontFamilySchema = z.enum(EDITOR_FONT_FAMILIES)
 
+/** Canonical Zod schema for `EditorMonoFontFamily`. */
+export const EditorMonoFontFamilySchema = z.enum(EDITOR_MONO_FONT_FAMILIES)
+
 /** Canonical Zod schema for `ProseWidth`. */
 export const ProseWidthSchema = z.enum(PROSE_WIDTHS)
 
 /** Canonical Zod schema for `UiDensity`. */
 export const UiDensitySchema = z.enum(UI_DENSITIES)
+
+/** Canonical Zod schema for `UiScale` (snaps any finite percentage to the nearest canonical step). */
+export const UiScaleSchema = z.number().finite().transform(normalizeUiScale)
 
 /** Canonical Zod schema for `AutosaveDelayMs`. */
 export const AutosaveDelayMsSchema = z.union([z.literal(800), z.literal(1200), z.literal(3000)])
@@ -316,9 +392,11 @@ const DismissedVersionSchema = z.union([
 /** Canonical Zod schema for `EditorSettings`. */
 export const EditorSettingsSchema = z.object({
   fontFamily: EditorFontFamilySchema,
+  monoFontFamily: EditorMonoFontFamilySchema,
   fontSize: z.number().finite().transform(clampEditorFontSize),
   proseWidth: ProseWidthSchema,
   uiDensity: UiDensitySchema,
+  uiScale: UiScaleSchema,
   showSourceLineNumbers: z.boolean(),
   autosaveEnabled: z.boolean(),
   autosaveDelayMs: AutosaveDelayMsSchema,
@@ -377,9 +455,11 @@ export function createDefaultStudioSettings(): StudioSettings {
     theme: DEFAULT_THEME_ID,
     editor: {
       fontFamily: "serif",
+      monoFontFamily: "jetbrains",
       fontSize: 16,
       proseWidth: "comfortable",
       uiDensity: "comfortable",
+      uiScale: DEFAULT_UI_SCALE,
       showSourceLineNumbers: true,
       autosaveEnabled: true,
       autosaveDelayMs: 1200,
@@ -738,10 +818,14 @@ export interface BootThemeConfig {
   validThemes: readonly ThemeId[]
   legacyThemeAliases: Readonly<Record<string, ThemeId>>
   fontMap: Readonly<Record<EditorFontFamily, string>>
+  monoFontMap: Readonly<Record<EditorMonoFontFamily, string>>
   widthMap: Readonly<Record<ProseWidth, string>>
+  uiScaleSteps: readonly UiScale[]
   defaults: {
     density: UiDensity
+    uiScale: UiScale
     fontFamily: EditorFontFamily
+    monoFontFamily: EditorMonoFontFamily
     fontSize: number
     minFontSize: number
     maxFontSize: number
@@ -764,10 +848,14 @@ export function getBootThemeConfig(): BootThemeConfig {
     validThemes: [...THEME_IDS],
     legacyThemeAliases: { ...LEGACY_THEME_ALIASES },
     fontMap: { ...EDITOR_FONT_CSS },
+    monoFontMap: { ...EDITOR_MONO_FONT_CSS },
     widthMap: { ...PROSE_WIDTH_CSS },
+    uiScaleSteps: [...UI_SCALE_STEPS],
     defaults: {
       density: defaults.editor.uiDensity,
+      uiScale: defaults.editor.uiScale,
       fontFamily: defaults.editor.fontFamily,
+      monoFontFamily: defaults.editor.monoFontFamily,
       fontSize: defaults.editor.fontSize,
       minFontSize: MIN_EDITOR_FONT_SIZE,
       maxFontSize: MAX_EDITOR_FONT_SIZE,

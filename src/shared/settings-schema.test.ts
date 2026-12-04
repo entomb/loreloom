@@ -6,16 +6,21 @@ import {
   DEFAULT_STUDIO_SETTINGS,
   DEFAULT_THEME_ID,
   EDITOR_FONT_CSS,
+  EDITOR_MONO_FONT_CSS,
   getBootThemeConfig,
   isWorkspaceOverridableSetting,
   LIGHT_THEME_IDS,
   mergeSettingsPatches,
   mergeStudioSettings,
+  normalizeUiScale,
   parseSettingsPatch,
   PROSE_WIDTH_CSS,
+  resolveContentFontSizePreset,
   resolveLegacyThemeId,
   SETTINGS_FIELD_DESCRIPTORS,
   SettingsValidationError,
+  stepUiScale,
+  UI_SCALE_STEPS,
 } from "./settings-schema.js"
 import {
   DEFAULT_STUDIO_SETTINGS as CLIENT_DEFAULT_SETTINGS,
@@ -70,15 +75,41 @@ describe("settings-schema canonical defaults & boot config", () => {
       dark: "nord",
     })
     expect(boot.fontMap).toEqual(EDITOR_FONT_CSS)
+    expect(boot.monoFontMap).toEqual(EDITOR_MONO_FONT_CSS)
     expect(boot.widthMap).toEqual(PROSE_WIDTH_CSS)
+    expect(boot.uiScaleSteps).toEqual([...UI_SCALE_STEPS])
     expect(boot.defaults).toMatchObject({
       density: "comfortable",
+      uiScale: 100,
       fontFamily: "serif",
+      monoFontFamily: "jetbrains",
       fontSize: 16,
       minFontSize: 14,
       maxFontSize: 20,
       proseWidth: "comfortable",
     })
+  })
+
+  it("normalizes and steps uiScale cleanly along the 50%–200% ladder and maps content font size presets", () => {
+    expect(UI_SCALE_STEPS).toEqual([50, 67, 75, 90, 100, 110, 125, 133, 150, 167, 200])
+    expect(normalizeUiScale(10)).toBe(50)
+    expect(normalizeUiScale(66)).toBe(67)
+    expect(normalizeUiScale(100)).toBe(100)
+    expect(normalizeUiScale(166)).toBe(167)
+    expect(normalizeUiScale(999)).toBe(200)
+    expect(normalizeUiScale(Number.NaN)).toBe(100)
+
+    expect(stepUiScale(50, -1)).toBe(50)
+    expect(stepUiScale(50, 1)).toBe(67)
+    expect(stepUiScale(100, 1)).toBe(110)
+    expect(stepUiScale(100, -1)).toBe(90)
+    expect(stepUiScale(200, 1)).toBe(200)
+
+    expect(resolveContentFontSizePreset(14)).toBe("small")
+    expect(resolveContentFontSizePreset(15)).toBe("medium")
+    expect(resolveContentFontSizePreset(16)).toBe("medium")
+    expect(resolveContentFontSizePreset(18)).toBe("large")
+    expect(resolveContentFontSizePreset(20)).toBe("large")
   })
 })
 
@@ -87,9 +118,11 @@ describe("settings-schema workspaceOverridable policy", () => {
     const expectedOverridable = [
       "theme",
       "editor.fontFamily",
+      "editor.monoFontFamily",
       "editor.fontSize",
       "editor.proseWidth",
       "editor.uiDensity",
+      "editor.uiScale",
       "editor.showSourceLineNumbers",
       "editor.autosaveEnabled",
       "editor.autosaveDelayMs",
@@ -127,9 +160,11 @@ describe("settings-schema workspaceOverridable policy", () => {
       theme: "catppuccin-latte",
       editor: {
         fontFamily: "mono",
+        monoFontFamily: "typewriter",
         fontSize: 18,
         proseWidth: "wide",
         uiDensity: "compact",
+        uiScale: 125,
         showSourceLineNumbers: false,
         autosaveEnabled: false,
         autosaveDelayMs: 3000,
@@ -161,9 +196,11 @@ describe("settings-schema workspaceOverridable policy", () => {
       theme: "catppuccin-latte",
       editor: {
         fontFamily: "mono",
+        monoFontFamily: "typewriter",
         fontSize: 18,
         proseWidth: "wide",
         uiDensity: "compact",
+        uiScale: 125,
         showSourceLineNumbers: false,
         autosaveEnabled: false,
         autosaveDelayMs: 3000,

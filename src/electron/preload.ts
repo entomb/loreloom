@@ -18,6 +18,7 @@ const CHANNELS: DesktopIpcChannelMap = {
   listWslDistros: "loreloom:list-wsl-distros",
   switchBackend: "loreloom:switch-backend",
   backendStateChanged: "loreloom:backend-state-changed",
+  setZoomFactor: "loreloom:set-zoom-factor",
 }
 
 const desktopBridge: DesktopBridge = {
@@ -27,6 +28,7 @@ const desktopBridge: DesktopBridge = {
   getBackendState: () => ipcRenderer.invoke(CHANNELS.getBackendState) as Promise<BackendState>,
   listWslDistros: () => ipcRenderer.invoke(CHANNELS.listWslDistros) as Promise<WslDistroListResult>,
   switchBackend: (target: BackendTarget) => ipcRenderer.invoke(CHANNELS.switchBackend, target) as Promise<BackendState>,
+  setZoomFactor: (factor: number) => ipcRenderer.invoke(CHANNELS.setZoomFactor, factor) as Promise<void>,
   onBackendStateChanged: (listener: (state: BackendState) => void) => {
     const wrapped = (_event: IpcRendererEvent, state: BackendState): void => {
       listener(state)

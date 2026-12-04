@@ -98,10 +98,12 @@ function createFakeWindowHost(): {
   loadedUrls: string[]
   sentStates: BackendState[]
   openedExternal: string[]
+  zoomFactors: number[]
 } {
   const loadedUrls: string[] = []
   const sentStates: BackendState[] = []
   const openedExternal: string[] = []
+  const zoomFactors: number[] = []
   return {
     host: {
       loadURL: url => {
@@ -114,10 +116,14 @@ function createFakeWindowHost(): {
         openedExternal.push(url)
       },
       showOpenDirectoryDialog: async () => "/tmp/chosen-workspace",
+      setZoomFactor: factor => {
+        zoomFactors.push(factor)
+      },
     },
     loadedUrls,
     sentStates,
     openedExternal,
+    zoomFactors,
   }
 }
 
@@ -262,6 +268,13 @@ describe("DesktopShellController & FileDesktopStateStore", () => {
     )
     await expect(controller.handleSwitchBackend(validSender, { kind: "invalid" })).rejects.toThrow(/Invalid backend/i)
 
+    controller.handleSetZoomFactor(validSender, 1.25)
+    controller.handleSetZoomFactor(validSender, 0.1)
+    controller.handleSetZoomFactor(validSender, 9.5)
+    expect(windowHost.zoomFactors).toEqual([1.25, 0.5, 2])
+    expect(() => controller.handleSetZoomFactor("https://evil.example/", 1.1)).toThrow(/Unauthorized/i)
+    expect(() => controller.handleSetZoomFactor(validSender, Number.NaN)).toThrow(/Invalid zoom factor/i)
+
     await controller.close()
   })
 
@@ -288,6 +301,7 @@ describe("DesktopShellController & FileDesktopStateStore", () => {
       },
       openExternal: vi.fn<(url: string) => void>(),
       showOpenDirectoryDialog: async () => null,
+      setZoomFactor: vi.fn<(factor: number) => void>(),
     }
 
     const controller = new DesktopShellController({

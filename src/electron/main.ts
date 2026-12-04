@@ -67,6 +67,11 @@ if (!singleInstanceLock) {
         }
         return result.filePaths[0] ?? null
       },
+      setZoomFactor: factor => {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.setZoomFactor(factor)
+        }
+      },
     },
   })
 
@@ -159,6 +164,9 @@ if (!singleInstanceLock) {
     ipcMain.handle(DESKTOP_IPC_CHANNELS.switchBackend, (event, rawTarget: unknown) =>
       controller.handleSwitchBackend(event.senderFrame?.url, rawTarget)
     )
+    ipcMain.handle(DESKTOP_IPC_CHANNELS.setZoomFactor, (event, rawFactor: unknown) => {
+      controller.handleSetZoomFactor(event.senderFrame?.url, rawFactor)
+    })
   }
 
   app.on("second-instance", () => {

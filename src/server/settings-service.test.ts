@@ -104,9 +104,11 @@ describe("SettingsService & Slice 10 Settings/Agent integration", () => {
     expect(result.settings.theme).toBe("nord")
     expect(result.settings.editor).toEqual({
       fontFamily: "serif",
+      monoFontFamily: "jetbrains",
       fontSize: 16,
       proseWidth: "comfortable",
       uiDensity: "comfortable",
+      uiScale: 100,
       showSourceLineNumbers: true,
       autosaveEnabled: true,
       autosaveDelayMs: 1200,
