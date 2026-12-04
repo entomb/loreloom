@@ -37,9 +37,56 @@ const DEFAULT_SHUTDOWN_GRACE_MS = 3_000
 const DEFAULT_MAX_CAPTURED_OUTPUT_CHARS = 16_384
 const DEFAULT_MCP_TIMEOUT_MS = 15_000
 
-/** Actionable setup guidance surfaced when OpenCode v2 is missing, incompatible, or failed to start. */
-export const OPENCODE_SETUP_INSTRUCTIONS =
-  "Install or upgrade OpenCode v2 (`curl -fsSL https://opencode.ai/install | bash`), authenticate at least one provider (`opencode auth login`), and click Retry. You can also point Loreloom at a local loopback v2 server via OPENCODE_URL."
+/** Structured platform-aware setup instructions and terminal commands for OpenCode v2. */
+export interface OpencodeSetupGuidance {
+  instructions: string
+  commands: string[]
+}
+
+/** Options used to tailor OpenCode setup instructions to the active backend OS and discovered install. */
+export interface OpencodeSetupGuidanceOptions {
+  binaryPath?: string | null
+  reason?: string | null
+}
+
+/** Builds OS-appropriate OpenCode v2 install/upgrade instructions and shell commands. */
+export function buildOpencodeSetupGuidance(
+  platform: NodeJS.Platform = process.platform,
+  options: OpencodeSetupGuidanceOptions = {}
+): OpencodeSetupGuidance {
+  if (platform === "win32") {
+    const isLegacyUpgrade = Boolean(options.reason && /OpenCode v2 is required/i.test(options.reason))
+    const binaryPath = options.binaryPath ?? ""
+    if (isLegacyUpgrade && /[\\/]scoop[\\/]/i.test(binaryPath)) {
+      return {
+        commands: ["scoop uninstall opencode", "npm install -g @opencode/cli", "opencode auth login"],
+        instructions:
+          "Remove the Scoop v1 shim (`scoop uninstall opencode`), install OpenCode v2 in PowerShell (`npm install -g @opencode/cli`), authenticate at least one provider (`opencode auth login`), and click Retry. You can also point Loreloom at a local loopback v2 server via OPENCODE_URL.",
+      }
+    }
+    if (isLegacyUpgrade && /[\\/]chocolatey[\\/]/i.test(binaryPath)) {
+      return {
+        commands: ["choco uninstall opencode", "npm install -g @opencode/cli", "opencode auth login"],
+        instructions:
+          "Remove the Chocolatey v1 package (`choco uninstall opencode`), install OpenCode v2 in PowerShell (`npm install -g @opencode/cli`), authenticate at least one provider (`opencode auth login`), and click Retry. You can also point Loreloom at a local loopback v2 server via OPENCODE_URL.",
+      }
+    }
+    return {
+      commands: ["npm install -g @opencode/cli", "opencode auth login"],
+      instructions:
+        "Install or upgrade OpenCode v2 in PowerShell (`npm install -g @opencode/cli`), authenticate at least one provider (`opencode auth login`), and click Retry. You can also point Loreloom at a local loopback v2 server via OPENCODE_URL.",
+    }
+  }
+
+  return {
+    commands: ["curl -fsSL https://opencode.ai/install | bash", "opencode auth login"],
+    instructions:
+      "Install or upgrade OpenCode v2 (`curl -fsSL https://opencode.ai/install | bash`), authenticate at least one provider (`opencode auth login`), and click Retry. You can also point Loreloom at a local loopback v2 server via OPENCODE_URL.",
+  }
+}
+
+/** Default POSIX setup guidance surfaced when OpenCode v2 is missing, incompatible, or failed to start. */
+export const OPENCODE_SETUP_INSTRUCTIONS = buildOpencodeSetupGuidance("linux").instructions
 
 /** Outcome of resolving the OpenCode URL or local binary launch target from settings and environment. */
 export type ResolvedLaunchTarget =
@@ -116,32 +163,51 @@ export async function allocateFreeLoopbackPort(): Promise<number> {
   })
 }
 
+const WSL_DRVFS_PATH_PATTERN = /^\/mnt\/[a-zA-Z](?:\/|$)/
+
+async function collectSortedSubdirBins(baseDir: string, suffixSegments: readonly string[]): Promise<string[]> {
+  try {
+    const entries = await fs.readdir(baseDir)
+    const sorted = entries.toSorted((a, b) => b.localeCompare(a, undefined, { numeric: true }))
+    return sorted.map(entry => path.join(baseDir, entry, ...suffixSegments))
+  } catch {
+    return []
+  }
+}
+
 /**
- * Searches `OPENCODE_BIN`, `PATH`, and common user bin directories (`~/.opencode/bin`,
- * `~/.local/bin`, `~/.bun/bin`, `~/.nvm/versions/node/<ver>/bin`, plus Windows
- * `%USERPROFILE%\\.opencode\\bin`, `%LOCALAPPDATA%\\opencode\\bin`, and `%APPDATA%\\npm`)
- * for an `opencode` binary. Prefers the primary `opencode` installation (v2 or v1) and
- * falls back to `opencode-v1` on POSIX when `opencode` is absent.
+ * Returns all discovered executable `opencode` binary candidates in priority order across
+ * `OPENCODE_BIN`, `PATH`, and common OS/Node-manager install directories (including XDG `nvm`,
+ * `fnm`, `volta`, `mise`, `asdf`, `nodenv`, and Linuxbrew on POSIX, and npm/Scoop/Volta dirs on
+ * Windows). On Linux/WSL, native POSIX locations are searched ahead of Windows DrvFs `/mnt/<drive>/`
+ * interop entries so Windows npm shims do not shadow native Linux installations.
  */
-export async function resolveOpencodeBinary(
+export async function resolveOpencodeBinaryCandidates(
   env: NodeJS.ProcessEnv = process.env,
   options: ResolveOpencodeBinaryOptions = {}
-): Promise<string | null> {
+): Promise<string[]> {
   const platform = options.platform ?? process.platform
   const explicitBin = env.OPENCODE_BIN?.trim()
   if (explicitBin && (await isExecutableFile(explicitBin, platform))) {
-    return explicitBin
+    return [explicitBin]
   }
 
   const isWin32 = platform === "win32"
   const primaryNames = isWin32 ? ["opencode.exe", "opencode.cmd", "opencode"] : ["opencode"]
   const fallbackNames = isWin32 ? [] : ["opencode-v1"]
   const candidateDirs: string[] = []
+  const deferredWslInteropDirs: string[] = []
 
   const rawPath = isWin32 ? (env.PATH ?? env.Path ?? "") : (env.PATH ?? "")
   const pathDelimiter = isWin32 ? ";" : ":"
   const pathEntries = rawPath.split(pathDelimiter).filter(Boolean)
-  candidateDirs.push(...pathEntries)
+  for (const entry of pathEntries) {
+    if (platform === "linux" && WSL_DRVFS_PATH_PATTERN.test(entry)) {
+      deferredWslInteropDirs.push(entry)
+    } else {
+      candidateDirs.push(entry)
+    }
+  }
 
   const homeDir = options.homeDir ?? (isWin32 ? env.USERPROFILE?.trim() || os.homedir() : os.homedir())
 
@@ -163,29 +229,79 @@ export async function resolveOpencodeBinary(
       candidateDirs.push(path.join(userProfile, "AppData", "Roaming", "npm"))
     }
 
-    candidateDirs.push(path.join(userProfile, ".local", "bin"), path.join(userProfile, ".bun", "bin"))
+    if (localAppData) {
+      candidateDirs.push(path.join(localAppData, "Volta", "bin"))
+    } else {
+      candidateDirs.push(path.join(userProfile, "AppData", "Local", "Volta", "bin"))
+    }
+
+    candidateDirs.push(
+      path.join(userProfile, ".local", "bin"),
+      path.join(userProfile, ".bun", "bin"),
+      path.join(userProfile, "scoop", "shims")
+    )
   } else {
+    const xdgConfigHome = env.XDG_CONFIG_HOME?.trim() || path.join(homeDir, ".config")
+    const xdgDataHome = env.XDG_DATA_HOME?.trim() || path.join(homeDir, ".local", "share")
+    const nvmRoots = [
+      env.NVM_DIR?.trim(),
+      path.join(homeDir, ".nvm"),
+      path.join(xdgConfigHome, "nvm"),
+      path.join(homeDir, ".config", "nvm"),
+    ].filter((value): value is string => Boolean(value))
+    const fnmRoots = [
+      env.FNM_DIR?.trim(),
+      path.join(homeDir, ".fnm"),
+      path.join(xdgDataHome, "fnm"),
+      path.join(homeDir, ".local", "share", "fnm"),
+    ].filter((value): value is string => Boolean(value))
+    const voltaHome = env.VOLTA_HOME?.trim() || path.join(homeDir, ".volta")
+    const asdfDir = env.ASDF_DATA_DIR?.trim() || path.join(homeDir, ".asdf")
+    const nodenvRoot = env.NODENV_ROOT?.trim() || path.join(homeDir, ".nodenv")
+
     candidateDirs.push(
       path.join(homeDir, ".opencode", "bin"),
       path.join(homeDir, ".local", "bin"),
-      path.join(homeDir, ".bun", "bin")
+      path.join(homeDir, ".bun", "bin"),
+      path.join(voltaHome, "bin"),
+      path.join(xdgDataHome, "mise", "shims"),
+      path.join(homeDir, ".local", "share", "mise", "shims"),
+      path.join(asdfDir, "shims"),
+      path.join(nodenvRoot, "shims"),
+      "/home/linuxbrew/.linuxbrew/bin"
     )
 
-    // Include nvm node bin directories (newest version first) for non-login shells.
-    const nvmDir = path.join(homeDir, ".nvm", "versions", "node")
-    try {
-      const versions = await fs.readdir(nvmDir)
-      const sortedVersions = versions.toSorted((a, b) => b.localeCompare(a, undefined, { numeric: true }))
-      for (const version of sortedVersions) {
-        candidateDirs.push(path.join(nvmDir, version, "bin"))
+    // Probe versioned Node toolchains (newest first) for npm-installed CLIs in non-login shells.
+    const seenManagerDirs = new Set<string>()
+    for (const nvmRoot of nvmRoots) {
+      const normalizedRoot = path.resolve(nvmRoot)
+      if (seenManagerDirs.has(normalizedRoot)) {
+        continue
       }
-    } catch {
-      // ~/.nvm is optional; ignore when absent.
+      seenManagerDirs.add(normalizedRoot)
+      candidateDirs.push(...(await collectSortedSubdirBins(path.join(normalizedRoot, "versions", "node"), ["bin"])))
     }
+    for (const fnmRoot of fnmRoots) {
+      const normalizedRoot = path.resolve(fnmRoot)
+      if (seenManagerDirs.has(normalizedRoot)) {
+        continue
+      }
+      seenManagerDirs.add(normalizedRoot)
+      candidateDirs.push(
+        ...(await collectSortedSubdirBins(path.join(normalizedRoot, "node-versions"), ["installation", "bin"]))
+      )
+    }
+    candidateDirs.push(
+      ...(await collectSortedSubdirBins(path.join(xdgDataHome, "mise", "installs", "node"), ["bin"])),
+      ...(await collectSortedSubdirBins(path.join(asdfDir, "installs", "nodejs"), ["bin"]))
+    )
+
+    candidateDirs.push(...deferredWslInteropDirs)
   }
 
   const seenDirs = new Set<string>()
-  let legacyFallback: string | null = null
+  const primaryMatches: string[] = []
+  const legacyMatches: string[] = []
 
   for (const dir of candidateDirs) {
     const normalized = path.resolve(dir)
@@ -197,22 +313,33 @@ export async function resolveOpencodeBinary(
     for (const binName of primaryNames) {
       const candidate = path.join(normalized, binName)
       if (await isExecutableFile(candidate, platform)) {
-        return candidate
+        primaryMatches.push(candidate)
+        break
       }
     }
 
-    if (!legacyFallback) {
-      for (const binName of fallbackNames) {
-        const candidate = path.join(normalized, binName)
-        if (await isExecutableFile(candidate, platform)) {
-          legacyFallback = candidate
-          break
-        }
+    for (const binName of fallbackNames) {
+      const candidate = path.join(normalized, binName)
+      if (await isExecutableFile(candidate, platform)) {
+        legacyMatches.push(candidate)
+        break
       }
     }
   }
 
-  return legacyFallback
+  return primaryMatches.length > 0 ? primaryMatches : legacyMatches
+}
+
+/**
+ * Searches `OPENCODE_BIN`, `PATH`, and common user/Node-manager bin directories for an
+ * `opencode` binary. Returns the highest-priority executable match or `null` when absent.
+ */
+export async function resolveOpencodeBinary(
+  env: NodeJS.ProcessEnv = process.env,
+  options: ResolveOpencodeBinaryOptions = {}
+): Promise<string | null> {
+  const candidates = await resolveOpencodeBinaryCandidates(env, options)
+  return candidates[0] ?? null
 }
 
 function appendBoundedOutput(current: string, chunk: string, maxChars: number): string {
@@ -235,6 +362,7 @@ export class OpencodeSupervisor {
   private readonly spawnProcess: SpawnProcessFn
   private readonly platform: NodeJS.Platform
   private readonly binaryResolver: () => Promise<string | null>
+  private readonly usesDefaultBinaryDiscovery: boolean
   private readonly allocatePort: () => Promise<number>
   private readonly startupTimeoutMs: number
   private readonly versionTimeoutMs: number
@@ -249,6 +377,7 @@ export class OpencodeSupervisor {
     this.spawnProcess = options.spawnProcess ?? spawn
     this.platform = options.platform ?? process.platform
     this.env = options.env ?? process.env
+    this.usesDefaultBinaryDiscovery = options.binaryResolver === undefined
     this.binaryResolver = options.binaryResolver ?? (() => resolveOpencodeBinary(this.env, { platform: this.platform }))
     this.allocatePort = options.allocatePort ?? allocateFreeLoopbackPort
     this.startupTimeoutMs = options.startupTimeoutMs ?? DEFAULT_STARTUP_TIMEOUT_MS
@@ -260,9 +389,28 @@ export class OpencodeSupervisor {
     this.fetchImpl = options.fetchImpl
   }
 
+  /** Returns OS-appropriate OpenCode v2 setup instructions and commands for this backend. */
+  getSetupGuidance(options: OpencodeSetupGuidanceOptions = {}): OpencodeSetupGuidance {
+    return buildOpencodeSetupGuidance(this.platform, options)
+  }
+
   /** Resolves an installed `opencode` binary via the configured resolver. */
   async resolveBinary(): Promise<string | null> {
-    return this.binaryResolver()
+    if (!this.usesDefaultBinaryDiscovery) {
+      return this.binaryResolver()
+    }
+    const candidates = await resolveOpencodeBinaryCandidates(this.env, { platform: this.platform })
+    if (candidates.length <= 1) {
+      return candidates[0] ?? null
+    }
+    // When multiple `opencode` installs exist (for example Scoop v1 alongside npm v2), prefer the first v2 binary.
+    for (const candidate of candidates) {
+      const version = await this.readBinaryVersion(candidate)
+      if (isOpencodeV2Version(version)) {
+        return candidate
+      }
+    }
+    return candidates[0] ?? null
   }
 
   /** Verifies that an explicit binary override exists and is executable on this platform. */
@@ -312,7 +460,10 @@ export class OpencodeSupervisor {
         ok: false,
         state: "unavailable",
         binaryPath: null,
-        reason: "OpenCode CLI (`opencode`) was not found in PATH or ~/.opencode/bin.",
+        reason:
+          this.platform === "win32"
+            ? "OpenCode CLI (`opencode`) was not found in PATH or common Windows install folders."
+            : "OpenCode CLI (`opencode`) was not found in PATH or ~/.opencode/bin.",
       }
     }
     return { ok: true, binaryPath: discoveredBin, opencodeUrl: null }
@@ -810,10 +961,19 @@ export class AgentRuntimeHost {
       this.applyRecommendedDefault(agentSettings?.disabledProviders ?? [])
     }
 
+    const isUnavailableOrError = this.state === "unavailable" || this.state === "error"
+    const setupGuidance = isUnavailableOrError
+      ? this.supervisor.getSetupGuidance({
+          binaryPath: this.binaryPath,
+          reason: this.statusReason,
+        })
+      : null
+
     return {
       state: this.state,
       reason: this.statusReason,
-      setupInstructions: this.state === "unavailable" || this.state === "error" ? OPENCODE_SETUP_INSTRUCTIONS : null,
+      setupInstructions: setupGuidance?.instructions ?? null,
+      ...(setupGuidance ? { setupCommands: setupGuidance.commands } : {}),
       binaryPath: this.binaryPath,
       serverUrl: this.runtime?.serverUrl ?? null,
       runtimeVersion: this.runtimeVersion,

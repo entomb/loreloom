@@ -9,7 +9,12 @@ import { AgentRuntimeUnavailableError } from "./agent-runtime.js"
 import { AgentService } from "./agent-service.js"
 import { ArticleStore } from "./article-store.js"
 import type { SpawnProcessFn } from "./opencode-supervisor.js"
-import { OpencodeSupervisor, resolveOpencodeBinary } from "./opencode-supervisor.js"
+import {
+  OpencodeSupervisor,
+  buildOpencodeSetupGuidance,
+  resolveOpencodeBinary,
+  resolveOpencodeBinaryCandidates,
+} from "./opencode-supervisor.js"
 import { ProposalStore } from "./proposal-store.js"
 import { SseHub } from "./sse-hub.js"
 import { WorkspaceService } from "./workspace-service.js"
@@ -465,5 +470,82 @@ describe("OpencodeSupervisor process supervision and binary discovery", () => {
         workspacePath: null,
       })
     ).rejects.toBeInstanceOf(AgentRuntimeUnavailableError)
+  })
+
+  it("returns platform-aware OpenCode setup guidance for Windows PowerShell, Scoop/Choco v1 upgrades, and POSIX", () => {
+    const winDefault = buildOpencodeSetupGuidance("win32")
+    expect(winDefault.commands).toEqual(["npm install -g @opencode/cli", "opencode auth login"])
+    expect(winDefault.instructions).toContain("npm install -g @opencode/cli")
+    expect(winDefault.instructions).not.toContain("curl -fsSL")
+
+    const winScoopV1 = buildOpencodeSetupGuidance("win32", {
+      binaryPath: String.raw`C:\Users\writer\scoop\shims\opencode.exe`,
+      reason: String.raw`OpenCode v2 is required (found 1.19.5 at C:\Users\writer\scoop\shims\opencode.exe).`,
+    })
+    expect(winScoopV1.commands).toEqual([
+      "scoop uninstall opencode",
+      "npm install -g @opencode/cli",
+      "opencode auth login",
+    ])
+    expect(winScoopV1.instructions).toContain("scoop uninstall opencode")
+
+    const winChocoV1 = buildOpencodeSetupGuidance("win32", {
+      binaryPath: String.raw`C:\ProgramData\chocolatey\bin\opencode.exe`,
+      reason: "OpenCode v2 is required (found 1.19.5).",
+    })
+    expect(winChocoV1.commands[0]).toBe("choco uninstall opencode")
+
+    const linuxDefault = buildOpencodeSetupGuidance("linux")
+    expect(linuxDefault.commands).toEqual(["curl -fsSL https://opencode.ai/install | bash", "opencode auth login"])
+    expect(linuxDefault.instructions).toContain("opencode.ai/install")
+  })
+
+  it("discovers OpenCode across XDG nvm/fnm/mise/Scoop and prefers a v2 binary when a v1 shim appears earlier in PATH", async () => {
+    const tempHome = await fs.mkdtemp(path.join(os.tmpdir(), "loreloom-opencode-candidates-"))
+    cleanups.push(() => fs.rm(tempHome, { recursive: true, force: true }))
+
+    // 1. POSIX discovery finds XDG ~/.config/nvm and prefers native Linux binaries over /mnt/c interop shims.
+    const xdgNvmBin = path.join(tempHome, ".config", "nvm", "versions", "node", "v22.15.0", "bin", "opencode")
+    await fs.mkdir(path.dirname(xdgNvmBin), { recursive: true })
+    await fs.writeFile(xdgNvmBin, "#!/bin/sh\necho '2.4.0'\n", { mode: 0o755 })
+
+    const linuxCandidates = await resolveOpencodeBinaryCandidates(
+      { PATH: "/mnt/c/Users/writer/AppData/Roaming/npm" },
+      { platform: "linux", homeDir: tempHome }
+    )
+    expect(linuxCandidates[0]).toBe(xdgNvmBin)
+
+    // 2. Windows discovery finds both Scoop shim and %APPDATA%\npm, and supervisor skips v1 Scoop shim when npm v2 exists.
+    const scoopDir = path.join(tempHome, "scoop", "shims")
+    const npmDir = path.join(tempHome, "AppData", "Roaming", "npm")
+    const scoopExe = path.join(scoopDir, "opencode.exe")
+    const npmCmd = path.join(npmDir, "opencode.cmd")
+    await fs.mkdir(scoopDir, { recursive: true })
+    await fs.mkdir(npmDir, { recursive: true })
+    await fs.writeFile(scoopExe, "scoop-v1", "utf8")
+    await fs.writeFile(npmCmd, "npm-v2", "utf8")
+
+    const winEnv: NodeJS.ProcessEnv = {
+      PATH: scoopDir,
+      USERPROFILE: tempHome,
+      APPDATA: path.join(tempHome, "AppData", "Roaming"),
+    }
+    const winCandidates = await resolveOpencodeBinaryCandidates(winEnv, { platform: "win32", homeDir: tempHome })
+    expect(winCandidates).toEqual([scoopExe, npmCmd])
+
+    const { spawnProcess } = createFakeSpawner(call => {
+      if (call.args[0] === "--version") {
+        queueMicrotask(() => {
+          call.proc.stdout.write(call.command === npmCmd ? "2.5.0\n" : "1.19.5\n")
+          call.proc.emitExit(0)
+        })
+      }
+    })
+    const supervisor = new OpencodeSupervisor({
+      platform: "win32",
+      env: winEnv,
+      spawnProcess,
+    })
+    expect(await supervisor.resolveBinary()).toBe(npmCmd)
   })
 })

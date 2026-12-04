@@ -726,4 +726,63 @@ describe("Task 22 render isolation, performance, and accessibility", () => {
     expect((getByLabelText("Thesis") as HTMLTextAreaElement).value).toBe("Context-wired thesis")
     expect(getByText("1 pending diff")).not.toBeNull()
   })
+
+  it("renders backend-supplied platform setup commands in ChatPaneView instead of hardcoded bash commands", () => {
+    const { getByText, queryByText } = render(
+      <TooltipProvider>
+        <ChatPaneView
+          activeFilePath="posts/guide.md"
+          article={null}
+          agentStatus={{
+            state: "unavailable",
+            reason: String.raw`OpenCode v2 is required (found 1.19.5 at C:\Users\writer\scoop\shims\opencode.exe).`,
+            setupInstructions:
+              "Remove the Scoop v1 shim (`scoop uninstall opencode`), install OpenCode v2 in PowerShell (`npm install -g @opencode/cli`).",
+            setupCommands: ["scoop uninstall opencode", "npm install -g @opencode/cli", "opencode auth login"],
+            binaryPath: String.raw`C:\Users\writer\scoop\shims\opencode.exe`,
+            serverUrl: null,
+            runtimeVersion: null,
+            mcpStatus: "unavailable",
+            mcpToolCount: 6,
+            providers: [],
+            models: [],
+            defaultModel: null,
+            activeTurnPaths: [],
+          }}
+          isLoadingStatus={false}
+          selectedModel={null}
+          pinnedModels={[]}
+          sessionId={null}
+          messages={[]}
+          proposals={[]}
+          isLoadingChat={false}
+          isBusy={false}
+          isSending={false}
+          isCancelling={false}
+          isResetting={false}
+          processingProposalId={null}
+          error={null}
+          target={{ kind: "article" }}
+          onSelectModel={noop}
+          onTogglePinModel={noop}
+          onOpenAiSettings={noop}
+          onResetSession={noopAsync}
+          onResetTarget={noop}
+          onRefreshStatus={noopAsync}
+          onSendMessage={noopAsync}
+          onCancelTurn={noopAsync}
+          onReviewProposal={noop}
+          onAcceptProposal={noopAsync}
+          onRejectProposal={noopAsync}
+          onClearError={noop}
+          onCollapse={noop}
+        />
+      </TooltipProvider>
+    )
+
+    expect(getByText("scoop uninstall opencode")).not.toBeNull()
+    expect(getByText("npm install -g @opencode/cli")).not.toBeNull()
+    expect(getByText("opencode auth login")).not.toBeNull()
+    expect(queryByText("curl -fsSL https://opencode.ai/install | bash")).toBeNull()
+  })
 })

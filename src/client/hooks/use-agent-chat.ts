@@ -45,11 +45,23 @@ function isTerminalAgentStatus(status: SseAgentStatusPayload["status"]): boolean
   return status === "idle" || status === "cancelled" || status === "error" || status === "reset"
 }
 
+function isWindowsClientPlatform(): boolean {
+  if (typeof navigator === "undefined") {
+    return false
+  }
+  return /win/i.test(`${navigator.platform ?? ""} ${navigator.userAgent ?? ""}`)
+}
+
+function getFallbackOpencodeInstallCommand(): string {
+  return isWindowsClientPlatform() ? "npm install -g @opencode/cli" : "curl -fsSL https://opencode.ai/install | bash"
+}
+
 function buildErrorAgentStatus(reason: string, setupInstructions: string): AgentStatusResponse {
   return {
     state: "error",
     reason,
     setupInstructions,
+    setupCommands: [getFallbackOpencodeInstallCommand(), "opencode auth login"],
     binaryPath: null,
     serverUrl: null,
     runtimeVersion: null,
@@ -156,7 +168,7 @@ function executeAgentStatusFetch({
       onStatus(
         buildErrorAgentStatus(
           loadError instanceof Error ? loadError.message : "Unable to query OpenCode status.",
-          "Ensure Loreloom server is running and OpenCode is installed (`curl -fsSL https://opencode.ai/install | bash`)."
+          `Ensure Loreloom server is running and OpenCode v2 is installed (\`${getFallbackOpencodeInstallCommand()}\`).`
         )
       )
     } finally {
@@ -582,7 +594,7 @@ export function useAgentChat(activeFilePath: string | null, options: UseAgentCha
     } catch (reconnectError) {
       const fallback = buildErrorAgentStatus(
         reconnectError instanceof Error ? reconnectError.message : "Unable to reconnect to OpenCode.",
-        "Verify your OpenCode binary/URL override or install OpenCode (`curl -fsSL https://opencode.ai/install | bash`)."
+        `Verify your OpenCode binary/URL override or install OpenCode v2 (\`${getFallbackOpencodeInstallCommand()}\`).`
       )
       if (isMountedRef.current && seq === statusSeqRef.current) {
         setAgentStatus(fallback)

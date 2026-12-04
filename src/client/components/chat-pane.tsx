@@ -582,6 +582,15 @@ function ChatMessageRowInner({ message, nodeTitleById, modelLabelByKey, onRender
 /** Memoized chat message row so streaming tokens re-render and re-parse Markdown only for the active trailing message. */
 export const ChatMessageRow = memo(ChatMessageRowInner)
 
+function getFallbackOpencodeSetupCommands(): string[] {
+  const isWindows =
+    typeof navigator !== "undefined" && /win/i.test(`${navigator.platform ?? ""} ${navigator.userAgent ?? ""}`)
+  return [
+    isWindows ? "npm install -g @opencode/cli" : "curl -fsSL https://opencode.ai/install | bash",
+    "opencode auth login",
+  ]
+}
+
 function AgentSetupCard({
   status,
   isLoading,
@@ -591,6 +600,9 @@ function AgentSetupCard({
   isLoading: boolean
   onRetry: () => void
 }) {
+  const setupCommands =
+    status.setupCommands && status.setupCommands.length > 0 ? status.setupCommands : getFallbackOpencodeSetupCommands()
+
   return (
     <div className="m-3 rounded-lg border border-border bg-surface p-3.5 text-xs">
       <div className="flex items-center gap-2 text-foreground">
@@ -599,8 +611,9 @@ function AgentSetupCard({
       </div>
       {status.reason ? <p className="mt-1.5 leading-relaxed text-muted-foreground">{status.reason}</p> : null}
       <div className="mt-2.5 space-y-1.5 rounded-md border border-border bg-background/70 p-2 font-mono text-[10px] text-foreground">
-        <div>curl -fsSL https://opencode.ai/install | bash</div>
-        <div>opencode auth login</div>
+        {setupCommands.map(command => (
+          <div key={command}>{command}</div>
+        ))}
       </div>
       <p className="mt-2 text-[11px] leading-relaxed text-foreground-subtle/75">
         Or set{" "}

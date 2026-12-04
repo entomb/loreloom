@@ -185,6 +185,7 @@ export interface AgentStatus {
   state: AgentAvailabilityState
   reason: string | null
   setupInstructions: string | null
+  setupCommands?: string[]
   binaryPath: string | null
   serverUrl: string | null
   runtimeVersion: string | null
