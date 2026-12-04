@@ -30,13 +30,15 @@ Developers, technical writers, and engineers who already use AI-assisted coding 
 - **OpenCode v2 backend only**: Loreloom connects to your locally installed and configured OpenCode CLI binary (https://opencode.ai) and supports any model provider you already configured in OpenCode (Anthropic, OpenAI, Google, local models, etc.). There are no plans to add other agent runtimes such as Claude Code, Codex, or Antigravity.
 - **Works offline without AI**: OpenCode is optional. Editing, Blueprints, two-way sync, isolated revision history, search, and all 24 themes work completely offline without installing OpenCode.
 - **No credential handling**: Loreloom never stores, reads, or manages your LLM accounts or API keys; credentials stay strictly inside OpenCode's auth store.
-- **Restricted MCP tool surface**: Direct file and shell mutation tools (`edit`, `write`, `apply_patch`, `patch`, `bash`, `shell`) are denied, and session permission replies default to deny for anything other than Loreloom's 6 MCP tools on Loreloom-owned sessions, fenced to the active workspace:
+- **Restricted MCP tool surface**: Direct file and shell mutation tools (`edit`, `write`, `apply_patch`, `patch`, `bash`, `shell`) are denied, and session permission replies default to deny for anything other than Loreloom's MCP tools on Loreloom-owned sessions, fenced to the active workspace:
   - `get_blueprint`: read article thesis, attached context paths, and ordered Blueprint tree
   - `update_blueprint`: add, edit, nest, reorder, or remove Blueprint nodes
   - `get_section`: read a section's prompt, surrounding structure, and current Markdown prose
   - `propose_section_edit`: create a pending diff proposal targeting a specific Blueprint section
   - `propose_selection_edit`: create a pending diff proposal targeting a highlighted text selection
   - `read_skill`: read an enabled skill's `SKILL.md` instructions
+  - `search_help`: full-text search over Loreloom's bundled help docs (an empty query lists every article)
+  - `read_help`: read one bundled help article as Markdown
 
 ## Privacy, Telemetry & Network Policy
 
@@ -52,11 +54,11 @@ Developers, technical writers, and engineers who already use AI-assisted coding 
 
 - **Loopback-only local server**: Express 5 server binds strictly to `127.0.0.1` with `HostGuard` validating loopback `Host`, origin-pinned `Origin`, and `X-Loreloom-Client` headers on `/api/*`.
 - **Hardened Electron shell**: `contextIsolation: true`, `nodeIntegration: false`, `sandbox: true`, strict CSP, deny-all runtime permission handler, origin-pinned navigation, and IPC `event.senderFrame` origin checks.
-- **Untrusted folder safety**: Workspace `.loreloom/settings.json` may override only `theme` and `editor.*` (`agent.*` and `updates.*` are global-only in `~/.config/loreloom/settings.json`). Filesystem and skill operations reject path traversal, invalid article IDs, and symlink escapes. Isolated Git operations pass hardened flags (`core.hooksPath`, `core.fsmonitor=false`, `--no-verify`, `--no-textconv --no-ext-diff`), timeouts, and verify user-global ownership in `~/.config/loreloom/history-owners.json`.
+- **Untrusted folder safety**: All studio settings are strictly user-global (`~/.config/loreloom/settings.json`); untrusted workspace `.loreloom/settings.json` files are ignored. Filesystem and skill operations reject path traversal, invalid article IDs, and symlink escapes. Isolated Git operations pass hardened flags (`core.hooksPath`, `core.fsmonitor=false`, `--no-verify`, `--no-textconv --no-ext-diff`), timeouts, and verify user-global ownership in `~/.config/loreloom/history-owners.json`.
 
 ## Storage Layout
 
-- **Workspace-local (`<workspace>/.loreloom/`)**: `workspace.json` (article path-to-ID index), `settings.json` (visual/editor overrides only), `.gitignore` (`*`), `articles/<article-id>.json` (lazy per-article blueprint, context paths, section anchors, OpenCode session ID), `proposals/` (pending diffs), `skills/` (workspace skills, disabled by default), `.trash/` (soft-deleted files), and `history.git/` (isolated Git history).
+- **Workspace-local (`<workspace>/.loreloom/`)**: `workspace.json` (article path-to-ID index), `.gitignore` (`*`), `articles/<article-id>.json` (lazy per-article blueprint, context paths, section anchors, OpenCode session ID), `proposals/` (pending diffs), `skills/` (workspace skills, disabled by default), `.trash/` (soft-deleted files), and `history.git/` (isolated Git history).
 - **User-global (`~/.config/loreloom/`, respecting `$XDG_CONFIG_HOME`)**: `settings.json` (global settings), `ui-state.json` (persisted tabs/recents/layout), `history-owners.json` (history repo ownership registry), `models-dev-cache.json` (opt-in 24h catalog cache), and `skills/` (managed `skills.sh` installs).
 
 ## Download & Quick Start
@@ -87,4 +89,5 @@ Or launch the Electron desktop app locally with `npm run electron:dev`.
 - [Architecture & Agent Guide](https://github.com/entomb/loreloom/blob/main/AGENTS.md): Module map, request lifecycles, data invariants, and build/test commands.
 - [Contributing](https://github.com/entomb/loreloom/blob/main/CONTRIBUTING.md): Development workflow, testing instructions, and pull request guidelines.
 - [Changelog](https://github.com/entomb/loreloom/blob/main/CHANGELOG.md): Version history and unreleased changes.
+- [In-app help wiki](https://github.com/entomb/loreloom/tree/main/src/client/help): The Markdown articles shown under Settings → Help and used by the assistant to answer `/help` questions in chat.
 - [Historical v0.1 PRD](https://github.com/entomb/loreloom/blob/main/PRD.md): Original v0.1 problem statement, user stories, and section reconciliation rationale.

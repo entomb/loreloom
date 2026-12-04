@@ -14,6 +14,7 @@ Download installers from [GitHub Releases](https://github.com/entomb/loreloom/re
 - **Uses your local OpenCode setup**: Connects to your locally installed [OpenCode CLI](https://opencode.ai) and uses whichever providers and models you already configured. Loreloom never touches your API keys, and works offline without AI if you do not have OpenCode.
 - **Isolated per-article history**: Snapshots live in `.loreloom/history.git`, giving you per-file diffs and one-click restore without touching your repository's `.git` history.
 - **Built-in writing commands**: Run commands like `/de-slop`, `/smooth-transitions`, and `/tighten` against the whole document or a single `#section`.
+- **Help where you need it**: Browse guides, the command list, and every shortcut under **Settings -> Help**, or ask the assistant with `/help <question>` and it answers from the same articles.
 - **Agent skills (`SKILL.md`)**: Auto-discovers local `SKILL.md` files and supports installing skills from `skills.sh`, invoked with `$skill` in chat.
 - **24 built-in themes**: Ships with 24 dark and light palettes, including Nord, Catppuccin, Tokyo Night, Solarized, Gruvbox, Rosé Pine, and Warm Paper.
 - **Desktop app with Windows WSL support**: Runs on macOS (ARM), Linux (`.deb` and `.AppImage`), and Windows (x64), with status-bar switching between a native Windows backend and WSL.
@@ -51,6 +52,7 @@ Loreloom runs locally with zero telemetry. Per-workspace metadata (blueprints, c
 
 ## Links
 
+- [`src/client/help/`](src/client/help/) — the in-app help articles, also used by the assistant for `/help` questions
 - [CONTRIBUTING.md](CONTRIBUTING.md) — local dev, tests, desktop packaging, and PR guidelines
 - [SECURITY.md](SECURITY.md) — security model and private vulnerability reporting
 - [CHANGELOG.md](CHANGELOG.md) — release history
