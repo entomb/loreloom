@@ -1,12 +1,77 @@
+import type { MutableRefObject } from "react"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import type {
   InstallSkillResponse,
   RemoveSkillResponse,
   SkillContentResponse,
+  SkillsListResponse,
   SseSkillsUpdatedPayload,
 } from "@shared/api-contracts"
 import type { DiscoveredSkill, RemoteSkillResult } from "@shared/domain-types"
+import type { LoreloomTransport } from "@/lib/api"
 import { useLoreloomApi } from "@/lib/api-context"
+
+function abortControllerRef(ref: MutableRefObject<AbortController | null>): void {
+  ref.current?.abort()
+}
+
+interface ExecuteSkillsFetchParams {
+  api: LoreloomTransport
+  targetWorkspaceKey: string
+  listAbortRef: MutableRefObject<AbortController | null>
+  skillsRequestSeqRef: MutableRefObject<number>
+  workspaceKeyRef: MutableRefObject<string>
+  isMountedRef: MutableRefObject<boolean>
+  onLoaded: (workspaceKey: string, response: SkillsListResponse) => void
+  onError: (workspaceKey: string, message: string) => void
+  onSettled: () => void
+}
+
+function executeSkillsFetch({
+  api,
+  targetWorkspaceKey,
+  listAbortRef,
+  skillsRequestSeqRef,
+  workspaceKeyRef,
+  isMountedRef,
+  onLoaded,
+  onError,
+  onSettled,
+}: ExecuteSkillsFetchParams): { controller: AbortController; promise: Promise<void> } {
+  listAbortRef.current?.abort()
+  const controller = new AbortController()
+  listAbortRef.current = controller
+  const seq = ++skillsRequestSeqRef.current
+  const promise = (async () => {
+    try {
+      const response = await api.listSkills(controller.signal)
+      if (
+        !isMountedRef.current ||
+        controller.signal.aborted ||
+        seq !== skillsRequestSeqRef.current ||
+        workspaceKeyRef.current !== targetWorkspaceKey
+      ) {
+        return
+      }
+      onLoaded(targetWorkspaceKey, response)
+    } catch (loadError) {
+      if (
+        !isMountedRef.current ||
+        controller.signal.aborted ||
+        seq !== skillsRequestSeqRef.current ||
+        workspaceKeyRef.current !== targetWorkspaceKey
+      ) {
+        return
+      }
+      onError(targetWorkspaceKey, loadError instanceof Error ? loadError.message : "Failed to load skills")
+    } finally {
+      if (isMountedRef.current && seq === skillsRequestSeqRef.current) {
+        onSettled()
+      }
+    }
+  })()
+  return { controller, promise }
+}
 
 export interface UseSkillsOptions {
   workspacePath?: string | null
@@ -57,59 +122,77 @@ export function useSkills(options: UseSkillsOptions): SkillsController {
   const [installingRef, setInstallingRef] = useState<string | null>(null)
   const [removingId, setRemovingId] = useState<string | null>(null)
 
+  const workspaceKeyRef = useRef(workspaceKey)
+  const skillsRequestSeqRef = useRef(0)
+  const listAbortRef = useRef<AbortController | null>(null)
   const searchAbortRef = useRef<AbortController | null>(null)
+  const isMountedRef = useRef(true)
+
+  useEffect(() => {
+    workspaceKeyRef.current = workspaceKey
+  }, [workspaceKey])
+
+  useEffect(() => {
+    isMountedRef.current = true
+    return () => {
+      isMountedRef.current = false
+      skillsRequestSeqRef.current += 1
+      abortControllerRef(listAbortRef)
+      abortControllerRef(searchAbortRef)
+    }
+  }, [])
+
+  const handleSkillsLoaded = useCallback((targetWorkspaceKey: string, response: SkillsListResponse): void => {
+    setRawSkills(response.skills)
+    setManagedSkillsDir(response.managedSkillsDir)
+    setError(null)
+    setLoadedWorkspaceKey(targetWorkspaceKey)
+  }, [])
+
+  const handleSkillsError = useCallback((targetWorkspaceKey: string, message: string): void => {
+    setError(message)
+    setLoadedWorkspaceKey(targetWorkspaceKey)
+  }, [])
+
+  const handleSkillsSettled = useCallback((): void => {
+    setIsRefreshing(false)
+  }, [])
 
   const refreshSkills = useCallback(async (): Promise<void> => {
     setIsRefreshing(true)
     setError(null)
-    try {
-      const response = await api.listSkills()
-      setRawSkills(response.skills)
-      setManagedSkillsDir(response.managedSkillsDir)
-    } catch (loadError) {
-      setError(loadError instanceof Error ? loadError.message : "Failed to load skills")
-    } finally {
-      setIsRefreshing(false)
-    }
-  }, [api])
+    await executeSkillsFetch({
+      api,
+      targetWorkspaceKey: workspaceKeyRef.current,
+      listAbortRef,
+      skillsRequestSeqRef,
+      workspaceKeyRef,
+      isMountedRef,
+      onLoaded: handleSkillsLoaded,
+      onError: handleSkillsError,
+      onSettled: handleSkillsSettled,
+    }).promise
+  }, [api, handleSkillsError, handleSkillsLoaded, handleSkillsSettled])
 
   // Reload discovered skills on mount and whenever the active workspace changes.
   useEffect(() => {
-    const controller = new AbortController()
-    const targetWorkspaceKey = workspaceKey
-
-    void api
-      .listSkills(controller.signal)
-      .then(response => {
-        if (controller.signal.aborted) {
-          return
-        }
-        setRawSkills(response.skills)
-        setManagedSkillsDir(response.managedSkillsDir)
-        setError(null)
-        setLoadedWorkspaceKey(targetWorkspaceKey)
-      })
-      .catch(loadError => {
-        if (controller.signal.aborted) {
-          return
-        }
-        setError(loadError instanceof Error ? loadError.message : "Failed to load skills")
-        setLoadedWorkspaceKey(targetWorkspaceKey)
-      })
-
+    const { controller } = executeSkillsFetch({
+      api,
+      targetWorkspaceKey: workspaceKey,
+      listAbortRef,
+      skillsRequestSeqRef,
+      workspaceKeyRef,
+      isMountedRef,
+      onLoaded: handleSkillsLoaded,
+      onError: handleSkillsError,
+      onSettled: handleSkillsSettled,
+    })
     return () => {
       controller.abort()
     }
-  }, [api, workspaceKey])
+  }, [api, handleSkillsError, handleSkillsLoaded, handleSkillsSettled, workspaceKey])
 
   const isLoading = isRefreshing || loadedWorkspaceKey !== workspaceKey
-
-  useEffect(
-    () => () => {
-      searchAbortRef.current?.abort()
-    },
-    []
-  )
 
   // Reflect live settings.agent.enabledSkillIds optimistically on every discovered skill.
   const skills = useMemo(() => {
@@ -139,18 +222,18 @@ export function useSkills(options: UseSkillsOptions): SkillsController {
 
       try {
         const response = await api.searchRemoteSkills(trimmed, controller.signal)
-        if (controller.signal.aborted) {
+        if (!isMountedRef.current || controller.signal.aborted) {
           return
         }
         setSearchResults(response.results)
       } catch (error_) {
-        if (controller.signal.aborted) {
+        if (!isMountedRef.current || controller.signal.aborted) {
           return
         }
         setSearchError(error_ instanceof Error ? error_.message : "Failed to search skills.sh")
         setSearchResults([])
       } finally {
-        if (!controller.signal.aborted) {
+        if (isMountedRef.current && !controller.signal.aborted) {
           setIsSearching(false)
         }
       }
@@ -160,17 +243,31 @@ export function useSkills(options: UseSkillsOptions): SkillsController {
 
   const installSkill = useCallback(
     async (packageRef: string, enable = true): Promise<InstallSkillResponse | null> => {
+      const targetWorkspaceKey = workspaceKeyRef.current
+      listAbortRef.current?.abort()
+      const seq = ++skillsRequestSeqRef.current
+      setIsRefreshing(false)
       setInstallingRef(packageRef)
       setError(null)
       try {
         const response = await api.installSkill({ packageRef, enable })
-        setRawSkills(response.skills)
+        if (!isMountedRef.current) {
+          return response
+        }
+        if (workspaceKeyRef.current === targetWorkspaceKey && seq === skillsRequestSeqRef.current) {
+          setRawSkills(response.skills)
+          setLoadedWorkspaceKey(targetWorkspaceKey)
+        }
         return response
       } catch (installError) {
-        setError(installError instanceof Error ? installError.message : `Failed to install ${packageRef}`)
+        if (isMountedRef.current && workspaceKeyRef.current === targetWorkspaceKey) {
+          setError(installError instanceof Error ? installError.message : `Failed to install ${packageRef}`)
+        }
         return null
       } finally {
-        setInstallingRef(null)
+        if (isMountedRef.current) {
+          setInstallingRef(current => (current === packageRef ? null : current))
+        }
       }
     },
     [api]
@@ -178,17 +275,31 @@ export function useSkills(options: UseSkillsOptions): SkillsController {
 
   const removeSkill = useCallback(
     async (skillId: string): Promise<RemoveSkillResponse | null> => {
+      const targetWorkspaceKey = workspaceKeyRef.current
+      listAbortRef.current?.abort()
+      const seq = ++skillsRequestSeqRef.current
+      setIsRefreshing(false)
       setRemovingId(skillId)
       setError(null)
       try {
         const response = await api.removeSkill(skillId)
-        setRawSkills(response.skills)
+        if (!isMountedRef.current) {
+          return response
+        }
+        if (workspaceKeyRef.current === targetWorkspaceKey && seq === skillsRequestSeqRef.current) {
+          setRawSkills(response.skills)
+          setLoadedWorkspaceKey(targetWorkspaceKey)
+        }
         return response
       } catch (removeError) {
-        setError(removeError instanceof Error ? removeError.message : "Failed to remove skill")
+        if (isMountedRef.current && workspaceKeyRef.current === targetWorkspaceKey) {
+          setError(removeError instanceof Error ? removeError.message : "Failed to remove skill")
+        }
         return null
       } finally {
-        setRemovingId(null)
+        if (isMountedRef.current) {
+          setRemovingId(current => (current === skillId ? null : current))
+        }
       }
     },
     [api]
@@ -200,6 +311,12 @@ export function useSkills(options: UseSkillsOptions): SkillsController {
   )
 
   const handleSkillsUpdated = useCallback((payload: SseSkillsUpdatedPayload): void => {
+    if (!isMountedRef.current) {
+      return
+    }
+    listAbortRef.current?.abort()
+    skillsRequestSeqRef.current += 1
+    setIsRefreshing(false)
     setRawSkills(payload.skills)
   }, [])
 

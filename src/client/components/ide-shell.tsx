@@ -223,7 +223,6 @@ export function IdeShell() {
     toggleThemeMode,
     updateSettings: handleUpdateSettings,
     resetSettings: resetStudioSettings,
-    refreshSettings: handleRefreshSettings,
     handleSettingsUpdated,
     clearError: handleClearSettingsError,
   } = settingsController
@@ -235,7 +234,6 @@ export function IdeShell() {
   const activeThemeDef = getThemeDefinition(settings.theme)
   const articleController = useArticle(workspaceController.activeFilePath, workspaceController.workspace?.path ?? null)
   const {
-    refreshWorkspace: handleRefreshWorkspace,
     handleWorkspaceChanged: handleWorkspaceSseChanged,
     clearError: handleClearError,
     openWorkspace: handleOpenWorkspace,
@@ -316,9 +314,13 @@ export function IdeShell() {
   const [pendingCloseAction, setPendingCloseAction] = useState<PendingTabCloseAction | null>(null)
   const [isSavingBeforeClose, setIsSavingBeforeClose] = useState(false)
   const [toastMessage, setToastMessage] = useState<string | null>(null)
-  const [proposalTrackerByPath, setProposalTrackerByPath] = useState<
-    Record<string, Record<string, EditProposal["status"]>>
-  >({})
+  const [proposalTrackerByWorkspace, setProposalTrackerByWorkspace] = useState<{
+    workspacePath: string | null
+    byPath: Record<string, Record<string, EditProposal["status"]>>
+  }>({
+    workspacePath: null,
+    byPath: {},
+  })
 
   const prefillNonceRef = useRef(0)
   const jumpNonceRef = useRef(0)
@@ -409,6 +411,7 @@ export function IdeShell() {
 
   const historyController = useHistory({
     activeFilePath: workspaceController.activeFilePath,
+    workspacePath: workspaceController.workspace?.path ?? null,
     isOpen: historyOpen,
     onRestored: handleHistoryRestored,
   })
@@ -422,6 +425,7 @@ export function IdeShell() {
   } = historyController
 
   const agentChatController = useAgentChat(workspaceController.activeFilePath, {
+    workspacePath: workspaceController.workspace?.path ?? null,
     defaultModelOverride: settings.agent.defaultModel,
     disabledProviders: settings.agent.disabledProviders,
     onProposalAccepted: handleProposalAccepted,
@@ -432,7 +436,6 @@ export function IdeShell() {
     setTarget: handleSetChatTarget,
     resetTarget: handleResetChatTarget,
     refreshStatus: handleRefreshAgentStatus,
-    refreshChat: handleRefreshAgentChat,
     reconnectAgent: handleReconnectAgent,
     sendMessage: handleSendAgentMessage,
     cancelTurn: handleCancelAgentTurn,
@@ -453,13 +456,24 @@ export function IdeShell() {
   const handleSseProposalCreated = useCallback(
     (payload: SseProposalCreatedPayload): void => {
       handleAgentProposalCreated(payload)
-      setProposalTrackerByPath(prev => ({
-        ...prev,
-        [payload.filePath]: {
-          ...prev[payload.filePath],
-          [payload.proposal.id]: payload.proposal.status,
-        },
-      }))
+      const activeWorkspacePath = workspacePathRef.current
+      if (payload.workspacePath && activeWorkspacePath && payload.workspacePath !== activeWorkspacePath) {
+        return
+      }
+      const targetWorkspacePath = payload.workspacePath ?? activeWorkspacePath
+      setProposalTrackerByWorkspace(prev => {
+        const baseByPath = prev.workspacePath === targetWorkspacePath ? prev.byPath : {}
+        return {
+          workspacePath: targetWorkspacePath,
+          byPath: {
+            ...baseByPath,
+            [payload.filePath]: {
+              ...baseByPath[payload.filePath],
+              [payload.proposal.id]: payload.proposal.status,
+            },
+          },
+        }
+      })
     },
     [handleAgentProposalCreated]
   )
@@ -467,21 +481,35 @@ export function IdeShell() {
   const handleSseProposalUpdated = useCallback(
     (payload: SseProposalUpdatedPayload): void => {
       handleAgentProposalUpdated(payload)
-      setProposalTrackerByPath(prev => ({
-        ...prev,
-        [payload.filePath]: {
-          ...prev[payload.filePath],
-          [payload.proposal.id]: payload.proposal.status,
-        },
-      }))
+      const activeWorkspacePath = workspacePathRef.current
+      if (payload.workspacePath && activeWorkspacePath && payload.workspacePath !== activeWorkspacePath) {
+        return
+      }
+      const targetWorkspacePath = payload.workspacePath ?? activeWorkspacePath
+      setProposalTrackerByWorkspace(prev => {
+        const baseByPath = prev.workspacePath === targetWorkspacePath ? prev.byPath : {}
+        return {
+          workspacePath: targetWorkspacePath,
+          byPath: {
+            ...baseByPath,
+            [payload.filePath]: {
+              ...baseByPath[payload.filePath],
+              [payload.proposal.id]: payload.proposal.status,
+            },
+          },
+        }
+      })
     },
     [handleAgentProposalUpdated]
   )
 
-  // Overlay active file's authoritative proposal list onto SSE-tracked counts for background tabs.
+  // Overlay active file's authoritative proposal list onto workspace-scoped SSE-tracked counts for background tabs.
   const pendingProposalsByPath = useMemo(() => {
     const counts: Record<string, number> = {}
-    for (const [filePath, statuses] of Object.entries(proposalTrackerByPath)) {
+    const currentWorkspacePath = workspaceController.workspace?.path ?? null
+    const scopedTracker =
+      proposalTrackerByWorkspace.workspacePath === currentWorkspacePath ? proposalTrackerByWorkspace.byPath : {}
+    for (const [filePath, statuses] of Object.entries(scopedTracker)) {
       const pendingCount = Object.values(statuses).filter(status => status === "pending").length
       if (pendingCount > 0) {
         counts[filePath] = pendingCount
@@ -498,7 +526,12 @@ export function IdeShell() {
       }
     }
     return counts
-  }, [agentChatController.proposals, proposalTrackerByPath, workspaceController.activeFilePath])
+  }, [
+    agentChatController.proposals,
+    proposalTrackerByWorkspace,
+    workspaceController.activeFilePath,
+    workspaceController.workspace?.path,
+  ])
 
   const { connection, health } = useServerStatus()
 
@@ -514,26 +547,14 @@ export function IdeShell() {
   useSseEvent("proposal:created", handleSseProposalCreated)
   useSseEvent("proposal:updated", handleSseProposalUpdated)
 
+  // Workspace, settings, and agent chat resync themselves on SSE reconnect; refresh remaining shell slices here.
   const handleSseReconnect = useCallback((): void => {
-    void handleRefreshWorkspace()
     void handleRefreshArticle()
-    void handleRefreshSettings()
     void handleRefreshSkills()
-    void handleRefreshAgentChat()
-    void handleRefreshAgentStatus()
     if (historyOpen) {
       void handleRefreshHistory()
     }
-  }, [
-    handleRefreshAgentChat,
-    handleRefreshAgentStatus,
-    handleRefreshArticle,
-    handleRefreshHistory,
-    handleRefreshSettings,
-    handleRefreshSkills,
-    handleRefreshWorkspace,
-    historyOpen,
-  ])
+  }, [handleRefreshArticle, handleRefreshHistory, handleRefreshSkills, historyOpen])
 
   useSseReconnect(handleSseReconnect)
 

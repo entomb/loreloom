@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState } from "react"
-import type { FormEvent } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
+import type { FormEvent, MutableRefObject } from "react"
 import { ArrowUp, Check, Clock, Folder, FolderOpen, FolderSearch, Home, Loader2, Sparkles, X } from "lucide-react"
 import type { DirectoryBrowseResponse } from "@shared/api-contracts"
 import type { RecentWorkspace, WorkspaceInfo } from "@shared/domain-types"
@@ -8,8 +8,59 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog"
 import type { DesktopBackendController } from "@/hooks/use-desktop-backend"
+import type { LoreloomTransport } from "@/lib/api"
 import { useLoreloomApi } from "@/lib/api-context"
 import { cn } from "@/lib/utils"
+
+function abortControllerRef(ref: MutableRefObject<AbortController | null>): void {
+  ref.current?.abort()
+}
+
+interface ExecuteDirectoryBrowseParams {
+  api: LoreloomTransport
+  targetPath?: string
+  browseAbortRef: MutableRefObject<AbortController | null>
+  browseSeqRef: MutableRefObject<number>
+  isMountedRef: MutableRefObject<boolean>
+  onLoaded: (response: DirectoryBrowseResponse) => void
+  onError: (message: string) => void
+  onSettled: () => void
+}
+
+function executeDirectoryBrowse({
+  api,
+  targetPath,
+  browseAbortRef,
+  browseSeqRef,
+  isMountedRef,
+  onLoaded,
+  onError,
+  onSettled,
+}: ExecuteDirectoryBrowseParams): { controller: AbortController; promise: Promise<void> } {
+  browseAbortRef.current?.abort()
+  const controller = new AbortController()
+  browseAbortRef.current = controller
+  const seq = ++browseSeqRef.current
+  const promise = (async () => {
+    try {
+      const response = await api.browseDirectory(targetPath, controller.signal)
+      if (!isMountedRef.current || controller.signal.aborted || seq !== browseSeqRef.current) {
+        return
+      }
+      onLoaded(response)
+    } catch (browseError) {
+      if (!isMountedRef.current || controller.signal.aborted || seq !== browseSeqRef.current) {
+        return
+      }
+      onError(browseError instanceof Error ? browseError.message : "Unable to read directory")
+    } finally {
+      if (isMountedRef.current && seq === browseSeqRef.current) {
+        onSettled()
+      }
+    }
+  })()
+  return { controller, promise }
+}
 
 export interface WorkspacePickerModalProps {
   open: boolean
@@ -66,47 +117,62 @@ function WorkspacePickerBody({
   const showOsFolderPicker = Boolean(desktopBackend?.isElectron && desktopBackend.backendState?.target.kind === "local")
   const displayedError = error ?? desktopBackend?.switchError ?? null
 
+  const browseSeqRef = useRef(0)
+  const browseAbortRef = useRef<AbortController | null>(null)
+  const isMountedRef = useRef(true)
+
+  useEffect(() => {
+    isMountedRef.current = true
+    return () => {
+      isMountedRef.current = false
+      browseSeqRef.current += 1
+      abortControllerRef(browseAbortRef)
+    }
+  }, [])
+
+  const handleBrowseLoaded = useCallback((response: DirectoryBrowseResponse): void => {
+    setBrowseData(response)
+    setPathInput(response.currentPath)
+    setError(null)
+  }, [])
+
+  const handleBrowseSettled = useCallback((): void => {
+    setIsBrowsing(false)
+  }, [])
+
   const loadDirectory = useCallback(
     async (targetPath?: string): Promise<void> => {
       setIsBrowsing(true)
       setError(null)
-      try {
-        const response = await api.browseDirectory(targetPath)
-        setBrowseData(response)
-        setPathInput(response.currentPath)
-      } catch (browseError) {
-        setError(browseError instanceof Error ? browseError.message : "Unable to read directory")
-      } finally {
-        setIsBrowsing(false)
-      }
+      await executeDirectoryBrowse({
+        api,
+        targetPath,
+        browseAbortRef,
+        browseSeqRef,
+        isMountedRef,
+        onLoaded: handleBrowseLoaded,
+        onError: setError,
+        onSettled: handleBrowseSettled,
+      }).promise
     },
-    [api]
+    [api, handleBrowseLoaded, handleBrowseSettled]
   )
 
   useEffect(() => {
-    const controller = new AbortController()
-    void api
-      .browseDirectory(currentWorkspace?.path, controller.signal)
-      .then(response => {
-        setBrowseData(response)
-        setPathInput(response.currentPath)
-        setError(null)
-      })
-      .catch(browseError => {
-        if (!controller.signal.aborted) {
-          setError(browseError instanceof Error ? browseError.message : "Unable to read directory")
-        }
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) {
-          setIsBrowsing(false)
-        }
-      })
-
+    const { controller } = executeDirectoryBrowse({
+      api,
+      targetPath: currentWorkspace?.path,
+      browseAbortRef,
+      browseSeqRef,
+      isMountedRef,
+      onLoaded: handleBrowseLoaded,
+      onError: setError,
+      onSettled: handleBrowseSettled,
+    })
     return () => {
       controller.abort()
     }
-  }, [api, currentWorkspace?.path])
+  }, [api, currentWorkspace?.path, handleBrowseLoaded, handleBrowseSettled])
 
   const handleOpenPath = useCallback(
     async (targetPath: string): Promise<void> => {

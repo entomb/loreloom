@@ -1,6 +1,8 @@
+import type { MutableRefObject } from "react"
 import { useCallback, useEffect, useRef, useState } from "react"
 import type { ArticleSidecarResponse, ReorderDraftResponse, SseArticleUpdatedPayload } from "@shared/api-contracts"
 import type { BlueprintNode } from "@shared/domain-types"
+import type { LoreloomTransport } from "@/lib/api"
 import { ApiRequestError, FileConflictApiError } from "@/lib/api"
 import { useLoreloomApi } from "@/lib/api-context"
 
@@ -45,6 +47,68 @@ function buildArticleKey(workspacePath: string | null, filePath: string | null):
   return `${workspacePath ?? ""}\0${filePath}`
 }
 
+function abortControllerRef(ref: MutableRefObject<AbortController | null>): void {
+  ref.current?.abort()
+}
+
+interface ExecuteArticleFetchParams {
+  api: LoreloomTransport
+  filePath: string
+  targetWorkspacePath: string | null
+  fetchAbortRef: MutableRefObject<AbortController | null>
+  requestSeqRef: MutableRefObject<number>
+  activeKeyRef: MutableRefObject<string | null>
+  isMountedRef: MutableRefObject<boolean>
+  onLoaded: (key: string, loaded: ArticleSidecarResponse) => void
+  onError: (key: string, message: string) => void
+}
+
+function executeArticleFetch({
+  api,
+  filePath,
+  targetWorkspacePath,
+  fetchAbortRef,
+  requestSeqRef,
+  activeKeyRef,
+  isMountedRef,
+  onLoaded,
+  onError,
+}: ExecuteArticleFetchParams): { controller: AbortController | null; promise: Promise<void> } {
+  const requestKey = buildArticleKey(targetWorkspacePath, filePath)
+  if (!requestKey) {
+    return { controller: null, promise: Promise.resolve() }
+  }
+  fetchAbortRef.current?.abort()
+  const controller = new AbortController()
+  fetchAbortRef.current = controller
+  const seq = ++requestSeqRef.current
+  const promise = (async () => {
+    try {
+      const loaded = await api.getArticle(filePath, controller.signal)
+      if (
+        !isMountedRef.current ||
+        controller.signal.aborted ||
+        seq !== requestSeqRef.current ||
+        activeKeyRef.current !== requestKey
+      ) {
+        return
+      }
+      onLoaded(requestKey, loaded)
+    } catch (loadError) {
+      if (
+        !isMountedRef.current ||
+        controller.signal.aborted ||
+        seq !== requestSeqRef.current ||
+        activeKeyRef.current !== requestKey
+      ) {
+        return
+      }
+      onError(requestKey, loadError instanceof Error ? loadError.message : "Failed to load article metadata")
+    }
+  })()
+  return { controller, promise }
+}
+
 /**
  * Loads the active article's lazy sidecar metadata, reconciled blueprint nodes, and resolved context files,
  * keyed on `{ workspacePath, activeFilePath }` so cross-workspace same-path files never share stale state.
@@ -55,10 +119,10 @@ export function useArticle(activeFilePath: string | null, workspacePath: string 
 
   const [loadedArticle, setLoadedArticle] = useState<ArticleSidecarResponse | null>(null)
   const [loadedKey, setLoadedKey] = useState<string | null>(null)
-  const [isSaving, setIsSaving] = useState(false)
+  const [activeSaveCount, setActiveSaveCount] = useState(0)
   const [isReordering, setIsReordering] = useState(false)
   const [isReconciling, setIsReconciling] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const [errorState, setErrorState] = useState<{ key: string | null; message: string } | null>(null)
 
   const activeFilePathRef = useRef<string | null>(activeFilePath)
   const workspacePathRef = useRef<string | null>(workspacePath)
@@ -66,6 +130,19 @@ export function useArticle(activeFilePath: string | null, workspacePath: string 
   const loadedArticleRef = useRef<ArticleSidecarResponse | null>(loadedArticle)
   const loadedKeyRef = useRef<string | null>(loadedKey)
   const requestSeqRef = useRef(0)
+  const mutationSeqRef = useRef(0)
+  const lastCommittedMutationSeqRef = useRef(0)
+  const fetchAbortRef = useRef<AbortController | null>(null)
+  const isMountedRef = useRef(true)
+
+  useEffect(() => {
+    isMountedRef.current = true
+    return () => {
+      isMountedRef.current = false
+      requestSeqRef.current += 1
+      abortControllerRef(fetchAbortRef)
+    }
+  }, [])
 
   useEffect(() => {
     activeFilePathRef.current = activeFilePath
@@ -83,65 +160,60 @@ export function useArticle(activeFilePath: string | null, workspacePath: string 
     loadedKeyRef.current = key
     setLoadedArticle(nextArticle)
     setLoadedKey(key)
-    setError(null)
+    setErrorState(prev => (prev?.key === key ? null : prev))
+  }, [])
+
+  const invalidateInFlightReads = useCallback((): void => {
+    requestSeqRef.current += 1
+    fetchAbortRef.current?.abort()
+  }, [])
+
+  const handleArticleLoadError = useCallback((requestKey: string, message: string): void => {
+    loadedKeyRef.current = requestKey
+    setLoadedKey(requestKey)
+    setErrorState({ key: requestKey, message })
   }, [])
 
   const fetchArticle = useCallback(
-    async (filePath: string, targetWorkspacePath: string | null, signal?: AbortSignal): Promise<void> => {
-      const requestKey = buildArticleKey(targetWorkspacePath, filePath)
-      if (!requestKey) {
-        return
-      }
-      const seq = ++requestSeqRef.current
-      try {
-        const loaded = await api.getArticle(filePath, signal)
-        if (signal?.aborted || seq !== requestSeqRef.current || activeKeyRef.current !== requestKey) {
-          return
-        }
-        commitLoadedArticle(requestKey, loaded)
-      } catch (loadError) {
-        if (signal?.aborted || seq !== requestSeqRef.current || activeKeyRef.current !== requestKey) {
-          return
-        }
-        loadedKeyRef.current = requestKey
-        setLoadedKey(requestKey)
-        setError(loadError instanceof Error ? loadError.message : "Failed to load article metadata")
-      }
+    async (filePath: string, targetWorkspacePath: string | null): Promise<void> => {
+      await executeArticleFetch({
+        api,
+        filePath,
+        targetWorkspacePath,
+        fetchAbortRef,
+        requestSeqRef,
+        activeKeyRef,
+        isMountedRef,
+        onLoaded: commitLoadedArticle,
+        onError: handleArticleLoadError,
+      }).promise
     },
-    [api, commitLoadedArticle]
+    [api, commitLoadedArticle, handleArticleLoadError]
   )
 
   // Fetch sidecar whenever `{ workspacePath, activeFilePath }` changes; derive null/loading state without sync setState.
   useEffect(() => {
+    lastCommittedMutationSeqRef.current = mutationSeqRef.current
     if (!activeFilePath || !activeKey) {
+      abortControllerRef(fetchAbortRef)
       requestSeqRef.current += 1
       return
     }
-    const controller = new AbortController()
-    const seq = ++requestSeqRef.current
-    const requestKey = activeKey
-
-    void api
-      .getArticle(activeFilePath, controller.signal)
-      .then(loaded => {
-        if (controller.signal.aborted || seq !== requestSeqRef.current || activeKeyRef.current !== requestKey) {
-          return
-        }
-        commitLoadedArticle(requestKey, loaded)
-      })
-      .catch(loadError => {
-        if (controller.signal.aborted || seq !== requestSeqRef.current || activeKeyRef.current !== requestKey) {
-          return
-        }
-        loadedKeyRef.current = requestKey
-        setLoadedKey(requestKey)
-        setError(loadError instanceof Error ? loadError.message : "Failed to load article metadata")
-      })
-
+    const { controller } = executeArticleFetch({
+      api,
+      filePath: activeFilePath,
+      targetWorkspacePath: workspacePath,
+      fetchAbortRef,
+      requestSeqRef,
+      activeKeyRef,
+      isMountedRef,
+      onLoaded: commitLoadedArticle,
+      onError: handleArticleLoadError,
+    })
     return () => {
-      controller.abort()
+      controller?.abort()
     }
-  }, [activeFilePath, activeKey, api, commitLoadedArticle])
+  }, [activeFilePath, activeKey, api, commitLoadedArticle, handleArticleLoadError, workspacePath])
 
   const refreshArticle = useCallback(async (): Promise<void> => {
     const currentPath = activeFilePathRef.current
@@ -159,30 +231,40 @@ export function useArticle(activeFilePath: string | null, workspacePath: string 
         return
       }
 
-      setIsSaving(true)
-      setError(null)
+      const mutationSeq = ++mutationSeqRef.current
+      invalidateInFlightReads()
+      setActiveSaveCount(count => count + 1)
+      setErrorState(prev => (prev?.key === currentKey ? null : prev))
       try {
         const updated = await api.updateArticleContext({
           path: currentPath,
           contextPaths,
         })
-        if (activeKeyRef.current === currentKey) {
+        if (
+          isMountedRef.current &&
+          activeKeyRef.current === currentKey &&
+          mutationSeq >= lastCommittedMutationSeqRef.current
+        ) {
+          lastCommittedMutationSeqRef.current = mutationSeq
+          invalidateInFlightReads()
           commitLoadedArticle(currentKey, updated)
         }
       } catch (saveError) {
         const message = saveError instanceof Error ? saveError.message : "Failed to update attached context"
-        if (activeKeyRef.current === currentKey) {
-          setError(message)
+        if (isMountedRef.current && activeKeyRef.current === currentKey) {
+          setErrorState({ key: currentKey, message })
         }
         if (saveError instanceof ApiRequestError || saveError instanceof FileConflictApiError) {
           throw saveError
         }
         throw new Error(message, { cause: saveError })
       } finally {
-        setIsSaving(false)
+        if (isMountedRef.current) {
+          setActiveSaveCount(count => Math.max(0, count - 1))
+        }
       }
     },
-    [api, commitLoadedArticle]
+    [api, commitLoadedArticle, invalidateInFlightReads]
   )
 
   const updateBlueprint = useCallback(
@@ -206,9 +288,11 @@ export function useArticle(activeFilePath: string | null, workspacePath: string 
             : undefined
 
       const isActiveTarget = activeKeyRef.current === targetKey
+      const mutationSeq = isActiveTarget ? ++mutationSeqRef.current : 0
       if (isActiveTarget) {
-        setIsSaving(true)
-        setError(null)
+        invalidateInFlightReads()
+        setActiveSaveCount(count => count + 1)
+        setErrorState(prev => (prev?.key === targetKey ? null : prev))
       }
       try {
         const updated = await api.updateArticleBlueprint({
@@ -218,26 +302,34 @@ export function useArticle(activeFilePath: string | null, workspacePath: string 
           ...(expectedRevision !== undefined ? { expectedRevision } : {}),
           ...(targetWorkspacePath ? { workspacePath: targetWorkspacePath } : {}),
         })
-        if (activeKeyRef.current === targetKey) {
+        if (
+          isMountedRef.current &&
+          activeKeyRef.current === targetKey &&
+          (!isActiveTarget || mutationSeq >= lastCommittedMutationSeqRef.current)
+        ) {
+          if (isActiveTarget) {
+            lastCommittedMutationSeqRef.current = mutationSeq
+          }
+          invalidateInFlightReads()
           commitLoadedArticle(targetKey, updated)
         }
         return updated
       } catch (saveError) {
         const message = saveError instanceof Error ? saveError.message : "Failed to save blueprint"
-        if (activeKeyRef.current === targetKey) {
-          setError(message)
+        if (isMountedRef.current && activeKeyRef.current === targetKey) {
+          setErrorState({ key: targetKey, message })
         }
         if (saveError instanceof ApiRequestError || saveError instanceof FileConflictApiError) {
           throw saveError
         }
         throw new Error(message, { cause: saveError })
       } finally {
-        if (isActiveTarget) {
-          setIsSaving(false)
+        if (isActiveTarget && isMountedRef.current) {
+          setActiveSaveCount(count => Math.max(0, count - 1))
         }
       }
     },
-    [api, commitLoadedArticle]
+    [api, commitLoadedArticle, invalidateInFlightReads]
   )
 
   const reorderDraft = useCallback(
@@ -249,32 +341,42 @@ export function useArticle(activeFilePath: string | null, workspacePath: string 
         return null
       }
 
+      const mutationSeq = ++mutationSeqRef.current
+      invalidateInFlightReads()
       setIsReordering(true)
-      setError(null)
+      setErrorState(prev => (prev?.key === currentKey ? null : prev))
       try {
         const result = await api.reorderDraft({
           path: currentPath,
           ...(expectedHash !== undefined ? { expectedHash } : {}),
           ...(currentWorkspacePath ? { workspacePath: currentWorkspacePath } : {}),
         })
-        if (activeKeyRef.current === currentKey) {
+        if (
+          isMountedRef.current &&
+          activeKeyRef.current === currentKey &&
+          mutationSeq >= lastCommittedMutationSeqRef.current
+        ) {
+          lastCommittedMutationSeqRef.current = mutationSeq
+          invalidateInFlightReads()
           commitLoadedArticle(currentKey, result.article)
         }
         return result
       } catch (reorderError) {
         const message = reorderError instanceof Error ? reorderError.message : "Failed to sync section order to draft"
-        if (activeKeyRef.current === currentKey) {
-          setError(message)
+        if (isMountedRef.current && activeKeyRef.current === currentKey) {
+          setErrorState({ key: currentKey, message })
         }
         if (reorderError instanceof ApiRequestError || reorderError instanceof FileConflictApiError) {
           throw reorderError
         }
         throw new Error(message, { cause: reorderError })
       } finally {
-        setIsReordering(false)
+        if (isMountedRef.current) {
+          setIsReordering(false)
+        }
       }
     },
-    [api, commitLoadedArticle]
+    [api, commitLoadedArticle, invalidateInFlightReads]
   )
 
   const reconcileArticle = useCallback(
@@ -285,41 +387,52 @@ export function useArticle(activeFilePath: string | null, workspacePath: string 
         return null
       }
 
+      const mutationSeq = ++mutationSeqRef.current
+      invalidateInFlightReads()
       setIsReconciling(true)
-      setError(null)
+      setErrorState(prev => (prev?.key === currentKey ? null : prev))
       try {
         const updated = await api.reconcileArticle({
           path: currentPath,
           ...(options.adoptDraftOrder !== undefined ? { adoptDraftOrder: options.adoptDraftOrder } : {}),
         })
-        if (activeKeyRef.current === currentKey) {
+        if (
+          isMountedRef.current &&
+          activeKeyRef.current === currentKey &&
+          mutationSeq >= lastCommittedMutationSeqRef.current
+        ) {
+          lastCommittedMutationSeqRef.current = mutationSeq
+          invalidateInFlightReads()
           commitLoadedArticle(currentKey, updated)
         }
         return updated
       } catch (reconcileError) {
         const message = reconcileError instanceof Error ? reconcileError.message : "Failed to reconcile from draft"
-        if (activeKeyRef.current === currentKey) {
-          setError(message)
+        if (isMountedRef.current && activeKeyRef.current === currentKey) {
+          setErrorState({ key: currentKey, message })
         }
         if (reconcileError instanceof ApiRequestError || reconcileError instanceof FileConflictApiError) {
           throw reconcileError
         }
         throw new Error(message, { cause: reconcileError })
       } finally {
-        setIsReconciling(false)
+        if (isMountedRef.current) {
+          setIsReconciling(false)
+        }
       }
     },
-    [api, commitLoadedArticle]
+    [api, commitLoadedArticle, invalidateInFlightReads]
   )
 
   const applyArticle = useCallback(
     (updated: ArticleSidecarResponse): void => {
       const currentKey = activeKeyRef.current
       if (currentKey && activeFilePathRef.current && updated.sidecar.filePath === activeFilePathRef.current) {
+        invalidateInFlightReads()
         commitLoadedArticle(currentKey, updated)
       }
     },
-    [commitLoadedArticle]
+    [commitLoadedArticle, invalidateInFlightReads]
   )
 
   const handleArticleUpdated = useCallback(
@@ -335,12 +448,13 @@ export function useArticle(activeFilePath: string | null, workspacePath: string 
   )
 
   const clearError = useCallback(() => {
-    setError(null)
+    setErrorState(null)
   }, [])
 
   const article =
     activeKey && loadedKey === activeKey && loadedArticle?.sidecar.filePath === activeFilePath ? loadedArticle : null
   const isLoading = Boolean(activeKey && loadedKey !== activeKey)
+  const isSaving = activeSaveCount > 0
 
   return {
     article,
@@ -348,7 +462,7 @@ export function useArticle(activeFilePath: string | null, workspacePath: string 
     isSaving,
     isReordering,
     isReconciling,
-    error: activeKey ? error : null,
+    error: activeKey && errorState?.key === activeKey ? errorState.message : null,
     updateContextPaths,
     updateBlueprint,
     reorderDraft,

@@ -7,7 +7,7 @@ import type {
 } from "@shared/api-contracts"
 import type { RecentWorkspace, WorkspaceInfo, WorkspaceTreeNode } from "@shared/domain-types"
 import type { WriteFileApiOptions } from "@/lib/api"
-import { useLoreloomApi } from "@/lib/api-context"
+import { useLoreloomApi, useSseReconnect } from "@/lib/api-context"
 import { ArticleDocumentSession } from "@/lib/article-document-session"
 import type { DocumentKey } from "@/lib/article-document-session"
 
@@ -174,21 +174,39 @@ export function useWorkspace(options: UseWorkspaceOptions = {}): WorkspaceContro
   const [error, setError] = useState<string | null>(null)
 
   const workspacePathRef = useRef<string | null>(null)
+  const treeRef = useRef<WorkspaceTreeNode[]>([])
   const openTabsRef = useRef<string[]>([])
   const recentFilePathsRef = useRef<string[]>([])
   const activeFilePathRef = useRef<string | null>(null)
   const activeFileHashRef = useRef<string | null>(null)
+  const workspaceRequestSeqRef = useRef(0)
+  const workspaceAbortRef = useRef<AbortController | null>(null)
+  const openingWorkspaceCountRef = useRef(0)
   const fileRequestSeqRef = useRef(0)
+  const fileAbortRef = useRef<AbortController | null>(null)
+  const isMountedRef = useRef(true)
   const onFileSavedRef = useRef(onFileSaved)
   const onExternalFileChangedRef = useRef(onExternalFileChanged)
 
   useEffect(() => {
+    isMountedRef.current = true
+    return () => {
+      isMountedRef.current = false
+      workspaceRequestSeqRef.current += 1
+      fileRequestSeqRef.current += 1
+      workspaceAbortRef.current?.abort()
+      fileAbortRef.current?.abort()
+    }
+  }, [])
+
+  useEffect(() => {
     workspacePathRef.current = workspace?.path ?? null
+    treeRef.current = tree
     openTabsRef.current = openTabs
     recentFilePathsRef.current = recentFilePaths
     activeFilePathRef.current = activeFilePath
     activeFileHashRef.current = activeFile?.hash ?? null
-  }, [activeFile?.hash, activeFilePath, openTabs, recentFilePaths, workspace?.path])
+  }, [activeFile?.hash, activeFilePath, openTabs, recentFilePaths, tree, workspace?.path])
 
   useEffect(() => {
     onFileSavedRef.current = onFileSaved
@@ -224,8 +242,18 @@ export function useWorkspace(options: UseWorkspaceOptions = {}): WorkspaceContro
     })
   }, [documentSession])
 
+  const beginWorkspaceRequest = useCallback((): { seq: number; controller: AbortController } => {
+    workspaceAbortRef.current?.abort()
+    const controller = new AbortController()
+    workspaceAbortRef.current = controller
+    const seq = ++workspaceRequestSeqRef.current
+    return { seq, controller }
+  }, [])
+
   const clearActiveDocument = useCallback((): void => {
+    fileAbortRef.current?.abort()
     fileRequestSeqRef.current += 1
+    setIsLoadingFile(false)
     documentSession.close()
     activeFilePathRef.current = null
     activeFileHashRef.current = null
@@ -276,17 +304,20 @@ export function useWorkspace(options: UseWorkspaceOptions = {}): WorkspaceContro
     ): Promise<void> => {
       const targetWorkspacePath =
         loadOptions.workspacePath !== undefined ? loadOptions.workspacePath : workspacePathRef.current
+      fileAbortRef.current?.abort()
+      const controller = new AbortController()
+      fileAbortRef.current = controller
       const requestSeq = ++fileRequestSeqRef.current
       if (!loadOptions.silent) {
         setIsLoadingFile(true)
       }
 
       try {
-        const loaded = await api.readFile(filePath)
-        if (requestSeq !== fileRequestSeqRef.current) {
+        const loaded = await api.readFile(filePath, controller.signal)
+        if (!isMountedRef.current || controller.signal.aborted || requestSeq !== fileRequestSeqRef.current) {
           return
         }
-        if (targetWorkspacePath && workspacePathRef.current && workspacePathRef.current !== targetWorkspacePath) {
+        if (targetWorkspacePath !== workspacePathRef.current) {
           return
         }
 
@@ -321,12 +352,17 @@ export function useWorkspace(options: UseWorkspaceOptions = {}): WorkspaceContro
         recordFileActivated(loaded.path, targetWorkspacePath)
         setError(null)
       } catch (loadError) {
-        if (requestSeq !== fileRequestSeqRef.current) {
+        if (
+          !isMountedRef.current ||
+          controller.signal.aborted ||
+          requestSeq !== fileRequestSeqRef.current ||
+          targetWorkspacePath !== workspacePathRef.current
+        ) {
           return
         }
         setError(loadError instanceof Error ? loadError.message : "Failed to load file")
       } finally {
-        if (requestSeq === fileRequestSeqRef.current && !loadOptions.silent) {
+        if (isMountedRef.current && requestSeq === fileRequestSeqRef.current && !loadOptions.silent) {
           setIsLoadingFile(false)
         }
       }
@@ -336,6 +372,7 @@ export function useWorkspace(options: UseWorkspaceOptions = {}): WorkspaceContro
 
   const applyWorkspaceState = useCallback((state: WorkspaceStateResponse) => {
     workspacePathRef.current = state.workspace?.path ?? null
+    treeRef.current = state.tree
     setWorkspace(state.workspace)
     setTree(state.tree)
     setRecents(state.recents)
@@ -346,7 +383,10 @@ export function useWorkspace(options: UseWorkspaceOptions = {}): WorkspaceContro
   }, [])
 
   const restoreLastFileForWorkspace = useCallback(
-    async (state: WorkspaceStateResponse): Promise<void> => {
+    async (state: WorkspaceStateResponse, expectedWorkspaceSeq?: number): Promise<void> => {
+      if (expectedWorkspaceSeq !== undefined && expectedWorkspaceSeq !== workspaceRequestSeqRef.current) {
+        return
+      }
       if (!state.workspace) {
         commitOpenTabs([], null)
         commitRecentFiles([], null)
@@ -383,19 +423,19 @@ export function useWorkspace(options: UseWorkspaceOptions = {}): WorkspaceContro
   )
 
   useEffect(() => {
-    let cancelled = false
+    const { seq, controller } = beginWorkspaceRequest()
 
     const bootstrapWorkspace = async (): Promise<void> => {
       setIsLoadingWorkspace(true)
       try {
-        const initialState = await api.getWorkspace()
-        if (cancelled) {
+        const initialState = await api.getWorkspace(controller.signal)
+        if (!isMountedRef.current || controller.signal.aborted || seq !== workspaceRequestSeqRef.current) {
           return
         }
 
         if (initialState.workspace) {
           applyWorkspaceState(initialState)
-          await restoreLastFileForWorkspace(initialState)
+          await restoreLastFileForWorkspace(initialState, seq)
           return
         }
 
@@ -404,11 +444,11 @@ export function useWorkspace(options: UseWorkspaceOptions = {}): WorkspaceContro
         if (savedPath) {
           try {
             const reopened = await api.openWorkspace(savedPath)
-            if (cancelled) {
+            if (!isMountedRef.current || controller.signal.aborted || seq !== workspaceRequestSeqRef.current) {
               return
             }
             applyWorkspaceState(reopened)
-            await restoreLastFileForWorkspace(reopened)
+            await restoreLastFileForWorkspace(reopened, seq)
             return
           } catch {
             // Saved folder may have been moved or deleted; fall back gracefully to picker state.
@@ -416,13 +456,16 @@ export function useWorkspace(options: UseWorkspaceOptions = {}): WorkspaceContro
           }
         }
 
+        if (!isMountedRef.current || controller.signal.aborted || seq !== workspaceRequestSeqRef.current) {
+          return
+        }
         applyWorkspaceState(initialState)
       } catch (bootError) {
-        if (!cancelled) {
+        if (isMountedRef.current && !controller.signal.aborted && seq === workspaceRequestSeqRef.current) {
           setError(bootError instanceof Error ? bootError.message : "Failed to initialize workspace")
         }
       } finally {
-        if (!cancelled) {
+        if (isMountedRef.current && !controller.signal.aborted && seq === workspaceRequestSeqRef.current) {
           setIsLoadingWorkspace(false)
         }
       }
@@ -430,9 +473,9 @@ export function useWorkspace(options: UseWorkspaceOptions = {}): WorkspaceContro
 
     void bootstrapWorkspace()
     return () => {
-      cancelled = true
+      controller.abort()
     }
-  }, [api, applyWorkspaceState, restoreLastFileForWorkspace])
+  }, [api, applyWorkspaceState, beginWorkspaceRequest, restoreLastFileForWorkspace])
 
   const openWorkspace = useCallback(
     async (dirPath: string): Promise<void> => {
@@ -452,29 +495,46 @@ export function useWorkspace(options: UseWorkspaceOptions = {}): WorkspaceContro
         }
       }
 
+      const { seq } = beginWorkspaceRequest()
+      openingWorkspaceCountRef.current += 1
       setIsLoadingWorkspace(true)
       // Clear active file and document session before restoring Workspace B so same-path files reload cleanly (H4).
       clearActiveDocument()
       setLastSyncedAt(null)
       try {
         const opened = await api.openWorkspace(dirPath)
+        if (!isMountedRef.current || seq !== workspaceRequestSeqRef.current) {
+          return
+        }
         applyWorkspaceState(opened)
-        await restoreLastFileForWorkspace(opened)
+        await restoreLastFileForWorkspace(opened, seq)
       } catch (openError) {
-        const message = openError instanceof Error ? openError.message : "Unable to open workspace"
-        setError(message)
-        throw new Error(message, { cause: openError })
+        if (isMountedRef.current && seq === workspaceRequestSeqRef.current) {
+          const message = openError instanceof Error ? openError.message : "Unable to open workspace"
+          setError(message)
+          throw new Error(message, { cause: openError })
+        }
       } finally {
-        setIsLoadingWorkspace(false)
+        openingWorkspaceCountRef.current = Math.max(0, openingWorkspaceCountRef.current - 1)
+        if (isMountedRef.current && seq === workspaceRequestSeqRef.current) {
+          setIsLoadingWorkspace(false)
+        }
       }
     },
-    [api, applyWorkspaceState, clearActiveDocument, documentSession, restoreLastFileForWorkspace]
+    [api, applyWorkspaceState, beginWorkspaceRequest, clearActiveDocument, documentSession, restoreLastFileForWorkspace]
   )
 
   const refreshWorkspaceInternal = useCallback(
     async (externalEvents?: readonly WorkspaceChangeItem[]): Promise<void> => {
+      if (openingWorkspaceCountRef.current > 0) {
+        return
+      }
+      const { seq, controller } = beginWorkspaceRequest()
       try {
-        const nextState = await api.getWorkspace()
+        const nextState = await api.getWorkspace(controller.signal)
+        if (!isMountedRef.current || controller.signal.aborted || seq !== workspaceRequestSeqRef.current) {
+          return
+        }
         applyWorkspaceState(nextState)
 
         // Prune open tabs and recent files that vanished externally on disk.
@@ -531,15 +591,35 @@ export function useWorkspace(options: UseWorkspaceOptions = {}): WorkspaceContro
           }
         }
       } catch (refreshError) {
+        if (!isMountedRef.current || controller.signal.aborted || seq !== workspaceRequestSeqRef.current) {
+          return
+        }
         setError(refreshError instanceof Error ? refreshError.message : "Failed to refresh workspace")
       }
     },
-    [api, applyWorkspaceState, clearActiveDocument, commitOpenTabs, commitRecentFiles, documentSession, loadFile]
+    [
+      api,
+      applyWorkspaceState,
+      beginWorkspaceRequest,
+      clearActiveDocument,
+      commitOpenTabs,
+      commitRecentFiles,
+      documentSession,
+      loadFile,
+    ]
   )
 
   const refreshWorkspace = useCallback(async (): Promise<void> => {
     await refreshWorkspaceInternal()
   }, [refreshWorkspaceInternal])
+
+  const handleSseReconnect = useCallback((): void => {
+    if (openingWorkspaceCountRef.current === 0) {
+      void refreshWorkspaceInternal()
+    }
+  }, [refreshWorkspaceInternal])
+
+  useSseReconnect(handleSseReconnect)
 
   const selectFile = useCallback(
     async (filePath: string): Promise<void> => {
@@ -656,9 +736,26 @@ export function useWorkspace(options: UseWorkspaceOptions = {}): WorkspaceContro
           throw new Error(message, { cause: flushResult.error })
         }
       }
+      // Invalidate any older in-flight loadFile before creating and activating the new file.
+      fileAbortRef.current?.abort()
+      const fileSeq = ++fileRequestSeqRef.current
+      setIsLoadingFile(false)
+      const expectedWorkspacePath = workspacePathRef.current
+      const wsSeq = workspaceRequestSeqRef.current
+
       const created = await api.createFile(targetPath, content)
       const nextState = await api.getWorkspace()
+      if (
+        !isMountedRef.current ||
+        wsSeq !== workspaceRequestSeqRef.current ||
+        workspacePathRef.current !== expectedWorkspacePath
+      ) {
+        return
+      }
       applyWorkspaceState(nextState)
+      if (fileSeq !== fileRequestSeqRef.current) {
+        return
+      }
       const wsPath = nextState.workspace?.path ?? workspacePathRef.current
       if (wsPath) {
         documentSession.open({ workspacePath: wsPath, filePath: created.path }, created)
@@ -676,8 +773,17 @@ export function useWorkspace(options: UseWorkspaceOptions = {}): WorkspaceContro
     async (folderPath: string): Promise<void> => {
       const normalized = folderPath.trim().replace(/^\/+/, "").replace(/\/+$/, "")
       setError(null)
+      const expectedWorkspacePath = workspacePathRef.current
+      const wsSeq = workspaceRequestSeqRef.current
       await api.createFolder(normalized)
       const nextState = await api.getWorkspace()
+      if (
+        !isMountedRef.current ||
+        wsSeq !== workspaceRequestSeqRef.current ||
+        workspacePathRef.current !== expectedWorkspacePath
+      ) {
+        return
+      }
       applyWorkspaceState(nextState)
     },
     [api, applyWorkspaceState]
@@ -738,7 +844,7 @@ export function useWorkspace(options: UseWorkspaceOptions = {}): WorkspaceContro
         return
       }
 
-      const existingNode = findNodeInTree(tree, oldPath)
+      const existingNode = findNodeInTree(treeRef.current, oldPath)
       const finalName =
         existingNode?.kind === "file" && !cleaned.toLowerCase().endsWith(".md") ? `${cleaned}.md` : cleaned
       const parent = getParentPosixPath(oldPath)
@@ -757,7 +863,7 @@ export function useWorkspace(options: UseWorkspaceOptions = {}): WorkspaceContro
         throw new Error(message, { cause: renameError })
       }
     },
-    [flushAndRemapMove, tree]
+    [flushAndRemapMove]
   )
 
   const moveEntry = useCallback(

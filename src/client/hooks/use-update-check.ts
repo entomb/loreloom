@@ -1,6 +1,8 @@
+import type { MutableRefObject } from "react"
 import { useCallback, useEffect, useRef, useState } from "react"
 import type { UpdateCheckResponse } from "@shared/api-contracts"
 import type { UpdateSettings } from "@shared/domain-types"
+import type { LoreloomTransport } from "@/lib/api"
 import { useLoreloomApi } from "@/lib/api-context"
 
 export interface UseUpdateCheckOptions {
@@ -49,6 +51,97 @@ function resolveTargetPlatform(desktopPlatform?: string | null): string | undefi
   return detectBrowserPlatform()
 }
 
+function abortStoredController(ref: MutableRefObject<AbortController | null>): void {
+  ref.current?.abort()
+}
+
+function isStoredController(ref: MutableRefObject<AbortController | null>, controller: AbortController): boolean {
+  return ref.current === controller
+}
+
+interface ExecuteUpdateCheckParams {
+  api: LoreloomTransport
+  desktopPlatform?: string | null
+  force: boolean
+  includePrereleases: boolean
+  silentErrors: boolean
+  activeAbortRef: MutableRefObject<AbortController | null>
+  requestSeqRef: MutableRefObject<number>
+  hasCheckedOnceRef: MutableRefObject<boolean>
+  lastPrereleaseFlagRef: MutableRefObject<boolean | null>
+  currentVersionRef: MutableRefObject<string | null>
+  isMountedRef: MutableRefObject<boolean>
+  onResult: (response: UpdateCheckResponse) => void
+  onSettled: () => void
+}
+
+function executeUpdateCheck({
+  api,
+  desktopPlatform,
+  force,
+  includePrereleases,
+  silentErrors,
+  activeAbortRef,
+  requestSeqRef,
+  hasCheckedOnceRef,
+  lastPrereleaseFlagRef,
+  currentVersionRef,
+  isMountedRef,
+  onResult,
+  onSettled,
+}: ExecuteUpdateCheckParams): { controller: AbortController; promise: Promise<UpdateCheckResponse | null> } {
+  const targetPlatform = resolveTargetPlatform(desktopPlatform)
+  activeAbortRef.current?.abort()
+  const controller = new AbortController()
+  activeAbortRef.current = controller
+  const seq = ++requestSeqRef.current
+
+  hasCheckedOnceRef.current = true
+  lastPrereleaseFlagRef.current = includePrereleases
+
+  const promise = (async (): Promise<UpdateCheckResponse | null> => {
+    try {
+      const response = await api.checkForUpdates(
+        {
+          force,
+          includePrereleases,
+          ...(targetPlatform ? { platform: targetPlatform } : {}),
+        },
+        controller.signal
+      )
+      if (!isMountedRef.current || controller.signal.aborted || seq !== requestSeqRef.current) {
+        return null
+      }
+      onResult(response)
+      return response
+    } catch (error) {
+      if (!isMountedRef.current || controller.signal.aborted || seq !== requestSeqRef.current) {
+        return null
+      }
+      if (silentErrors) {
+        return null
+      }
+      const fallback: UpdateCheckResponse = {
+        status: "error",
+        currentVersion: currentVersionRef.current ?? "0.1.0",
+        latest: null,
+        checkedAt: new Date().toISOString(),
+        cached: false,
+        error: error instanceof Error ? error.message : "Could not check for updates.",
+      }
+      onResult(fallback)
+      return fallback
+    } finally {
+      // Always clear isChecking when the latest sequenced request settles so superseding checks never wedge it.
+      if (isMountedRef.current && seq === requestSeqRef.current) {
+        onSettled()
+      }
+    }
+  })()
+
+  return { controller, promise }
+}
+
 /**
  * Manages lightweight GitHub Releases update checks via LoreloomApiClient.
  * Runs at most one quiet background check on startup when enabled, re-checks cleanly
@@ -71,17 +164,24 @@ export function useUpdateCheck({
   const requestSeqRef = useRef(0)
   const abortControllerRef = useRef<AbortController | null>(null)
   const currentVersionRef = useRef(currentVersion ?? null)
+  const isMountedRef = useRef(true)
 
   useEffect(() => {
     currentVersionRef.current = currentVersion ?? null
   }, [currentVersion])
 
-  useEffect(
-    () => () => {
-      abortControllerRef.current?.abort()
-    },
-    []
-  )
+  useEffect(() => {
+    isMountedRef.current = true
+    return () => {
+      isMountedRef.current = false
+      requestSeqRef.current += 1
+      abortStoredController(abortControllerRef)
+    }
+  }, [])
+
+  const handleCheckSettled = useCallback((): void => {
+    setIsChecking(false)
+  }, [])
 
   // Auto-check once on startup after persisted settings finish loading.
   useEffect(() => {
@@ -93,33 +193,43 @@ export function useUpdateCheck({
       return
     }
 
-    const targetPlatform = resolveTargetPlatform(desktopPlatform)
-    abortControllerRef.current?.abort()
-    const controller = new AbortController()
-    abortControllerRef.current = controller
-    const seq = ++requestSeqRef.current
-    hasCheckedOnceRef.current = true
-    lastPrereleaseFlagRef.current = settings.includePrereleases
+    let settled = false
+    const { controller, promise } = executeUpdateCheck({
+      api,
+      desktopPlatform,
+      force: false,
+      includePrereleases: settings.includePrereleases,
+      silentErrors: true,
+      activeAbortRef: abortControllerRef,
+      requestSeqRef,
+      hasCheckedOnceRef,
+      lastPrereleaseFlagRef,
+      currentVersionRef,
+      isMountedRef,
+      onResult: setUpdateInfo,
+      onSettled: handleCheckSettled,
+    })
+    void promise.finally(() => {
+      settled = true
+    })
 
-    void api
-      .checkForUpdates(
-        {
-          force: false,
-          includePrereleases: settings.includePrereleases,
-          ...(targetPlatform ? { platform: targetPlatform } : {}),
-        },
-        controller.signal
-      )
-      .then(response => {
-        if (controller.signal.aborted || seq !== requestSeqRef.current) {
-          return
-        }
-        setUpdateInfo(response)
-      })
-      .catch(() => {
-        // Startup checks stay completely silent on transport failure.
-      })
-  }, [api, desktopPlatform, isLoadingSettings, settings.checkOnStartup, settings.includePrereleases])
+    return () => {
+      // Reset startup guard if StrictMode or an early unmount aborted the startup check before completion.
+      if (!settled && isStoredController(abortControllerRef, controller)) {
+        controller.abort()
+        hasRunStartupCheckRef.current = false
+        hasCheckedOnceRef.current = false
+        lastPrereleaseFlagRef.current = null
+      }
+    }
+  }, [
+    api,
+    desktopPlatform,
+    handleCheckSettled,
+    isLoadingSettings,
+    settings.checkOnStartup,
+    settings.includePrereleases,
+  ])
 
   // Re-check cleanly when the pre-release preference changes after a check has already occurred.
   useEffect(() => {
@@ -130,92 +240,51 @@ export function useUpdateCheck({
       return
     }
 
-    const targetPlatform = resolveTargetPlatform(desktopPlatform)
-    abortControllerRef.current?.abort()
-    const controller = new AbortController()
-    abortControllerRef.current = controller
-    const seq = ++requestSeqRef.current
-    lastPrereleaseFlagRef.current = settings.includePrereleases
+    const { controller } = executeUpdateCheck({
+      api,
+      desktopPlatform,
+      force: false,
+      includePrereleases: settings.includePrereleases,
+      silentErrors: false,
+      activeAbortRef: abortControllerRef,
+      requestSeqRef,
+      hasCheckedOnceRef,
+      lastPrereleaseFlagRef,
+      currentVersionRef,
+      isMountedRef,
+      onResult: setUpdateInfo,
+      onSettled: handleCheckSettled,
+    })
 
-    void api
-      .checkForUpdates(
-        {
-          force: false,
-          includePrereleases: settings.includePrereleases,
-          ...(targetPlatform ? { platform: targetPlatform } : {}),
-        },
-        controller.signal
-      )
-      .then(response => {
-        if (controller.signal.aborted || seq !== requestSeqRef.current) {
-          return
-        }
-        setUpdateInfo(response)
-      })
-      .catch(error => {
-        if (controller.signal.aborted || seq !== requestSeqRef.current) {
-          return
-        }
-        setUpdateInfo({
-          status: "error",
-          currentVersion: currentVersionRef.current ?? "0.1.0",
-          latest: null,
-          checkedAt: new Date().toISOString(),
-          cached: false,
-          error: error instanceof Error ? error.message : "Could not check for updates.",
-        })
-      })
-  }, [api, desktopPlatform, isLoadingSettings, settings.includePrereleases])
+    return () => {
+      if (isStoredController(abortControllerRef, controller)) {
+        controller.abort()
+      }
+    }
+  }, [api, desktopPlatform, handleCheckSettled, isLoadingSettings, settings.includePrereleases])
 
   const checkNow = useCallback(
     async (options: { force?: boolean; includePrereleases?: boolean } = {}): Promise<UpdateCheckResponse | null> => {
       const effectiveIncludePrereleases = options.includePrereleases ?? settings.includePrereleases
-      const targetPlatform = resolveTargetPlatform(desktopPlatform)
-
-      abortControllerRef.current?.abort()
-      const controller = new AbortController()
-      abortControllerRef.current = controller
-      const seq = ++requestSeqRef.current
-
-      hasCheckedOnceRef.current = true
-      lastPrereleaseFlagRef.current = effectiveIncludePrereleases
       setIsChecking(true)
-
-      try {
-        const response = await api.checkForUpdates(
-          {
-            force: options.force ?? true,
-            includePrereleases: effectiveIncludePrereleases,
-            ...(targetPlatform ? { platform: targetPlatform } : {}),
-          },
-          controller.signal
-        )
-        if (controller.signal.aborted || seq !== requestSeqRef.current) {
-          return null
-        }
-        setUpdateInfo(response)
-        return response
-      } catch (error) {
-        if (controller.signal.aborted || seq !== requestSeqRef.current) {
-          return null
-        }
-        const fallback: UpdateCheckResponse = {
-          status: "error",
-          currentVersion: currentVersionRef.current ?? "0.1.0",
-          latest: null,
-          checkedAt: new Date().toISOString(),
-          cached: false,
-          error: error instanceof Error ? error.message : "Could not check for updates.",
-        }
-        setUpdateInfo(fallback)
-        return fallback
-      } finally {
-        if (seq === requestSeqRef.current) {
-          setIsChecking(false)
-        }
-      }
+      const { promise } = executeUpdateCheck({
+        api,
+        desktopPlatform,
+        force: options.force ?? true,
+        includePrereleases: effectiveIncludePrereleases,
+        silentErrors: false,
+        activeAbortRef: abortControllerRef,
+        requestSeqRef,
+        hasCheckedOnceRef,
+        lastPrereleaseFlagRef,
+        currentVersionRef,
+        isMountedRef,
+        onResult: setUpdateInfo,
+        onSettled: handleCheckSettled,
+      })
+      return promise
     },
-    [api, desktopPlatform, settings.includePrereleases]
+    [api, desktopPlatform, handleCheckSettled, settings.includePrereleases]
   )
 
   const dismissCurrentUpdate = useCallback(async (): Promise<void> => {

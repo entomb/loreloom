@@ -1,3 +1,4 @@
+import type { MutableRefObject } from "react"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import type {
   AcceptProposalResponse,
@@ -11,11 +12,52 @@ import type {
   SseProposalCreatedPayload,
   SseProposalUpdatedPayload,
 } from "@shared/api-contracts"
-import type { AgentModelRef, ChatMessage, ChatTarget, ChatUserAction, EditProposal } from "@shared/domain-types"
-import { useLoreloomApi } from "@/lib/api-context"
+import type {
+  AgentModelRef,
+  ChatMessage,
+  ChatMessageStatus,
+  ChatTarget,
+  ChatUserAction,
+  EditProposal,
+} from "@shared/domain-types"
+import type { LoreloomTransport } from "@/lib/api"
+import { useLoreloomApi, useSseReconnect } from "@/lib/api-context"
 
 const SELECTED_MODEL_STORAGE_KEY = "loreloom:selected-agent-model"
 const DEFAULT_TARGET: ChatTarget = { kind: "article" }
+const LORELOOM_MCP_TOOL_COUNT = 6
+
+function buildChatKey(workspacePath: string | null, filePath: string | null): string | null {
+  if (!filePath) {
+    return null
+  }
+  return `${workspacePath ?? ""}\0${filePath}`
+}
+
+function isTerminalMessageStatus(status: ChatMessageStatus): boolean {
+  return status === "completed" || status === "cancelled" || status === "error"
+}
+
+function isTerminalAgentStatus(status: SseAgentStatusPayload["status"]): boolean {
+  return status === "idle" || status === "cancelled" || status === "error" || status === "reset"
+}
+
+function buildErrorAgentStatus(reason: string, setupInstructions: string): AgentStatusResponse {
+  return {
+    state: "error",
+    reason,
+    setupInstructions,
+    binaryPath: null,
+    serverUrl: null,
+    runtimeVersion: null,
+    mcpStatus: "unavailable",
+    mcpToolCount: LORELOOM_MCP_TOOL_COUNT,
+    providers: [],
+    models: [],
+    defaultModel: null,
+    activeTurnPaths: [],
+  }
+}
 
 function readStoredModel(): AgentModelRef | null {
   try {
@@ -50,9 +92,143 @@ function upsertMessage(messages: readonly ChatMessage[], incoming: ChatMessage):
   if (index === -1) {
     return [...messages, incoming]
   }
+  const existing = messages[index]
+  // Never regress a terminal message back to streaming on out-of-order SSE frames.
+  if (existing && isTerminalMessageStatus(existing.status) && !isTerminalMessageStatus(incoming.status)) {
+    return [...messages]
+  }
   const next = [...messages]
   next[index] = incoming
   return next
+}
+
+function upsertUserMessageBeforeAssistant(
+  messages: readonly ChatMessage[],
+  userMessage: ChatMessage,
+  assistantMessageId: string
+): ChatMessage[] {
+  const existingIndex = messages.findIndex(item => item.id === userMessage.id)
+  if (existingIndex !== -1) {
+    const next = [...messages]
+    next[existingIndex] = userMessage
+    return next
+  }
+  const assistantIndex = messages.findIndex(item => item.id === assistantMessageId)
+  if (assistantIndex === -1) {
+    return [...messages, userMessage]
+  }
+  const next = [...messages]
+  next.splice(assistantIndex, 0, userMessage)
+  return next
+}
+
+function abortControllerRef(ref: MutableRefObject<AbortController | null>): void {
+  ref.current?.abort()
+}
+
+interface ExecuteStatusFetchParams {
+  api: LoreloomTransport
+  refresh: boolean
+  silent: boolean
+  statusAbortRef: MutableRefObject<AbortController | null>
+  statusSeqRef: MutableRefObject<number>
+  isMountedRef: MutableRefObject<boolean>
+  onStatus: (status: AgentStatusResponse) => void
+  onSettled: () => void
+}
+
+function executeAgentStatusFetch({
+  api,
+  refresh,
+  silent,
+  statusAbortRef,
+  statusSeqRef,
+  isMountedRef,
+  onStatus,
+  onSettled,
+}: ExecuteStatusFetchParams): { controller: AbortController; promise: Promise<void> } {
+  statusAbortRef.current?.abort()
+  const controller = new AbortController()
+  statusAbortRef.current = controller
+  const seq = ++statusSeqRef.current
+  const promise = (async () => {
+    try {
+      const status = await api.getAgentStatus({ refresh }, controller.signal)
+      if (!isMountedRef.current || controller.signal.aborted || seq !== statusSeqRef.current) {
+        return
+      }
+      onStatus(status)
+    } catch (loadError) {
+      if (!isMountedRef.current || controller.signal.aborted || seq !== statusSeqRef.current) {
+        return
+      }
+      onStatus(
+        buildErrorAgentStatus(
+          loadError instanceof Error ? loadError.message : "Unable to query OpenCode status.",
+          "Ensure Loreloom server is running and OpenCode is installed (`curl -fsSL https://opencode.ai/install | bash`)."
+        )
+      )
+    } finally {
+      if (isMountedRef.current && seq === statusSeqRef.current && !silent) {
+        onSettled()
+      }
+    }
+  })()
+  return { controller, promise }
+}
+
+interface ExecuteChatFetchParams {
+  api: LoreloomTransport
+  filePath: string
+  targetKey: string
+  chatAbortRef: MutableRefObject<AbortController | null>
+  chatSeqRef: MutableRefObject<number>
+  activeKeyRef: MutableRefObject<string | null>
+  isMountedRef: MutableRefObject<boolean>
+  onLoaded: (key: string, chat: AgentChatResponse) => void
+  onError: (key: string, message: string) => void
+}
+
+function executeAgentChatFetch({
+  api,
+  filePath,
+  targetKey,
+  chatAbortRef,
+  chatSeqRef,
+  activeKeyRef,
+  isMountedRef,
+  onLoaded,
+  onError,
+}: ExecuteChatFetchParams): { controller: AbortController; promise: Promise<void> } {
+  chatAbortRef.current?.abort()
+  const controller = new AbortController()
+  chatAbortRef.current = controller
+  const seq = ++chatSeqRef.current
+  const promise = (async () => {
+    try {
+      const chat = await api.getAgentChat(filePath, controller.signal)
+      if (
+        !isMountedRef.current ||
+        controller.signal.aborted ||
+        seq !== chatSeqRef.current ||
+        activeKeyRef.current !== targetKey
+      ) {
+        return
+      }
+      onLoaded(targetKey, chat)
+    } catch (loadError) {
+      if (
+        !isMountedRef.current ||
+        controller.signal.aborted ||
+        seq !== chatSeqRef.current ||
+        activeKeyRef.current !== targetKey
+      ) {
+        return
+      }
+      onError(targetKey, loadError instanceof Error ? loadError.message : "Failed to load article chat")
+    }
+  })()
+  return { controller, promise }
 }
 
 function upsertProposal(proposals: readonly EditProposal[], incoming: EditProposal): EditProposal[] {
@@ -72,6 +248,8 @@ export interface SendChatMessageOptions {
 }
 
 export interface UseAgentChatOptions {
+  /** Active workspace path so cross-workspace same-path articles reload cleanly. */
+  workspacePath?: string | null
   /** Optional user-configured default model from StudioSettings. */
   defaultModelOverride?: AgentModelRef | null
   /** Lowercased provider IDs disabled in StudioSettings; excluded from selection and automatic fallback. */
@@ -125,144 +303,163 @@ export interface AgentChatController {
  */
 export function useAgentChat(activeFilePath: string | null, options: UseAgentChatOptions = {}): AgentChatController {
   const api = useLoreloomApi()
+  const workspacePath = options.workspacePath ?? null
+  const activeKey = buildChatKey(workspacePath, activeFilePath)
+
   const [agentStatus, setAgentStatus] = useState<AgentStatusResponse | null>(null)
   const [isLoadingStatus, setIsLoadingStatus] = useState(true)
   const [isReconnecting, setIsReconnecting] = useState(false)
   const [storedModel, setStoredModel] = useState<AgentModelRef | null>(() => readStoredModel())
 
   const [loadedChat, setLoadedChat] = useState<AgentChatResponse | null>(null)
-  const [loadedPath, setLoadedPath] = useState<string | null>(null)
+  const [loadedKey, setLoadedKey] = useState<string | null>(null)
   const [isSending, setIsSending] = useState(false)
   const [isCancelling, setIsCancelling] = useState(false)
   const [isResetting, setIsResetting] = useState(false)
   const [processingProposalId, setProcessingProposalId] = useState<string | null>(null)
-  const [proposalError, setProposalError] = useState<string | null>(null)
-  const [error, setError] = useState<string | null>(null)
-  const [targetState, setTargetState] = useState<{ path: string | null; target: ChatTarget }>({
-    path: activeFilePath,
+  const [proposalErrorState, setProposalErrorState] = useState<{ key: string | null; message: string } | null>(null)
+  const [errorState, setErrorState] = useState<{ key: string | null; message: string } | null>(null)
+  const [targetState, setTargetState] = useState<{ key: string | null; target: ChatTarget }>({
+    key: activeKey,
     target: DEFAULT_TARGET,
   })
 
   const activeFilePathRef = useRef<string | null>(activeFilePath)
+  const workspacePathRef = useRef<string | null>(workspacePath)
+  const activeKeyRef = useRef<string | null>(activeKey)
+  const loadedKeyRef = useRef<string | null>(loadedKey)
   const onProposalAcceptedRef = useRef(options.onProposalAccepted)
   const onProposalCreatedRef = useRef(options.onProposalCreated)
+  const statusSeqRef = useRef(0)
+  const statusAbortRef = useRef<AbortController | null>(null)
   const chatSeqRef = useRef(0)
+  const chatAbortRef = useRef<AbortController | null>(null)
+  const sendingLockRef = useRef(false)
+  const terminalMessageIdsRef = useRef<Set<string>>(new Set())
+  const unscopedTerminalSeqRef = useRef(0)
+  const isMountedRef = useRef(true)
+
+  useEffect(() => {
+    isMountedRef.current = true
+    return () => {
+      isMountedRef.current = false
+      statusSeqRef.current += 1
+      chatSeqRef.current += 1
+      abortControllerRef(statusAbortRef)
+      abortControllerRef(chatAbortRef)
+    }
+  }, [])
 
   useEffect(() => {
     activeFilePathRef.current = activeFilePath
-  }, [activeFilePath])
+    workspacePathRef.current = workspacePath
+    activeKeyRef.current = activeKey
+  }, [activeFilePath, activeKey, workspacePath])
+
+  useEffect(() => {
+    loadedKeyRef.current = loadedKey
+  }, [loadedKey])
 
   useEffect(() => {
     onProposalAcceptedRef.current = options.onProposalAccepted
     onProposalCreatedRef.current = options.onProposalCreated
   }, [options.onProposalAccepted, options.onProposalCreated])
 
-  const loadStatus = useCallback(
-    async (refresh = false, signal?: AbortSignal): Promise<void> => {
-      setIsLoadingStatus(true)
-      try {
-        const status = await api.getAgentStatus({ refresh }, signal)
-        if (signal?.aborted) {
-          return
-        }
-        setAgentStatus(status)
-      } catch (loadError) {
-        if (signal?.aborted) {
-          return
-        }
-        setAgentStatus({
-          state: "error",
-          reason: loadError instanceof Error ? loadError.message : "Unable to query OpenCode status.",
-          setupInstructions:
-            "Ensure Loreloom server is running and OpenCode is installed (`curl -fsSL https://opencode.ai/install | bash`).",
-          binaryPath: null,
-          serverUrl: null,
-          runtimeVersion: null,
-          mcpStatus: "unavailable",
-          mcpToolCount: 6,
-          providers: [],
-          models: [],
-          defaultModel: null,
-          activeTurnPaths: [],
-        })
-      } finally {
-        if (!signal?.aborted) {
-          setIsLoadingStatus(false)
-        }
+  const handleStatusSettled = useCallback((): void => {
+    setIsLoadingStatus(false)
+  }, [])
+
+  const handleChatLoaded = useCallback((targetKey: string, chat: AgentChatResponse): void => {
+    const terminalIds = new Set<string>()
+    for (const msg of chat.messages) {
+      if (isTerminalMessageStatus(msg.status)) {
+        terminalIds.add(msg.id)
       }
-    },
-    [api]
-  )
+    }
+    terminalMessageIdsRef.current = terminalIds
+    loadedKeyRef.current = targetKey
+    setLoadedChat(chat)
+    setLoadedKey(targetKey)
+    setErrorState(prev => (prev?.key === targetKey ? null : prev))
+    setProposalErrorState(prev => (prev?.key === targetKey ? null : prev))
+  }, [])
+
+  const handleChatLoadError = useCallback((targetKey: string, message: string): void => {
+    loadedKeyRef.current = targetKey
+    setLoadedKey(targetKey)
+    setErrorState({ key: targetKey, message })
+  }, [])
 
   useEffect(() => {
-    const controller = new AbortController()
-    void api
-      .getAgentStatus({ refresh: false }, controller.signal)
-      .then(status => {
-        if (!controller.signal.aborted) {
-          setAgentStatus(status)
-        }
-      })
-      .catch(loadError => {
-        if (!controller.signal.aborted) {
-          setAgentStatus({
-            state: "error",
-            reason: loadError instanceof Error ? loadError.message : "Unable to query OpenCode status.",
-            setupInstructions:
-              "Ensure Loreloom server is running and OpenCode is installed (`curl -fsSL https://opencode.ai/install | bash`).",
-            binaryPath: null,
-            serverUrl: null,
-            runtimeVersion: null,
-            mcpStatus: "unavailable",
-            mcpToolCount: 6,
-            providers: [],
-            models: [],
-            defaultModel: null,
-            activeTurnPaths: [],
-          })
-        }
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) {
-          setIsLoadingStatus(false)
-        }
-      })
+    const { controller } = executeAgentStatusFetch({
+      api,
+      refresh: false,
+      silent: false,
+      statusAbortRef,
+      statusSeqRef,
+      isMountedRef,
+      onStatus: setAgentStatus,
+      onSettled: handleStatusSettled,
+    })
     return () => {
       controller.abort()
     }
-  }, [api])
+  }, [api, handleStatusSettled])
 
   useEffect(() => {
-    if (!activeFilePath) {
+    terminalMessageIdsRef.current = new Set()
+    unscopedTerminalSeqRef.current = 0
+    if (!activeFilePath || !activeKey) {
+      abortControllerRef(chatAbortRef)
       chatSeqRef.current += 1
       return
     }
-    const controller = new AbortController()
-    const seq = ++chatSeqRef.current
-
-    void api
-      .getAgentChat(activeFilePath, controller.signal)
-      .then(chat => {
-        if (controller.signal.aborted || seq !== chatSeqRef.current) {
-          return
-        }
-        setLoadedChat(chat)
-        setLoadedPath(activeFilePath)
-        setError(null)
-        setProposalError(null)
-      })
-      .catch(loadError => {
-        if (controller.signal.aborted || seq !== chatSeqRef.current) {
-          return
-        }
-        setLoadedPath(activeFilePath)
-        setError(loadError instanceof Error ? loadError.message : "Failed to load article chat")
-      })
-
+    const { controller } = executeAgentChatFetch({
+      api,
+      filePath: activeFilePath,
+      targetKey: activeKey,
+      chatAbortRef,
+      chatSeqRef,
+      activeKeyRef,
+      isMountedRef,
+      onLoaded: handleChatLoaded,
+      onError: handleChatLoadError,
+    })
     return () => {
       controller.abort()
     }
-  }, [activeFilePath, api])
+  }, [activeFilePath, activeKey, api, handleChatLoadError, handleChatLoaded])
+
+  // Silently re-sync runtime status and active chat after a dropped SSE stream recovers.
+  const handleSseReconnect = useCallback((): void => {
+    void executeAgentStatusFetch({
+      api,
+      refresh: false,
+      silent: true,
+      statusAbortRef,
+      statusSeqRef,
+      isMountedRef,
+      onStatus: setAgentStatus,
+      onSettled: handleStatusSettled,
+    }).promise
+    const currentPath = activeFilePathRef.current
+    const currentKey = activeKeyRef.current
+    if (currentPath && currentKey) {
+      void executeAgentChatFetch({
+        api,
+        filePath: currentPath,
+        targetKey: currentKey,
+        chatAbortRef,
+        chatSeqRef,
+        activeKeyRef,
+        isMountedRef,
+        onLoaded: handleChatLoaded,
+        onError: handleChatLoadError,
+      }).promise
+    }
+  }, [api, handleChatLoadError, handleChatLoaded, handleStatusSettled])
+
+  useSseReconnect(handleSseReconnect)
 
   const disabledProviderSet = useMemo(
     () => new Set((options.disabledProviders ?? []).map(id => id.trim().toLowerCase()).filter(Boolean)),
@@ -318,90 +515,99 @@ export function useAgentChat(activeFilePath: string | null, options: UseAgentCha
     writeStoredModel(model)
   }, [])
 
-  const target: ChatTarget = activeFilePath && targetState.path === activeFilePath ? targetState.target : DEFAULT_TARGET
+  const target: ChatTarget = activeKey && targetState.key === activeKey ? targetState.target : DEFAULT_TARGET
 
   const setTarget = useCallback((nextTarget: ChatTarget): void => {
-    setTargetState({ path: activeFilePathRef.current, target: nextTarget })
+    setTargetState({ key: activeKeyRef.current, target: nextTarget })
   }, [])
 
   const resetTarget = useCallback((): void => {
-    setTargetState({ path: activeFilePathRef.current, target: DEFAULT_TARGET })
+    setTargetState({ key: activeKeyRef.current, target: DEFAULT_TARGET })
   }, [])
 
   const refreshStatus = useCallback(async (): Promise<void> => {
-    await loadStatus(true)
-  }, [loadStatus])
+    setIsLoadingStatus(true)
+    await executeAgentStatusFetch({
+      api,
+      refresh: true,
+      silent: false,
+      statusAbortRef,
+      statusSeqRef,
+      isMountedRef,
+      onStatus: setAgentStatus,
+      onSettled: handleStatusSettled,
+    }).promise
+  }, [api, handleStatusSettled])
 
   const refreshChat = useCallback(async (): Promise<void> => {
     const currentPath = activeFilePathRef.current
-    if (!currentPath) {
+    const currentKey = activeKeyRef.current
+    if (!currentPath || !currentKey) {
       return
     }
-    const seq = ++chatSeqRef.current
-    try {
-      const chat = await api.getAgentChat(currentPath)
-      if (seq !== chatSeqRef.current || activeFilePathRef.current !== currentPath) {
-        return
-      }
-      setLoadedChat(chat)
-      setLoadedPath(currentPath)
-      setError(null)
-      setProposalError(null)
-    } catch (loadError) {
-      if (seq !== chatSeqRef.current || activeFilePathRef.current !== currentPath) {
-        return
-      }
-      setError(loadError instanceof Error ? loadError.message : "Failed to load article chat")
-    }
-  }, [api])
+    await executeAgentChatFetch({
+      api,
+      filePath: currentPath,
+      targetKey: currentKey,
+      chatAbortRef,
+      chatSeqRef,
+      activeKeyRef,
+      isMountedRef,
+      onLoaded: handleChatLoaded,
+      onError: handleChatLoadError,
+    }).promise
+  }, [api, handleChatLoadError, handleChatLoaded])
 
   const reconnectAgent = useCallback(async (): Promise<AgentStatusResponse> => {
+    statusAbortRef.current?.abort()
+    const seq = ++statusSeqRef.current
     setIsReconnecting(true)
     try {
       const nextStatus = await api.reconnectAgent()
-      setAgentStatus(nextStatus)
+      if (isMountedRef.current && seq === statusSeqRef.current) {
+        setAgentStatus(nextStatus)
+      }
       return nextStatus
     } catch (reconnectError) {
-      const fallback: AgentStatusResponse = {
-        state: "error",
-        reason: reconnectError instanceof Error ? reconnectError.message : "Unable to reconnect to OpenCode.",
-        setupInstructions:
-          "Verify your OpenCode binary/URL override or install OpenCode (`curl -fsSL https://opencode.ai/install | bash`).",
-        binaryPath: null,
-        serverUrl: null,
-        runtimeVersion: null,
-        mcpStatus: "unavailable",
-        mcpToolCount: 6,
-        providers: [],
-        models: [],
-        defaultModel: null,
-        activeTurnPaths: [],
+      const fallback = buildErrorAgentStatus(
+        reconnectError instanceof Error ? reconnectError.message : "Unable to reconnect to OpenCode.",
+        "Verify your OpenCode binary/URL override or install OpenCode (`curl -fsSL https://opencode.ai/install | bash`)."
+      )
+      if (isMountedRef.current && seq === statusSeqRef.current) {
+        setAgentStatus(fallback)
       }
-      setAgentStatus(fallback)
       return fallback
     } finally {
-      setIsReconnecting(false)
+      if (isMountedRef.current) {
+        setIsReconnecting(false)
+      }
     }
   }, [api])
 
   const sendMessage = useCallback(
     async (rawText: string, sendOptions: SendChatMessageOptions = {}): Promise<void> => {
+      if (sendingLockRef.current) {
+        return
+      }
       const currentPath = activeFilePathRef.current
+      const currentKey = activeKeyRef.current
       const trimmed = rawText.trim()
-      if (!currentPath || !trimmed) {
+      if (!currentPath || !currentKey || !trimmed) {
         return
       }
 
       const { target: targetOverride, action, skillIds } = sendOptions
       const effectiveTarget = targetOverride ?? target
       if (targetOverride) {
-        setTargetState({ path: currentPath, target: targetOverride })
+        setTargetState({ key: currentKey, target: targetOverride })
       }
 
       const normalizedSkillIds = [...new Set((skillIds ?? []).map(id => id.trim()).filter(Boolean))]
+      const unscopedTerminalAtSend = unscopedTerminalSeqRef.current
 
+      sendingLockRef.current = true
       setIsSending(true)
-      setError(null)
+      setErrorState(prev => (prev?.key === currentKey ? null : prev))
       try {
         const response = await api.sendAgentMessage({
           path: currentPath,
@@ -412,23 +618,35 @@ export function useAgentChat(activeFilePath: string | null, options: UseAgentCha
           ...(normalizedSkillIds.length > 0 ? { skillIds: normalizedSkillIds } : {}),
         })
 
-        if (activeFilePathRef.current === currentPath) {
+        if (isMountedRef.current && activeKeyRef.current === currentKey && activeFilePathRef.current === currentPath) {
           setLoadedChat(previous => {
             const base: AgentChatResponse =
-              previous && previous.path === currentPath
+              previous && previous.path === currentPath && loadedKeyRef.current === currentKey
                 ? previous
                 : {
                     path: currentPath,
                     articleId: null,
                     sessionId: response.sessionId,
-                    isBusy: true,
-                    activeMessageId: response.assistantMessageId,
+                    isBusy: false,
+                    activeMessageId: null,
                     messages: [],
                     proposals: [],
                   }
 
-            let nextMessages = upsertMessage(base.messages, response.userMessage)
-            if (!nextMessages.some(msg => msg.id === response.assistantMessageId)) {
+            const existingAssistant = base.messages.find(msg => msg.id === response.assistantMessageId)
+            // Monotonic turn guard: never re-wedge isBusy or revert to streaming if SSE already completed this turn.
+            const assistantAlreadyTerminal =
+              terminalMessageIdsRef.current.has(response.assistantMessageId) ||
+              (existingAssistant !== undefined && isTerminalMessageStatus(existingAssistant.status)) ||
+              unscopedTerminalSeqRef.current > unscopedTerminalAtSend
+
+            let nextMessages = upsertUserMessageBeforeAssistant(
+              base.messages,
+              response.userMessage,
+              response.assistantMessageId
+            )
+
+            if (!assistantAlreadyTerminal && !nextMessages.some(msg => msg.id === response.assistantMessageId)) {
               nextMessages = [
                 ...nextMessages,
                 {
@@ -444,22 +662,29 @@ export function useAgentChat(activeFilePath: string | null, options: UseAgentCha
               ]
             }
 
+            const nextIsBusy = assistantAlreadyTerminal ? false : response.isBusy
             return {
               ...base,
               sessionId: response.sessionId,
-              isBusy: response.isBusy,
-              activeMessageId: response.assistantMessageId,
+              isBusy: nextIsBusy,
+              activeMessageId: nextIsBusy ? response.assistantMessageId : null,
               messages: nextMessages,
             }
           })
-          setLoadedPath(currentPath)
+          loadedKeyRef.current = currentKey
+          setLoadedKey(currentKey)
         }
       } catch (sendError) {
         const msg = sendError instanceof Error ? sendError.message : "Failed to send message"
-        setError(msg)
+        if (isMountedRef.current && activeKeyRef.current === currentKey) {
+          setErrorState({ key: currentKey, message: msg })
+        }
         throw new Error(msg, { cause: sendError })
       } finally {
-        setIsSending(false)
+        sendingLockRef.current = false
+        if (isMountedRef.current) {
+          setIsSending(false)
+        }
       }
     },
     [api, selectedModel, target]
@@ -467,27 +692,39 @@ export function useAgentChat(activeFilePath: string | null, options: UseAgentCha
 
   const acceptProposal = useCallback(
     async (proposalId: string): Promise<AcceptProposalResponse> => {
+      const requestKey = activeKeyRef.current
       setProcessingProposalId(proposalId)
-      setProposalError(null)
+      setProposalErrorState(prev => (prev?.key === requestKey ? null : prev))
       try {
         const response = await api.acceptProposal(proposalId)
-        setLoadedChat(previous => {
-          if (!previous) {
-            return previous
-          }
-          return {
-            ...previous,
-            proposals: upsertProposal(previous.proposals, response.proposal),
-          }
-        })
-        onProposalAcceptedRef.current?.(response)
+        const isStillActiveDocument =
+          isMountedRef.current &&
+          requestKey !== null &&
+          activeKeyRef.current === requestKey &&
+          activeFilePathRef.current === response.proposal.filePath
+        if (isStillActiveDocument) {
+          setLoadedChat(previous => {
+            if (!previous || previous.path !== response.proposal.filePath || loadedKeyRef.current !== requestKey) {
+              return previous
+            }
+            return {
+              ...previous,
+              proposals: upsertProposal(previous.proposals, response.proposal),
+            }
+          })
+          onProposalAcceptedRef.current?.(response)
+        }
         return response
       } catch (acceptError) {
         const msg = acceptError instanceof Error ? acceptError.message : "Failed to accept edit proposal"
-        setProposalError(msg)
+        if (isMountedRef.current && requestKey !== null && activeKeyRef.current === requestKey) {
+          setProposalErrorState({ key: requestKey, message: msg })
+        }
         throw new Error(msg, { cause: acceptError })
       } finally {
-        setProcessingProposalId(current => (current === proposalId ? null : current))
+        if (isMountedRef.current) {
+          setProcessingProposalId(current => (current === proposalId ? null : current))
+        }
       }
     },
     [api]
@@ -495,26 +732,38 @@ export function useAgentChat(activeFilePath: string | null, options: UseAgentCha
 
   const rejectProposal = useCallback(
     async (proposalId: string): Promise<RejectProposalResponse> => {
+      const requestKey = activeKeyRef.current
       setProcessingProposalId(proposalId)
-      setProposalError(null)
+      setProposalErrorState(prev => (prev?.key === requestKey ? null : prev))
       try {
         const response = await api.rejectProposal(proposalId)
-        setLoadedChat(previous => {
-          if (!previous) {
-            return previous
-          }
-          return {
-            ...previous,
-            proposals: upsertProposal(previous.proposals, response.proposal),
-          }
-        })
+        const isStillActiveDocument =
+          isMountedRef.current &&
+          requestKey !== null &&
+          activeKeyRef.current === requestKey &&
+          activeFilePathRef.current === response.proposal.filePath
+        if (isStillActiveDocument) {
+          setLoadedChat(previous => {
+            if (!previous || previous.path !== response.proposal.filePath || loadedKeyRef.current !== requestKey) {
+              return previous
+            }
+            return {
+              ...previous,
+              proposals: upsertProposal(previous.proposals, response.proposal),
+            }
+          })
+        }
         return response
       } catch (rejectError) {
         const msg = rejectError instanceof Error ? rejectError.message : "Failed to reject edit proposal"
-        setProposalError(msg)
+        if (isMountedRef.current && requestKey !== null && activeKeyRef.current === requestKey) {
+          setProposalErrorState({ key: requestKey, message: msg })
+        }
         throw new Error(msg, { cause: rejectError })
       } finally {
-        setProcessingProposalId(current => (current === proposalId ? null : current))
+        if (isMountedRef.current) {
+          setProcessingProposalId(current => (current === proposalId ? null : current))
+        }
       }
     },
     [api]
@@ -522,31 +771,42 @@ export function useAgentChat(activeFilePath: string | null, options: UseAgentCha
 
   const cancelTurn = useCallback(async (): Promise<void> => {
     const currentPath = activeFilePathRef.current
-    if (!currentPath) {
+    const currentKey = activeKeyRef.current
+    if (!currentPath || !currentKey) {
       return
     }
     setIsCancelling(true)
     try {
       await api.cancelAgentTurn(currentPath)
     } catch (cancelError) {
-      setError(cancelError instanceof Error ? cancelError.message : "Failed to cancel turn")
+      if (isMountedRef.current && activeKeyRef.current === currentKey) {
+        setErrorState({
+          key: currentKey,
+          message: cancelError instanceof Error ? cancelError.message : "Failed to cancel turn",
+        })
+      }
     } finally {
-      setIsCancelling(false)
+      if (isMountedRef.current) {
+        setIsCancelling(false)
+      }
     }
   }, [api])
 
   const resetSession = useCallback(async (): Promise<void> => {
     const currentPath = activeFilePathRef.current
-    if (!currentPath) {
+    const currentKey = activeKeyRef.current
+    if (!currentPath || !currentKey) {
       return
     }
     setIsResetting(true)
-    setError(null)
+    setErrorState(prev => (prev?.key === currentKey ? null : prev))
     try {
       await api.resetAgentChat(currentPath)
-      if (activeFilePathRef.current === currentPath) {
+      if (isMountedRef.current && activeKeyRef.current === currentKey) {
+        terminalMessageIdsRef.current = new Set()
+        unscopedTerminalSeqRef.current += 1
         setLoadedChat(previous => {
-          if (!previous || previous.path !== currentPath) {
+          if (!previous || previous.path !== currentPath || loadedKeyRef.current !== currentKey) {
             return previous
           }
           return {
@@ -560,34 +820,48 @@ export function useAgentChat(activeFilePath: string | null, options: UseAgentCha
       }
     } catch (resetError) {
       const msg = resetError instanceof Error ? resetError.message : "Failed to reset chat session"
-      setError(msg)
+      if (isMountedRef.current && activeKeyRef.current === currentKey) {
+        setErrorState({ key: currentKey, message: msg })
+      }
       throw new Error(msg, { cause: resetError })
     } finally {
-      setIsResetting(false)
+      if (isMountedRef.current) {
+        setIsResetting(false)
+      }
     }
   }, [api])
 
   const clearError = useCallback((): void => {
-    setError(null)
+    setErrorState(null)
   }, [])
 
   const reportProposalError = useCallback((message: string): void => {
-    setProposalError(message)
+    setProposalErrorState({ key: activeKeyRef.current, message })
   }, [])
 
   const clearProposalError = useCallback((): void => {
-    setProposalError(null)
+    setProposalErrorState(null)
   }, [])
 
   const handleAgentDelta = useCallback((payload: SseAgentDeltaPayload): void => {
-    if (activeFilePathRef.current !== payload.path) {
+    const currentKey = activeKeyRef.current
+    if (!currentKey || activeFilePathRef.current !== payload.path) {
+      return
+    }
+    if (terminalMessageIdsRef.current.has(payload.messageId)) {
       return
     }
     setLoadedChat(previous => {
-      if (!previous || previous.path !== payload.path) {
+      if (!previous || previous.path !== payload.path || loadedKeyRef.current !== currentKey) {
         return previous
       }
       const existingIndex = previous.messages.findIndex(item => item.id === payload.messageId)
+      if (existingIndex !== -1) {
+        const existing = previous.messages[existingIndex]
+        if (existing && isTerminalMessageStatus(existing.status)) {
+          return previous
+        }
+      }
       const nextMessages = [...previous.messages]
       if (existingIndex === -1) {
         nextMessages.push({
@@ -619,11 +893,12 @@ export function useAgentChat(activeFilePath: string | null, options: UseAgentCha
   }, [])
 
   const handleAgentTool = useCallback((payload: SseAgentToolPayload): void => {
-    if (activeFilePathRef.current !== payload.path) {
+    const currentKey = activeKeyRef.current
+    if (!currentKey || activeFilePathRef.current !== payload.path) {
       return
     }
     setLoadedChat(previous => {
-      if (!previous || previous.path !== payload.path) {
+      if (!previous || previous.path !== payload.path || loadedKeyRef.current !== currentKey) {
         return previous
       }
       const existingIndex = previous.messages.findIndex(item => item.id === payload.messageId)
@@ -634,7 +909,7 @@ export function useAgentChat(activeFilePath: string | null, options: UseAgentCha
           role: "assistant",
           text: "",
           createdAt: payload.timestamp,
-          status: "streaming",
+          status: terminalMessageIdsRef.current.has(payload.messageId) ? "completed" : "streaming",
           tools: [payload.tool],
         })
       } else {
@@ -662,13 +937,16 @@ export function useAgentChat(activeFilePath: string | null, options: UseAgentCha
   }, [])
 
   const handleAgentStatus = useCallback((payload: SseAgentStatusPayload): void => {
-    if (activeFilePathRef.current !== payload.path) {
+    const currentKey = activeKeyRef.current
+    if (!currentKey || activeFilePathRef.current !== payload.path) {
       return
     }
     if (payload.status === "reset") {
-      setError(null)
+      terminalMessageIdsRef.current = new Set()
+      unscopedTerminalSeqRef.current += 1
+      setErrorState(prev => (prev?.key === currentKey ? null : prev))
       setLoadedChat(previous => {
-        if (!previous || previous.path !== payload.path) {
+        if (!previous || previous.path !== payload.path || loadedKeyRef.current !== currentKey) {
           return previous
         }
         return {
@@ -681,11 +959,21 @@ export function useAgentChat(activeFilePath: string | null, options: UseAgentCha
       })
       return
     }
+    if (isTerminalAgentStatus(payload.status)) {
+      if (payload.messageId) {
+        terminalMessageIdsRef.current.add(payload.messageId)
+      } else {
+        unscopedTerminalSeqRef.current += 1
+      }
+    } else if (payload.isBusy && payload.messageId && terminalMessageIdsRef.current.has(payload.messageId)) {
+      // Ignore late "busy" status for a message that already reached a terminal state.
+      return
+    }
     if (payload.status === "error" && payload.error) {
-      setError(payload.error)
+      setErrorState({ key: currentKey, message: payload.error })
     }
     setLoadedChat(previous => {
-      if (!previous || previous.path !== payload.path) {
+      if (!previous || previous.path !== payload.path || loadedKeyRef.current !== currentKey) {
         return previous
       }
       return {
@@ -698,11 +986,15 @@ export function useAgentChat(activeFilePath: string | null, options: UseAgentCha
   }, [])
 
   const handleAgentMessage = useCallback((payload: SseAgentMessagePayload): void => {
-    if (activeFilePathRef.current !== payload.path) {
+    const currentKey = activeKeyRef.current
+    if (!currentKey || activeFilePathRef.current !== payload.path) {
       return
     }
+    if (isTerminalMessageStatus(payload.message.status)) {
+      terminalMessageIdsRef.current.add(payload.message.id)
+    }
     setLoadedChat(previous => {
-      if (!previous || previous.path !== payload.path) {
+      if (!previous || previous.path !== payload.path || loadedKeyRef.current !== currentKey) {
         return previous
       }
       return {
@@ -714,11 +1006,15 @@ export function useAgentChat(activeFilePath: string | null, options: UseAgentCha
   }, [])
 
   const handleProposalCreated = useCallback((payload: SseProposalCreatedPayload): void => {
-    if (activeFilePathRef.current !== payload.filePath) {
+    if (payload.workspacePath && workspacePathRef.current && payload.workspacePath !== workspacePathRef.current) {
+      return
+    }
+    const currentKey = activeKeyRef.current
+    if (!currentKey || activeFilePathRef.current !== payload.filePath) {
       return
     }
     setLoadedChat(previous => {
-      if (!previous || previous.path !== payload.filePath) {
+      if (!previous || previous.path !== payload.filePath || loadedKeyRef.current !== currentKey) {
         return previous
       }
       return {
@@ -730,11 +1026,15 @@ export function useAgentChat(activeFilePath: string | null, options: UseAgentCha
   }, [])
 
   const handleProposalUpdated = useCallback((payload: SseProposalUpdatedPayload): void => {
-    if (activeFilePathRef.current !== payload.filePath) {
+    if (payload.workspacePath && workspacePathRef.current && payload.workspacePath !== workspacePathRef.current) {
+      return
+    }
+    const currentKey = activeKeyRef.current
+    if (!currentKey || activeFilePathRef.current !== payload.filePath) {
       return
     }
     setLoadedChat(previous => {
-      if (!previous || previous.path !== payload.filePath) {
+      if (!previous || previous.path !== payload.filePath || loadedKeyRef.current !== currentKey) {
         return previous
       }
       return {
@@ -744,8 +1044,10 @@ export function useAgentChat(activeFilePath: string | null, options: UseAgentCha
     })
   }, [])
 
-  const activeChat = activeFilePath && loadedChat?.path === activeFilePath ? loadedChat : null
-  const isLoadingChat = Boolean(activeFilePath && loadedPath !== activeFilePath)
+  const activeChat = activeKey && loadedKey === activeKey && loadedChat?.path === activeFilePath ? loadedChat : null
+  const isLoadingChat = Boolean(activeKey && loadedKey !== activeKey)
+  const visibleError = activeKey && errorState?.key === activeKey ? errorState.message : null
+  const visibleProposalError = activeKey && proposalErrorState?.key === activeKey ? proposalErrorState.message : null
 
   return {
     agentStatus,
@@ -762,8 +1064,8 @@ export function useAgentChat(activeFilePath: string | null, options: UseAgentCha
     isCancelling,
     isResetting,
     processingProposalId,
-    proposalError: activeFilePath ? proposalError : null,
-    error: activeFilePath ? error : null,
+    proposalError: visibleProposalError,
+    error: visibleError,
     target,
     setTarget,
     resetTarget,
