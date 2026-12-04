@@ -16,7 +16,7 @@ import {
   resolveLegacyThemeId,
   SETTINGS_CACHE_STORAGE_KEY,
 } from "@shared/settings-schema"
-import { loreloomApi } from "@/lib/api"
+import { useLoreloomApi } from "@/lib/api-context"
 import type { ThemeAppearanceMode } from "@/lib/themes"
 import { applyStudioSettingsToDocument, getThemeDefinition } from "@/lib/themes"
 
@@ -77,6 +77,7 @@ export interface SettingsController {
   hasWorkspaceOverrides: boolean
   updateSettings: (patch: StudioSettingsPatch, scope?: SettingsScope) => Promise<SettingsResponse | null>
   resetSettings: (scope?: ResetSettingsRequest["scope"]) => Promise<SettingsResponse | null>
+  refreshSettings: () => Promise<void>
   setTheme: (themeId: ThemeId) => Promise<void>
   toggleThemeMode: () => Promise<void>
   clearError: () => void
@@ -88,6 +89,7 @@ export interface SettingsController {
  * boot cache, optimistic DOM/CSS application, and live SSE `settings:updated` synchronization.
  */
 export function useSettings(options: UseSettingsOptions = {}): SettingsController {
+  const api = useLoreloomApi()
   const workspaceKey = options.workspacePath ?? "__global__"
   const isWorkspaceLoading = options.isWorkspaceLoading ?? false
   const [settings, setSettings] = useState<StudioSettings>(() => readCachedSettings())
@@ -130,7 +132,7 @@ export function useSettings(options: UseSettingsOptions = {}): SettingsControlle
     const requestSeq = mutationSeqRef.current
     const targetWorkspaceKey = workspaceKey
 
-    void loreloomApi
+    void api
       .getSettings(controller.signal)
       .then(response => {
         if (controller.signal.aborted) {
@@ -154,9 +156,21 @@ export function useSettings(options: UseSettingsOptions = {}): SettingsControlle
     return () => {
       controller.abort()
     }
-  }, [applyServerResponse, isWorkspaceLoading, workspaceKey])
+  }, [api, applyServerResponse, isWorkspaceLoading, workspaceKey])
 
   const isLoading = isWorkspaceLoading || loadedWorkspaceKey !== workspaceKey
+
+  const refreshSettings = useCallback(async (): Promise<void> => {
+    const requestSeq = mutationSeqRef.current
+    try {
+      const response = await api.getSettings()
+      if (requestSeq === mutationSeqRef.current) {
+        applyServerResponse(response)
+      }
+    } catch (loadError) {
+      setError(loadError instanceof Error ? loadError.message : "Failed to load studio settings")
+    }
+  }, [api, applyServerResponse])
 
   const updateSettings = useCallback(
     async (patch: StudioSettingsPatch, scope?: SettingsScope): Promise<SettingsResponse | null> => {
@@ -171,7 +185,7 @@ export function useSettings(options: UseSettingsOptions = {}): SettingsControlle
       setError(null)
 
       try {
-        const response = await loreloomApi.updateSettings({
+        const response = await api.updateSettings({
           ...patch,
           ...(scope ? { scope } : {}),
         })
@@ -192,7 +206,7 @@ export function useSettings(options: UseSettingsOptions = {}): SettingsControlle
         }
       }
     },
-    [applyServerResponse]
+    [api, applyServerResponse]
   )
 
   const resetSettings = useCallback(
@@ -201,7 +215,7 @@ export function useSettings(options: UseSettingsOptions = {}): SettingsControlle
       setIsSaving(true)
       setError(null)
       try {
-        const response = await loreloomApi.resetSettings(scope)
+        const response = await api.resetSettings(scope)
         if (seq === mutationSeqRef.current) {
           applyServerResponse(response)
         }
@@ -217,7 +231,7 @@ export function useSettings(options: UseSettingsOptions = {}): SettingsControlle
         }
       }
     },
-    [applyServerResponse]
+    [api, applyServerResponse]
   )
 
   const setTheme = useCallback(
@@ -255,6 +269,7 @@ export function useSettings(options: UseSettingsOptions = {}): SettingsControlle
     hasWorkspaceOverrides,
     updateSettings,
     resetSettings,
+    refreshSettings,
     setTheme,
     toggleThemeMode,
     clearError,

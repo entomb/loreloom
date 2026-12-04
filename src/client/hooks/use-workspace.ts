@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react"
 import type { SseWorkspaceChangedPayload, WorkspaceFileResponse, WorkspaceStateResponse } from "@shared/api-contracts"
 import type { RecentWorkspace, WorkspaceInfo, WorkspaceTreeNode } from "@shared/domain-types"
 import type { WriteFileApiOptions } from "@/lib/api"
-import { loreloomApi } from "@/lib/api"
+import { useLoreloomApi } from "@/lib/api-context"
 
 const LAST_WORKSPACE_STORAGE_KEY = "loreloom:last-workspace"
 const LAST_FILE_KEY_PREFIX = "loreloom:last-file:"
@@ -140,6 +140,7 @@ export interface WorkspaceController {
  * file CRUD operations, active Markdown document loading, and live SSE workspace refresh.
  */
 export function useWorkspace(): WorkspaceController {
+  const api = useLoreloomApi()
   const [workspace, setWorkspace] = useState<WorkspaceInfo | null>(null)
   const [tree, setTree] = useState<WorkspaceTreeNode[]>([])
   const [recents, setRecents] = useState<RecentWorkspace[]>([])
@@ -212,7 +213,7 @@ export function useWorkspace(): WorkspaceController {
       }
 
       try {
-        const loaded = await loreloomApi.readFile(filePath)
+        const loaded = await api.readFile(filePath)
         if (requestSeq !== fileRequestSeqRef.current) {
           return
         }
@@ -237,7 +238,7 @@ export function useWorkspace(): WorkspaceController {
         }
       }
     },
-    [recordFileActivated]
+    [api, recordFileActivated]
   )
 
   const applyWorkspaceState = useCallback((state: WorkspaceStateResponse) => {
@@ -300,7 +301,7 @@ export function useWorkspace(): WorkspaceController {
     const bootstrapWorkspace = async (): Promise<void> => {
       setIsLoadingWorkspace(true)
       try {
-        const initialState = await loreloomApi.getWorkspace()
+        const initialState = await api.getWorkspace()
         if (cancelled) {
           return
         }
@@ -315,7 +316,7 @@ export function useWorkspace(): WorkspaceController {
         const savedPath = readStoredString(LAST_WORKSPACE_STORAGE_KEY) ?? initialState.recents[0]?.path ?? null
         if (savedPath) {
           try {
-            const reopened = await loreloomApi.openWorkspace(savedPath)
+            const reopened = await api.openWorkspace(savedPath)
             if (cancelled) {
               return
             }
@@ -344,14 +345,14 @@ export function useWorkspace(): WorkspaceController {
     return () => {
       cancelled = true
     }
-  }, [applyWorkspaceState, restoreLastFileForWorkspace])
+  }, [api, applyWorkspaceState, restoreLastFileForWorkspace])
 
   const openWorkspace = useCallback(
     async (dirPath: string): Promise<void> => {
       setIsLoadingWorkspace(true)
       setError(null)
       try {
-        const opened = await loreloomApi.openWorkspace(dirPath)
+        const opened = await api.openWorkspace(dirPath)
         applyWorkspaceState(opened)
         setLastSyncedAt(null)
         await restoreLastFileForWorkspace(opened)
@@ -363,12 +364,12 @@ export function useWorkspace(): WorkspaceController {
         setIsLoadingWorkspace(false)
       }
     },
-    [applyWorkspaceState, restoreLastFileForWorkspace]
+    [api, applyWorkspaceState, restoreLastFileForWorkspace]
   )
 
   const refreshWorkspace = useCallback(async (): Promise<void> => {
     try {
-      const nextState = await loreloomApi.getWorkspace()
+      const nextState = await api.getWorkspace()
       applyWorkspaceState(nextState)
 
       // Prune open tabs and recent files that vanished externally on disk.
@@ -409,7 +410,7 @@ export function useWorkspace(): WorkspaceController {
     } catch (refreshError) {
       setError(refreshError instanceof Error ? refreshError.message : "Failed to refresh workspace")
     }
-  }, [applyWorkspaceState, commitOpenTabs, commitRecentFiles, loadFile])
+  }, [api, applyWorkspaceState, commitOpenTabs, commitRecentFiles, loadFile])
 
   const selectFile = useCallback(
     async (filePath: string): Promise<void> => {
@@ -478,14 +479,14 @@ export function useWorkspace(): WorkspaceController {
 
   const saveFile = useCallback(
     async (filePath: string, content: string, options?: WriteFileApiOptions): Promise<WorkspaceFileResponse> => {
-      const saved = await loreloomApi.writeFile(filePath, content, options)
+      const saved = await api.writeFile(filePath, content, options)
       if (activeFilePathRef.current === saved.path) {
         activeFileHashRef.current = saved.hash
         setActiveFile(saved)
       }
       return saved
     },
-    []
+    [api]
   )
 
   const acceptDiskFile = useCallback((file: WorkspaceFileResponse): void => {
@@ -501,8 +502,8 @@ export function useWorkspace(): WorkspaceController {
       const normalized = filePath.trim().replace(/^\/+/, "")
       const targetPath = normalized.toLowerCase().endsWith(".md") ? normalized : `${normalized}.md`
       setError(null)
-      const created = await loreloomApi.createFile(targetPath, content)
-      const nextState = await loreloomApi.getWorkspace()
+      const created = await api.createFile(targetPath, content)
+      const nextState = await api.getWorkspace()
       applyWorkspaceState(nextState)
       activeFilePathRef.current = created.path
       activeFileHashRef.current = created.hash
@@ -510,18 +511,18 @@ export function useWorkspace(): WorkspaceController {
       setActiveFile(created)
       recordFileActivated(created.path)
     },
-    [applyWorkspaceState, recordFileActivated]
+    [api, applyWorkspaceState, recordFileActivated]
   )
 
   const createFolder = useCallback(
     async (folderPath: string): Promise<void> => {
       const normalized = folderPath.trim().replace(/^\/+/, "").replace(/\/+$/, "")
       setError(null)
-      await loreloomApi.createFolder(normalized)
-      const nextState = await loreloomApi.getWorkspace()
+      await api.createFolder(normalized)
+      const nextState = await api.getWorkspace()
       applyWorkspaceState(nextState)
     },
-    [applyWorkspaceState]
+    [api, applyWorkspaceState]
   )
 
   const remapTabsAfterMove = useCallback(
@@ -553,9 +554,9 @@ export function useWorkspace(): WorkspaceController {
 
       setError(null)
       try {
-        await loreloomApi.moveEntry(oldPath, nextPath)
+        await api.moveEntry(oldPath, nextPath)
         remapTabsAfterMove(oldPath, nextPath)
-        const nextState = await loreloomApi.getWorkspace()
+        const nextState = await api.getWorkspace()
         applyWorkspaceState(nextState)
 
         const currentActive = activeFilePathRef.current
@@ -571,7 +572,7 @@ export function useWorkspace(): WorkspaceController {
         throw new Error(message, { cause: renameError })
       }
     },
-    [applyWorkspaceState, loadFile, remapTabsAfterMove, tree]
+    [api, applyWorkspaceState, loadFile, remapTabsAfterMove, tree]
   )
 
   const moveEntry = useCallback(
@@ -584,9 +585,9 @@ export function useWorkspace(): WorkspaceController {
 
       setError(null)
       try {
-        await loreloomApi.moveEntry(fromPath, toPath)
+        await api.moveEntry(fromPath, toPath)
         remapTabsAfterMove(fromPath, toPath)
-        const nextState = await loreloomApi.getWorkspace()
+        const nextState = await api.getWorkspace()
         applyWorkspaceState(nextState)
 
         const currentActive = activeFilePathRef.current
@@ -602,14 +603,14 @@ export function useWorkspace(): WorkspaceController {
         throw new Error(message, { cause: moveError })
       }
     },
-    [applyWorkspaceState, loadFile, remapTabsAfterMove]
+    [api, applyWorkspaceState, loadFile, remapTabsAfterMove]
   )
 
   const deleteEntry = useCallback(
     async (entryPath: string): Promise<void> => {
       setError(null)
       try {
-        await loreloomApi.deleteEntry(entryPath)
+        await api.deleteEntry(entryPath)
 
         const prevTabs = openTabsRef.current
         const nextTabs = prevTabs.filter(tab => !isEntryOrDescendant(tab, entryPath))
@@ -617,7 +618,7 @@ export function useWorkspace(): WorkspaceController {
         commitRecentFiles(recentFilePathsRef.current.filter(item => !isEntryOrDescendant(item, entryPath)))
 
         const currentActive = activeFilePathRef.current
-        const nextState = await loreloomApi.getWorkspace()
+        const nextState = await api.getWorkspace()
         applyWorkspaceState(nextState)
 
         if (currentActive && isEntryOrDescendant(currentActive, entryPath)) {
@@ -642,7 +643,7 @@ export function useWorkspace(): WorkspaceController {
         throw new Error(message, { cause: deleteError })
       }
     },
-    [applyWorkspaceState, commitOpenTabs, commitRecentFiles, loadFile]
+    [api, applyWorkspaceState, commitOpenTabs, commitRecentFiles, loadFile]
   )
 
   const handleWorkspaceChanged = useCallback(

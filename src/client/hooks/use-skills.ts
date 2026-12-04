@@ -6,7 +6,7 @@ import type {
   SseSkillsUpdatedPayload,
 } from "@shared/api-contracts"
 import type { DiscoveredSkill, RemoteSkillResult } from "@shared/domain-types"
-import { loreloomApi } from "@/lib/api"
+import { useLoreloomApi } from "@/lib/api-context"
 
 export interface UseSkillsOptions {
   workspacePath?: string | null
@@ -39,6 +39,7 @@ export interface SkillsController {
  * exclusively through `LoreloomApiClient`, staying synchronized via `skills:updated` SSE frames.
  */
 export function useSkills(options: UseSkillsOptions): SkillsController {
+  const api = useLoreloomApi()
   const workspaceKey = options.workspacePath ?? "__global__"
   const enabledSkillIds = options.enabledSkillIds
 
@@ -62,7 +63,7 @@ export function useSkills(options: UseSkillsOptions): SkillsController {
     setIsRefreshing(true)
     setError(null)
     try {
-      const response = await loreloomApi.listSkills()
+      const response = await api.listSkills()
       setRawSkills(response.skills)
       setManagedSkillsDir(response.managedSkillsDir)
     } catch (loadError) {
@@ -70,14 +71,14 @@ export function useSkills(options: UseSkillsOptions): SkillsController {
     } finally {
       setIsRefreshing(false)
     }
-  }, [])
+  }, [api])
 
   // Reload discovered skills on mount and whenever the active workspace changes.
   useEffect(() => {
     const controller = new AbortController()
     const targetWorkspaceKey = workspaceKey
 
-    void loreloomApi
+    void api
       .listSkills(controller.signal)
       .then(response => {
         if (controller.signal.aborted) {
@@ -99,7 +100,7 @@ export function useSkills(options: UseSkillsOptions): SkillsController {
     return () => {
       controller.abort()
     }
-  }, [workspaceKey])
+  }, [api, workspaceKey])
 
   const isLoading = isRefreshing || loadedWorkspaceKey !== workspaceKey
 
@@ -119,74 +120,83 @@ export function useSkills(options: UseSkillsOptions): SkillsController {
     }))
   }, [enabledSkillIds, rawSkills])
 
-  const searchSkills = useCallback(async (rawQuery: string): Promise<void> => {
-    const trimmed = rawQuery.trim()
-    setSearchQuery(rawQuery)
-    setSearchError(null)
+  const searchSkills = useCallback(
+    async (rawQuery: string): Promise<void> => {
+      const trimmed = rawQuery.trim()
+      setSearchQuery(rawQuery)
+      setSearchError(null)
 
-    searchAbortRef.current?.abort()
-    if (!trimmed) {
-      setSearchResults([])
-      setIsSearching(false)
-      return
-    }
-
-    const controller = new AbortController()
-    searchAbortRef.current = controller
-    setIsSearching(true)
-
-    try {
-      const response = await loreloomApi.searchRemoteSkills(trimmed, controller.signal)
-      if (controller.signal.aborted) {
-        return
-      }
-      setSearchResults(response.results)
-    } catch (error_) {
-      if (controller.signal.aborted) {
-        return
-      }
-      setSearchError(error_ instanceof Error ? error_.message : "Failed to search skills.sh")
-      setSearchResults([])
-    } finally {
-      if (!controller.signal.aborted) {
+      searchAbortRef.current?.abort()
+      if (!trimmed) {
+        setSearchResults([])
         setIsSearching(false)
+        return
       }
-    }
-  }, [])
 
-  const installSkill = useCallback(async (packageRef: string, enable = true): Promise<InstallSkillResponse | null> => {
-    setInstallingRef(packageRef)
-    setError(null)
-    try {
-      const response = await loreloomApi.installSkill({ packageRef, enable })
-      setRawSkills(response.skills)
-      return response
-    } catch (installError) {
-      setError(installError instanceof Error ? installError.message : `Failed to install ${packageRef}`)
-      return null
-    } finally {
-      setInstallingRef(null)
-    }
-  }, [])
+      const controller = new AbortController()
+      searchAbortRef.current = controller
+      setIsSearching(true)
 
-  const removeSkill = useCallback(async (skillId: string): Promise<RemoveSkillResponse | null> => {
-    setRemovingId(skillId)
-    setError(null)
-    try {
-      const response = await loreloomApi.removeSkill(skillId)
-      setRawSkills(response.skills)
-      return response
-    } catch (removeError) {
-      setError(removeError instanceof Error ? removeError.message : "Failed to remove skill")
-      return null
-    } finally {
-      setRemovingId(null)
-    }
-  }, [])
+      try {
+        const response = await api.searchRemoteSkills(trimmed, controller.signal)
+        if (controller.signal.aborted) {
+          return
+        }
+        setSearchResults(response.results)
+      } catch (error_) {
+        if (controller.signal.aborted) {
+          return
+        }
+        setSearchError(error_ instanceof Error ? error_.message : "Failed to search skills.sh")
+        setSearchResults([])
+      } finally {
+        if (!controller.signal.aborted) {
+          setIsSearching(false)
+        }
+      }
+    },
+    [api]
+  )
+
+  const installSkill = useCallback(
+    async (packageRef: string, enable = true): Promise<InstallSkillResponse | null> => {
+      setInstallingRef(packageRef)
+      setError(null)
+      try {
+        const response = await api.installSkill({ packageRef, enable })
+        setRawSkills(response.skills)
+        return response
+      } catch (installError) {
+        setError(installError instanceof Error ? installError.message : `Failed to install ${packageRef}`)
+        return null
+      } finally {
+        setInstallingRef(null)
+      }
+    },
+    [api]
+  )
+
+  const removeSkill = useCallback(
+    async (skillId: string): Promise<RemoveSkillResponse | null> => {
+      setRemovingId(skillId)
+      setError(null)
+      try {
+        const response = await api.removeSkill(skillId)
+        setRawSkills(response.skills)
+        return response
+      } catch (removeError) {
+        setError(removeError instanceof Error ? removeError.message : "Failed to remove skill")
+        return null
+      } finally {
+        setRemovingId(null)
+      }
+    },
+    [api]
+  )
 
   const readSkillContent = useCallback(
-    async (skillId: string): Promise<SkillContentResponse> => loreloomApi.readSkillContent(skillId),
-    []
+    async (skillId: string): Promise<SkillContentResponse> => api.readSkillContent(skillId),
+    [api]
   )
 
   const handleSkillsUpdated = useCallback((payload: SseSkillsUpdatedPayload): void => {

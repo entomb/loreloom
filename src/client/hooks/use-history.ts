@@ -7,7 +7,7 @@ import type {
   SseHistoryUpdatedPayload,
 } from "@shared/api-contracts"
 import type { HistoryEntry } from "@shared/domain-types"
-import { loreloomApi } from "@/lib/api"
+import { useLoreloomApi } from "@/lib/api-context"
 
 export interface UseHistoryOptions {
   activeFilePath: string | null
@@ -41,6 +41,7 @@ export interface HistoryController {
  * manual checkpoints, non-destructive revision restores, and live SSE refreshes.
  */
 export function useHistory({ activeFilePath, isOpen, onRestored }: UseHistoryOptions): HistoryController {
+  const api = useLoreloomApi()
   const [loadedPath, setLoadedPath] = useState<string | null>(null)
   const [entries, setEntries] = useState<HistoryEntry[]>([])
   const [selectedSha, setSelectedSha] = useState<string | null>(null)
@@ -70,7 +71,7 @@ export function useHistory({ activeFilePath, isOpen, onRestored }: UseHistoryOpt
       const seq = ++listSeqRef.current
       setIsRefreshingList(true)
       try {
-        const response = await loreloomApi.listHistory(filePath, 50, options.signal)
+        const response = await api.listHistory(filePath, 50, options.signal)
         if (options.signal?.aborted || seq !== listSeqRef.current) {
           return
         }
@@ -98,7 +99,7 @@ export function useHistory({ activeFilePath, isOpen, onRestored }: UseHistoryOpt
         }
       }
     },
-    []
+    [api]
   )
 
   // Fetch timeline whenever the drawer opens or the active file switches; derive empty/loading state during render.
@@ -109,7 +110,7 @@ export function useHistory({ activeFilePath, isOpen, onRestored }: UseHistoryOpt
     const controller = new AbortController()
     const seq = ++listSeqRef.current
 
-    void loreloomApi
+    void api
       .listHistory(activeFilePath, 50, controller.signal)
       .then(response => {
         if (controller.signal.aborted || seq !== listSeqRef.current) {
@@ -136,7 +137,7 @@ export function useHistory({ activeFilePath, isOpen, onRestored }: UseHistoryOpt
     return () => {
       controller.abort()
     }
-  }, [activeFilePath, isOpen])
+  }, [activeFilePath, api, isOpen])
 
   const visibleEntries = activeFilePath && loadedPath === activeFilePath ? entries : []
   const visibleSelectedSha =
@@ -155,7 +156,7 @@ export function useHistory({ activeFilePath, isOpen, onRestored }: UseHistoryOpt
     const controller = new AbortController()
     const seq = ++diffSeqRef.current
 
-    void loreloomApi
+    void api
       .getHistoryDiff({ path: activeFilePath, sha: visibleSelectedSha, against }, controller.signal)
       .then(response => {
         if (controller.signal.aborted || seq !== diffSeqRef.current) {
@@ -177,7 +178,7 @@ export function useHistory({ activeFilePath, isOpen, onRestored }: UseHistoryOpt
     return () => {
       controller.abort()
     }
-  }, [activeFilePath, against, expectedDiffKey, isOpen, visibleSelectedSha])
+  }, [activeFilePath, against, api, expectedDiffKey, isOpen, visibleSelectedSha])
 
   const refreshHistory = useCallback(async (): Promise<void> => {
     const currentPath = activeFilePathRef.current
@@ -198,7 +199,7 @@ export function useHistory({ activeFilePath, isOpen, onRestored }: UseHistoryOpt
       setError(null)
       setStatusMessage(null)
       try {
-        const result = await loreloomApi.createHistoryCheckpoint({
+        const result = await api.createHistoryCheckpoint({
           path: currentPath,
           ...(message && message.trim().length > 0 ? { message: message.trim() } : {}),
         })
@@ -222,7 +223,7 @@ export function useHistory({ activeFilePath, isOpen, onRestored }: UseHistoryOpt
         setIsCreatingCheckpoint(false)
       }
     },
-    [fetchHistoryList]
+    [api, fetchHistoryList]
   )
 
   const restoreRevision = useCallback(
@@ -236,7 +237,7 @@ export function useHistory({ activeFilePath, isOpen, onRestored }: UseHistoryOpt
       setError(null)
       setStatusMessage(null)
       try {
-        const result = await loreloomApi.restoreHistoryRevision({
+        const result = await api.restoreHistoryRevision({
           path: currentPath,
           sha,
         })
@@ -263,7 +264,7 @@ export function useHistory({ activeFilePath, isOpen, onRestored }: UseHistoryOpt
         setIsRestoring(false)
       }
     },
-    [fetchHistoryList]
+    [api, fetchHistoryList]
   )
 
   const handleHistoryUpdated = useCallback(

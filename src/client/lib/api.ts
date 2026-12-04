@@ -46,6 +46,8 @@ import type {
   SseAgentToolPayload,
   SseArticleUpdatedPayload,
   SseConnectedPayload,
+  SseEventMap,
+  SseEventName,
   SseHeartbeatPayload,
   SseHistoryUpdatedPayload,
   SseProposalCreatedPayload,
@@ -80,6 +82,22 @@ export interface WriteFileApiOptions {
   saveSource?: "manual" | "autosave"
 }
 
+export type SseEventListener = (event: Event) => void
+
+/** Minimal EventSource surface required by Loreloom SSE consumers and test doubles. */
+export interface EventSourceLike {
+  addEventListener: (type: string, listener: SseEventListener) => void
+  removeEventListener: (type: string, listener: SseEventListener) => void
+  close: () => void
+}
+
+/** Injectable transport dependencies for `LoreloomApiClient`. */
+export interface LoreloomApiClientOptions {
+  baseUrl?: string
+  fetchImpl?: typeof fetch
+  createEventSource?: (url: string) => EventSourceLike
+}
+
 export interface EventSubscriptionHandlers {
   onConnected?: (payload: SseConnectedPayload) => void
   onHeartbeat?: (payload: SseHeartbeatPayload) => void
@@ -97,16 +115,124 @@ export interface EventSubscriptionHandlers {
   onError?: (error: Event) => void
 }
 
+/** Canonical list of typed SSE event names emitted by GET /api/events. */
+export const SSE_EVENT_NAMES = [
+  "connected",
+  "heartbeat",
+  "workspace:changed",
+  "article:updated",
+  "history:updated",
+  "settings:updated",
+  "skills:updated",
+  "agent:delta",
+  "agent:tool",
+  "agent:status",
+  "agent:message",
+  "proposal:created",
+  "proposal:updated",
+] as const satisfies readonly SseEventName[]
+
+const SSE_HANDLER_KEY_BY_EVENT: Record<SseEventName, keyof Omit<EventSubscriptionHandlers, "onError">> = {
+  connected: "onConnected",
+  heartbeat: "onHeartbeat",
+  "workspace:changed": "onWorkspaceChanged",
+  "article:updated": "onArticleUpdated",
+  "history:updated": "onHistoryUpdated",
+  "settings:updated": "onSettingsUpdated",
+  "skills:updated": "onSkillsUpdated",
+  "agent:delta": "onAgentDelta",
+  "agent:tool": "onAgentTool",
+  "agent:status": "onAgentStatus",
+  "agent:message": "onAgentMessage",
+  "proposal:created": "onProposalCreated",
+  "proposal:updated": "onProposalUpdated",
+}
+
+/** Parses a JSON-encoded SSE `MessageEvent`, logging and discarding malformed frames. */
+export function parseSsePayload<T>(eventName: string, event: Event): { ok: true; payload: T } | { ok: false } {
+  try {
+    const data = (event as MessageEvent<string>).data
+    return { ok: true, payload: JSON.parse(data) as T }
+  } catch (error) {
+    console.warn(`Malformed SSE ${eventName} payload:`, error)
+    return { ok: false }
+  }
+}
+
+/** Public transport contract implemented by `LoreloomApiClient` and in-memory test fakes. */
+export interface LoreloomTransport {
+  getHealth: (signal?: AbortSignal) => Promise<HealthResponse>
+  checkForUpdates: (
+    options?: { force?: boolean; includePrereleases?: boolean; platform?: string; arch?: string },
+    signal?: AbortSignal
+  ) => Promise<UpdateCheckResponse>
+  browseDirectory: (dirPath?: string, signal?: AbortSignal) => Promise<DirectoryBrowseResponse>
+  getWorkspace: (signal?: AbortSignal) => Promise<WorkspaceStateResponse>
+  openWorkspace: (dirPath: string) => Promise<WorkspaceStateResponse>
+  readFile: (filePath: string, signal?: AbortSignal) => Promise<WorkspaceFileResponse>
+  searchWorkspace: (
+    query: string,
+    options?: { caseSensitive?: boolean; maxResults?: number },
+    signal?: AbortSignal
+  ) => Promise<WorkspaceSearchResponse>
+  writeFile: (filePath: string, content: string, options?: WriteFileApiOptions) => Promise<WorkspaceFileResponse>
+  getArticle: (filePath: string, signal?: AbortSignal) => Promise<ArticleSidecarResponse>
+  updateArticleContext: (request: UpdateArticleContextRequest) => Promise<ArticleSidecarResponse>
+  updateArticleBlueprint: (request: UpdateArticleBlueprintRequest) => Promise<ArticleSidecarResponse>
+  reorderDraft: (request: ReorderDraftRequest) => Promise<ReorderDraftResponse>
+  reconcileArticle: (request: ReconcileArticleRequest) => Promise<ArticleSidecarResponse>
+  createFile: (filePath: string, content?: string) => Promise<WorkspaceFileResponse>
+  createFolder: (folderPath: string) => Promise<CreateFolderResponse>
+  moveEntry: (from: string, to: string) => Promise<MoveEntryResponse>
+  deleteEntry: (entryPath: string) => Promise<DeleteEntryResponse>
+  listHistory: (filePath: string, limit?: number, signal?: AbortSignal) => Promise<HistoryListResponse>
+  createHistoryCheckpoint: (request: HistoryCheckpointRequest) => Promise<HistoryCheckpointResponse>
+  getHistoryDiff: (
+    request: { path: string; sha: string; against?: HistoryDiffAgainst },
+    signal?: AbortSignal
+  ) => Promise<HistoryDiffResponse>
+  restoreHistoryRevision: (request: HistoryRestoreRequest) => Promise<HistoryRestoreResponse>
+  getSettings: (signal?: AbortSignal) => Promise<SettingsResponse>
+  updateSettings: (request: UpdateSettingsRequest) => Promise<SettingsResponse>
+  resetSettings: (scope?: ResetSettingsRequest["scope"]) => Promise<SettingsResponse>
+  listSkills: (signal?: AbortSignal) => Promise<SkillsListResponse>
+  searchRemoteSkills: (query: string, signal?: AbortSignal) => Promise<SkillsSearchResponse>
+  installSkill: (request: InstallSkillRequest) => Promise<InstallSkillResponse>
+  removeSkill: (skillId: string) => Promise<RemoveSkillResponse>
+  readSkillContent: (skillId: string, signal?: AbortSignal) => Promise<SkillContentResponse>
+  getAgentStatus: (options?: { refresh?: boolean }, signal?: AbortSignal) => Promise<AgentStatusResponse>
+  reconnectAgent: () => Promise<AgentStatusResponse>
+  getAgentChat: (filePath: string, signal?: AbortSignal) => Promise<AgentChatResponse>
+  sendAgentMessage: (request: SendChatRequest) => Promise<SendChatResponse>
+  cancelAgentTurn: (filePath: string) => Promise<CancelChatResponse>
+  resetAgentChat: (filePath: string) => Promise<ResetChatResponse>
+  listProposals: (
+    filePath: string,
+    status?: EditProposal["status"],
+    signal?: AbortSignal
+  ) => Promise<ProposalListResponse>
+  acceptProposal: (proposalId: string) => Promise<AcceptProposalResponse>
+  rejectProposal: (proposalId: string) => Promise<RejectProposalResponse>
+  openEventStream: () => EventSourceLike
+  subscribeEvents: (handlers: EventSubscriptionHandlers) => () => void
+}
+
 /**
  * Sole transport boundary between the React client and the local Loreloom backend.
- * Keeping all HTTP and SSE calls inside this class allows swapping to Electron IPC later
- * without changing UI components or hooks.
+ * Keeping all HTTP and SSE calls inside this class allows swapping to Electron IPC
+ * or injected test transports without changing UI components or hooks.
  */
-export class LoreloomApiClient {
+export class LoreloomApiClient implements LoreloomTransport {
   private readonly baseUrl: string
+  private readonly fetchImpl: typeof fetch
+  private readonly createEventSource: (url: string) => EventSourceLike
 
-  constructor(baseUrl = "") {
-    this.baseUrl = baseUrl.replace(/\/$/, "")
+  constructor(options: string | LoreloomApiClientOptions = {}) {
+    const resolved = typeof options === "string" ? { baseUrl: options } : options
+    this.baseUrl = (resolved.baseUrl ?? "").replace(/\/$/, "")
+    // Wrap global fetch lazily to avoid browser `Illegal invocation` on unbound references.
+    this.fetchImpl = resolved.fetchImpl ?? ((input, init) => fetch(input, init))
+    this.createEventSource = resolved.createEventSource ?? (url => new EventSource(url))
   }
 
   /** Fetches backend health diagnostics from GET /api/health. */
@@ -456,161 +582,40 @@ export class LoreloomApiClient {
     })
   }
 
+  /** Opens a raw SSE EventSource connection to GET /api/events. */
+  openEventStream(): EventSourceLike {
+    return this.createEventSource(`${this.baseUrl}/api/events`)
+  }
+
   /** Opens an EventSource connection to GET /api/events and returns a cleanup callback. */
   subscribeEvents(handlers: EventSubscriptionHandlers): () => void {
-    const source = new EventSource(`${this.baseUrl}/api/events`)
+    const source = this.openEventStream()
+    const registered: Array<{ eventName: string; listener: SseEventListener }> = []
 
-    const handleConnected = (event: MessageEvent<string>): void => {
-      try {
-        const payload = JSON.parse(event.data) as SseConnectedPayload
-        handlers.onConnected?.(payload)
-      } catch (error) {
-        console.warn("Malformed SSE connected payload:", error)
+    for (const eventName of SSE_EVENT_NAMES) {
+      const handlerKey = SSE_HANDLER_KEY_BY_EVENT[eventName]
+      const listener: SseEventListener = event => {
+        const parsed = parseSsePayload<SseEventMap[typeof eventName]>(eventName, event)
+        if (!parsed.ok) {
+          return
+        }
+        const handler = handlers[handlerKey] as ((value: SseEventMap[typeof eventName]) => void) | undefined
+        handler?.(parsed.payload)
       }
+      source.addEventListener(eventName, listener)
+      registered.push({ eventName, listener })
     }
 
-    const handleHeartbeat = (event: MessageEvent<string>): void => {
-      try {
-        const payload = JSON.parse(event.data) as SseHeartbeatPayload
-        handlers.onHeartbeat?.(payload)
-      } catch (error) {
-        console.warn("Malformed SSE heartbeat payload:", error)
-      }
-    }
-
-    const handleWorkspaceChanged = (event: MessageEvent<string>): void => {
-      try {
-        const payload = JSON.parse(event.data) as SseWorkspaceChangedPayload
-        handlers.onWorkspaceChanged?.(payload)
-      } catch (error) {
-        console.warn("Malformed SSE workspace:changed payload:", error)
-      }
-    }
-
-    const handleArticleUpdated = (event: MessageEvent<string>): void => {
-      try {
-        const payload = JSON.parse(event.data) as SseArticleUpdatedPayload
-        handlers.onArticleUpdated?.(payload)
-      } catch (error) {
-        console.warn("Malformed SSE article:updated payload:", error)
-      }
-    }
-
-    const handleHistoryUpdated = (event: MessageEvent<string>): void => {
-      try {
-        const payload = JSON.parse(event.data) as SseHistoryUpdatedPayload
-        handlers.onHistoryUpdated?.(payload)
-      } catch (error) {
-        console.warn("Malformed SSE history:updated payload:", error)
-      }
-    }
-
-    const handleSettingsUpdated = (event: MessageEvent<string>): void => {
-      try {
-        const payload = JSON.parse(event.data) as SseSettingsUpdatedPayload
-        handlers.onSettingsUpdated?.(payload)
-      } catch (error) {
-        console.warn("Malformed SSE settings:updated payload:", error)
-      }
-    }
-
-    const handleSkillsUpdated = (event: MessageEvent<string>): void => {
-      try {
-        const payload = JSON.parse(event.data) as SseSkillsUpdatedPayload
-        handlers.onSkillsUpdated?.(payload)
-      } catch (error) {
-        console.warn("Malformed SSE skills:updated payload:", error)
-      }
-    }
-
-    const handleAgentDelta = (event: MessageEvent<string>): void => {
-      try {
-        const payload = JSON.parse(event.data) as SseAgentDeltaPayload
-        handlers.onAgentDelta?.(payload)
-      } catch (error) {
-        console.warn("Malformed SSE agent:delta payload:", error)
-      }
-    }
-
-    const handleAgentTool = (event: MessageEvent<string>): void => {
-      try {
-        const payload = JSON.parse(event.data) as SseAgentToolPayload
-        handlers.onAgentTool?.(payload)
-      } catch (error) {
-        console.warn("Malformed SSE agent:tool payload:", error)
-      }
-    }
-
-    const handleAgentStatus = (event: MessageEvent<string>): void => {
-      try {
-        const payload = JSON.parse(event.data) as SseAgentStatusPayload
-        handlers.onAgentStatus?.(payload)
-      } catch (error) {
-        console.warn("Malformed SSE agent:status payload:", error)
-      }
-    }
-
-    const handleAgentMessage = (event: MessageEvent<string>): void => {
-      try {
-        const payload = JSON.parse(event.data) as SseAgentMessagePayload
-        handlers.onAgentMessage?.(payload)
-      } catch (error) {
-        console.warn("Malformed SSE agent:message payload:", error)
-      }
-    }
-
-    const handleProposalCreated = (event: MessageEvent<string>): void => {
-      try {
-        const payload = JSON.parse(event.data) as SseProposalCreatedPayload
-        handlers.onProposalCreated?.(payload)
-      } catch (error) {
-        console.warn("Malformed SSE proposal:created payload:", error)
-      }
-    }
-
-    const handleProposalUpdated = (event: MessageEvent<string>): void => {
-      try {
-        const payload = JSON.parse(event.data) as SseProposalUpdatedPayload
-        handlers.onProposalUpdated?.(payload)
-      } catch (error) {
-        console.warn("Malformed SSE proposal:updated payload:", error)
-      }
-    }
-
-    const handleError = (error: Event): void => {
+    const handleError: SseEventListener = error => {
       handlers.onError?.(error)
     }
-
-    source.addEventListener("connected", handleConnected)
-    source.addEventListener("heartbeat", handleHeartbeat)
-    source.addEventListener("workspace:changed", handleWorkspaceChanged)
-    source.addEventListener("article:updated", handleArticleUpdated)
-    source.addEventListener("history:updated", handleHistoryUpdated)
-    source.addEventListener("settings:updated", handleSettingsUpdated)
-    source.addEventListener("skills:updated", handleSkillsUpdated)
-    source.addEventListener("agent:delta", handleAgentDelta)
-    source.addEventListener("agent:tool", handleAgentTool)
-    source.addEventListener("agent:status", handleAgentStatus)
-    source.addEventListener("agent:message", handleAgentMessage)
-    source.addEventListener("proposal:created", handleProposalCreated)
-    source.addEventListener("proposal:updated", handleProposalUpdated)
     source.addEventListener("error", handleError)
+    registered.push({ eventName: "error", listener: handleError })
 
     return () => {
-      source.removeEventListener("connected", handleConnected)
-      source.removeEventListener("heartbeat", handleHeartbeat)
-      source.removeEventListener("workspace:changed", handleWorkspaceChanged)
-      source.removeEventListener("article:updated", handleArticleUpdated)
-      source.removeEventListener("history:updated", handleHistoryUpdated)
-      source.removeEventListener("settings:updated", handleSettingsUpdated)
-      source.removeEventListener("skills:updated", handleSkillsUpdated)
-      source.removeEventListener("agent:delta", handleAgentDelta)
-      source.removeEventListener("agent:tool", handleAgentTool)
-      source.removeEventListener("agent:status", handleAgentStatus)
-      source.removeEventListener("agent:message", handleAgentMessage)
-      source.removeEventListener("proposal:created", handleProposalCreated)
-      source.removeEventListener("proposal:updated", handleProposalUpdated)
-      source.removeEventListener("error", handleError)
+      for (const { eventName, listener } of registered) {
+        source.removeEventListener(eventName, listener)
+      }
       source.close()
     }
   }
@@ -624,7 +629,8 @@ export class LoreloomApiClient {
       headers["Content-Type"] = "application/json"
     }
 
-    const response = await fetch(`${this.baseUrl}${endpoint}`, {
+    const fetchFn = this.fetchImpl
+    const response = await fetchFn(`${this.baseUrl}${endpoint}`, {
       ...init,
       headers: {
         ...headers,
@@ -633,17 +639,32 @@ export class LoreloomApiClient {
     })
 
     if (!response.ok) {
-      const errorBody = (await response.json().catch(() => null)) as ApiErrorResponse | FileConflictResponse | null
+      const errorBody = (await response.json().catch(() => null)) as unknown
       if (
         response.status === 409 &&
+        typeof errorBody === "object" &&
         errorBody !== null &&
         "code" in errorBody &&
-        errorBody.code === "FILE_CONFLICT" &&
-        errorBody.latestFile
+        (errorBody as FileConflictResponse).code === "FILE_CONFLICT" &&
+        "latestFile" in errorBody &&
+        (errorBody as FileConflictResponse).latestFile
       ) {
-        throw new FileConflictApiError(errorBody.error, errorBody.latestFile)
+        const conflict = errorBody as FileConflictResponse
+        throw new FileConflictApiError(conflict.error, conflict.latestFile)
       }
-      throw new Error(errorBody?.error ?? `Request failed (${response.status})`)
+      const errorMessage =
+        typeof errorBody === "object" &&
+        errorBody !== null &&
+        "error" in errorBody &&
+        typeof (errorBody as ApiErrorResponse).error === "string" &&
+        (errorBody as ApiErrorResponse).error.length > 0
+          ? (errorBody as ApiErrorResponse).error
+          : `Request failed (${response.status})`
+      throw new Error(errorMessage)
+    }
+
+    if (response.status === 204) {
+      return undefined as T
     }
 
     return (await response.json()) as T

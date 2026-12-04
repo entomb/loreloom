@@ -12,7 +12,7 @@ import type {
   SseProposalUpdatedPayload,
 } from "@shared/api-contracts"
 import type { AgentModelRef, ChatMessage, ChatTarget, ChatUserAction, EditProposal } from "@shared/domain-types"
-import { loreloomApi } from "@/lib/api"
+import { useLoreloomApi } from "@/lib/api-context"
 
 const SELECTED_MODEL_STORAGE_KEY = "loreloom:selected-agent-model"
 const DEFAULT_TARGET: ChatTarget = { kind: "article" }
@@ -101,6 +101,7 @@ export interface AgentChatController {
   setTarget: (target: ChatTarget) => void
   resetTarget: () => void
   refreshStatus: () => Promise<void>
+  refreshChat: () => Promise<void>
   reconnectAgent: () => Promise<AgentStatusResponse>
   sendMessage: (message: string, options?: SendChatMessageOptions) => Promise<void>
   cancelTurn: () => Promise<void>
@@ -123,6 +124,7 @@ export interface AgentChatController {
  * active turn cancellation, pending proposals with accept/reject actions, and live SSE streaming updates.
  */
 export function useAgentChat(activeFilePath: string | null, options: UseAgentChatOptions = {}): AgentChatController {
+  const api = useLoreloomApi()
   const [agentStatus, setAgentStatus] = useState<AgentStatusResponse | null>(null)
   const [isLoadingStatus, setIsLoadingStatus] = useState(true)
   const [isReconnecting, setIsReconnecting] = useState(false)
@@ -155,43 +157,46 @@ export function useAgentChat(activeFilePath: string | null, options: UseAgentCha
     onProposalCreatedRef.current = options.onProposalCreated
   }, [options.onProposalAccepted, options.onProposalCreated])
 
-  const loadStatus = useCallback(async (refresh = false, signal?: AbortSignal): Promise<void> => {
-    setIsLoadingStatus(true)
-    try {
-      const status = await loreloomApi.getAgentStatus({ refresh }, signal)
-      if (signal?.aborted) {
-        return
+  const loadStatus = useCallback(
+    async (refresh = false, signal?: AbortSignal): Promise<void> => {
+      setIsLoadingStatus(true)
+      try {
+        const status = await api.getAgentStatus({ refresh }, signal)
+        if (signal?.aborted) {
+          return
+        }
+        setAgentStatus(status)
+      } catch (loadError) {
+        if (signal?.aborted) {
+          return
+        }
+        setAgentStatus({
+          state: "error",
+          reason: loadError instanceof Error ? loadError.message : "Unable to query OpenCode status.",
+          setupInstructions:
+            "Ensure Loreloom server is running and OpenCode is installed (`curl -fsSL https://opencode.ai/install | bash`).",
+          binaryPath: null,
+          serverUrl: null,
+          runtimeVersion: null,
+          mcpStatus: "unavailable",
+          mcpToolCount: 6,
+          providers: [],
+          models: [],
+          defaultModel: null,
+          activeTurnPaths: [],
+        })
+      } finally {
+        if (!signal?.aborted) {
+          setIsLoadingStatus(false)
+        }
       }
-      setAgentStatus(status)
-    } catch (loadError) {
-      if (signal?.aborted) {
-        return
-      }
-      setAgentStatus({
-        state: "error",
-        reason: loadError instanceof Error ? loadError.message : "Unable to query OpenCode status.",
-        setupInstructions:
-          "Ensure Loreloom server is running and OpenCode is installed (`curl -fsSL https://opencode.ai/install | bash`).",
-        binaryPath: null,
-        serverUrl: null,
-        runtimeVersion: null,
-        mcpStatus: "unavailable",
-        mcpToolCount: 6,
-        providers: [],
-        models: [],
-        defaultModel: null,
-        activeTurnPaths: [],
-      })
-    } finally {
-      if (!signal?.aborted) {
-        setIsLoadingStatus(false)
-      }
-    }
-  }, [])
+    },
+    [api]
+  )
 
   useEffect(() => {
     const controller = new AbortController()
-    void loreloomApi
+    void api
       .getAgentStatus({ refresh: false }, controller.signal)
       .then(status => {
         if (!controller.signal.aborted) {
@@ -225,7 +230,7 @@ export function useAgentChat(activeFilePath: string | null, options: UseAgentCha
     return () => {
       controller.abort()
     }
-  }, [])
+  }, [api])
 
   useEffect(() => {
     if (!activeFilePath) {
@@ -235,7 +240,7 @@ export function useAgentChat(activeFilePath: string | null, options: UseAgentCha
     const controller = new AbortController()
     const seq = ++chatSeqRef.current
 
-    void loreloomApi
+    void api
       .getAgentChat(activeFilePath, controller.signal)
       .then(chat => {
         if (controller.signal.aborted || seq !== chatSeqRef.current) {
@@ -257,7 +262,7 @@ export function useAgentChat(activeFilePath: string | null, options: UseAgentCha
     return () => {
       controller.abort()
     }
-  }, [activeFilePath])
+  }, [activeFilePath, api])
 
   const disabledProviderSet = useMemo(
     () => new Set((options.disabledProviders ?? []).map(id => id.trim().toLowerCase()).filter(Boolean)),
@@ -327,10 +332,33 @@ export function useAgentChat(activeFilePath: string | null, options: UseAgentCha
     await loadStatus(true)
   }, [loadStatus])
 
+  const refreshChat = useCallback(async (): Promise<void> => {
+    const currentPath = activeFilePathRef.current
+    if (!currentPath) {
+      return
+    }
+    const seq = ++chatSeqRef.current
+    try {
+      const chat = await api.getAgentChat(currentPath)
+      if (seq !== chatSeqRef.current || activeFilePathRef.current !== currentPath) {
+        return
+      }
+      setLoadedChat(chat)
+      setLoadedPath(currentPath)
+      setError(null)
+      setProposalError(null)
+    } catch (loadError) {
+      if (seq !== chatSeqRef.current || activeFilePathRef.current !== currentPath) {
+        return
+      }
+      setError(loadError instanceof Error ? loadError.message : "Failed to load article chat")
+    }
+  }, [api])
+
   const reconnectAgent = useCallback(async (): Promise<AgentStatusResponse> => {
     setIsReconnecting(true)
     try {
-      const nextStatus = await loreloomApi.reconnectAgent()
+      const nextStatus = await api.reconnectAgent()
       setAgentStatus(nextStatus)
       return nextStatus
     } catch (reconnectError) {
@@ -354,7 +382,7 @@ export function useAgentChat(activeFilePath: string | null, options: UseAgentCha
     } finally {
       setIsReconnecting(false)
     }
-  }, [])
+  }, [api])
 
   const sendMessage = useCallback(
     async (rawText: string, sendOptions: SendChatMessageOptions = {}): Promise<void> => {
@@ -375,7 +403,7 @@ export function useAgentChat(activeFilePath: string | null, options: UseAgentCha
       setIsSending(true)
       setError(null)
       try {
-        const response = await loreloomApi.sendAgentMessage({
+        const response = await api.sendAgentMessage({
           path: currentPath,
           message: trimmed,
           ...(selectedModel ? { model: selectedModel } : {}),
@@ -434,57 +462,63 @@ export function useAgentChat(activeFilePath: string | null, options: UseAgentCha
         setIsSending(false)
       }
     },
-    [selectedModel, target]
+    [api, selectedModel, target]
   )
 
-  const acceptProposal = useCallback(async (proposalId: string): Promise<AcceptProposalResponse> => {
-    setProcessingProposalId(proposalId)
-    setProposalError(null)
-    try {
-      const response = await loreloomApi.acceptProposal(proposalId)
-      setLoadedChat(previous => {
-        if (!previous) {
-          return previous
-        }
-        return {
-          ...previous,
-          proposals: upsertProposal(previous.proposals, response.proposal),
-        }
-      })
-      onProposalAcceptedRef.current?.(response)
-      return response
-    } catch (acceptError) {
-      const msg = acceptError instanceof Error ? acceptError.message : "Failed to accept edit proposal"
-      setProposalError(msg)
-      throw new Error(msg, { cause: acceptError })
-    } finally {
-      setProcessingProposalId(current => (current === proposalId ? null : current))
-    }
-  }, [])
+  const acceptProposal = useCallback(
+    async (proposalId: string): Promise<AcceptProposalResponse> => {
+      setProcessingProposalId(proposalId)
+      setProposalError(null)
+      try {
+        const response = await api.acceptProposal(proposalId)
+        setLoadedChat(previous => {
+          if (!previous) {
+            return previous
+          }
+          return {
+            ...previous,
+            proposals: upsertProposal(previous.proposals, response.proposal),
+          }
+        })
+        onProposalAcceptedRef.current?.(response)
+        return response
+      } catch (acceptError) {
+        const msg = acceptError instanceof Error ? acceptError.message : "Failed to accept edit proposal"
+        setProposalError(msg)
+        throw new Error(msg, { cause: acceptError })
+      } finally {
+        setProcessingProposalId(current => (current === proposalId ? null : current))
+      }
+    },
+    [api]
+  )
 
-  const rejectProposal = useCallback(async (proposalId: string): Promise<RejectProposalResponse> => {
-    setProcessingProposalId(proposalId)
-    setProposalError(null)
-    try {
-      const response = await loreloomApi.rejectProposal(proposalId)
-      setLoadedChat(previous => {
-        if (!previous) {
-          return previous
-        }
-        return {
-          ...previous,
-          proposals: upsertProposal(previous.proposals, response.proposal),
-        }
-      })
-      return response
-    } catch (rejectError) {
-      const msg = rejectError instanceof Error ? rejectError.message : "Failed to reject edit proposal"
-      setProposalError(msg)
-      throw new Error(msg, { cause: rejectError })
-    } finally {
-      setProcessingProposalId(current => (current === proposalId ? null : current))
-    }
-  }, [])
+  const rejectProposal = useCallback(
+    async (proposalId: string): Promise<RejectProposalResponse> => {
+      setProcessingProposalId(proposalId)
+      setProposalError(null)
+      try {
+        const response = await api.rejectProposal(proposalId)
+        setLoadedChat(previous => {
+          if (!previous) {
+            return previous
+          }
+          return {
+            ...previous,
+            proposals: upsertProposal(previous.proposals, response.proposal),
+          }
+        })
+        return response
+      } catch (rejectError) {
+        const msg = rejectError instanceof Error ? rejectError.message : "Failed to reject edit proposal"
+        setProposalError(msg)
+        throw new Error(msg, { cause: rejectError })
+      } finally {
+        setProcessingProposalId(current => (current === proposalId ? null : current))
+      }
+    },
+    [api]
+  )
 
   const cancelTurn = useCallback(async (): Promise<void> => {
     const currentPath = activeFilePathRef.current
@@ -493,13 +527,13 @@ export function useAgentChat(activeFilePath: string | null, options: UseAgentCha
     }
     setIsCancelling(true)
     try {
-      await loreloomApi.cancelAgentTurn(currentPath)
+      await api.cancelAgentTurn(currentPath)
     } catch (cancelError) {
       setError(cancelError instanceof Error ? cancelError.message : "Failed to cancel turn")
     } finally {
       setIsCancelling(false)
     }
-  }, [])
+  }, [api])
 
   const resetSession = useCallback(async (): Promise<void> => {
     const currentPath = activeFilePathRef.current
@@ -509,7 +543,7 @@ export function useAgentChat(activeFilePath: string | null, options: UseAgentCha
     setIsResetting(true)
     setError(null)
     try {
-      await loreloomApi.resetAgentChat(currentPath)
+      await api.resetAgentChat(currentPath)
       if (activeFilePathRef.current === currentPath) {
         setLoadedChat(previous => {
           if (!previous || previous.path !== currentPath) {
@@ -531,7 +565,7 @@ export function useAgentChat(activeFilePath: string | null, options: UseAgentCha
     } finally {
       setIsResetting(false)
     }
-  }, [])
+  }, [api])
 
   const clearError = useCallback((): void => {
     setError(null)
@@ -734,6 +768,7 @@ export function useAgentChat(activeFilePath: string | null, options: UseAgentCha
     setTarget,
     resetTarget,
     refreshStatus,
+    refreshChat,
     reconnectAgent,
     sendMessage,
     cancelTurn,

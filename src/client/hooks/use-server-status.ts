@@ -1,90 +1,32 @@
-import { useEffect, useRef, useState } from "react"
-import type {
-  HealthResponse,
-  SseAgentDeltaPayload,
-  SseAgentMessagePayload,
-  SseAgentStatusPayload,
-  SseAgentToolPayload,
-  SseArticleUpdatedPayload,
-  SseHistoryUpdatedPayload,
-  SseProposalCreatedPayload,
-  SseProposalUpdatedPayload,
-  SseSettingsUpdatedPayload,
-  SseSkillsUpdatedPayload,
-  SseWorkspaceChangedPayload,
-} from "@shared/api-contracts"
-import { loreloomApi } from "@/lib/api"
+import { useCallback, useEffect, useState, useSyncExternalStore } from "react"
+import type { HealthResponse } from "@shared/api-contracts"
+import { useLoreloomApi, useSseEventBus } from "@/lib/api-context"
+import type { ConnectionState } from "@/lib/sse-event-bus"
 
-export type ConnectionState = "connecting" | "connected" | "reconnecting"
-
-export interface UseServerStatusOptions {
-  onWorkspaceChanged?: (payload: SseWorkspaceChangedPayload) => void
-  onArticleUpdated?: (payload: SseArticleUpdatedPayload) => void
-  onHistoryUpdated?: (payload: SseHistoryUpdatedPayload) => void
-  onSettingsUpdated?: (payload: SseSettingsUpdatedPayload) => void
-  onSkillsUpdated?: (payload: SseSkillsUpdatedPayload) => void
-  onAgentDelta?: (payload: SseAgentDeltaPayload) => void
-  onAgentTool?: (payload: SseAgentToolPayload) => void
-  onAgentStatus?: (payload: SseAgentStatusPayload) => void
-  onAgentMessage?: (payload: SseAgentMessagePayload) => void
-  onProposalCreated?: (payload: SseProposalCreatedPayload) => void
-  onProposalUpdated?: (payload: SseProposalUpdatedPayload) => void
-}
+export type { ConnectionState } from "@/lib/sse-event-bus"
 
 export interface ServerStatus {
   connection: ConnectionState
   health: HealthResponse | null
-  lastEventAt: string | null
 }
 
-/** Tracks local backend health and SSE stream connectivity through the API adapter. */
-export function useServerStatus(options: UseServerStatusOptions = {}): ServerStatus {
-  const [connection, setConnection] = useState<ConnectionState>("connecting")
+/** Tracks local backend health and SSE stream connectivity through `LoreloomClientProvider`. */
+export function useServerStatus(): ServerStatus {
+  const api = useLoreloomApi()
+  const sseBus = useSseEventBus()
   const [health, setHealth] = useState<HealthResponse | null>(null)
-  const [lastEventAt, setLastEventAt] = useState<string | null>(null)
 
-  const onWorkspaceChangedRef = useRef(options.onWorkspaceChanged)
-  const onArticleUpdatedRef = useRef(options.onArticleUpdated)
-  const onHistoryUpdatedRef = useRef(options.onHistoryUpdated)
-  const onSettingsUpdatedRef = useRef(options.onSettingsUpdated)
-  const onSkillsUpdatedRef = useRef(options.onSkillsUpdated)
-  const onAgentDeltaRef = useRef(options.onAgentDelta)
-  const onAgentToolRef = useRef(options.onAgentTool)
-  const onAgentStatusRef = useRef(options.onAgentStatus)
-  const onAgentMessageRef = useRef(options.onAgentMessage)
-  const onProposalCreatedRef = useRef(options.onProposalCreated)
-  const onProposalUpdatedRef = useRef(options.onProposalUpdated)
-
-  useEffect(() => {
-    onWorkspaceChangedRef.current = options.onWorkspaceChanged
-    onArticleUpdatedRef.current = options.onArticleUpdated
-    onHistoryUpdatedRef.current = options.onHistoryUpdated
-    onSettingsUpdatedRef.current = options.onSettingsUpdated
-    onSkillsUpdatedRef.current = options.onSkillsUpdated
-    onAgentDeltaRef.current = options.onAgentDelta
-    onAgentToolRef.current = options.onAgentTool
-    onAgentStatusRef.current = options.onAgentStatus
-    onAgentMessageRef.current = options.onAgentMessage
-    onProposalCreatedRef.current = options.onProposalCreated
-    onProposalUpdatedRef.current = options.onProposalUpdated
-  }, [
-    options.onAgentDelta,
-    options.onAgentMessage,
-    options.onAgentStatus,
-    options.onAgentTool,
-    options.onArticleUpdated,
-    options.onHistoryUpdated,
-    options.onProposalCreated,
-    options.onProposalUpdated,
-    options.onSettingsUpdated,
-    options.onSkillsUpdated,
-    options.onWorkspaceChanged,
-  ])
+  const subscribeConnection = useCallback(
+    (onStoreChange: () => void) => sseBus.onConnectionChange(onStoreChange),
+    [sseBus]
+  )
+  const getConnectionSnapshot = useCallback(() => sseBus.getConnectionState(), [sseBus])
+  const connection = useSyncExternalStore(subscribeConnection, getConnectionSnapshot, getConnectionSnapshot)
 
   useEffect(() => {
     const controller = new AbortController()
 
-    void loreloomApi
+    void api
       .getHealth(controller.signal)
       .then(response => {
         setHealth(response)
@@ -95,80 +37,10 @@ export function useServerStatus(options: UseServerStatusOptions = {}): ServerSta
         }
       })
 
-    const unsubscribe = loreloomApi.subscribeEvents({
-      onConnected: payload => {
-        setConnection("connected")
-        setLastEventAt(payload.connectedAt)
-      },
-      onHeartbeat: payload => {
-        setConnection("connected")
-        setLastEventAt(payload.timestamp)
-      },
-      onWorkspaceChanged: payload => {
-        setConnection("connected")
-        setLastEventAt(payload.timestamp)
-        onWorkspaceChangedRef.current?.(payload)
-      },
-      onArticleUpdated: payload => {
-        setConnection("connected")
-        setLastEventAt(payload.updatedAt)
-        onArticleUpdatedRef.current?.(payload)
-      },
-      onHistoryUpdated: payload => {
-        setConnection("connected")
-        setLastEventAt(payload.timestamp)
-        onHistoryUpdatedRef.current?.(payload)
-      },
-      onSettingsUpdated: payload => {
-        setConnection("connected")
-        setLastEventAt(payload.timestamp)
-        onSettingsUpdatedRef.current?.(payload)
-      },
-      onSkillsUpdated: payload => {
-        setConnection("connected")
-        setLastEventAt(payload.timestamp)
-        onSkillsUpdatedRef.current?.(payload)
-      },
-      onAgentDelta: payload => {
-        setConnection("connected")
-        setLastEventAt(payload.timestamp)
-        onAgentDeltaRef.current?.(payload)
-      },
-      onAgentTool: payload => {
-        setConnection("connected")
-        setLastEventAt(payload.timestamp)
-        onAgentToolRef.current?.(payload)
-      },
-      onAgentStatus: payload => {
-        setConnection("connected")
-        setLastEventAt(payload.timestamp)
-        onAgentStatusRef.current?.(payload)
-      },
-      onAgentMessage: payload => {
-        setConnection("connected")
-        setLastEventAt(payload.timestamp)
-        onAgentMessageRef.current?.(payload)
-      },
-      onProposalCreated: payload => {
-        setConnection("connected")
-        setLastEventAt(payload.timestamp)
-        onProposalCreatedRef.current?.(payload)
-      },
-      onProposalUpdated: payload => {
-        setConnection("connected")
-        setLastEventAt(payload.timestamp)
-        onProposalUpdatedRef.current?.(payload)
-      },
-      onError: () => {
-        setConnection("reconnecting")
-      },
-    })
-
     return () => {
       controller.abort()
-      unsubscribe()
     }
-  }, [])
+  }, [api])
 
-  return { connection, health, lastEventAt }
+  return { connection, health }
 }

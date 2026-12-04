@@ -65,6 +65,7 @@ import { useSettings } from "@/hooks/use-settings"
 import { useSkills } from "@/hooks/use-skills"
 import { useUpdateCheck } from "@/hooks/use-update-check"
 import { useWorkspace } from "@/hooks/use-workspace"
+import { useSseEvent, useSseReconnect } from "@/lib/api-context"
 import { formatBrowserRuntimeHostLabel, formatRuntimeHostLabel, getDesktopBridge } from "@/lib/desktop-bridge"
 import { clearDiffReviewSplitLayout } from "@/lib/diff-review-layout"
 import { copyArticleHtml, copyCleanMarkdown, copyTextToClipboard, downloadMarkdownFile } from "@/lib/export-article"
@@ -181,15 +182,19 @@ export function IdeShell() {
     toggleThemeMode,
     updateSettings: handleUpdateSettings,
     resetSettings: resetStudioSettings,
+    refreshSettings: handleRefreshSettings,
+    handleSettingsUpdated,
     clearError: handleClearSettingsError,
   } = settingsController
   const skillsController = useSkills({
     workspacePath: workspaceController.workspace?.path ?? null,
     enabledSkillIds: settings.agent.enabledSkillIds,
   })
+  const { refreshSkills: handleRefreshSkills, handleSkillsUpdated } = skillsController
   const activeThemeDef = getThemeDefinition(settings.theme)
   const articleController = useArticle(workspaceController.activeFilePath)
   const {
+    refreshWorkspace: handleRefreshWorkspace,
     handleWorkspaceChanged: handleWorkspaceSseChanged,
     clearError: handleClearError,
     openWorkspace: handleOpenWorkspace,
@@ -346,6 +351,7 @@ export function IdeShell() {
   const {
     selectSha: handleSelectHistorySha,
     setAgainst: handleChangeHistoryAgainst,
+    refreshHistory: handleRefreshHistory,
     clearError: handleClearHistoryError,
     clearStatusMessage: handleClearHistoryStatusMessage,
     handleHistoryUpdated,
@@ -362,6 +368,7 @@ export function IdeShell() {
     setTarget: handleSetChatTarget,
     resetTarget: handleResetChatTarget,
     refreshStatus: handleRefreshAgentStatus,
+    refreshChat: handleRefreshAgentChat,
     reconnectAgent: handleReconnectAgent,
     sendMessage: handleSendAgentMessage,
     cancelTurn: handleCancelAgentTurn,
@@ -429,19 +436,42 @@ export function IdeShell() {
     return counts
   }, [agentChatController.proposals, proposalTrackerByPath, workspaceController.activeFilePath])
 
-  const { connection, health } = useServerStatus({
-    onWorkspaceChanged: handleWorkspaceChanged,
-    onArticleUpdated: handleArticleUpdated,
-    onHistoryUpdated: handleHistoryUpdated,
-    onSettingsUpdated: settingsController.handleSettingsUpdated,
-    onSkillsUpdated: skillsController.handleSkillsUpdated,
-    onAgentDelta: handleAgentDelta,
-    onAgentTool: handleAgentTool,
-    onAgentStatus: handleAgentStatus,
-    onAgentMessage: handleAgentMessage,
-    onProposalCreated: handleSseProposalCreated,
-    onProposalUpdated: handleSseProposalUpdated,
-  })
+  const { connection, health } = useServerStatus()
+
+  useSseEvent("workspace:changed", handleWorkspaceChanged)
+  useSseEvent("article:updated", handleArticleUpdated)
+  useSseEvent("history:updated", handleHistoryUpdated)
+  useSseEvent("settings:updated", handleSettingsUpdated)
+  useSseEvent("skills:updated", handleSkillsUpdated)
+  useSseEvent("agent:delta", handleAgentDelta)
+  useSseEvent("agent:tool", handleAgentTool)
+  useSseEvent("agent:status", handleAgentStatus)
+  useSseEvent("agent:message", handleAgentMessage)
+  useSseEvent("proposal:created", handleSseProposalCreated)
+  useSseEvent("proposal:updated", handleSseProposalUpdated)
+
+  const handleSseReconnect = useCallback((): void => {
+    void handleRefreshWorkspace()
+    void handleRefreshArticle()
+    void handleRefreshSettings()
+    void handleRefreshSkills()
+    void handleRefreshAgentChat()
+    void handleRefreshAgentStatus()
+    if (historyOpen) {
+      void handleRefreshHistory()
+    }
+  }, [
+    handleRefreshAgentChat,
+    handleRefreshAgentStatus,
+    handleRefreshArticle,
+    handleRefreshHistory,
+    handleRefreshSettings,
+    handleRefreshSkills,
+    handleRefreshWorkspace,
+    historyOpen,
+  ])
+
+  useSseReconnect(handleSseReconnect)
 
   const handleDismissUpdateVersion = useCallback(
     (version: string | null) => handleUpdateSettings({ updates: { dismissedVersion: version } }),

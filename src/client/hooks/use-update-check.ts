@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import type { UpdateCheckResponse } from "@shared/api-contracts"
 import type { UpdateSettings } from "@shared/domain-types"
-import { loreloomApi } from "@/lib/api"
+import { useLoreloomApi } from "@/lib/api-context"
 
 export interface UseUpdateCheckOptions {
   settings: UpdateSettings
@@ -61,6 +61,7 @@ export function useUpdateCheck({
   currentVersion,
   onDismissVersion,
 }: UseUpdateCheckOptions): UpdateCheckController {
+  const api = useLoreloomApi()
   const [updateInfo, setUpdateInfo] = useState<UpdateCheckResponse | null>(null)
   const [isChecking, setIsChecking] = useState(false)
 
@@ -100,7 +101,7 @@ export function useUpdateCheck({
     hasCheckedOnceRef.current = true
     lastPrereleaseFlagRef.current = settings.includePrereleases
 
-    void loreloomApi
+    void api
       .checkForUpdates(
         {
           force: false,
@@ -118,7 +119,7 @@ export function useUpdateCheck({
       .catch(() => {
         // Startup checks stay completely silent on transport failure.
       })
-  }, [desktopPlatform, isLoadingSettings, settings.checkOnStartup, settings.includePrereleases])
+  }, [api, desktopPlatform, isLoadingSettings, settings.checkOnStartup, settings.includePrereleases])
 
   // Re-check cleanly when the pre-release preference changes after a check has already occurred.
   useEffect(() => {
@@ -136,7 +137,7 @@ export function useUpdateCheck({
     const seq = ++requestSeqRef.current
     lastPrereleaseFlagRef.current = settings.includePrereleases
 
-    void loreloomApi
+    void api
       .checkForUpdates(
         {
           force: false,
@@ -164,7 +165,7 @@ export function useUpdateCheck({
           error: error instanceof Error ? error.message : "Could not check for updates.",
         })
       })
-  }, [desktopPlatform, isLoadingSettings, settings.includePrereleases])
+  }, [api, desktopPlatform, isLoadingSettings, settings.includePrereleases])
 
   const checkNow = useCallback(
     async (options: { force?: boolean; includePrereleases?: boolean } = {}): Promise<UpdateCheckResponse | null> => {
@@ -181,7 +182,7 @@ export function useUpdateCheck({
       setIsChecking(true)
 
       try {
-        const response = await loreloomApi.checkForUpdates(
+        const response = await api.checkForUpdates(
           {
             force: options.force ?? true,
             includePrereleases: effectiveIncludePrereleases,
@@ -214,7 +215,7 @@ export function useUpdateCheck({
         }
       }
     },
-    [desktopPlatform, settings.includePrereleases]
+    [api, desktopPlatform, settings.includePrereleases]
   )
 
   const dismissCurrentUpdate = useCallback(async (): Promise<void> => {

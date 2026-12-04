@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import type { ArticleSidecarResponse, ReorderDraftResponse, SseArticleUpdatedPayload } from "@shared/api-contracts"
 import type { BlueprintNode } from "@shared/domain-types"
-import { loreloomApi } from "@/lib/api"
+import { useLoreloomApi } from "@/lib/api-context"
 
 export interface ReconcileArticleClientOptions {
   adoptDraftOrder?: boolean
@@ -29,6 +29,7 @@ export interface ArticleController {
  * and persists context, blueprint, reorder, and reconciliation mutations via LoreloomApiClient.
  */
 export function useArticle(activeFilePath: string | null): ArticleController {
+  const api = useLoreloomApi()
   const [loadedArticle, setLoadedArticle] = useState<ArticleSidecarResponse | null>(null)
   const [loadedPath, setLoadedPath] = useState<string | null>(null)
   const [isSaving, setIsSaving] = useState(false)
@@ -43,24 +44,27 @@ export function useArticle(activeFilePath: string | null): ArticleController {
     activeFilePathRef.current = activeFilePath
   }, [activeFilePath])
 
-  const fetchArticle = useCallback(async (filePath: string, signal?: AbortSignal): Promise<void> => {
-    const seq = ++requestSeqRef.current
-    try {
-      const loaded = await loreloomApi.getArticle(filePath, signal)
-      if (signal?.aborted || seq !== requestSeqRef.current) {
-        return
+  const fetchArticle = useCallback(
+    async (filePath: string, signal?: AbortSignal): Promise<void> => {
+      const seq = ++requestSeqRef.current
+      try {
+        const loaded = await api.getArticle(filePath, signal)
+        if (signal?.aborted || seq !== requestSeqRef.current) {
+          return
+        }
+        setLoadedArticle(loaded)
+        setLoadedPath(filePath)
+        setError(null)
+      } catch (loadError) {
+        if (signal?.aborted || seq !== requestSeqRef.current) {
+          return
+        }
+        setLoadedPath(filePath)
+        setError(loadError instanceof Error ? loadError.message : "Failed to load article metadata")
       }
-      setLoadedArticle(loaded)
-      setLoadedPath(filePath)
-      setError(null)
-    } catch (loadError) {
-      if (signal?.aborted || seq !== requestSeqRef.current) {
-        return
-      }
-      setLoadedPath(filePath)
-      setError(loadError instanceof Error ? loadError.message : "Failed to load article metadata")
-    }
-  }, [])
+    },
+    [api]
+  )
 
   // Fetch sidecar whenever activeFilePath switches; derive null/loading state without synchronous setState.
   useEffect(() => {
@@ -71,7 +75,7 @@ export function useArticle(activeFilePath: string | null): ArticleController {
     const controller = new AbortController()
     const seq = ++requestSeqRef.current
 
-    void loreloomApi
+    void api
       .getArticle(activeFilePath, controller.signal)
       .then(loaded => {
         if (controller.signal.aborted || seq !== requestSeqRef.current) {
@@ -92,7 +96,7 @@ export function useArticle(activeFilePath: string | null): ArticleController {
     return () => {
       controller.abort()
     }
-  }, [activeFilePath])
+  }, [activeFilePath, api])
 
   const refreshArticle = useCallback(async (): Promise<void> => {
     const currentPath = activeFilePathRef.current
@@ -102,31 +106,34 @@ export function useArticle(activeFilePath: string | null): ArticleController {
     await fetchArticle(currentPath)
   }, [fetchArticle])
 
-  const updateContextPaths = useCallback(async (contextPaths: string[]): Promise<void> => {
-    const currentPath = activeFilePathRef.current
-    if (!currentPath) {
-      return
-    }
-
-    setIsSaving(true)
-    setError(null)
-    try {
-      const updated = await loreloomApi.updateArticleContext({
-        path: currentPath,
-        contextPaths,
-      })
-      if (activeFilePathRef.current === currentPath) {
-        setLoadedArticle(updated)
-        setLoadedPath(currentPath)
+  const updateContextPaths = useCallback(
+    async (contextPaths: string[]): Promise<void> => {
+      const currentPath = activeFilePathRef.current
+      if (!currentPath) {
+        return
       }
-    } catch (saveError) {
-      const message = saveError instanceof Error ? saveError.message : "Failed to update attached context"
-      setError(message)
-      throw new Error(message, { cause: saveError })
-    } finally {
-      setIsSaving(false)
-    }
-  }, [])
+
+      setIsSaving(true)
+      setError(null)
+      try {
+        const updated = await api.updateArticleContext({
+          path: currentPath,
+          contextPaths,
+        })
+        if (activeFilePathRef.current === currentPath) {
+          setLoadedArticle(updated)
+          setLoadedPath(currentPath)
+        }
+      } catch (saveError) {
+        const message = saveError instanceof Error ? saveError.message : "Failed to update attached context"
+        setError(message)
+        throw new Error(message, { cause: saveError })
+      } finally {
+        setIsSaving(false)
+      }
+    },
+    [api]
+  )
 
   const updateBlueprint = useCallback(
     async (nodes: BlueprintNode[], thesis?: string): Promise<ArticleSidecarResponse | null> => {
@@ -138,7 +145,7 @@ export function useArticle(activeFilePath: string | null): ArticleController {
       setIsSaving(true)
       setError(null)
       try {
-        const updated = await loreloomApi.updateArticleBlueprint({
+        const updated = await api.updateArticleBlueprint({
           path: currentPath,
           nodes,
           ...(thesis !== undefined ? { thesis } : {}),
@@ -156,35 +163,38 @@ export function useArticle(activeFilePath: string | null): ArticleController {
         setIsSaving(false)
       }
     },
-    []
+    [api]
   )
 
-  const reorderDraft = useCallback(async (expectedHash?: string): Promise<ReorderDraftResponse | null> => {
-    const currentPath = activeFilePathRef.current
-    if (!currentPath) {
-      return null
-    }
-
-    setIsReordering(true)
-    setError(null)
-    try {
-      const result = await loreloomApi.reorderDraft({
-        path: currentPath,
-        ...(expectedHash !== undefined ? { expectedHash } : {}),
-      })
-      if (activeFilePathRef.current === currentPath) {
-        setLoadedArticle(result.article)
-        setLoadedPath(currentPath)
+  const reorderDraft = useCallback(
+    async (expectedHash?: string): Promise<ReorderDraftResponse | null> => {
+      const currentPath = activeFilePathRef.current
+      if (!currentPath) {
+        return null
       }
-      return result
-    } catch (reorderError) {
-      const message = reorderError instanceof Error ? reorderError.message : "Failed to sync section order to draft"
-      setError(message)
-      throw new Error(message, { cause: reorderError })
-    } finally {
-      setIsReordering(false)
-    }
-  }, [])
+
+      setIsReordering(true)
+      setError(null)
+      try {
+        const result = await api.reorderDraft({
+          path: currentPath,
+          ...(expectedHash !== undefined ? { expectedHash } : {}),
+        })
+        if (activeFilePathRef.current === currentPath) {
+          setLoadedArticle(result.article)
+          setLoadedPath(currentPath)
+        }
+        return result
+      } catch (reorderError) {
+        const message = reorderError instanceof Error ? reorderError.message : "Failed to sync section order to draft"
+        setError(message)
+        throw new Error(message, { cause: reorderError })
+      } finally {
+        setIsReordering(false)
+      }
+    },
+    [api]
+  )
 
   const reconcileArticle = useCallback(
     async (options: ReconcileArticleClientOptions = {}): Promise<ArticleSidecarResponse | null> => {
@@ -196,7 +206,7 @@ export function useArticle(activeFilePath: string | null): ArticleController {
       setIsReconciling(true)
       setError(null)
       try {
-        const updated = await loreloomApi.reconcileArticle({
+        const updated = await api.reconcileArticle({
           path: currentPath,
           ...(options.adoptDraftOrder !== undefined ? { adoptDraftOrder: options.adoptDraftOrder } : {}),
         })
@@ -213,7 +223,7 @@ export function useArticle(activeFilePath: string | null): ArticleController {
         setIsReconciling(false)
       }
     },
-    []
+    [api]
   )
 
   const applyArticle = useCallback((updated: ArticleSidecarResponse): void => {

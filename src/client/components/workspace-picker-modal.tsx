@@ -8,7 +8,7 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog"
 import type { DesktopBackendController } from "@/hooks/use-desktop-backend"
-import { loreloomApi } from "@/lib/api"
+import { useLoreloomApi } from "@/lib/api-context"
 import { cn } from "@/lib/utils"
 
 export interface WorkspacePickerModalProps {
@@ -56,6 +56,7 @@ function WorkspacePickerBody({
   onOpenWorkspace,
   desktopBackend,
 }: WorkspacePickerBodyProps) {
+  const api = useLoreloomApi()
   const [pathInput, setPathInput] = useState(currentWorkspace?.path ?? "")
   const [browseData, setBrowseData] = useState<DirectoryBrowseResponse | null>(null)
   const [isBrowsing, setIsBrowsing] = useState(true)
@@ -65,23 +66,26 @@ function WorkspacePickerBody({
   const showOsFolderPicker = Boolean(desktopBackend?.isElectron && desktopBackend.backendState?.target.kind === "local")
   const displayedError = error ?? desktopBackend?.switchError ?? null
 
-  const loadDirectory = useCallback(async (targetPath?: string): Promise<void> => {
-    setIsBrowsing(true)
-    setError(null)
-    try {
-      const response = await loreloomApi.browseDirectory(targetPath)
-      setBrowseData(response)
-      setPathInput(response.currentPath)
-    } catch (browseError) {
-      setError(browseError instanceof Error ? browseError.message : "Unable to read directory")
-    } finally {
-      setIsBrowsing(false)
-    }
-  }, [])
+  const loadDirectory = useCallback(
+    async (targetPath?: string): Promise<void> => {
+      setIsBrowsing(true)
+      setError(null)
+      try {
+        const response = await api.browseDirectory(targetPath)
+        setBrowseData(response)
+        setPathInput(response.currentPath)
+      } catch (browseError) {
+        setError(browseError instanceof Error ? browseError.message : "Unable to read directory")
+      } finally {
+        setIsBrowsing(false)
+      }
+    },
+    [api]
+  )
 
   useEffect(() => {
     const controller = new AbortController()
-    void loreloomApi
+    void api
       .browseDirectory(currentWorkspace?.path, controller.signal)
       .then(response => {
         setBrowseData(response)
@@ -102,7 +106,7 @@ function WorkspacePickerBody({
     return () => {
       controller.abort()
     }
-  }, [currentWorkspace?.path])
+  }, [api, currentWorkspace?.path])
 
   const handleOpenPath = useCallback(
     async (targetPath: string): Promise<void> => {

@@ -17,7 +17,7 @@ import type { WorkspaceInfo } from "@shared/domain-types"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Tooltip } from "@/components/ui/tooltip"
-import { loreloomApi } from "@/lib/api"
+import { useLoreloomApi } from "@/lib/api-context"
 import { cn } from "@/lib/utils"
 
 const SEARCH_DEBOUNCE_MS = 180
@@ -92,6 +92,7 @@ export function SearchPane({
   onOpenWorkspacePicker,
   onSelectMatch,
 }: SearchPaneProps) {
+  const api = useLoreloomApi()
   const [query, setQuery] = useState("")
   const [caseSensitive, setCaseSensitive] = useState(false)
   const [snapshot, setSnapshot] = useState<SearchSnapshot | null>(null)
@@ -128,7 +129,7 @@ export function SearchPane({
         isLoading: true,
       }))
 
-      void loreloomApi
+      void api
         .searchWorkspace(query, { caseSensitive }, controller.signal)
         .then(response => {
           if (!controller.signal.aborted) {
@@ -163,7 +164,7 @@ export function SearchPane({
       window.clearTimeout(timer)
       controller.abort()
     }
-  }, [caseSensitive, query, workspacePath, workspaceVersion])
+  }, [api, caseSensitive, query, workspacePath, workspaceVersion])
 
   const hasActiveQuery = Boolean(workspacePath && query.trim().length > 0)
   const activeSnapshot = hasActiveQuery && snapshot?.workspacePath === workspacePath ? snapshot : null
