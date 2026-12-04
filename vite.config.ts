@@ -3,6 +3,7 @@ import tailwindcss from "@tailwindcss/vite"
 import react from "@vitejs/plugin-react"
 import type { Plugin } from "vite"
 import { defineConfig } from "vite"
+import { loreloomHelpPlugin } from "./scripts/help-vite-plugin.js"
 import { getBootThemeConfig } from "./src/shared/settings-schema.js"
 
 const BOOT_THEME_CONFIG_PLACEHOLDER = "__LORELOOM_BOOT_THEME_CONFIG__"
@@ -22,7 +23,7 @@ const rootDir = import.meta.dirname
 export default defineConfig({
   root: path.resolve(rootDir, "src/client"),
   publicDir: path.resolve(rootDir, "src/client/public"),
-  plugins: [react(), tailwindcss(), loreloomBootThemePlugin()],
+  plugins: [react(), tailwindcss(), loreloomBootThemePlugin(), loreloomHelpPlugin()],
   resolve: {
     alias: {
       "@": path.resolve(rootDir, "src/client"),
