@@ -1,113 +1,30 @@
 import fs from "node:fs/promises"
-import http from "node:http"
-import type { AddressInfo } from "node:net"
-import os from "node:os"
 import path from "node:path"
 import { afterEach, describe, expect, it, vi } from "vitest"
-import type {
-  AgentStatusResponse,
-  HistoryListResponse,
-  SettingsResponse,
-  SseEventMap,
-  SseEventName,
-} from "../shared/api-contracts.js"
+import type { AgentStatusResponse, HistoryListResponse, SettingsResponse } from "../shared/api-contracts.js"
 import { buildAgentTurnPrompts } from "./agent-prompt-builder.js"
 import type {
   AgentRuntime,
-  AgentRuntimeEvent,
   AgentRuntimeFactory,
   AgentRuntimeStartParams,
   RawRuntimeModel,
   RawRuntimeProvider,
 } from "./agent-runtime.js"
 import { AgentService } from "./agent-service.js"
-import { ArticleStore } from "./article-store.js"
-import { HistoryService } from "./history-service.js"
-import { createApp } from "./index.js"
 import { LORELOOM_MCP_TOOL_COUNT } from "./loreloom-mcp-server.js"
-import { ProposalStore } from "./proposal-store.js"
 import { createDefaultStudioSettings, SettingsService } from "./settings-service.js"
-import { SseHub } from "./sse-hub.js"
-import { WorkspaceError, WorkspaceService } from "./workspace-service.js"
+import { createStubAgentRuntime } from "./test-utils/opencode-v2-harness.js"
+import { createCleanupStack, createTempWorkspaceHarness, startTestHttpServer } from "./test-utils/server-harness.js"
+import { WorkspaceError } from "./workspace-service.js"
 
-type RecordedEvent = {
-  [K in SseEventName]: {
-    event: K
-    data: SseEventMap[K]
-  }
-}[SseEventName]
-
-interface SettingsFixture {
-  tempRoot: string
-  workspaceDir: string
-  globalSettingsPath: string
-  sseHub: SseHub
-  events: RecordedEvent[]
-  workspaceService: WorkspaceService
-  articleStore: ArticleStore
-  historyService: HistoryService
-  proposalStore: ProposalStore
-  settingsService: SettingsService
-  cleanup: () => Promise<void>
-}
-
-async function createSettingsFixture(options: { openWorkspace?: boolean } = {}): Promise<SettingsFixture> {
-  const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), "loreloom-settings-test-"))
-  const workspaceDir = path.join(tempRoot, "workspace")
-  const recentsPath = path.join(tempRoot, "recents.json")
-  const globalSettingsPath = path.join(tempRoot, "config", "settings.json")
-
-  await fs.mkdir(path.join(workspaceDir, "posts"), { recursive: true })
-  await fs.writeFile(
-    path.join(workspaceDir, "posts", "essay.md"),
-    "# Test Essay\n\n## Intro\n\nInitial prose paragraph.\n",
-    "utf8"
-  )
-
-  const sseHub = new SseHub({ heartbeatIntervalMs: 0 })
-  const events: RecordedEvent[] = []
-  const originalBroadcast = sseHub.broadcast.bind(sseHub)
-  sseHub.broadcast = (<K extends SseEventName>(event: K, data: SseEventMap[K]) => {
-    events.push({ event, data } as RecordedEvent)
-    originalBroadcast(event, data)
-  }) as SseHub["broadcast"]
-
-  const workspaceService = new WorkspaceService({ sseHub, recentsPath })
-  if (options.openWorkspace !== false) {
-    await workspaceService.openWorkspace(workspaceDir)
-  }
-
-  const articleStore = new ArticleStore({ workspaceService, sseHub })
-  const historyService = new HistoryService({
-    workspaceService,
-    sseHub,
-    historyOwnersPath: path.join(tempRoot, "config", "history-owners.json"),
-  })
-  const proposalStore = new ProposalStore({ workspaceService, sseHub })
-  const settingsService = new SettingsService({
-    workspaceService,
-    sseHub,
-    globalSettingsPath,
-  })
-
-  return {
-    tempRoot,
-    workspaceDir,
-    globalSettingsPath,
-    sseHub,
-    events,
-    workspaceService,
-    articleStore,
-    historyService,
-    proposalStore,
-    settingsService,
-    cleanup: async () => {
-      articleStore.dispose()
-      await workspaceService.close()
-      sseHub.closeAll()
-      await fs.rm(tempRoot, { recursive: true, force: true })
+function createSettingsFixture(options: { openWorkspace?: boolean } = {}) {
+  return createTempWorkspaceHarness({
+    prefix: "loreloom-settings-test-",
+    openWorkspace: options.openWorkspace,
+    files: {
+      "posts/essay.md": "# Test Essay\n\n## Intro\n\nInitial prose paragraph.\n",
     },
-  }
+  })
 }
 
 function createMockCatalog(): { providers: RawRuntimeProvider[]; models: RawRuntimeModel[] } {
@@ -157,56 +74,30 @@ function createStubRuntime(
   } = {}
 ): AgentRuntime {
   const catalog = createMockCatalog()
-  return {
+  return createStubAgentRuntime({
     serverUrl: options.serverUrl ?? "http://127.0.0.1:4199",
     runtimeVersion: options.runtimeVersion ?? "v2.4.2",
-    isMcpRegistered: () => false,
-    listProvidersAndModels: async () => ({
-      providers: catalog.providers,
-      models: catalog.models,
-      defaults: { opencode: "glm-5.3-flash" },
-    }),
+    providers: catalog.providers,
+    models: catalog.models,
+    defaults: { opencode: "glm-5.3-flash" },
     createSession: async () => ({ sessionId: "ses_settings_test" }),
-    listMessages: async () => [],
     sendPrompt: async req => {
       options.onPrompt?.(req.system)
     },
-    abortSession: async () => true,
-    subscribeEvents: (signal: AbortSignal): AsyncIterable<AgentRuntimeEvent> => ({
-      [Symbol.asyncIterator]: () => ({
-        async next(): Promise<IteratorResult<AgentRuntimeEvent, undefined>> {
-          await new Promise<void>(resolve => {
-            if (signal.aborted) {
-              resolve()
-              return
-            }
-            signal.addEventListener("abort", () => resolve(), { once: true })
-          })
-          return { value: undefined, done: true }
-        },
-      }),
-    }),
-    close: async () => {
-      options.onClose?.()
-    },
-  }
+    onClose: options.onClose,
+  }).runtime
 }
 
 describe("SettingsService & Slice 10 Settings/Agent integration", () => {
-  const cleanups: Array<() => Promise<void>> = []
+  const cleanups = createCleanupStack()
 
   afterEach(async () => {
-    while (cleanups.length > 0) {
-      const fn = cleanups.pop()
-      if (fn) {
-        await fn()
-      }
-    }
+    await cleanups.run()
   })
 
   it("returns factory default StudioSettings when no config files exist", async () => {
     const fixture = await createSettingsFixture({ openWorkspace: false })
-    cleanups.push(fixture.cleanup)
+    cleanups.add(fixture.cleanup)
 
     const result = await fixture.settingsService.getSettings()
     expect(result.settings).toEqual(createDefaultStudioSettings())
@@ -245,7 +136,7 @@ describe("SettingsService & Slice 10 Settings/Agent integration", () => {
 
   it("atomically saves settings, reloads cleanly in a new SettingsService instance, and broadcasts SSE", async () => {
     const fixture = await createSettingsFixture({ openWorkspace: false })
-    cleanups.push(fixture.cleanup)
+    cleanups.add(fixture.cleanup)
 
     const updated = await fixture.settingsService.updateSettings({
       theme: "tokyo-night",
@@ -299,7 +190,7 @@ describe("SettingsService & Slice 10 Settings/Agent integration", () => {
 
   it("accepts all expanded Shiki IDE theme IDs and rejects unknown theme IDs", async () => {
     const fixture = await createSettingsFixture({ openWorkspace: false })
-    cleanups.push(fixture.cleanup)
+    cleanups.add(fixture.cleanup)
 
     const newThemeIds = [
       "catppuccin-macchiato",
@@ -329,7 +220,7 @@ describe("SettingsService & Slice 10 Settings/Agent integration", () => {
 
   it("validates unknown theme/font enums, clamps fontSize to 14..20, and rejects credentialed URLs", async () => {
     const fixture = await createSettingsFixture({ openWorkspace: false })
-    cleanups.push(fixture.cleanup)
+    cleanups.add(fixture.cleanup)
 
     await expect(
       fixture.settingsService.updateSettings({ theme: "midnight-neon" as unknown as "obsidian" })
@@ -372,7 +263,7 @@ describe("SettingsService & Slice 10 Settings/Agent integration", () => {
 
   it("merges workspace .loreloom/settings.json overrides cleanly on top of global settings and supports scoped resets", async () => {
     const fixture = await createSettingsFixture({ openWorkspace: true })
-    cleanups.push(fixture.cleanup)
+    cleanups.add(fixture.cleanup)
 
     await fixture.settingsService.updateSettings({
       theme: "dracula",
@@ -418,7 +309,7 @@ describe("SettingsService & Slice 10 Settings/Agent integration", () => {
 
   it("strips agent.* and updates.* from untrusted workspace settings.json while applying allowed visual overrides", async () => {
     const fixture = await createSettingsFixture({ openWorkspace: true })
-    cleanups.push(fixture.cleanup)
+    cleanups.add(fixture.cleanup)
 
     // Establish known safe global agent/update settings first.
     await fixture.settingsService.updateSettings({
@@ -507,7 +398,7 @@ describe("SettingsService & Slice 10 Settings/Agent integration", () => {
 
   it("validates, normalizes, deduplicates, caps, persists, and resets agent.disabledProviders", async () => {
     const fixture = await createSettingsFixture({ openWorkspace: true })
-    cleanups.push(fixture.cleanup)
+    cleanups.add(fixture.cleanup)
 
     // Strict API validation rejects invalid shapes and empty/null-byte entries.
     await expect(
@@ -565,7 +456,7 @@ describe("SettingsService & Slice 10 Settings/Agent integration", () => {
 
   it("validates, deduplicates, caps, persists, and resets agent.enabledSkillIds", async () => {
     const fixture = await createSettingsFixture({ openWorkspace: false })
-    cleanups.push(fixture.cleanup)
+    cleanups.add(fixture.cleanup)
 
     await expect(
       fixture.settingsService.updateSettings({
@@ -624,7 +515,7 @@ describe("SettingsService & Slice 10 Settings/Agent integration", () => {
 
   it("validates, normalizes, persists, and resets updates preferences", async () => {
     const fixture = await createSettingsFixture({ openWorkspace: false })
-    cleanups.push(fixture.cleanup)
+    cleanups.add(fixture.cleanup)
 
     // Strict API validation rejects invalid shapes and field types.
     await expect(
@@ -719,7 +610,7 @@ describe("SettingsService & Slice 10 Settings/Agent integration", () => {
 
   it("validates, deduplicates, caps at 5, persists, and resets agent.recentModels", async () => {
     const fixture = await createSettingsFixture({ openWorkspace: false })
-    cleanups.push(fixture.cleanup)
+    cleanups.add(fixture.cleanup)
 
     // Strict API validation rejects non-array and malformed entries.
     await expect(
@@ -777,7 +668,7 @@ describe("SettingsService & Slice 10 Settings/Agent integration", () => {
 
   it("injects customSystemInstructions into AgentService prompts and re-probes OpenCode on reconnect()", async () => {
     const fixture = await createSettingsFixture({ openWorkspace: true })
-    cleanups.push(fixture.cleanup)
+    cleanups.add(fixture.cleanup)
 
     await fixture.settingsService.updateSettings({
       agent: {
@@ -814,7 +705,7 @@ describe("SettingsService & Slice 10 Settings/Agent integration", () => {
       runtimeFactory: factory,
       binaryResolver: async () => "/usr/local/bin/opencode",
     })
-    cleanups.push(() => agentService.close())
+    cleanups.add(() => agentService.close())
 
     const initialStatus = await agentService.getStatus()
     expect(initialStatus.state).toBe("ready")
@@ -867,11 +758,12 @@ describe("SettingsService & Slice 10 Settings/Agent integration", () => {
     expect(reconnectedStatus.serverUrl).toBe("http://127.0.0.1:4999")
   })
 
-  it("exposes GET/PUT/POST /api/settings, POST /api/agent/reconnect, and honors autoCheckpointOnSave on manual saves", async () => {
+  it("exposes GET/PUT/POST /api/settings, POST /api/agent/reconnect with active runtime teardown, and honors autoCheckpointOnSave on manual saves", async () => {
     const fixture = await createSettingsFixture({ openWorkspace: true })
-    cleanups.push(fixture.cleanup)
+    cleanups.add(fixture.cleanup)
 
     const factoryCalls: AgentRuntimeStartParams[] = []
+    let closeCount = 0
     const agentService = new AgentService({
       workspaceService: fixture.workspaceService,
       articleStore: fixture.articleStore,
@@ -884,80 +776,55 @@ describe("SettingsService & Slice 10 Settings/Agent integration", () => {
         return createStubRuntime({
           serverUrl: params.opencodeUrl ?? "http://127.0.0.1:4300",
           runtimeVersion: "v2.4.2",
+          onClose: () => {
+            closeCount += 1
+          },
         })
       },
       binaryResolver: async () => "/usr/local/bin/opencode",
     })
 
-    const { app } = createApp({
-      mode: "production",
+    const httpHandle = await startTestHttpServer({
       sseHub: fixture.sseHub,
       workspaceService: fixture.workspaceService,
       articleStore: fixture.articleStore,
       historyService: fixture.historyService,
       proposalStore: fixture.proposalStore,
       settingsService: fixture.settingsService,
+      articleDocumentService: fixture.articleDocumentService,
       agentService,
     })
-
-    const server = http.createServer(app)
-    await new Promise<void>((resolve, reject) => {
-      server.once("error", reject)
-      server.listen(0, "127.0.0.1", () => {
-        server.off("error", reject)
-        resolve()
-      })
-    })
-    cleanups.push(async () => {
-      await agentService.close()
-      await new Promise<void>((resolve, reject) => {
-        server.close(err => (err ? reject(err) : resolve()))
-      })
-    })
-
-    const { port } = server.address() as AddressInfo
-    const baseUrl = `http://127.0.0.1:${port}`
-
-    const clientHeaders = { "X-Loreloom-Client": "1" }
-    const jsonHeaders = { "Content-Type": "application/json", ...clientHeaders }
+    cleanups.add(httpHandle.close)
 
     // GET /api/settings
-    const getRes = await fetch(`${baseUrl}/api/settings`, { headers: clientHeaders })
+    const getRes = await httpHandle.fetchApi("/api/settings")
     expect(getRes.status).toBe(200)
-    const getPayload = (await getRes.json()) as SettingsResponse
-    expect(getPayload.settings.theme).toBe("nord")
+    expect(((await getRes.json()) as SettingsResponse).settings.theme).toBe("nord")
 
     // PUT /api/settings with validation error -> 400
-    const invalidRes = await fetch(`${baseUrl}/api/settings`, {
+    const invalidRes = await httpHandle.fetchApi("/api/settings", {
       method: "PUT",
-      headers: jsonHeaders,
       body: JSON.stringify({ theme: "not-a-theme" }),
     })
     expect(invalidRes.status).toBe(400)
 
     // PUT /api/settings enabling autoCheckpointOnSave + theme + clamped fontSize
-    const putRes = await fetch(`${baseUrl}/api/settings`, {
+    const putRes = await httpHandle.fetchApi("/api/settings", {
       method: "PUT",
-      headers: jsonHeaders,
       body: JSON.stringify({
         theme: "rose-pine",
         editor: { fontSize: 99, autoCheckpointOnSave: true },
       }),
     })
     expect(putRes.status).toBe(200)
-    const putPayload = (await putRes.json()) as SettingsResponse
-    expect(putPayload.settings).toMatchObject({
+    expect(((await putRes.json()) as SettingsResponse).settings).toMatchObject({
       theme: "rose-pine",
-      editor: {
-        fontSize: 20,
-        autoCheckpointOnSave: true,
-      },
+      editor: { fontSize: 20, autoCheckpointOnSave: true },
     })
 
-    // Autosave captures a pre-overwrite safety snapshot of prior disk content, but should NOT create an Auto-checkpoint commit
-    const autosaveRes = await fetch(`${baseUrl}/api/workspace/file`, {
+    // Autosave captures a pre-overwrite safety snapshot, NOT an Auto-checkpoint commit.
+    const autosaveRes = await httpHandle.fetchApi("/api/workspace/file", {
       method: "PUT",
-      headers: jsonHeaders,
       body: JSON.stringify({
         path: "posts/essay.md",
         content: "# Test Essay\n\n## Intro\n\nAutosaved draft.\n",
@@ -966,18 +833,17 @@ describe("SettingsService & Slice 10 Settings/Agent integration", () => {
     })
     expect(autosaveRes.status).toBe(200)
 
-    const historyAfterAutosaveRes = await fetch(`${baseUrl}/api/history?path=${encodeURIComponent("posts/essay.md")}`, {
-      headers: clientHeaders,
-    })
+    const historyAfterAutosaveRes = await httpHandle.fetchApi(
+      `/api/history?path=${encodeURIComponent("posts/essay.md")}`
+    )
     const historyAfterAutosave = (await historyAfterAutosaveRes.json()) as HistoryListResponse
     expect(historyAfterAutosave.entries).toHaveLength(1)
     expect(historyAfterAutosave.entries[0]?.message).toContain("Snapshot before save")
     expect(historyAfterAutosave.entries.some(entry => entry.message.includes("Auto-checkpoint on save"))).toBe(false)
 
-    // Manual save SHOULD record an Auto-checkpoint commit into .loreloom/history.git
-    const manualSaveRes = await fetch(`${baseUrl}/api/workspace/file`, {
+    // Manual save SHOULD record an Auto-checkpoint commit into .loreloom/history.git.
+    const manualSaveRes = await httpHandle.fetchApi("/api/workspace/file", {
       method: "PUT",
-      headers: jsonHeaders,
       body: JSON.stringify({
         path: "posts/essay.md",
         content: "# Test Essay\n\n## Intro\n\nManually saved draft.\n",
@@ -986,33 +852,33 @@ describe("SettingsService & Slice 10 Settings/Agent integration", () => {
     })
     expect(manualSaveRes.status).toBe(200)
 
-    const historyAfterManualSaveRes = await fetch(
-      `${baseUrl}/api/history?path=${encodeURIComponent("posts/essay.md")}`,
-      { headers: clientHeaders }
+    const historyAfterManualSaveRes = await httpHandle.fetchApi(
+      `/api/history?path=${encodeURIComponent("posts/essay.md")}`
     )
     const historyAfterManualSave = (await historyAfterManualSaveRes.json()) as HistoryListResponse
     expect(historyAfterManualSave.entries[0]?.message).toContain("Auto-checkpoint on save")
 
-    // POST /api/agent/reconnect
-    const reconnectRes = await fetch(`${baseUrl}/api/agent/reconnect`, {
-      method: "POST",
-      headers: clientHeaders,
-    })
+    // Boot runtime first via GET /api/agent/status so POST /api/agent/reconnect proves teardown + replacement.
+    const statusRes = await httpHandle.fetchApi("/api/agent/status")
+    expect(statusRes.status).toBe(200)
+    expect(factoryCalls).toHaveLength(1)
+    expect(closeCount).toBe(0)
+
+    const reconnectRes = await httpHandle.fetchApi("/api/agent/reconnect", { method: "POST" })
     expect(reconnectRes.status).toBe(200)
     const reconnectPayload = (await reconnectRes.json()) as AgentStatusResponse
     expect(reconnectPayload.state).toBe("ready")
     expect(reconnectPayload.mcpToolCount).toBe(LORELOOM_MCP_TOOL_COUNT)
     expect(reconnectPayload.providers).toHaveLength(2)
-    expect(factoryCalls).toHaveLength(1)
+    expect(closeCount).toBe(1)
+    expect(factoryCalls).toHaveLength(2)
 
     // POST /api/settings/reset
-    const resetRes = await fetch(`${baseUrl}/api/settings/reset`, {
+    const resetRes = await httpHandle.fetchApi("/api/settings/reset", {
       method: "POST",
-      headers: jsonHeaders,
       body: JSON.stringify({ scope: "all" }),
     })
     expect(resetRes.status).toBe(200)
-    const resetPayload = (await resetRes.json()) as SettingsResponse
-    expect(resetPayload.settings).toEqual(createDefaultStudioSettings())
+    expect(((await resetRes.json()) as SettingsResponse).settings).toEqual(createDefaultStudioSettings())
   })
 })

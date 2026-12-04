@@ -3,9 +3,8 @@ import os from "node:os"
 import path from "node:path"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import type { AgentModelOption } from "../shared/domain-types.js"
-import type { AgentRuntime, AgentRuntimeEvent, RawRuntimeModel, RawRuntimeProvider } from "./agent-runtime.js"
+import type { RawRuntimeModel, RawRuntimeProvider } from "./agent-runtime.js"
 import { AgentService } from "./agent-service.js"
-import { ArticleStore } from "./article-store.js"
 import {
   buildModelOptions,
   compareModelsNewestFirst,
@@ -14,10 +13,8 @@ import {
   ModelCatalogService,
   selectDefaultModel,
 } from "./model-catalog-service.js"
-import { ProposalStore } from "./proposal-store.js"
-import { SettingsService } from "./settings-service.js"
-import { SseHub } from "./sse-hub.js"
-import { WorkspaceService } from "./workspace-service.js"
+import { createStubAgentRuntime } from "./test-utils/opencode-v2-harness.js"
+import { createCleanupStack, createTempWorkspaceHarness } from "./test-utils/server-harness.js"
 
 const SAMPLE_MODELS_DEV_PAYLOAD = {
   anthropic: {
@@ -102,20 +99,15 @@ const SAMPLE_MODELS_DEV_PAYLOAD = {
 }
 
 describe("ModelCatalogService, inferModelFamilyGroup, and compareModelsNewestFirst", () => {
-  const cleanups: Array<() => Promise<void>> = []
+  const cleanups = createCleanupStack()
 
   afterEach(async () => {
-    while (cleanups.length > 0) {
-      const fn = cleanups.pop()
-      if (fn) {
-        await fn()
-      }
-    }
+    await cleanups.run()
   })
 
   it("makes zero remote calls by default (allowRemoteFetch: false) while reading pre-populated disk cache", async () => {
     const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "loreloom-catalog-opt-in-"))
-    cleanups.push(() => fs.rm(tempDir, { recursive: true, force: true }))
+    cleanups.add(() => fs.rm(tempDir, { recursive: true, force: true }))
     const cachePath = path.join(tempDir, "models-dev-cache.json")
 
     let fetchCalls = 0
@@ -156,7 +148,7 @@ describe("ModelCatalogService, inferModelFamilyGroup, and compareModelsNewestFir
 
   it("parses models.dev payload when opted in and matches exact and aggregator-prefixed/suffixed model IDs", async () => {
     const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "loreloom-catalog-test-"))
-    cleanups.push(() => fs.rm(tempDir, { recursive: true, force: true }))
+    cleanups.add(() => fs.rm(tempDir, { recursive: true, force: true }))
     const cachePath = path.join(tempDir, "models-dev-cache.json")
 
     let fetchCalls = 0
@@ -210,7 +202,7 @@ describe("ModelCatalogService, inferModelFamilyGroup, and compareModelsNewestFir
 
   it("writes atomic disk cache, honors 24h TTL, and falls back to stale cache or empty index when offline", async () => {
     const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "loreloom-catalog-cache-"))
-    cleanups.push(() => fs.rm(tempDir, { recursive: true, force: true }))
+    cleanups.add(() => fs.rm(tempDir, { recursive: true, force: true }))
     const cachePath = path.join(tempDir, "nested", "models-dev-cache.json")
 
     let currentMs = 1_000_000
@@ -355,21 +347,8 @@ describe("ModelCatalogService, inferModelFamilyGroup, and compareModelsNewestFir
   })
 
   it("skips remote models.dev calls on AgentService cold launch by default and enriches models once opted in", async () => {
-    const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), "loreloom-agent-catalog-"))
-    cleanups.push(() => fs.rm(tempRoot, { recursive: true, force: true }))
-    const workspaceDir = path.join(tempRoot, "workspace")
-    await fs.mkdir(workspaceDir, { recursive: true })
-
-    const sseHub = new SseHub({ heartbeatIntervalMs: 0 })
-    const workspaceService = new WorkspaceService({ sseHub, recentsPath: path.join(tempRoot, "recents.json") })
-    await workspaceService.openWorkspace(workspaceDir)
-    const settingsService = new SettingsService({
-      workspaceService,
-      sseHub,
-      globalSettingsPath: path.join(tempRoot, "settings.json"),
-    })
-    const articleStore = new ArticleStore({ workspaceService, sseHub })
-    const proposalStore = new ProposalStore({ workspaceService, sseHub })
+    const harness = await createTempWorkspaceHarness({ prefix: "loreloom-agent-catalog-" })
+    cleanups.add(harness.cleanup)
 
     let fetchCalls = 0
     const fetchSpy = vi.fn<typeof fetch>().mockImplementation(async () => {
@@ -377,7 +356,7 @@ describe("ModelCatalogService, inferModelFamilyGroup, and compareModelsNewestFir
       return Response.json(SAMPLE_MODELS_DEV_PAYLOAD, { status: 200 })
     })
     const catalogService = new ModelCatalogService({
-      cachePath: path.join(tempRoot, "models-dev-cache.json"),
+      cachePath: path.join(harness.tempRoot, "models-dev-cache.json"),
       fetchImpl: fetchSpy,
     })
 
@@ -407,50 +386,25 @@ describe("ModelCatalogService, inferModelFamilyGroup, and compareModelsNewestFir
       },
     ]
 
-    const stubRuntime: AgentRuntime = {
+    const stub = createStubAgentRuntime({
       serverUrl: "http://127.0.0.1:4100",
-      runtimeVersion: "2.4.2",
-      isMcpRegistered: () => false,
-      listProvidersAndModels: async () => ({ providers, models: rawModels, defaults: {} }),
-      createSession: async () => ({ sessionId: "ses_1" }),
-      listMessages: async () => [],
-      sendPrompt: async () => undefined,
-      abortSession: async () => true,
-      subscribeEvents: (signal: AbortSignal): AsyncIterable<AgentRuntimeEvent> => ({
-        [Symbol.asyncIterator]: () => ({
-          async next(): Promise<IteratorResult<AgentRuntimeEvent, undefined>> {
-            await new Promise<void>(resolve => {
-              if (signal.aborted) {
-                resolve()
-                return
-              }
-              signal.addEventListener("abort", () => resolve(), { once: true })
-            })
-            return { value: undefined, done: true }
-          },
-        }),
-      }),
-      close: async () => undefined,
-    }
+      providers,
+      models: rawModels,
+      defaults: {},
+    })
 
     const agentService = new AgentService({
-      workspaceService,
-      articleStore,
-      proposalStore,
-      settingsService,
+      workspaceService: harness.workspaceService,
+      articleStore: harness.articleStore,
+      proposalStore: harness.proposalStore,
+      settingsService: harness.settingsService,
       modelCatalogService: catalogService,
-      sseHub,
+      sseHub: harness.sseHub,
       getMcpEndpoint: () => null,
       binaryResolver: async () => "/usr/local/bin/opencode",
-      runtimeFactory: async () => stubRuntime,
+      runtimeFactory: async () => stub.runtime,
     })
-
-    cleanups.push(async () => {
-      await agentService.close()
-      articleStore.dispose()
-      await workspaceService.close()
-      sseHub.closeAll()
-    })
+    cleanups.add(() => agentService.close())
 
     // Cold launch with default settings (enrichModelsFromCatalog: false) makes zero outbound requests.
     const coldStatus = await agentService.getStatus()
@@ -459,7 +413,7 @@ describe("ModelCatalogService, inferModelFamilyGroup, and compareModelsNewestFir
     expect(coldStatus.models.map(model => model.releaseDate)).toEqual([null, null])
 
     // Opting in via settings enables models.dev enrichment on refresh.
-    await settingsService.updateSettings({ agent: { enrichModelsFromCatalog: true } })
+    await harness.settingsService.updateSettings({ agent: { enrichModelsFromCatalog: true } })
     const status = await agentService.getStatus({ refreshModels: true })
     expect(fetchCalls).toBe(1)
     expect(status.models).toHaveLength(2)
@@ -489,7 +443,7 @@ describe("ModelCatalogService, inferModelFamilyGroup, and compareModelsNewestFir
 
   it("merges RawRuntimeModel optional metadata with catalog entries and distinguishes unknown cost from zero cost", async () => {
     const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "loreloom-fusion-"))
-    cleanups.push(() => fs.rm(tempDir, { recursive: true, force: true }))
+    cleanups.add(() => fs.rm(tempDir, { recursive: true, force: true }))
     const cachePath = path.join(tempDir, "cache.json")
     await fs.writeFile(cachePath, JSON.stringify(SAMPLE_MODELS_DEV_PAYLOAD), "utf8")
 

@@ -1,16 +1,10 @@
 import { promises as fs } from "node:fs"
-import http from "node:http"
-import type { AddressInfo } from "node:net"
-import os from "node:os"
 import path from "node:path"
-import { afterEach, describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 import type { ArticleSidecarResponse, FileConflictResponse, ReorderDraftResponse } from "../shared/api-contracts.js"
 import type { BlueprintNode } from "../shared/domain-types.js"
-import { ArticleStore } from "./article-store.js"
-import { createApp } from "./index.js"
 import { hashSectionBody, SectionReconciler } from "./section-reconciler.js"
-import { SseHub } from "./sse-hub.js"
-import { WorkspaceService } from "./workspace-service.js"
+import { createCleanupStack, createTempWorkspaceHarness, startTestHttpServer } from "./test-utils/server-harness.js"
 
 function makeSequentialIdGenerator(prefix = "sec_"): () => string {
   let count = 0
@@ -698,87 +692,37 @@ describe("SectionReconciler pure Markdown parsing, reconciliation, and reorderin
 })
 
 describe("ArticleStore & HTTP routes for Blueprint, Reorder-Draft, and Reconcile", () => {
-  const tempDirs: string[] = []
-  const openServices: WorkspaceService[] = []
-  const openStores: ArticleStore[] = []
-  const openServers: Array<() => Promise<void>> = []
+  const cleanups = createCleanupStack()
 
-  async function makeTempDir(prefix = "loreloom-bp-"): Promise<string> {
-    const dir = await fs.mkdtemp(path.join(os.tmpdir(), prefix))
-    tempDirs.push(dir)
-    return dir
-  }
-
-  async function setupHttpWorkspace(): Promise<{
-    baseUrl: string
-    workspaceDir: string
-    workspaceService: WorkspaceService
-    articleStore: ArticleStore
-  }> {
-    const workspaceDir = await makeTempDir("loreloom-bp-ws-")
-    const configDir = await makeTempDir("loreloom-bp-cfg-")
-    const sseHub = new SseHub({ heartbeatIntervalMs: 0 })
-    const workspaceService = new WorkspaceService({
-      sseHub,
-      recentsPath: path.join(configDir, "recents.json"),
+  async function setupHttpWorkspace() {
+    const harness = await createTempWorkspaceHarness({
+      prefix: "loreloom-bp-ws-",
       watchDebounceMs: 40,
       watchAwaitWriteFinishMs: 20,
     })
-    openServices.push(workspaceService)
-
-    const articleStore = new ArticleStore({ workspaceService, sseHub })
-    openStores.push(articleStore)
-
-    const { app } = createApp({ mode: "production", sseHub, workspaceService, articleStore })
-    const server = http.createServer(app)
-    await new Promise<void>((resolve, reject) => {
-      server.once("error", reject)
-      server.listen(0, "127.0.0.1", () => {
-        server.off("error", reject)
-        resolve()
-      })
+    cleanups.add(harness.cleanup)
+    const httpHandle = await startTestHttpServer({
+      sseHub: harness.sseHub,
+      workspaceService: harness.workspaceService,
+      articleStore: harness.articleStore,
+      historyService: harness.historyService,
+      proposalStore: harness.proposalStore,
+      settingsService: harness.settingsService,
+      articleDocumentService: harness.articleDocumentService,
     })
-    openServers.push(async () => {
-      sseHub.closeAll()
-      await new Promise<void>((resolve, reject) => server.close(err => (err ? reject(err) : resolve())))
-    })
-
-    const { port } = server.address() as AddressInfo
-    await workspaceService.openWorkspace(workspaceDir)
+    cleanups.add(httpHandle.close)
     return {
-      baseUrl: `http://127.0.0.1:${port}`,
-      workspaceDir,
-      workspaceService,
-      articleStore,
+      ...harness,
+      ...httpHandle,
     }
   }
 
   afterEach(async () => {
-    while (openServers.length > 0) {
-      const close = openServers.pop()
-      if (close) {
-        await close()
-      }
-    }
-    while (openStores.length > 0) {
-      openStores.pop()?.dispose()
-    }
-    while (openServices.length > 0) {
-      const svc = openServices.pop()
-      if (svc) {
-        await svc.close()
-      }
-    }
-    while (tempDirs.length > 0) {
-      const dir = tempDirs.pop()
-      if (dir) {
-        await fs.rm(dir, { recursive: true, force: true })
-      }
-    }
+    await cleanups.run()
   })
 
   it("auto-reconciles on GET, marks prompt edits stale on PUT /api/article/blueprint, and reorders Markdown via POST /api/article/reorder-draft", async () => {
-    const { baseUrl, workspaceDir, workspaceService } = await setupHttpWorkspace()
+    const { fetchApi, workspaceDir, workspaceService } = await setupHttpWorkspace()
 
     const initialFile = await workspaceService.createFile(
       "posts/blueprint-demo.md",
@@ -798,13 +742,8 @@ describe("ArticleStore & HTTP routes for Blueprint, Reorder-Draft, and Reconcile
       ].join("\n")
     )
 
-    const clientHeaders = { "X-Loreloom-Client": "1" }
-    const jsonHeaders = { "Content-Type": "application/json", ...clientHeaders }
-
     // 1. Lazy GET reconciles Markdown headings into virtual blueprint nodes without writing .loreloom/articles/.
-    const getInitialRes = await fetch(`${baseUrl}/api/article?path=${encodeURIComponent("posts/blueprint-demo.md")}`, {
-      headers: clientHeaders,
-    })
+    const getInitialRes = await fetchApi(`/api/article?path=${encodeURIComponent("posts/blueprint-demo.md")}`)
     expect(getInitialRes.status).toBe(200)
     const initialArticle = (await getInitialRes.json()) as ArticleSidecarResponse
     expect(initialArticle.persisted).toBe(false)
@@ -822,9 +761,8 @@ describe("ArticleStore & HTTP routes for Blueprint, Reorder-Draft, and Reconcile
       ...node,
       prompt: idx === 0 ? "Original prompt 1" : "Original prompt 2",
     }))
-    const putSeedRes = await fetch(`${baseUrl}/api/article/blueprint`, {
+    const putSeedRes = await fetchApi("/api/article/blueprint", {
       method: "PUT",
-      headers: jsonHeaders,
       body: JSON.stringify({
         path: "posts/blueprint-demo.md",
         thesis: "Demonstrate 1:1 section mapping",
@@ -849,9 +787,8 @@ describe("ArticleStore & HTTP routes for Blueprint, Reorder-Draft, and Reconcile
       },
     ]
 
-    const putEditRes = await fetch(`${baseUrl}/api/article/blueprint`, {
+    const putEditRes = await fetchApi("/api/article/blueprint", {
       method: "PUT",
-      headers: jsonHeaders,
       body: JSON.stringify({
         path: "posts/blueprint-demo.md",
         nodes: modifiedNodes,
@@ -865,9 +802,8 @@ describe("ArticleStore & HTTP routes for Blueprint, Reorder-Draft, and Reconcile
     expect(updatedFirst?.parentId).toBe(secondNode!.id)
 
     // 4. Stale expectedHash on POST /api/article/reorder-draft returns 409 Conflict without touching disk.
-    const conflictRes = await fetch(`${baseUrl}/api/article/reorder-draft`, {
+    const conflictRes = await fetchApi("/api/article/reorder-draft", {
       method: "POST",
-      headers: jsonHeaders,
       body: JSON.stringify({
         path: "posts/blueprint-demo.md",
         expectedHash: "0".repeat(64),
@@ -878,9 +814,8 @@ describe("ArticleStore & HTTP routes for Blueprint, Reorder-Draft, and Reconcile
     expect(conflictBody.code).toBe("FILE_CONFLICT")
 
     // 5. Valid POST /api/article/reorder-draft reorders Markdown, nests First Section as ###, and reconciles anchors.
-    const reorderRes = await fetch(`${baseUrl}/api/article/reorder-draft`, {
+    const reorderRes = await fetchApi("/api/article/reorder-draft", {
       method: "POST",
-      headers: jsonHeaders,
       body: JSON.stringify({
         path: "posts/blueprint-demo.md",
         expectedHash: initialFile.hash,
@@ -907,7 +842,6 @@ describe("ArticleStore & HTTP routes for Blueprint, Reorder-Draft, and Reconcile
       ].join("\n")
     )
 
-    // Disk file matches reordered output and has no custom frontmatter.
     const onDisk = await fs.readFile(path.join(workspaceDir, "posts/blueprint-demo.md"), "utf8")
     expect(onDisk).toBe(reordered.file.content)
 
@@ -931,31 +865,26 @@ describe("ArticleStore & HTTP routes for Blueprint, Reorder-Draft, and Reconcile
       "utf8"
     )
 
-    const reconcileRes = await fetch(`${baseUrl}/api/article/reconcile`, {
+    const reconcileRes = await fetchApi("/api/article/reconcile", {
       method: "POST",
-      headers: jsonHeaders,
       body: JSON.stringify({ path: "posts/blueprint-demo.md" }),
     })
     expect(reconcileRes.status).toBe(200)
     const reconciled = (await reconcileRes.json()) as ArticleSidecarResponse
 
-    const renamedSecond = reconciled.sidecar.nodes.find(n => n.id === secondNode!.id)
-    const missingFirst = reconciled.sidecar.nodes.find(n => n.id === firstNode!.id)
-    const addedClosing = reconciled.sidecar.nodes.find(n => n.title === "Brand New Closing")
-
-    expect(renamedSecond).toMatchObject({
+    expect(reconciled.sidecar.nodes.find(n => n.id === secondNode!.id)).toMatchObject({
       id: secondNode!.id,
       title: "Second Section Renamed",
       prompt: "Original prompt 2",
       status: "synced",
     })
-    expect(missingFirst).toMatchObject({
+    expect(reconciled.sidecar.nodes.find(n => n.id === firstNode!.id)).toMatchObject({
       id: firstNode!.id,
       status: "unlinked",
       anchor: null,
       prompt: "Updated prompt requiring fresh angle",
     })
-    expect(addedClosing).toMatchObject({
+    expect(reconciled.sidecar.nodes.find(n => n.title === "Brand New Closing")).toMatchObject({
       title: "Brand New Closing",
       status: "synced",
       prompt: "",
@@ -963,7 +892,7 @@ describe("ArticleStore & HTTP routes for Blueprint, Reorder-Draft, and Reconcile
   })
 
   it("automatically reconciles persisted sidecars on PUT /api/workspace/file and external disk watcher edits", async () => {
-    const { baseUrl, workspaceDir, workspaceService, articleStore } = await setupHttpWorkspace()
+    const { fetchApi, workspaceDir, workspaceService, articleStore, events, clearEvents } = await setupHttpWorkspace()
 
     const created = await workspaceService.createFile(
       "posts/auto-sync.md",
@@ -978,9 +907,8 @@ describe("ArticleStore & HTTP routes for Blueprint, Reorder-Draft, and Reconcile
     const sidecarPath = path.join(workspaceDir, ".loreloom", "articles", `${savedBlueprint.sidecar.articleId}.json`)
 
     // 1. Saving via PUT /api/workspace/file renames Intro and adds a new section; sidecar reconciles automatically.
-    const saveRes = await fetch(`${baseUrl}/api/workspace/file`, {
+    const saveRes = await fetchApi("/api/workspace/file", {
       method: "PUT",
-      headers: { "Content-Type": "application/json", "X-Loreloom-Client": "1" },
       body: JSON.stringify({
         path: "posts/auto-sync.md",
         expectedHash: created.hash,
@@ -1014,30 +942,31 @@ describe("ArticleStore & HTTP routes for Blueprint, Reorder-Draft, and Reconcile
       prompt: "",
     })
 
-    // 2. External filesystem edit picked up by chokidar updates the persisted sidecar automatically.
+    // 2. External filesystem edit picked up by chokidar updates the persisted sidecar automatically and broadcasts article:updated.
+    clearEvents()
     await fs.writeFile(
       path.join(workspaceDir, "posts/auto-sync.md"),
       ["# Auto Sync", "", "## Polished Intro", "", "Opening body text.", ""].join("\n"),
       "utf8"
     )
 
-    // Poll briefly for the debounced chokidar watcher reconciliation to persist to disk.
-    let finalFollowUp: BlueprintNode | undefined = undefined
-    const deadline = Date.now() + 3000
-    while (Date.now() < deadline) {
-      const rawSidecar = JSON.parse(await fs.readFile(sidecarPath, "utf8")) as { nodes: BlueprintNode[] }
-      const followUp = rawSidecar.nodes.find(node => node.title === "Follow Up")
-      if (followUp?.status === "unlinked" && followUp.anchor === null) {
-        finalFollowUp = followUp
-        break
-      }
-      await new Promise(resolve => setTimeout(resolve, 50))
-    }
-    expect(finalFollowUp).toMatchObject({ status: "unlinked", anchor: null })
+    await vi.waitFor(
+      async () => {
+        expect(
+          events.find(item => item.event === "article:updated" && item.data.filePath === "posts/auto-sync.md")
+        ).toBeDefined()
+        const rawSidecar = JSON.parse(await fs.readFile(sidecarPath, "utf8")) as { nodes: BlueprintNode[] }
+        expect(rawSidecar.nodes.find(node => node.title === "Follow Up")).toMatchObject({
+          status: "unlinked",
+          anchor: null,
+        })
+      },
+      { timeout: 3000 }
+    )
   })
 
   it("reports empty status for empty-body headings on initial unpersisted GET /api/article", async () => {
-    const { baseUrl, workspaceService } = await setupHttpWorkspace()
+    const { fetchApi, workspaceService } = await setupHttpWorkspace()
 
     await workspaceService.createFile(
       "posts/virtual-empty.md",
@@ -1055,9 +984,7 @@ describe("ArticleStore & HTTP routes for Blueprint, Reorder-Draft, and Reconcile
       ].join("\n")
     )
 
-    const res = await fetch(`${baseUrl}/api/article?path=${encodeURIComponent("posts/virtual-empty.md")}`, {
-      headers: { "X-Loreloom-Client": "1" },
-    })
+    const res = await fetchApi(`/api/article?path=${encodeURIComponent("posts/virtual-empty.md")}`)
     expect(res.status).toBe(200)
     const article = (await res.json()) as ArticleSidecarResponse
 

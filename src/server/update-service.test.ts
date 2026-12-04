@@ -1,75 +1,75 @@
 import fs from "node:fs/promises"
-import http from "node:http"
-import type { AddressInfo } from "node:net"
 import os from "node:os"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 import vm from "node:vm"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import type { HealthResponse, ReleaseAssetInfo, UpdateCheckResponse } from "../shared/api-contracts.js"
-import { createApp } from "./index.js"
-import { SettingsService } from "./settings-service.js"
-import { SseHub } from "./sse-hub.js"
+import { createCleanupStack, createTempWorkspaceHarness, startTestHttpServer } from "./test-utils/server-harness.js"
 import { compareSemver, readPackageVersion, selectRecommendedAsset, UpdateService } from "./update-service.js"
-import { WorkspaceService } from "./workspace-service.js"
 
-const SAMPLE_RELEASE_ASSETS: ReleaseAssetInfo[] = [
-  {
-    name: "Loreloom-v0.3.0-mac-arm64.dmg",
-    downloadUrl: "https://github.com/entomb/loreloom/releases/download/v0.3.0/Loreloom-v0.3.0-mac-arm64.dmg",
-    sizeBytes: 112_000_000,
-  },
-  {
-    name: "Loreloom-v0.3.0-win-x64-portable.exe",
-    downloadUrl: "https://github.com/entomb/loreloom/releases/download/v0.3.0/Loreloom-v0.3.0-win-x64-portable.exe",
-    sizeBytes: 98_000_000,
-  },
-  {
-    name: "Loreloom-v0.3.0-win-x64-setup.exe",
-    downloadUrl: "https://github.com/entomb/loreloom/releases/download/v0.3.0/Loreloom-v0.3.0-win-x64-setup.exe",
-    sizeBytes: 102_000_000,
-  },
-  {
-    name: "Loreloom-v0.3.0-linux-amd64.deb",
-    downloadUrl: "https://github.com/entomb/loreloom/releases/download/v0.3.0/Loreloom-v0.3.0-linux-amd64.deb",
-    sizeBytes: 91_000_000,
-  },
-  {
-    name: "Loreloom-v0.3.0-linux-arm64.deb",
-    downloadUrl: "https://github.com/entomb/loreloom/releases/download/v0.3.0/Loreloom-v0.3.0-linux-arm64.deb",
-    sizeBytes: 89_000_000,
-  },
-  {
-    name: "Loreloom-v0.3.0-linux-x86_64.AppImage",
-    downloadUrl: "https://github.com/entomb/loreloom/releases/download/v0.3.0/Loreloom-v0.3.0-linux-x86_64.AppImage",
-    sizeBytes: 104_000_000,
-  },
-]
+function createSampleReleaseAssets(tag = "v0.3.0"): ReleaseAssetInfo[] {
+  return [
+    {
+      name: `Loreloom-${tag}-mac-arm64.dmg`,
+      downloadUrl: `https://github.com/entomb/loreloom/releases/download/${tag}/Loreloom-${tag}-mac-arm64.dmg`,
+      sizeBytes: 112_000_000,
+    },
+    {
+      name: `Loreloom-${tag}-win-x64-portable.exe`,
+      downloadUrl: `https://github.com/entomb/loreloom/releases/download/${tag}/Loreloom-${tag}-win-x64-portable.exe`,
+      sizeBytes: 98_000_000,
+    },
+    {
+      name: `Loreloom-${tag}-win-x64-setup.exe`,
+      downloadUrl: `https://github.com/entomb/loreloom/releases/download/${tag}/Loreloom-${tag}-win-x64-setup.exe`,
+      sizeBytes: 102_000_000,
+    },
+    {
+      name: `Loreloom-${tag}-linux-amd64.deb`,
+      downloadUrl: `https://github.com/entomb/loreloom/releases/download/${tag}/Loreloom-${tag}-linux-amd64.deb`,
+      sizeBytes: 91_000_000,
+    },
+    {
+      name: `Loreloom-${tag}-linux-arm64.deb`,
+      downloadUrl: `https://github.com/entomb/loreloom/releases/download/${tag}/Loreloom-${tag}-linux-arm64.deb`,
+      sizeBytes: 89_000_000,
+    },
+    {
+      name: `Loreloom-${tag}-linux-x86_64.AppImage`,
+      downloadUrl: `https://github.com/entomb/loreloom/releases/download/${tag}/Loreloom-${tag}-linux-x86_64.AppImage`,
+      sizeBytes: 104_000_000,
+    },
+  ]
+}
+
+const SAMPLE_RELEASE_ASSETS: ReleaseAssetInfo[] = createSampleReleaseAssets("v0.3.0")
 
 function createGitHubReleasePayload(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  const tag = typeof overrides.tag_name === "string" ? overrides.tag_name : "v0.3.0"
+  const assets = createSampleReleaseAssets(tag)
   return {
-    tag_name: "v0.3.0",
-    name: "Loreloom v0.3.0",
-    html_url: "https://github.com/entomb/loreloom/releases/tag/v0.3.0",
+    tag_name: tag,
+    name: `Loreloom ${tag}`,
+    html_url: `https://github.com/entomb/loreloom/releases/tag/${tag}`,
     published_at: "2026-04-19T12:00:00Z",
     prerelease: false,
     draft: false,
     body: "## Downloads\n\nRelease notes body.",
     assets: [
-      ...SAMPLE_RELEASE_ASSETS.map(asset => ({
+      ...assets.map(asset => ({
         name: asset.name,
         browser_download_url: asset.downloadUrl,
         size: asset.sizeBytes,
       })),
       {
-        name: "Loreloom-v0.3.0-win-x64-setup.exe.blockmap",
-        browser_download_url:
-          "https://github.com/entomb/loreloom/releases/download/v0.3.0/Loreloom-v0.3.0-win-x64-setup.exe.blockmap",
+        name: `Loreloom-${tag}-win-x64-setup.exe.blockmap`,
+        browser_download_url: `https://github.com/entomb/loreloom/releases/download/${tag}/Loreloom-${tag}-win-x64-setup.exe.blockmap`,
         size: 12_345,
       },
       {
         name: "latest.yml",
-        browser_download_url: "https://github.com/entomb/loreloom/releases/download/v0.3.0/latest.yml",
+        browser_download_url: `https://github.com/entomb/loreloom/releases/download/${tag}/latest.yml`,
         size: 512,
       },
     ],
@@ -82,15 +82,10 @@ function createJsonResponse(body: unknown, status = 200): Response {
 }
 
 describe("update-service utilities", () => {
-  const cleanups: Array<() => Promise<void>> = []
+  const cleanups = createCleanupStack()
 
   afterEach(async () => {
-    while (cleanups.length > 0) {
-      const fn = cleanups.pop()
-      if (fn) {
-        await fn()
-      }
-    }
+    await cleanups.run()
   })
 
   it("reads package.json version cleanly and falls back when unreadable", async () => {
@@ -98,7 +93,7 @@ describe("update-service utilities", () => {
     expect(repoVersion).toMatch(/^\d+\.\d+\.\d+/)
 
     const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "loreloom-version-test-"))
-    cleanups.push(() => fs.rm(tempDir, { recursive: true, force: true }))
+    cleanups.add(() => fs.rm(tempDir, { recursive: true, force: true }))
 
     const customPkg = path.join(tempDir, "package.json")
     await fs.writeFile(customPkg, JSON.stringify({ version: "v1.4.2" }), "utf8")
@@ -410,30 +405,19 @@ describe("UpdateService release checks", () => {
   })
 })
 
-describe("GET /api/updates/check Express route", () => {
-  const cleanups: Array<() => Promise<void>> = []
+describe("POST /api/updates/check Express route", () => {
+  const cleanups = createCleanupStack()
 
   afterEach(async () => {
-    while (cleanups.length > 0) {
-      const fn = cleanups.pop()
-      if (fn) {
-        await fn()
-      }
-    }
+    await cleanups.run()
   })
 
-  it("wires GET /api/updates/check with settings fallback, query overrides, and package version on /api/health", async () => {
-    const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), "loreloom-update-route-test-"))
-    const sseHub = new SseHub({ heartbeatIntervalMs: 0 })
-    const workspaceService = new WorkspaceService({
-      sseHub,
-      recentsPath: path.join(tempRoot, "recents.json"),
+  it("wires POST /api/updates/check with settings fallback, payload overrides, and package version on /api/health", async () => {
+    const harness = await createTempWorkspaceHarness({
+      prefix: "loreloom-update-route-test-",
+      openWorkspace: false,
     })
-    const settingsService = new SettingsService({
-      workspaceService,
-      sseHub,
-      globalSettingsPath: path.join(tempRoot, "settings.json"),
-    })
+    cleanups.add(harness.cleanup)
 
     const requestedUrls: string[] = []
     const fetchMock = vi.fn<typeof fetch>().mockImplementation(async input => {
@@ -443,8 +427,6 @@ describe("GET /api/updates/check Express route", () => {
         return createJsonResponse([
           createGitHubReleasePayload({
             tag_name: "v0.4.0-rc.1",
-            name: "Loreloom v0.4.0-rc.1",
-            html_url: "https://github.com/entomb/loreloom/releases/tag/v0.4.0-rc.1",
             prerelease: true,
           }),
         ])
@@ -457,47 +439,22 @@ describe("GET /api/updates/check Express route", () => {
       fetchImpl: fetchMock,
     })
 
-    const { app } = createApp({
-      mode: "production",
-      sseHub,
-      workspaceService,
-      settingsService,
+    const httpHandle = await startTestHttpServer({
+      sseHub: harness.sseHub,
+      workspaceService: harness.workspaceService,
+      settingsService: harness.settingsService,
       updateService,
     })
-
-    const server = http.createServer(app)
-    await new Promise<void>((resolve, reject) => {
-      server.once("error", reject)
-      server.listen(0, "127.0.0.1", () => {
-        server.off("error", reject)
-        resolve()
-      })
-    })
-
-    cleanups.push(async () => {
-      await workspaceService.close()
-      sseHub.closeAll()
-      await new Promise<void>((resolve, reject) => {
-        server.close(err => (err ? reject(err) : resolve()))
-      })
-      await fs.rm(tempRoot, { recursive: true, force: true })
-    })
-
-    const { port } = server.address() as AddressInfo
-    const baseUrl = `http://127.0.0.1:${port}`
+    cleanups.add(httpHandle.close)
 
     // /api/health reflects the active updateService version (which defaults to package.json).
-    const healthRes = await fetch(`${baseUrl}/api/health`)
+    const healthRes = await fetch(`${httpHandle.baseUrl}/api/health`)
     expect(healthRes.status).toBe(200)
-    const healthPayload = (await healthRes.json()) as HealthResponse
-    expect(healthPayload.version).toBe("0.2.0")
-
-    const jsonHeaders = { "Content-Type": "application/json", "X-Loreloom-Client": "1" }
+    expect(((await healthRes.json()) as HealthResponse).version).toBe("0.2.0")
 
     // Default body uses persisted settings (includePrereleases = false) and respects platform/arch overrides.
-    const stableRes = await fetch(`${baseUrl}/api/updates/check`, {
+    const stableRes = await httpHandle.fetchApi("/api/updates/check", {
       method: "POST",
-      headers: jsonHeaders,
       body: JSON.stringify({ platform: "win32", arch: "x64" }),
     })
     expect(stableRes.status).toBe(200)
@@ -507,26 +464,21 @@ describe("GET /api/updates/check Express route", () => {
     expect(stablePayload.latest?.recommendedAsset?.name).toBe("Loreloom-v0.3.0-win-x64-setup.exe")
     expect(requestedUrls[0]).toContain("/releases/latest")
 
-    // Persisting includePrereleases: true makes omitted option check pre-releases automatically.
-    await settingsService.updateSettings({ updates: { includePrereleases: true } })
-    const preRes = await fetch(`${baseUrl}/api/updates/check`, {
+    // Persisting includePrereleases: true makes omitted option check pre-releases automatically with matching v0.4.0-rc.1 assets.
+    await harness.settingsService.updateSettings({ updates: { includePrereleases: true } })
+    const preRes = await httpHandle.fetchApi("/api/updates/check", {
       method: "POST",
-      headers: jsonHeaders,
       body: JSON.stringify({ platform: "darwin", arch: "arm64" }),
     })
     expect(preRes.status).toBe(200)
     const prePayload = (await preRes.json()) as UpdateCheckResponse
-    expect(prePayload.latest).toMatchObject({
-      version: "0.4.0-rc.1",
-      prerelease: true,
-    })
-    expect(prePayload.latest?.recommendedAsset?.name).toBe("Loreloom-v0.3.0-mac-arm64.dmg")
+    expect(prePayload.latest).toMatchObject({ version: "0.4.0-rc.1", prerelease: true })
+    expect(prePayload.latest?.recommendedAsset?.name).toBe("Loreloom-v0.4.0-rc.1-mac-arm64.dmg")
     expect(requestedUrls[1]).toContain("/releases?per_page=10")
 
     // Explicit body overrides persisted setting and force: true bypasses cache.
-    const forcedStableRes = await fetch(`${baseUrl}/api/updates/check`, {
+    const forcedStableRes = await httpHandle.fetchApi("/api/updates/check", {
       method: "POST",
-      headers: jsonHeaders,
       body: JSON.stringify({ force: true, includePrereleases: false, platform: "linux", arch: "arm64" }),
     })
     expect(forcedStableRes.status).toBe(200)
@@ -662,16 +614,16 @@ describe("zero-telemetry static asset hygiene & landing page release URL pinning
     sandbox.globalThis = sandbox
 
     vm.runInNewContext(siteScript, sandbox)
-    // Flush microtasks for async resolveLatestRelease().
-    await new Promise(resolve => setTimeout(resolve, 20))
+    await vi.waitFor(() => {
+      expect(fetchCalls).toBe(1)
+      expect(macRow.href).toBe(
+        "https://github.com/entomb/loreloom/releases/download/v0.3.1/Loreloom-v0.3.1-mac-arm64.dmg"
+      )
+    })
 
-    expect(fetchCalls).toBe(1)
     expect(releasePageLink.href).toBe("https://github.com/entomb/loreloom/releases/latest")
     expect(winRow.href).toBe("https://github.com/entomb/loreloom/releases/latest")
     expect(heroBtn.href).toBe("https://github.com/entomb/loreloom/releases/latest")
-    expect(macRow.href).toBe(
-      "https://github.com/entomb/loreloom/releases/download/v0.3.1/Loreloom-v0.3.1-mac-arm64.dmg"
-    )
     expect(linuxRow.href).toBe("https://objects.githubusercontent.com/github-production-release-asset/1/app.AppImage")
     expect(createdLinks[0]?.href).toBe("https://github.com/entomb/loreloom/releases/latest")
   })
