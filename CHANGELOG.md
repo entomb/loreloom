@@ -6,6 +6,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-04
+
+### Fixed
+
+- Resolved `os.tmpdir()` symlinks (`fsp.realpath`) in the Windows/WSL CLI shim unit test so macOS `/var` -> `/private/var` runners match POSIX `pwd` output cleanly.
+
 ## [0.5.0] - 2026-12-04
 
 ### Added
@@ -135,7 +141,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - OpenCode runtime integration with custom Loreloom MCP tools, Agent Skills (`SKILL.md` / `skills.sh`), 24 themes, workspace search, Zen Focus mode, and isolated `.loreloom/history.git` revision timeline.
 - MIT License, CI workflow, and release workflow.
 
-[Unreleased]: https://github.com/entomb/loreloom/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/entomb/loreloom/compare/v0.5.1...HEAD
+[0.5.1]: https://github.com/entomb/loreloom/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/entomb/loreloom/compare/v0.4.6...v0.5.0
 [0.4.6]: https://github.com/entomb/loreloom/compare/v0.4.5...v0.4.6
 [0.4.5]: https://github.com/entomb/loreloom/compare/v0.4.4...v0.4.5
