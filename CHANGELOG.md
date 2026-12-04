@@ -6,6 +6,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.4.5] - 2026-12-04
+
+### Added
+
+- Whole-app interface zoom/scale (`50%`–`200%` in `50, 67, 75, 90, 100, 110, 125, 133, 150, 167, 200` steps) with status bar `- 100% +` controls, Settings → Appearance slider, `⌘+` / `⌘-` / `⌘0` shortcuts, Command Palette actions, native Chromium `setZoomFactor` IPC in Electron, and root CSS scaling in browser mode.
+- UI Font (`Inter`, `System UI`, `Monospace`) and Inner IDE Content Typography settings: Markdown Font, Monospace Font (`JetBrains Mono`, `System Mono`, `Typewriter`), and shared Small/Medium/Large content sizing across Draft prose, Source mode, code blocks, proposal diffs, and history diffs.
+- Diff Review display modes (`Side Drawer` default, `Bottom`, and `Modal`) configurable in Settings → Editor & Workflow and switchable inline from the expanded diff review header.
+
+### Changed
+
+- Standardized all client UI typography onto an IDE-tuned `rem`-based Tailwind v4 scale with zero arbitrary fixed-pixel text classes.
+- Simplified Settings by removing per-workspace `.loreloom/settings.json` overrides (keeping all studio settings strictly user-global in `~/.config/loreloom/settings.json`), removing the sidebar `STORAGE` footer and UI Density setting, replacing the Settings sidebar header with a centered logo, moving Color Theme to the bottom of Appearance, and simplifying Editor Width to `Comfortable` and `Full`.
+- Reordered expanded diff review header controls and action buttons (`[Revise in chat] [Accept] [Reject]`).
+
 ## [0.4.4] - 2026-12-04
 
 ### Fixed
@@ -93,7 +107,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - OpenCode runtime integration with custom Loreloom MCP tools, Agent Skills (`SKILL.md` / `skills.sh`), 24 themes, workspace search, Zen Focus mode, and isolated `.loreloom/history.git` revision timeline.
 - MIT License, CI workflow, and release workflow.
 
-[Unreleased]: https://github.com/entomb/loreloom/compare/v0.4.4...HEAD
+[Unreleased]: https://github.com/entomb/loreloom/compare/v0.4.5...HEAD
+[0.4.5]: https://github.com/entomb/loreloom/compare/v0.4.4...v0.4.5
 [0.4.4]: https://github.com/entomb/loreloom/compare/v0.4.3...v0.4.4
 [0.4.3]: https://github.com/entomb/loreloom/compare/v0.4.2...v0.4.3
 [0.4.2]: https://github.com/entomb/loreloom/compare/v0.4.1...v0.4.2
