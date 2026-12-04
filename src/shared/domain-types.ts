@@ -76,12 +76,16 @@ export interface EditProposal {
   id: string
   articleId: string
   /** Workspace-relative POSIX article path for convenience in UI and SSE consumers. */
-  filePath?: string
-  kind: "section" | "selection" | "full-reorder"
+  filePath: string
+  kind: "section" | "selection"
   nodeId: string | null
   originalText: string
   proposedText: string
   rationale: string
+  /** Optional 0-based occurrence index disambiguating repeated selection matches. */
+  occurrenceIndex?: number
+  /** Optional surrounding text context disambiguating repeated selection matches. */
+  surroundingContext?: string
   status: "pending" | "accepted" | "rejected"
   createdAt: string
 }

@@ -38,7 +38,11 @@ export interface HealthResponse {
 /** Machine-readable API error codes returned alongside human-readable messages. */
 export type ApiErrorCode =
   | "FILE_CONFLICT"
+  | "WORKSPACE_MISMATCH"
+  | "BLUEPRINT_CONFLICT"
   | "PROPOSAL_CONFLICT"
+  | "PROPOSAL_STALE"
+  | "PROPOSAL_AMBIGUOUS"
   | "TURN_ACTIVE"
   | "RUNTIME_UNAVAILABLE"
   | "UNTRUSTED_WORKSPACE"
@@ -101,6 +105,8 @@ export interface WriteFileRequest {
   expectedHash?: string
   /** Distinguishes explicit manual saves (eligible for auto-checkpoint) from debounced autosaves. */
   saveSource?: "manual" | "autosave"
+  /** Optional active workspace path fence rejecting writes after a workspace switch. */
+  workspacePath?: string
 }
 
 /** Error response returned with HTTP 409 when PUT /api/workspace/file detects an external disk edit. */
@@ -125,6 +131,8 @@ export interface ContextPathResolution {
 /** Response returned by GET /api/article, PUT /api/article/context, PUT /api/article/blueprint, and POST /api/article/reconcile. */
 export interface ArticleSidecarResponse {
   sidecar: ArticleSidecar
+  /** Monotonic optimistic-concurrency revision token for the article's Blueprint state. */
+  revision: string
   /** False when returning an unsaved virtual default (not yet written to .loreloom/articles/). */
   persisted: boolean
   /** Deduplicated sorted workspace-relative POSIX paths of all resolved Markdown context files. */
@@ -153,6 +161,10 @@ export interface UpdateArticleBlueprintRequest {
   path: string
   nodes: BlueprintNode[]
   thesis?: string
+  /** Optional optimistic-concurrency revision token returned by the latest ArticleSidecarResponse. */
+  expectedRevision?: string
+  /** Optional active workspace path fence rejecting writes after a workspace switch. */
+  workspacePath?: string
 }
 
 /** Request payload for POST /api/article/reorder-draft. */
@@ -160,6 +172,8 @@ export interface ReorderDraftRequest {
   path: string
   /** Optional SHA-256 hash of the previously loaded Markdown file to guard against overwriting external edits. */
   expectedHash?: string
+  /** Optional active workspace path fence rejecting writes after a workspace switch. */
+  workspacePath?: string
 }
 
 /** Response returned by POST /api/article/reorder-draft. */
@@ -167,6 +181,8 @@ export interface ReorderDraftResponse {
   file: WorkspaceFileResponse
   article: ArticleSidecarResponse
   changed: boolean
+  /** Non-fatal warning when isolated Git history snapshot/commit failed after writing disk. */
+  historyWarning?: string
 }
 
 /** Request payload for POST /api/article/reconcile. */
@@ -305,6 +321,10 @@ export interface HistoryDiffResponse {
 export interface HistoryRestoreRequest {
   path: string
   sha: string
+  /** Optional SHA-256 hash of the currently loaded Markdown file to guard against overwriting external edits. */
+  expectedHash?: string
+  /** Optional active workspace path fence rejecting restores after a workspace switch. */
+  workspacePath?: string
 }
 
 /** Response returned by POST /api/history/restore. */
@@ -313,6 +333,8 @@ export interface HistoryRestoreResponse {
   article: ArticleSidecarResponse
   restoredFromSha: string
   entry: HistoryEntry | null
+  /** Non-fatal warning when isolated Git history snapshot/commit failed after writing disk. */
+  historyWarning?: string
 }
 
 /** Response returned by GET /api/agent/status. */
@@ -384,6 +406,8 @@ export interface AcceptProposalResponse {
   file: WorkspaceFileResponse
   article: ArticleSidecarResponse
   historyEntry: HistoryEntry | null
+  /** Non-fatal warning when isolated Git history snapshot/commit failed after applying the proposal. */
+  historyWarning?: string
 }
 
 /** Response returned by POST /api/proposals/:id/reject. */
@@ -433,6 +457,7 @@ export interface SseAgentMessagePayload {
 export interface SseProposalCreatedPayload {
   proposal: EditProposal
   filePath: string
+  workspacePath?: string
   timestamp: string
 }
 
@@ -440,6 +465,7 @@ export interface SseProposalCreatedPayload {
 export interface SseProposalUpdatedPayload {
   proposal: EditProposal
   filePath: string
+  workspacePath?: string
   timestamp: string
 }
 
@@ -447,6 +473,7 @@ export interface SseProposalUpdatedPayload {
 export interface SseArticleUpdatedPayload {
   articleId: string
   filePath: string
+  workspacePath?: string
   updatedAt: string
 }
 
@@ -455,6 +482,7 @@ export interface SseHistoryUpdatedPayload {
   path: string
   sha: string
   message: string
+  workspacePath?: string
   timestamp: string
 }
 
