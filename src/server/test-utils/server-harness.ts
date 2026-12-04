@@ -217,7 +217,8 @@ export async function createTempWorkspaceHarness(
     articleStore.dispose()
     await workspaceService.close()
     sseHub.closeAll()
-    await fs.rm(tempRoot, { recursive: true, force: true })
+    // Retry transient Windows file-handle locks left briefly by git or chokidar teardown.
+    await fs.rm(tempRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
   }
 
   return {
