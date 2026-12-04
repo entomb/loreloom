@@ -568,6 +568,133 @@ describe("SectionReconciler pure Markdown parsing, reconciliation, and reorderin
       { title: "Closing Summary", status: "synced" },
     ])
   })
+
+  it("handles UTF-8 BOM, YAML front matter with # comments, and multi-line HTML comments without corrupting headings (§6-S3)", () => {
+    const markdown = [
+      "\uFEFF---",
+      "# YAML comment must not become an H1",
+      "title: Front Matter Post",
+      "## Another YAML comment",
+      "---",
+      "",
+      "# Real Article Title",
+      "",
+      "Preamble after title.",
+      "",
+      "<!--",
+      "## Fake Heading Inside Multi-Line Comment",
+      "-->",
+      "",
+      "<!-- ## Fake Single-Line Comment Heading -->",
+      "",
+      "## Real Section One",
+      "",
+      "First body.",
+      "",
+      "## Real Section Two",
+      "",
+      "Second body.",
+      "",
+    ].join("\n")
+
+    const parsed = reconciler.parseMarkdownSections(markdown)
+    expect(parsed).toMatchObject({ hasBom: true, title: "Real Article Title" })
+    expect(parsed.preamble).toContain("Preamble after title.")
+    expect(parsed.rawHeaderBlock).toContain("title: Front Matter Post")
+    expect(parsed.rawHeaderBlock).toContain("# Real Article Title")
+    expect(parsed.sections.map(section => section.headingText)).toEqual(["Real Section One", "Real Section Two"])
+
+    // Reordering preserves UTF-8 BOM and YAML front matter verbatim.
+    const initial = reconciler.reconcile([], markdown, { idGenerator: makeSequentialIdGenerator() })
+    const [secOne, secTwo] = initial.nodes
+    const reordered = reconciler.reorderMarkdownSections(markdown, [
+      { ...secTwo!, order: 0 },
+      { ...secOne!, order: 1 },
+    ])
+    expect(reordered.slice(0, 42)).toBe("\uFEFF---\n# YAML comment must not become an H1\n")
+    expect(reordered.indexOf("## Real Section Two")).toBeLessThan(reordered.indexOf("## Real Section One"))
+  })
+
+  it("disambiguates duplicate headings in Pass 1a using contentHash (§6-S3)", () => {
+    const initialMd = [
+      "# Log",
+      "",
+      "## Notes",
+      "",
+      "Notes for alpha milestone.",
+      "",
+      "## Notes",
+      "",
+      "Notes for beta milestone.",
+      "",
+    ].join("\n")
+
+    const initial = reconciler.reconcile([], initialMd, { idGenerator: makeSequentialIdGenerator("dup_") })
+    const [alphaNode, betaNode] = initial.nodes
+    expect(alphaNode?.id).toBe("dup_1")
+    expect(betaNode?.id).toBe("dup_2")
+
+    // Swap the two identically titled `## Notes` sections in Markdown; Pass 1a must bind by contentHash.
+    const swappedMd = [
+      "# Log",
+      "",
+      "## Notes",
+      "",
+      "Notes for beta milestone.",
+      "",
+      "## Notes",
+      "",
+      "Notes for alpha milestone.",
+      "",
+    ].join("\n")
+
+    const reconciled = reconciler.reconcile(initial.nodes, swappedMd)
+    expect(reconciled.nodeToSectionIndex[betaNode!.id]).toBe(0)
+    expect(reconciled.nodeToSectionIndex[alphaNode!.id]).toBe(1)
+  })
+
+  it("preserves H1 heading levels when reordering, replacing, and checking orderMatchesDraft on multi-H1 documents (§6-S3)", () => {
+    const multiH1 = [
+      "# Part One",
+      "",
+      "First chapter intro.",
+      "",
+      "## Part One Sub",
+      "",
+      "Sub details.",
+      "",
+      "# Part Two",
+      "",
+      "Second chapter intro.",
+      "",
+    ].join("\n")
+
+    const initial = reconciler.reconcile([], multiH1, { idGenerator: makeSequentialIdGenerator("h1_") })
+    expect(initial.parsed.title).toBeNull()
+    expect(initial).toMatchObject({ orderMatchesDraft: true })
+    const [partOne, partOneSub, partTwo] = initial.nodes
+
+    // Reorder Part Two before Part One: top-level headings stay `#` (H1), nested stays `##` (H2).
+    const reordered = reconciler.reorderMarkdownSections(multiH1, [
+      { ...partTwo!, parentId: null, order: 0 },
+      { ...partOne!, parentId: null, order: 1 },
+      { ...partOneSub!, parentId: partOne!.id, order: 0 },
+    ])
+    expect(reordered).toContain("# Part Two\n\nSecond chapter intro.")
+    expect(reordered).toContain("# Part One\n\nFirst chapter intro.")
+    expect(reordered).toContain("## Part One Sub\n\nSub details.")
+    expect(reordered).not.toContain("## Part Two")
+
+    // Replacing a top-level multi-H1 section preserves `#` level.
+    const replaced = reconciler.replaceSectionContent(
+      multiH1,
+      initial.nodes,
+      partTwo!.id,
+      "Updated second chapter prose."
+    )
+    expect(replaced).toContain("# Part Two\n\nUpdated second chapter prose.")
+    expect(replaced).not.toContain("## Part Two")
+  })
 })
 
 describe("ArticleStore & HTTP routes for Blueprint, Reorder-Draft, and Reconcile", () => {

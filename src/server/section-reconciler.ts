@@ -25,7 +25,37 @@ export interface ParsedMarkdownDocument {
   lineEnding: "\n" | "\r\n"
   /** Whether the original input ended with a trailing newline. */
   trailingNewline: boolean
+  /** Whether the original input started with a UTF-8 BOM (`\uFEFF`). */
+  hasBom: boolean
 }
+
+/** Structured Blueprint Tree mutation operation shared across MCP tools and server services. */
+export type BlueprintOperation =
+  | {
+      op: "add"
+      id?: string
+      parentId?: string | null
+      title: string
+      prompt?: string
+      order?: number
+    }
+  | {
+      op: "update"
+      nodeId: string
+      title?: string
+      prompt?: string
+    }
+  | {
+      op: "move"
+      nodeId: string
+      parentId: string | null
+      order?: number
+    }
+  | {
+      op: "remove"
+      nodeId: string
+      removeChildren?: boolean
+    }
 
 export interface ReconcileOptions {
   /** Optional prior Markdown snapshot to improve Pass 2 body-similarity matching on renamed headings. */
@@ -65,12 +95,272 @@ const FENCE_OPEN_RE = /^ {0,3}(`{3,}|~{3,})(.*)$/
 const FENCE_CLOSE_RE = /^ {0,3}(`{3,}|~{3,})[ \t]*$/
 const ATX_HEADING_RE = /^ {0,3}(#{1,6})(?:[ \t]+(.*))?$/
 const TRAILING_HASHES_RE = /[ \t]+#+[ \t]*$/
+const FRONT_MATTER_OPEN_RE = /^---[ \t]*$/
+const FRONT_MATTER_CLOSE_RE = /^(?:---|\.\.\.)[ \t]*$/
+
+/** Canonical single-line ATX heading regex shared across section extraction and proposal helpers. */
+export const ATX_HEADING_LINE_RE = /^ {0,3}#{1,6}[ \t]+(.+?)(?:[ \t]+#+[ \t]*)?$/
 
 const BODY_SIMILARITY_THRESHOLD = 0.55
 const HEADING_SIMILARITY_THRESHOLD = 0.6
 
 function defaultGenerateNodeId(): string {
   return `sec_${crypto.randomBytes(4).toString("hex")}`
+}
+
+/** Extracts the leading ATX heading text from a Markdown section block, or null if absent. */
+export function extractLeadingHeadingText(markdown: string): string | null {
+  const withoutBom = markdown.startsWith("\uFEFF") ? markdown.slice(1) : markdown
+  const firstLine = withoutBom.replaceAll("\r\n", "\n").trimStart().split("\n")[0] ?? ""
+  const match = ATX_HEADING_LINE_RE.exec(firstLine)
+  if (!match?.[1]) {
+    return null
+  }
+  const heading = match[1].trim()
+  return heading.length > 0 ? heading : null
+}
+
+/**
+ * Ensures proposed section Markdown always retains a leading ATX heading line.
+ * Preserves existing leading ATX headings untouched; otherwise prepends the target heading.
+ */
+export function ensureSectionHeading(markdown: string, headingLevel: number, headingText: string): string {
+  const withoutBom = markdown.startsWith("\uFEFF") ? markdown.slice(1) : markdown
+  const firstNonEmptyLine = withoutBom.replaceAll("\r\n", "\n").trimStart().split("\n")[0] ?? ""
+  if (ATX_HEADING_LINE_RE.test(firstNonEmptyLine)) {
+    return markdown
+  }
+
+  const clampedLevel = Math.max(1, Math.min(6, headingLevel))
+  const safeTitle = headingText.trim() || "Untitled section"
+  const headingLine = `${"#".repeat(clampedLevel)} ${safeTitle}`
+  const trimmedBody = withoutBom.replaceAll("\r\n", "\n").trim()
+  return trimmedBody.length > 0 ? `${headingLine}\n\n${trimmedBody}` : headingLine
+}
+
+function normalizeSiblingOrders(nodes: BlueprintNode[]): BlueprintNode[] {
+  const siblingsByParent = new Map<string | null, BlueprintNode[]>()
+  for (const node of nodes) {
+    const list = siblingsByParent.get(node.parentId) ?? []
+    list.push(node)
+    siblingsByParent.set(node.parentId, list)
+  }
+
+  for (const list of siblingsByParent.values()) {
+    list.sort((a, b) => a.order - b.order)
+    for (let index = 0; index < list.length; index += 1) {
+      const item = list[index]
+      if (item) {
+        item.order = index
+      }
+    }
+  }
+
+  return nodes
+}
+
+function insertIntoSiblingGroup(nodes: BlueprintNode[], targetNode: BlueprintNode, desiredOrder?: number): void {
+  const siblings = nodes
+    .filter(item => item.parentId === targetNode.parentId && item.id !== targetNode.id)
+    .toSorted((a, b) => a.order - b.order)
+
+  const clampedIndex =
+    desiredOrder === undefined ? siblings.length : Math.max(0, Math.min(desiredOrder, siblings.length))
+  siblings.splice(clampedIndex, 0, targetNode)
+
+  for (let index = 0; index < siblings.length; index += 1) {
+    const sibling = siblings[index]
+    if (sibling) {
+      sibling.order = index
+    }
+  }
+}
+
+function isDescendantOf(nodes: readonly BlueprintNode[], candidateId: string, ancestorId: string): boolean {
+  const parentById = new Map(nodes.map(node => [node.id, node.parentId]))
+  let current: string | null = candidateId
+  const visited = new Set<string>()
+  while (current !== null) {
+    if (current === ancestorId) {
+      return true
+    }
+    if (visited.has(current)) {
+      return false
+    }
+    visited.add(current)
+    current = parentById.get(current) ?? null
+  }
+  return false
+}
+
+function collectSubtreeIds(nodes: readonly BlueprintNode[], rootId: string): Set<string> {
+  const childrenByParent = new Map<string, string[]>()
+  for (const node of nodes) {
+    if (node.parentId !== null) {
+      const list = childrenByParent.get(node.parentId) ?? []
+      list.push(node.id)
+      childrenByParent.set(node.parentId, list)
+    }
+  }
+
+  const collected = new Set<string>([rootId])
+  const queue = [rootId]
+  while (queue.length > 0) {
+    const current = queue.shift()
+    if (!current) {
+      continue
+    }
+    for (const childId of childrenByParent.get(current) ?? []) {
+      if (!collected.has(childId)) {
+        collected.add(childId)
+        queue.push(childId)
+      }
+    }
+  }
+  return collected
+}
+
+/**
+ * Applies an ordered sequence of `add`/`update`/`move`/`remove` Blueprint Tree operations
+ * immutably without mutating `initialNodes`, maintaining normalized sibling orders and acyclicity.
+ */
+export function applyBlueprintOperations(
+  initialNodes: readonly BlueprintNode[],
+  operations: readonly BlueprintOperation[]
+): BlueprintNode[] {
+  let nodes: BlueprintNode[] = initialNodes.map(node => ({
+    ...node,
+    anchor: node.anchor ? { ...node.anchor, headingPath: [...node.anchor.headingPath] } : null,
+  }))
+
+  for (const operation of operations) {
+    if (operation.op === "add") {
+      const id = operation.id?.trim() || defaultGenerateNodeId()
+      if (nodes.some(node => node.id === id)) {
+        throw new Error(`Blueprint node already exists: ${id}`)
+      }
+      const parentId = operation.parentId ?? null
+      if (parentId !== null && !nodes.some(node => node.id === parentId)) {
+        throw new Error(`Parent blueprint node not found: ${parentId}`)
+      }
+
+      const newNode: BlueprintNode = {
+        id,
+        parentId,
+        order: 0,
+        title: operation.title.trim(),
+        prompt: operation.prompt ?? "",
+        status: "empty",
+        anchor: null,
+      }
+      nodes.push(newNode)
+      insertIntoSiblingGroup(nodes, newNode, operation.order)
+      normalizeSiblingOrders(nodes)
+      continue
+    }
+
+    if (operation.op === "update") {
+      const target = nodes.find(node => node.id === operation.nodeId)
+      if (!target) {
+        throw new Error(`Blueprint node not found: ${operation.nodeId}`)
+      }
+      if (operation.title !== undefined) {
+        target.title = operation.title.trim()
+      }
+      if (operation.prompt !== undefined) {
+        target.prompt = operation.prompt
+      }
+      continue
+    }
+
+    if (operation.op === "move") {
+      const target = nodes.find(node => node.id === operation.nodeId)
+      if (!target) {
+        throw new Error(`Blueprint node not found: ${operation.nodeId}`)
+      }
+      const nextParentId = operation.parentId
+      if (nextParentId !== null) {
+        if (!nodes.some(node => node.id === nextParentId)) {
+          throw new Error(`Target parent blueprint node not found: ${nextParentId}`)
+        }
+        if (nextParentId === target.id || isDescendantOf(nodes, nextParentId, target.id)) {
+          throw new Error(`Cannot move blueprint node ${target.id} under itself or its descendant ${nextParentId}`)
+        }
+      }
+
+      target.parentId = nextParentId
+      insertIntoSiblingGroup(nodes, target, operation.order)
+      normalizeSiblingOrders(nodes)
+      continue
+    }
+
+    if (operation.op === "remove") {
+      const target = nodes.find(node => node.id === operation.nodeId)
+      if (!target) {
+        throw new Error(`Blueprint node not found: ${operation.nodeId}`)
+      }
+      const removeChildren = operation.removeChildren ?? true
+      if (removeChildren) {
+        const toRemove = collectSubtreeIds(nodes, target.id)
+        nodes = nodes.filter(node => !toRemove.has(node.id))
+      } else {
+        for (const node of nodes) {
+          if (node.parentId === target.id) {
+            node.parentId = target.parentId
+          }
+        }
+        nodes = nodes.filter(node => node.id !== target.id)
+      }
+      normalizeSiblingOrders(nodes)
+    }
+  }
+
+  return nodes
+}
+
+function computeBaseHeadingLevel(parsed: ParsedMarkdownDocument): number {
+  if (parsed.title === null && parsed.sections.some(section => section.headingLevel === 1)) {
+    return 1
+  }
+  return 2
+}
+
+function detectLeadingFrontMatterEndLine(lines: readonly string[]): number {
+  if (lines.length < 2 || !FRONT_MATTER_OPEN_RE.test(lines[0] ?? "")) {
+    return -1
+  }
+  for (let index = 1; index < lines.length; index += 1) {
+    if (FRONT_MATTER_CLOSE_RE.test(lines[index] ?? "")) {
+      return index
+    }
+  }
+  return -1
+}
+
+function advanceHtmlCommentState(line: string, currentlyInComment: boolean): boolean {
+  let inComment = currentlyInComment
+  let cursor = 0
+  while (cursor < line.length) {
+    if (inComment) {
+      const endIdx = line.indexOf("-->", cursor)
+      if (endIdx === -1) {
+        return true
+      }
+      inComment = false
+      cursor = endIdx + 3
+    } else {
+      const startIdx = line.indexOf("<!--", cursor)
+      if (startIdx === -1) {
+        return false
+      }
+      const endIdx = line.indexOf("-->", startIdx + 4)
+      if (endIdx === -1) {
+        return true
+      }
+      cursor = endIdx + 3
+    }
+  }
+  return inComment
 }
 
 /** Normalizes section body prose so minor line-ending or trailing-whitespace edits do not break hashes. */
@@ -337,9 +627,11 @@ export class SectionReconciler {
    * and an ordered hierarchy of `H2`–`H6` heading sections while ignoring `#` lines inside code fences.
    */
   parseMarkdownSections(markdown: string): ParsedMarkdownDocument {
-    const lineEnding: "\n" | "\r\n" = markdown.includes("\r\n") ? "\r\n" : "\n"
-    const trailingNewline = markdown.endsWith("\n")
-    const normalized = markdown.replaceAll("\r\n", "\n")
+    const hasBom = markdown.startsWith("\uFEFF")
+    const withoutBom = hasBom ? markdown.slice(1) : markdown
+    const lineEnding: "\n" | "\r\n" = withoutBom.includes("\r\n") ? "\r\n" : "\n"
+    const trailingNewline = withoutBom.endsWith("\n")
+    const normalized = withoutBom.replaceAll("\r\n", "\n")
 
     if (normalized.length === 0) {
       return {
@@ -351,6 +643,7 @@ export class SectionReconciler {
         sections: [],
         lineEnding,
         trailingNewline: false,
+        hasBom,
       }
     }
 
@@ -360,10 +653,15 @@ export class SectionReconciler {
       lines.pop()
     }
 
+    // Preserve user-authored YAML front matter verbatim without parsing `#` YAML comments as headings.
+    const frontMatterEndLine = detectLeadingFrontMatterEndLine(lines)
+    const contentStartLine = frontMatterEndLine >= 0 ? frontMatterEndLine + 1 : 0
+
     const rawHeadings: RawHeading[] = []
     let activeFence: ActiveFence | null = null
+    let inHtmlComment = false
 
-    for (let index = 0; index < lines.length; index += 1) {
+    for (let index = contentStartLine; index < lines.length; index += 1) {
       const line = lines[index] ?? ""
 
       if (activeFence !== null) {
@@ -374,6 +672,11 @@ export class SectionReconciler {
             activeFence = null
           }
         }
+        continue
+      }
+
+      if (inHtmlComment) {
+        inHtmlComment = advanceHtmlCommentState(line, true)
         continue
       }
 
@@ -390,24 +693,22 @@ export class SectionReconciler {
       }
 
       const headingMatch = ATX_HEADING_RE.exec(line)
-      if (!headingMatch) {
-        continue
+      if (headingMatch) {
+        const hashes = headingMatch[1] ?? ""
+        const text = stripClosingHashes(headingMatch[2] ?? "")
+        if (text) {
+          rawHeadings.push({
+            lineIndex: index,
+            level: hashes.length,
+            text,
+          })
+        }
       }
 
-      const hashes = headingMatch[1] ?? ""
-      const text = stripClosingHashes(headingMatch[2] ?? "")
-      if (!text) {
-        continue
-      }
-
-      rawHeadings.push({
-        lineIndex: index,
-        level: hashes.length,
-        text,
-      })
+      inHtmlComment = advanceHtmlCommentState(line, false)
     }
 
-    // A single top `# H1` before any non-blank prose or lower heading maps to the article title.
+    // A single top `# H1` before any non-blank prose or lower heading (after optional front matter) maps to the article title.
     const h1Headings = rawHeadings.filter(heading => heading.level === 1)
     let title: string | null = null
     let rawTitleLine: string | null = null
@@ -416,7 +717,9 @@ export class SectionReconciler {
 
     const firstHeading = rawHeadings[0]
     if (h1Headings.length === 1 && firstHeading && firstHeading.level === 1) {
-      const hasProseBeforeH1 = lines.slice(0, firstHeading.lineIndex).some(line => line.trim().length > 0)
+      const hasProseBeforeH1 = lines
+        .slice(contentStartLine, firstHeading.lineIndex)
+        .some(line => line.trim().length > 0)
       if (!hasProseBeforeH1) {
         title = firstHeading.text
         rawTitleLine = lines[firstHeading.lineIndex] ?? null
@@ -433,7 +736,7 @@ export class SectionReconciler {
     }
     const rawHeaderBlock = headerEndIndex >= 0 ? headerSlice.slice(0, headerEndIndex + 1).join("\n") : ""
 
-    const preambleStartLineIndex = titleLine !== null ? titleLine : 0
+    const preambleStartLineIndex = titleLine !== null ? titleLine : contentStartLine
     const preambleLines = lines.slice(preambleStartLineIndex, firstSectionLineIndex)
     const preamble = preambleLines.join("\n").trim()
 
@@ -506,6 +809,7 @@ export class SectionReconciler {
       sections,
       lineEnding,
       trailingNewline,
+      hasBom,
     }
   }
 
@@ -535,7 +839,22 @@ export class SectionReconciler {
       sectionToNode.set(sectionIndex, nodeId)
     }
 
-    // Pass 1a: Exact `anchor.headingPath` match against parsed `section.headingPath`.
+    // Pass 1a: Exact `anchor.headingPath` match, preferring matching non-empty `contentHash` on duplicate headings.
+    for (const node of orderedExisting) {
+      const anchor = node.anchor
+      if (!anchor || nodeToSection.has(node.id) || anchor.contentHash === EMPTY_BODY_HASH) {
+        continue
+      }
+      const exactHashIndex = parsed.sections.findIndex(
+        (section, idx) =>
+          !sectionToNode.has(idx) &&
+          arraysEqual(anchor.headingPath, section.headingPath) &&
+          section.contentHash === anchor.contentHash
+      )
+      if (exactHashIndex !== -1) {
+        recordMatch(node.id, exactHashIndex)
+      }
+    }
     for (const node of orderedExisting) {
       const anchor = node.anchor
       if (!anchor || nodeToSection.has(node.id)) {
@@ -546,6 +865,26 @@ export class SectionReconciler {
       )
       if (exactIndex !== -1) {
         recordMatch(node.id, exactIndex)
+      }
+    }
+    for (const node of orderedExisting) {
+      const anchor = node.anchor
+      if (!anchor || nodeToSection.has(node.id) || anchor.contentHash === EMPTY_BODY_HASH) {
+        continue
+      }
+      const normalizedHashIndex = parsed.sections.findIndex(
+        (section, idx) =>
+          !sectionToNode.has(idx) &&
+          normalizedArraysEqual(anchor.headingPath, section.headingPath) &&
+          section.contentHash === anchor.contentHash
+      )
+      if (normalizedHashIndex !== -1) {
+        recordMatch(node.id, normalizedHashIndex)
+      }
+    }
+    for (const node of orderedExisting) {
+      const anchor = node.anchor
+      if (!anchor || nodeToSection.has(node.id)) {
         continue
       }
       const normalizedIndex = parsed.sections.findIndex(
@@ -687,12 +1026,14 @@ export class SectionReconciler {
     }
 
     // Pass 3: Positional Fallback for anchored nodes with matching parent, sibling index, and heading level.
+    const baseHeadingLevel = computeBaseHeadingLevel(parsed)
     const unmatchedAnchoredBySlot = new Map<string, BlueprintNode[]>()
     for (const node of orderedExisting) {
       if (nodeToSection.has(node.id) || !node.anchor) {
         continue
       }
-      const expectedLevel = node.anchor.headingLevel || Math.min(6, (existingDepths.get(node.id) ?? 0) + 2)
+      const expectedLevel =
+        node.anchor.headingLevel || Math.min(6, (existingDepths.get(node.id) ?? 0) + baseHeadingLevel)
       const slotKey = `${node.parentId ?? "__root__"}::${expectedLevel}`
       const list = unmatchedAnchoredBySlot.get(slotKey) ?? []
       list.push(node)
@@ -930,6 +1271,7 @@ export class SectionReconciler {
     const reconciled = this.reconcile(orderedNodes, markdown, { adoptDraftOrder: false })
     const canonicalNodes = orderBlueprintNodesPreOrder(orderedNodes)
     const depths = computeDepthMap(canonicalNodes)
+    const baseLevel = computeBaseHeadingLevel(parsed)
 
     const emittedSectionIndices: number[] = []
     const emittedSet = new Set<number>()
@@ -948,7 +1290,7 @@ export class SectionReconciler {
       emittedSet.add(sectionIndex)
       emittedSectionIndices.push(sectionIndex)
 
-      const targetLevel = Math.min(6, (depths.get(node.id) ?? 0) + 2)
+      const targetLevel = Math.min(6, (depths.get(node.id) ?? 0) + baseLevel)
       if (targetLevel !== section.headingLevel) {
         levelAdjusted = true
         outputSections.push(rewriteHeadingLevel(section.rawSection, targetLevel))
@@ -985,7 +1327,8 @@ export class SectionReconciler {
 
     const joined = blocks.join("\n\n")
     const withNewline = parsed.trailingNewline || joined.length > 0 ? `${joined}\n` : joined
-    return parsed.lineEnding === "\r\n" ? withNewline.replaceAll("\n", "\r\n") : withNewline
+    const formatted = parsed.lineEnding === "\r\n" ? withNewline.replaceAll("\n", "\r\n") : withNewline
+    return parsed.hasBom ? `\uFEFF${formatted}` : formatted
   }
 
   /**
@@ -1008,9 +1351,14 @@ export class SectionReconciler {
     const parsed = this.parseMarkdownSections(markdown)
     const reconciled = this.reconcile(canonicalNodes, markdown, { adoptDraftOrder: false })
     const depths = computeDepthMap(canonicalNodes)
-    const targetLevel = Math.min(6, (depths.get(nodeId) ?? 0) + 2)
+    const baseLevel = computeBaseHeadingLevel(parsed)
+    const targetLevel = Math.min(6, (depths.get(nodeId) ?? 0) + baseLevel)
 
-    const cleanedReplacement = newSectionMarkdown.replaceAll("\r\n", "\n").trim()
+    const cleanedReplacement = (
+      newSectionMarkdown.startsWith("\uFEFF") ? newSectionMarkdown.slice(1) : newSectionMarkdown
+    )
+      .replaceAll("\r\n", "\n")
+      .trim()
     const firstLine = cleanedReplacement.split("\n")[0] ?? ""
     const normalizedReplacement = ATX_HEADING_RE.test(firstLine)
       ? rewriteHeadingLevel(cleanedReplacement, targetLevel)
@@ -1062,7 +1410,8 @@ export class SectionReconciler {
 
     const joined = blocks.join("\n\n")
     const withNewline = joined.length > 0 ? `${joined}\n` : ""
-    return parsed.lineEnding === "\r\n" ? withNewline.replaceAll("\n", "\r\n") : withNewline
+    const formatted = parsed.lineEnding === "\r\n" ? withNewline.replaceAll("\n", "\r\n") : withNewline
+    return parsed.hasBom ? `\uFEFF${formatted}` : formatted
   }
 
   /** Builds ordered Blueprint-to-Draft coordinates for the Draft outline gutter. */
@@ -1074,6 +1423,7 @@ export class SectionReconciler {
     const canonicalNodes = orderBlueprintNodesPreOrder(nodes)
     const depths = computeDepthMap(canonicalNodes)
     const byId = new Map(canonicalNodes.map(node => [node.id, node]))
+    const baseLevel = computeBaseHeadingLevel(parsed)
 
     return canonicalNodes.map(node => {
       const depth = depths.get(node.id) ?? 0
@@ -1086,7 +1436,7 @@ export class SectionReconciler {
         depth,
         title: node.title,
         status: node.status,
-        headingLevel: section?.headingLevel ?? Math.min(6, depth + 2),
+        headingLevel: section?.headingLevel ?? Math.min(6, depth + baseLevel),
         headingPath: section ? [...section.headingPath] : buildExpectedHeadingPathFromNodes(node, byId),
         startLine: section ? section.startLine : null,
         endLine: section ? section.endLine : null,
@@ -1103,6 +1453,7 @@ export class SectionReconciler {
   ): boolean {
     const canonicalNodes = orderBlueprintNodesPreOrder(nodes)
     const depths = computeDepthMap(canonicalNodes)
+    const baseLevel = computeBaseHeadingLevel(parsed)
 
     const linkedOrder: number[] = []
     for (const node of canonicalNodes) {
@@ -1114,7 +1465,7 @@ export class SectionReconciler {
       if (!section) {
         continue
       }
-      const expectedLevel = Math.min(6, (depths.get(node.id) ?? 0) + 2)
+      const expectedLevel = Math.min(6, (depths.get(node.id) ?? 0) + baseLevel)
       if (section.headingLevel !== expectedLevel) {
         return false
       }
