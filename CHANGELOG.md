@@ -6,6 +6,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.4.4] - 2026-12-04
+
+### Fixed
+
+- Replaced external `dirname` in the WSL Bash bootstrap script with pure Bash parameter expansion (`${loreloom_best_bin%/*}`) so `PATH` prepending never depends on `/usr/bin/dirname`.
+- Updated `agent-service-turns` OpenCode setup assertions to expect Windows PowerShell commands on `win32` CI runners.
+
 ## [0.4.3] - 2026-12-04
 
 ### Fixed
@@ -86,7 +93,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - OpenCode runtime integration with custom Loreloom MCP tools, Agent Skills (`SKILL.md` / `skills.sh`), 24 themes, workspace search, Zen Focus mode, and isolated `.loreloom/history.git` revision timeline.
 - MIT License, CI workflow, and release workflow.
 
-[Unreleased]: https://github.com/entomb/loreloom/compare/v0.4.3...HEAD
+[Unreleased]: https://github.com/entomb/loreloom/compare/v0.4.4...HEAD
+[0.4.4]: https://github.com/entomb/loreloom/compare/v0.4.3...v0.4.4
 [0.4.3]: https://github.com/entomb/loreloom/compare/v0.4.2...v0.4.3
 [0.4.2]: https://github.com/entomb/loreloom/compare/v0.4.1...v0.4.2
 [0.4.1]: https://github.com/entomb/loreloom/compare/v0.4.0...v0.4.1
