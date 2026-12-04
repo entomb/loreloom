@@ -7,6 +7,8 @@ import {
   AlertTriangle,
   Bold,
   Check,
+  ChevronDown,
+  ChevronRight,
   Code,
   Code2,
   FileCode2,
@@ -15,10 +17,12 @@ import {
   Heading2,
   Heading3,
   Heading4,
+  Image as ImageIcon,
   Italic,
   Link2,
   List,
   ListOrdered,
+  ListTodo,
   ListTree,
   Loader2,
   Minus,
@@ -28,6 +32,7 @@ import {
   RefreshCw,
   Save,
   Sparkles,
+  Table2,
   Undo2,
   Unlink,
   X,
@@ -41,7 +46,10 @@ import type { UnsupportedMarkdownConstruct } from "@/lib/markdown-schema"
 import {
   createMarkdownEditorExtensions,
   formatUnsupportedConstructList,
+  joinFrontMatter,
+  sanitizeMarkdownImageUrl,
   sanitizeMarkdownLinkUrl,
+  splitFrontMatter,
 } from "@/lib/markdown-schema"
 import { cn } from "@/lib/utils"
 
@@ -93,10 +101,12 @@ export interface DraftEditorProps {
 }
 
 function formatSerializedMarkdown(markdown: string): string {
-  if (markdown.length === 0) {
+  // TipTap's table serializer prepends a leading newline; strip it when a table begins the document body.
+  const normalized = markdown.replace(/^\n+(?=\|)/, "")
+  if (normalized.length === 0) {
     return ""
   }
-  return markdown.endsWith("\n") ? markdown : `${markdown}\n`
+  return normalized.endsWith("\n") ? normalized : `${normalized}\n`
 }
 
 function extractRichSelectionExcerpt(editor: Editor, fullMarkdown: string): string {
@@ -160,11 +170,20 @@ export function DraftEditor({
   const [linkBarOpen, setLinkBarOpen] = useState(false)
   const [linkUrlInput, setLinkUrlInput] = useState("")
   const [linkError, setLinkError] = useState<string | null>(null)
+  const [imageBarOpen, setImageBarOpen] = useState(false)
+  const [imageUrlInput, setImageUrlInput] = useState("")
+  const [imageAltInput, setImageAltInput] = useState("")
+  const [imageError, setImageError] = useState<string | null>(null)
+  const [frontMatterExpanded, setFrontMatterExpanded] = useState(false)
   const [gutterOpen, setGutterOpen] = useState(defaultGutterOpen)
   const [activeGutterNodeId, setActiveGutterNodeId] = useState<string | null>(null)
   const [sourceSelection, setSourceSelection] = useState("")
 
   const pendingRichSwitchReasons = pendingRichSwitch?.filePath === filePath ? pendingRichSwitch.reasons : null
+  const richFrontMatter = useMemo(
+    () => (mode === "rich" ? splitFrontMatter(draftContent).frontMatter : null),
+    [draftContent, mode]
+  )
 
   const prevDefaultGutterOpenRef = useRef(defaultGutterOpen)
   useEffect(() => {
@@ -174,6 +193,7 @@ export function DraftEditor({
     }
   }, [defaultGutterOpen])
 
+  const preservedFrontMatterRef = useRef<string | null>(splitFrontMatter(draftContent).frontMatter)
   const modeRef = useRef<EditorMode>(mode)
   const draftContentRef = useRef(draftContent)
   const sessionRef = useRef(session)
@@ -182,6 +202,7 @@ export function DraftEditor({
   const isSyncingFromExternalRef = useRef(false)
   const autosaveTimerRef = useRef<number | null>(null)
   const linkInputRef = useRef<HTMLInputElement | null>(null)
+  const imageInputRef = useRef<HTMLInputElement | null>(null)
   const sourceTextareaRef = useRef<HTMLTextAreaElement | null>(null)
   const sourceLineNumbersRef = useRef<HTMLDivElement | null>(null)
 
@@ -195,7 +216,7 @@ export function DraftEditor({
 
   const editor = useEditor({
     extensions,
-    content: mode === "rich" ? draftContent : "",
+    content: mode === "rich" ? splitFrontMatter(draftContent).body : "",
     contentType: "markdown",
     editorProps: {
       attributes: {
@@ -207,7 +228,8 @@ export function DraftEditor({
       if (isSyncingFromExternalRef.current || modeRef.current !== "rich") {
         return
       }
-      const serialized = formatSerializedMarkdown(currentEditor.getMarkdown())
+      const serializedBody = formatSerializedMarkdown(currentEditor.getMarkdown())
+      const serialized = joinFrontMatter(preservedFrontMatterRef.current, serializedBody)
       draftContentRef.current = serialized
       sessionRef.current.applyLocalEdit(serialized)
     },
@@ -228,8 +250,10 @@ export function DraftEditor({
         link: current.isActive("link"),
         bulletList: current.isActive("bulletList"),
         orderedList: current.isActive("orderedList"),
+        taskList: current.isActive("taskList"),
         blockquote: current.isActive("blockquote"),
         codeBlock: current.isActive("codeBlock"),
+        table: current.isActive("table"),
         canUndo: current.can().undo(),
         canRedo: current.can().redo(),
       }
@@ -245,9 +269,11 @@ export function DraftEditor({
 
   const syncEditorMarkdown = useCallback(
     (markdown: string) => {
+      const { frontMatter, body } = splitFrontMatter(markdown)
+      preservedFrontMatterRef.current = frontMatter
       isSyncingFromExternalRef.current = true
       try {
-        editor.commands.setContent(markdown, { contentType: "markdown", emitUpdate: false })
+        editor.commands.setContent(body, { contentType: "markdown", emitUpdate: false })
       } finally {
         isSyncingFromExternalRef.current = false
       }
@@ -268,11 +294,16 @@ export function DraftEditor({
       setPendingRichSwitch(null)
       setLinkBarOpen(false)
       setLinkError(null)
+      setImageBarOpen(false)
+      setImageError(null)
+      setFrontMatterExpanded(false)
       setSourceSelection("")
     }
 
     if (doc.editorMode === "rich") {
       syncEditorMarkdown(doc.draftContent)
+    } else {
+      preservedFrontMatterRef.current = splitFrontMatter(doc.draftContent).frontMatter
     }
   }, [clearAutosaveTimer, doc.draftContent, doc.editorMode, doc.externalSyncVersion, doc.key, syncEditorMarkdown])
 
@@ -368,6 +399,13 @@ export function DraftEditor({
     }
   }, [linkBarOpen])
 
+  useEffect(() => {
+    if (imageBarOpen) {
+      imageInputRef.current?.focus()
+      imageInputRef.current?.select()
+    }
+  }, [imageBarOpen])
+
   const enterRichMode = (forceRich: boolean): boolean => {
     const result = session.setEditorMode("rich", { forceRich })
     if (!result.switched) {
@@ -377,6 +415,8 @@ export function DraftEditor({
     setPendingRichSwitch(null)
     setLinkBarOpen(false)
     setLinkError(null)
+    setImageBarOpen(false)
+    setImageError(null)
     setSourceSelection("")
     modeRef.current = "rich"
     syncEditorMarkdown(session.getSnapshot().draftContent)
@@ -397,6 +437,8 @@ export function DraftEditor({
     setPendingRichSwitch(null)
     setLinkBarOpen(false)
     setLinkError(null)
+    setImageBarOpen(false)
+    setImageError(null)
     setSourceSelection("")
     modeRef.current = "source"
     session.setEditorMode("source")
@@ -458,7 +500,35 @@ export function DraftEditor({
     const existingHref = (editor.getAttributes("link").href as string | undefined) ?? ""
     setLinkUrlInput(existingHref)
     setLinkError(null)
+    setImageBarOpen(false)
+    setImageError(null)
     setLinkBarOpen(open => !open)
+  }
+
+  const handleOpenImageBar = (): void => {
+    setImageUrlInput("")
+    setImageAltInput("")
+    setImageError(null)
+    setLinkBarOpen(false)
+    setLinkError(null)
+    setImageBarOpen(open => !open)
+  }
+
+  const handleApplyImage = (event: FormEvent): void => {
+    event.preventDefault()
+    const trimmed = imageUrlInput.trim()
+    if (!trimmed) {
+      setImageError("Enter a relative workspace path or http/https image URL.")
+      return
+    }
+    const safeUrl = sanitizeMarkdownImageUrl(trimmed)
+    if (!safeUrl) {
+      setImageError("Only relative workspace paths and http/https image URLs are allowed.")
+      return
+    }
+    editor.chain().focus().setImage({ src: safeUrl, alt: imageAltInput.trim() }).run()
+    setImageError(null)
+    setImageBarOpen(false)
   }
 
   const handleApplyLink = (event: FormEvent): void => {
@@ -810,6 +880,19 @@ export function DraftEditor({
                 </Button>
               </Tooltip>
 
+              <Tooltip content="Insert Image" side="bottom">
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label="Insert image"
+                  aria-pressed={imageBarOpen}
+                  onClick={handleOpenImageBar}
+                  className={cn(imageBarOpen && "bg-surface-hover text-foreground")}
+                >
+                  <ImageIcon className="size-3.5" />
+                </Button>
+              </Tooltip>
+
               <div className="mx-0.5 h-4 w-px bg-border" />
 
               <Tooltip content="Bullet List" side="bottom">
@@ -838,6 +921,19 @@ export function DraftEditor({
                 </Button>
               </Tooltip>
 
+              <Tooltip content="Task List" side="bottom">
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label="Task list"
+                  aria-pressed={toolbarState.taskList}
+                  onClick={() => editor.chain().focus().toggleTaskList().run()}
+                  className={cn(toolbarState.taskList && "bg-surface-hover text-foreground")}
+                >
+                  <ListTodo className="size-3.5" />
+                </Button>
+              </Tooltip>
+
               <Tooltip content="Blockquote" side="bottom">
                 <Button
                   variant="ghost"
@@ -861,6 +957,19 @@ export function DraftEditor({
                   className={cn(toolbarState.codeBlock && "bg-surface-hover text-foreground")}
                 >
                   <FileCode2 className="size-3.5" />
+                </Button>
+              </Tooltip>
+
+              <Tooltip content="Insert Table" side="bottom">
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label="Insert table"
+                  aria-pressed={toolbarState.table}
+                  onClick={() => editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()}
+                  className={cn(toolbarState.table && "bg-surface-hover text-foreground")}
+                >
+                  <Table2 className="size-3.5" />
                 </Button>
               </Tooltip>
 
@@ -1020,6 +1129,110 @@ export function DraftEditor({
             </p>
           ) : null}
         </form>
+      ) : null}
+
+      {/* Inline Image Input Strip */}
+      {mode === "rich" && imageBarOpen ? (
+        <form
+          onSubmit={handleApplyImage}
+          className="flex shrink-0 flex-col gap-1 border-b border-border bg-surface/90 px-3 py-1.5"
+        >
+          <div className="flex flex-wrap items-center gap-2">
+            <ImageIcon className="size-3.5 shrink-0 text-muted-foreground" />
+            <input
+              ref={imageInputRef}
+              type="text"
+              value={imageUrlInput}
+              onChange={event => {
+                setImageUrlInput(event.target.value)
+                if (imageError) {
+                  setImageError(null)
+                }
+              }}
+              onKeyDown={event => {
+                if (event.key === "Escape") {
+                  setImageError(null)
+                  setImageBarOpen(false)
+                  editor.commands.focus()
+                }
+              }}
+              placeholder="./images/diagram.png"
+              aria-label="Image URL"
+              aria-invalid={Boolean(imageError)}
+              className={cn(
+                "h-6 min-w-44 flex-1 rounded border bg-background px-2 font-mono text-xs text-foreground placeholder:text-foreground-subtle/50 outline-none focus:border-ring",
+                imageError ? "border-destructive" : "border-border"
+              )}
+            />
+            <input
+              type="text"
+              value={imageAltInput}
+              onChange={event => setImageAltInput(event.target.value)}
+              onKeyDown={event => {
+                if (event.key === "Escape") {
+                  setImageError(null)
+                  setImageBarOpen(false)
+                  editor.commands.focus()
+                }
+              }}
+              placeholder="Alt text (optional)"
+              aria-label="Image alt text"
+              className="h-6 w-40 rounded border border-border bg-background px-2 text-xs text-foreground placeholder:text-foreground-subtle/50 outline-none focus:border-ring"
+            />
+            <Button type="submit" variant="default" size="xs">
+              Insert
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              aria-label="Close image editor"
+              onClick={() => {
+                setImageError(null)
+                setImageBarOpen(false)
+              }}
+            >
+              <X className="size-3" />
+            </Button>
+          </div>
+          {imageError ? (
+            <p role="alert" className="pl-5 text-[11px] text-destructive">
+              {imageError}
+            </p>
+          ) : null}
+        </form>
+      ) : null}
+
+      {/* Contextual Table Controls Bar (visible only while editing inside a table) */}
+      {mode === "rich" && toolbarState.table && !linkBarOpen && !imageBarOpen ? (
+        <div
+          role="toolbar"
+          aria-label="Table controls"
+          className="flex shrink-0 flex-wrap items-center gap-1 border-b border-border/60 bg-panel/30 px-3 py-1 text-[11px]"
+        >
+          <span className="mr-1 font-mono text-[10px] text-foreground-subtle/70">Table</span>
+          <Button type="button" variant="ghost" size="xs" onClick={() => editor.chain().focus().addRowAfter().run()}>
+            Add row
+          </Button>
+          <Button type="button" variant="ghost" size="xs" onClick={() => editor.chain().focus().addColumnAfter().run()}>
+            Add column
+          </Button>
+          <Button type="button" variant="ghost" size="xs" onClick={() => editor.chain().focus().deleteRow().run()}>
+            Remove row
+          </Button>
+          <Button type="button" variant="ghost" size="xs" onClick={() => editor.chain().focus().deleteColumn().run()}>
+            Remove column
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="xs"
+            onClick={() => editor.chain().focus().deleteTable().run()}
+            className="text-destructive hover:text-destructive"
+          >
+            Delete table
+          </Button>
+        </div>
       ) : null}
 
       {/* Explicit Confirmation Bar Before Switching Lossy Markdown Into Rich View */}
@@ -1258,6 +1471,41 @@ export function DraftEditor({
             </div>
           ) : (
             <div className="loreloom-editor mx-auto w-full px-8 py-9">
+              {richFrontMatter !== null ? (
+                <div
+                  role="region"
+                  aria-label="Preserved YAML front matter"
+                  className="mb-5 rounded-md border border-border/60 bg-panel/35 text-[11px] text-foreground-subtle/75"
+                >
+                  <div className="flex items-center justify-between gap-2 px-2.5 py-1.5">
+                    <button
+                      type="button"
+                      aria-expanded={frontMatterExpanded}
+                      onClick={() => setFrontMatterExpanded(expanded => !expanded)}
+                      className="inline-flex items-center gap-1.5 text-left text-foreground-subtle/75 transition-colors hover:text-foreground-muted"
+                    >
+                      {frontMatterExpanded ? (
+                        <ChevronDown className="size-3 shrink-0" />
+                      ) : (
+                        <ChevronRight className="size-3 shrink-0" />
+                      )}
+                      <span>Front matter preserved</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleModeSwitch("source")}
+                      className="text-[11px] text-foreground-subtle/75 underline decoration-border-strong underline-offset-2 transition-colors hover:text-foreground-muted"
+                    >
+                      Edit in Source
+                    </button>
+                  </div>
+                  {frontMatterExpanded ? (
+                    <pre className="overflow-x-auto border-t border-border/50 px-3 py-2 font-mono text-[11px] leading-relaxed text-foreground-subtle/80">
+                      {richFrontMatter.trimEnd()}
+                    </pre>
+                  ) : null}
+                </div>
+              ) : null}
               {onTargetSelection ? (
                 <BubbleMenu
                   editor={editor}

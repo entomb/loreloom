@@ -529,6 +529,136 @@
   margin: 1.5rem 0;
 }
 
+.loreloom-editor .tiptap table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 1.15em 0;
+  font-size: 0.92em;
+  line-height: 1.55;
+  overflow-x: auto;
+}
+
+.loreloom-editor .tiptap th,
+.loreloom-editor .tiptap td {
+  border: 1px solid var(--border);
+  padding: 0.45rem 0.7rem;
+  text-align: left;
+  vertical-align: top;
+  min-width: 4.5rem;
+}
+
+.loreloom-editor .tiptap th {
+  background-color: color-mix(in srgb, var(--surface) 72%, var(--panel));
+  font-weight: 600;
+  color: var(--foreground);
+}
+
+.loreloom-editor .tiptap th > p,
+.loreloom-editor .tiptap td > p {
+  margin: 0;
+}
+
+.loreloom-editor .tiptap .selectedCell {
+  background-color: var(--accent-warm-soft);
+}
+
+.loreloom-editor .tiptap ul[data-type="taskList"] {
+  list-style: none;
+  padding-left: 0.25rem;
+}
+
+.loreloom-editor .tiptap ul[data-type="taskList"] ul[data-type="taskList"] {
+  padding-left: 1.35rem;
+  margin-top: 0.35em;
+}
+
+.loreloom-editor .tiptap li[data-type="taskItem"] {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.55rem;
+}
+
+.loreloom-editor .tiptap li[data-type="taskItem"] > label {
+  flex: 0 0 auto;
+  margin-top: 0.26em;
+  user-select: none;
+}
+
+.loreloom-editor .tiptap li[data-type="taskItem"] > label input[type="checkbox"] {
+  width: 0.95em;
+  height: 0.95em;
+  accent-color: var(--accent-warm);
+  cursor: pointer;
+}
+
+.loreloom-editor .tiptap li[data-type="taskItem"] > div {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.loreloom-editor .tiptap li[data-type="taskItem"][data-checked="true"] > div > p {
+  color: var(--muted-foreground);
+  text-decoration: line-through;
+}
+
+.loreloom-editor .tiptap img.loreloom-image {
+  display: inline-block;
+  max-width: 100%;
+  height: auto;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  vertical-align: middle;
+}
+
+.loreloom-editor .tiptap .loreloom-image-placeholder {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  border-radius: var(--radius-sm);
+  border: 1px dashed var(--border-strong);
+  background-color: var(--panel);
+  padding: 0.18rem 0.5rem;
+  font-family: var(--font-mono);
+  font-size: 0.78em;
+  line-height: 1.4;
+  color: var(--foreground-muted);
+  word-break: break-all;
+}
+
+.loreloom-editor .tiptap .loreloom-image-blocked {
+  border-color: color-mix(in srgb, var(--destructive) 55%, var(--border));
+  color: var(--destructive);
+}
+
+.loreloom-editor .tiptap img.ProseMirror-selectednode,
+.loreloom-editor .tiptap .loreloom-image-placeholder.ProseMirror-selectednode {
+  outline: 2px solid var(--accent-warm);
+  outline-offset: 2px;
+}
+
+.loreloom-editor .tiptap sup[data-footnote-ref] {
+  font-family: var(--font-mono);
+  font-size: 0.72em;
+  color: var(--accent-warm);
+  padding: 0 0.12em;
+  cursor: default;
+}
+
+.loreloom-editor .tiptap div[data-footnote-def] {
+  font-size: 0.88em;
+  color: var(--muted-foreground);
+  padding-left: 0.75rem;
+  border-left: 2px solid var(--border);
+}
+
+.loreloom-editor .tiptap div[data-footnote-def]::before {
+  content: "[^" attr(data-footnote-def) "]: ";
+  font-family: var(--font-mono);
+  font-size: 0.85em;
+  color: var(--foreground-subtle);
+  user-select: none;
+}
+
 /* Assistant Markdown chat message typography */
 .loreloom-chat-md > * + * {
   margin-top: 0.55em;

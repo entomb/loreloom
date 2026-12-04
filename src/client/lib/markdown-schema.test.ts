@@ -1,7 +1,11 @@
 import { createElement } from "react"
+import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react"
 import { renderToStaticMarkup } from "react-dom/server"
-import { describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it } from "vitest"
+import { DraftEditor } from "@/components/draft-editor"
 import { SafeMarkdown } from "@/components/safe-markdown"
+import { TooltipProvider } from "@/components/ui/tooltip"
+import { ArticleDocumentSession } from "@/lib/article-document-session"
 import { renderMarkdownToHtml as exportRenderMarkdownToHtml } from "@/lib/export-article"
 import {
   MarkdownEditorCodec,
@@ -10,9 +14,13 @@ import {
   extractYamlFrontMatter,
   formatUnsupportedConstructList,
   getHeadlessMarkdownExtensions,
+  isRemoteImageUrl,
+  joinFrontMatter,
   renderMarkdownToHtml,
   sanitizeExternalMarkdownLinkUrl,
+  sanitizeMarkdownImageUrl,
   sanitizeMarkdownLinkUrl,
+  splitFrontMatter,
 } from "@/lib/markdown-schema"
 import type { UnsupportedMarkdownConstruct } from "@/lib/markdown-schema"
 
@@ -23,34 +31,19 @@ describe("checkMarkdownRichCompatibility — lossy Markdown regression corpus", 
     expectedReason: UnsupportedMarkdownConstruct
   }> = [
     {
-      name: "GFM table",
-      markdown: "# Comparison\n\n| Feature | Status |\n| --- | --- |\n| Tables | Guarded |\n",
-      expectedReason: "tables",
-    },
-    {
-      name: "GFM table inside blockquote",
-      markdown: "> | A | B |\n> | - | - |\n> | 1 | 2 |\n",
-      expectedReason: "tables",
-    },
-    {
-      name: "Markdown image",
-      markdown: "# Cover\n\n![Studio diagram](images/studio.png)\n",
-      expectedReason: "images",
-    },
-    {
       name: "Markdown image wrapped in link",
       markdown: "[![Build badge](badge.svg)](https://example.com)\n",
       expectedReason: "images",
     },
     {
-      name: "YAML front matter",
-      markdown: "---\ntitle: Draft Essay\ndate: 2026-04-01\ntags:\n  - writing\n---\n\n# Draft Essay\n",
-      expectedReason: "YAML front matter",
+      name: "Unsafe javascript: image URL",
+      markdown: `![Bad image](${"javascript"}:alert(1))\n`,
+      expectedReason: "images",
     },
     {
-      name: "YAML front matter with CRLF and dot terminator",
-      markdown: "---\r\ntitle: Draft Essay\r\n...\r\n\r\nBody text.\r\n",
-      expectedReason: "YAML front matter",
+      name: "Data URI image",
+      markdown: "![Embedded](data:image/png;base64,iVBORw0KGgo=)\n",
+      expectedReason: "images",
     },
     {
       name: "Raw block HTML (<details>)",
@@ -63,28 +56,28 @@ describe("checkMarkdownRichCompatibility — lossy Markdown regression corpus", 
       expectedReason: "HTML",
     },
     {
+      name: "Raw HTML inside GFM table cell",
+      markdown: "| Col A | Col B |\n| --- | --- |\n| <span>inline</span> | clean |\n",
+      expectedReason: "HTML",
+    },
+    {
+      name: "Raw HTML inside GFM task item",
+      markdown: "- [ ] Task with <kbd>Cmd+S</kbd>\n",
+      expectedReason: "HTML",
+    },
+    {
       name: "HTML comment",
       markdown: "First paragraph.\n\n<!-- editorial reminder: verify quote -->\n\nSecond paragraph.\n",
       expectedReason: "HTML",
     },
     {
-      name: "Footnotes with prose definition",
-      markdown: "This claim needs a citation[^1].\n\n[^1]: Primary source notes.\n",
+      name: "Multi-paragraph indented footnote definition",
+      markdown: "Claim[^long].\n\n[^long]: First paragraph.\n\n    Second indented paragraph.\n",
       expectedReason: "footnotes",
     },
     {
-      name: "Footnotes with URL definition",
-      markdown: "See reference[^ref-1].\n\n[^ref-1]: https://example.com/source\n",
-      expectedReason: "footnotes",
-    },
-    {
-      name: "GFM task list",
-      markdown: "## Checklist\n\n- [ ] Verify outline\n- [x] Draft opening\n",
-      expectedReason: "task lists",
-    },
-    {
-      name: "Nested GFM task list",
-      markdown: "- Parent item\n  - [ ] Nested task\n",
+      name: "Ordered GFM task list",
+      markdown: "1. [ ] Ordered task\n2. [x] Done ordered task\n",
       expectedReason: "task lists",
     },
     {
@@ -105,7 +98,7 @@ describe("checkMarkdownRichCompatibility — lossy Markdown regression corpus", 
     expect(result.reasons).toContain(expectedReason)
   })
 
-  it("collects multiple unsupported constructs in deterministic order without duplicates", () => {
+  it("collects multiple remaining unsupported constructs in deterministic order without duplicates", () => {
     const markdown = [
       "---",
       "title: Multi-feature doc",
@@ -115,33 +108,25 @@ describe("checkMarkdownRichCompatibility — lossy Markdown regression corpus", 
       "| --- | --- |",
       "| 1 | 2 |",
       "",
-      "![Chart](chart.png)",
+      "[![Linked badge](badge.svg)](https://example.com)",
       "",
       "<!-- draft note -->",
       "",
-      "Text[^1] with [ref][docs].",
+      "Text[^long] with [ref][docs].",
       "",
-      "- [ ] Todo item",
+      "1. [ ] Ordered todo",
       "",
-      "[^1]: Footnote text.",
+      "[^long]: First paragraph.",
+      "",
+      "    Second indented paragraph.",
       "",
       "[docs]: https://example.com/docs",
     ].join("\n")
 
     const result = checkMarkdownRichCompatibility(markdown)
     expect(result.lossless).toBe(false)
-    expect(result.reasons).toEqual([
-      "YAML front matter",
-      "tables",
-      "images",
-      "HTML",
-      "footnotes",
-      "task lists",
-      "reference links",
-    ])
-    expect(formatUnsupportedConstructList(result.reasons)).toBe(
-      "YAML front matter, tables, images, HTML, footnotes, task lists, reference links"
-    )
+    expect(result.reasons).toEqual(["images", "HTML", "footnotes", "task lists", "reference links"])
+    expect(formatUnsupportedConstructList(result.reasons)).toBe("images, HTML, footnotes, task lists, reference links")
   })
 })
 
@@ -190,6 +175,75 @@ describe("checkMarkdownRichCompatibility — lossless Markdown corpus", () => {
         "```",
         "",
         "---",
+      ].join("\n"),
+    },
+    {
+      name: "GFM table with alignment, inline marks, and escaped pipes",
+      markdown: [
+        "# Comparison",
+        "",
+        "| Feature | Alignment | Details |",
+        "| :--- | :---: | ---: |",
+        "| **Tables** | *Center* | `a \\| b` and [docs](https://example.com) |",
+        "| Empty |  | Done |",
+      ].join("\n"),
+    },
+    {
+      name: "GFM table inside blockquote",
+      markdown: "> | A | B |\n> | - | - |\n> | 1 | 2 |\n",
+    },
+    {
+      name: "Markdown standalone, titled, inline, and remote images",
+      markdown: [
+        "# Visuals",
+        "",
+        "![Architecture diagram](./img/arch.png)",
+        "",
+        '![Studio diagram](images/studio.png "Studio overview")',
+        "",
+        "Inline ![icon](./icons/check.png) inside prose and remote ![chart](https://example.com/chart.png).",
+      ].join("\n"),
+    },
+    {
+      name: "GFM task lists including nested tasks and mixed bullet items",
+      markdown: [
+        "## Checklist",
+        "",
+        "- [ ] Verify outline",
+        "- [x] Draft opening",
+        "  - [ ] Nested subtask",
+        "- Parent bullet",
+        "  - [x] Nested under bullet",
+      ].join("\n"),
+    },
+    {
+      name: "YAML front matter with nested tags and body prose",
+      markdown: [
+        "---",
+        "title: My Post",
+        "draft: true",
+        "tags:",
+        "  - writing",
+        "---",
+        "",
+        "# My Post",
+        "",
+        "Body.",
+        "",
+      ].join("\n"),
+    },
+    {
+      name: "YAML front matter with CRLF and dot terminator",
+      markdown: "---\r\ntitle: Draft Essay\r\n...\r\n\r\nBody text.\r\n",
+    },
+    {
+      name: "Footnotes with prose and URL definitions",
+      markdown: [
+        "This claim needs a citation[^1] and a link[^ref-1].",
+        "",
+        "[^1]: Primary source notes with **emphasis**.",
+        "",
+        "[^ref-1]: https://example.com/source",
       ].join("\n"),
     },
     {
@@ -254,6 +308,29 @@ describe("checkMarkdownRichCompatibility — lossless Markdown corpus", () => {
     const result = checkMarkdownRichCompatibility(markdown)
     expect(result).toEqual({ lossless: true, reasons: [] })
   })
+})
+
+describe("splitFrontMatter, joinFrontMatter, and lossless Rich round-trips", () => {
+  it("splits and re-attaches YAML front matter byte-for-byte across LF, CRLF, dot terminator, BOM, and blank lines", () => {
+    const samples = [
+      "---\ntitle: My Post\ndraft: true\ntags:\n  - writing\n---\n\n# My Post\n\nBody.\n",
+      "---\ntitle: Tight\n---\n# No Blank Line\n",
+      "---\r\ntitle: Draft Essay\r\n...\r\n\r\nBody text.\r\n",
+      "\uFEFF---\ntitle: BOM Post\n---\n\nBody.\n",
+      "---\ntitle: Front Matter Only\n---\n",
+    ]
+
+    for (const sample of samples) {
+      const { frontMatter, body } = splitFrontMatter(sample)
+      expect(frontMatter).not.toBeNull()
+      expect(joinFrontMatter(frontMatter, body)).toBe(sample)
+    }
+
+    const noFrontMatter = "---\n\nOpening epigraph.\n\n---\n\n# Heading\n"
+    expect(splitFrontMatter(noFrontMatter)).toEqual({ frontMatter: null, body: noFrontMatter })
+    expect(joinFrontMatter(null, noFrontMatter)).toBe(noFrontMatter)
+    expect(joinFrontMatter("---\ntitle: Manual\n---", "# Heading\n")).toBe("---\ntitle: Manual\n---\n\n# Heading\n")
+  })
 
   it("extracts leading YAML front matter while ignoring horizontal rules", () => {
     const extracted = extractYamlFrontMatter("---\ntitle: Hello\n---\n\n# Heading\n")
@@ -263,9 +340,40 @@ describe("checkMarkdownRichCompatibility — lossless Markdown corpus", () => {
     })
     expect(extractYamlFrontMatter("---\n\nNot front matter.\n\n---\n")).toBeNull()
   })
+
+  it("round-trips GFM tables, images, task lists, footnotes, and preserved front matter through MarkdownEditorCodec", () => {
+    const codec = new MarkdownEditorCodec()
+
+    const tableMd = ["| Feature | Status | Notes |", "| :--- | :---: | ---: |", "| **Tables** | *Ready* | `v3` |"].join(
+      "\n"
+    )
+    const serializedTable = codec.serialize(codec.parse(tableMd))
+    expect(serializedTable).toContain("| Feature")
+    expect(serializedTable).toContain("| **Tables**")
+    expect(serializedTable).toContain(":---")
+    expect(serializedTable).toContain("---:")
+
+    const imageMd = '![Architecture diagram](./img/arch.png)\n\n![Titled](./img/title.png "Diagram")'
+    const serializedImages = codec.serialize(codec.parse(imageMd))
+    expect(serializedImages).toContain("![Architecture diagram](./img/arch.png)")
+    expect(serializedImages).toContain('![Titled](./img/title.png "Diagram")')
+
+    const taskMd = "- [ ] todo\n- [x] done"
+    expect(codec.serialize(codec.parse(taskMd))).toBe("- [ ] todo\n- [x] done")
+
+    const footnoteMd = "This claim needs a citation[^1].\n\n[^1]: Primary source notes."
+    expect(codec.serialize(codec.parse(footnoteMd))).toBe(footnoteMd)
+
+    const frontMatterDoc = "---\ntitle: My Post\ndraft: true\ntags:\n  - writing\n---\n\n# My Post\n\nBody.\n"
+    const { frontMatter, body } = splitFrontMatter(frontMatterDoc)
+    const editedBody = `${codec.serialize(codec.parse(body.replace("Body.", "Edited body.")))}\n`
+    const rejoined = joinFrontMatter(frontMatter, editedBody)
+    expect(rejoined).toBe("---\ntitle: My Post\ndraft: true\ntags:\n  - writing\n---\n\n# My Post\n\nEdited body.\n")
+    expect(rejoined).not.toContain("## title")
+  })
 })
 
-describe("sanitizeMarkdownLinkUrl & sanitizeExternalMarkdownLinkUrl", () => {
+describe("sanitizeMarkdownLinkUrl, sanitizeExternalMarkdownLinkUrl, and sanitizeMarkdownImageUrl", () => {
   it("accepts allowed protocols, relative paths, anchors, and bare domains", () => {
     expect(sanitizeMarkdownLinkUrl("https://example.com")).toBe("https://example.com")
     expect(sanitizeMarkdownLinkUrl("http://localhost:3000")).toBe("http://localhost:3000")
@@ -303,6 +411,28 @@ describe("sanitizeMarkdownLinkUrl & sanitizeExternalMarkdownLinkUrl", () => {
     expect(sanitizeExternalMarkdownLinkUrl(`${jsScheme}:alert(1)`)).toBeNull()
     expect(sanitizeExternalMarkdownLinkUrl("data:text/html,hi")).toBeNull()
   })
+
+  it("sanitizes image URLs to allow relative workspace paths and http/https while blocking script schemes", () => {
+    const jsScheme = "javascript"
+    expect(sanitizeMarkdownImageUrl("./img/arch.png")).toBe("./img/arch.png")
+    expect(sanitizeMarkdownImageUrl("../assets/hero.webp")).toBe("../assets/hero.webp")
+    expect(sanitizeMarkdownImageUrl("images/studio.png")).toBe("images/studio.png")
+    expect(sanitizeMarkdownImageUrl("/assets/logo.png")).toBe("/assets/logo.png")
+    expect(sanitizeMarkdownImageUrl("https://example.com/chart.png")).toBe("https://example.com/chart.png")
+    expect(sanitizeMarkdownImageUrl("http://localhost:3000/a.png")).toBe("http://localhost:3000/a.png")
+    expect(isRemoteImageUrl("https://example.com/chart.png")).not.toBe(false)
+    expect(isRemoteImageUrl("./img/arch.png")).toBe(false)
+
+    expect(sanitizeMarkdownImageUrl(`${jsScheme}:alert(1)`)).toBeNull()
+    expect(sanitizeMarkdownImageUrl("vbscript:msgbox(1)")).toBeNull()
+    expect(sanitizeMarkdownImageUrl("data:text/html,<script>alert(1)</script>")).toBeNull()
+    expect(sanitizeMarkdownImageUrl("data:image/svg+xml,<svg onload=alert(1)>")).toBeNull()
+    expect(sanitizeMarkdownImageUrl("file:///etc/passwd")).toBeNull()
+    expect(sanitizeMarkdownImageUrl("//evil.example/img.png")).toBeNull()
+    expect(sanitizeMarkdownImageUrl("#fragment")).toBeNull()
+    expect(sanitizeMarkdownImageUrl("path with spaces.png")).toBeNull()
+    expect(sanitizeMarkdownImageUrl(String.raw`images\win.png`)).toBeNull()
+  })
 })
 
 describe("renderMarkdownToHtml & shared canonical schema", () => {
@@ -310,33 +440,49 @@ describe("renderMarkdownToHtml & shared canonical schema", () => {
     const headless = getHeadlessMarkdownExtensions()
     const interactive = createMarkdownEditorExtensions({ placeholder: "Start writing..." })
     const codec = new MarkdownEditorCodec(headless)
-    expect(headless).toHaveLength(1)
-    expect(interactive).toHaveLength(3)
+    expect(headless.length).toBeGreaterThanOrEqual(7)
+    expect(interactive).toHaveLength(headless.length + 2)
     expect(codec.serialize(codec.parse("# Title\n\nBody"))).toBe("# Title\n\nBody")
   })
 
-  it("renders standard headings, lists, code, and safe links identically across markdown-schema and export-article", () => {
+  it("renders headings, tables, images, task lists, footnotes, code, and safe links identically across markdown-schema and export-article", () => {
     const markdown = [
       "# Article Title",
       "",
-      "Read **carefully** and visit [Docs](https://example.com/docs) or [Overview](#overview).",
+      "Read **carefully**[^1] and visit [Docs](https://example.com/docs) or [Overview](#overview).",
       "",
-      "- Alpha",
-      "- Beta",
+      "| Feature | Status |",
+      "| :--- | ---: |",
+      "| Tables | **Ready** |",
+      "",
+      '![Architecture diagram](./img/arch.png "System overview")',
+      "",
+      "- [ ] Verify outline",
+      "- [x] Draft opening",
       "",
       "```ts",
       "const ok = a < b && c > d",
       "```",
+      "",
+      "[^1]: Primary source note.",
     ].join("\n")
 
     const html = renderMarkdownToHtml(markdown)
     expect(exportRenderMarkdownToHtml(markdown)).toBe(html)
     expect(html).toContain("<h1>Article Title</h1>")
     expect(html).toContain("<strong>carefully</strong>")
+    expect(html).toContain('<sup data-footnote-ref="1">[1]</sup>')
     expect(html).toContain('<a href="https://example.com/docs" target="_blank" rel="noopener noreferrer">Docs</a>')
     expect(html).toContain('<a href="#overview">Overview</a>')
-    expect(html).toContain("<ul><li><p>Alpha</p></li><li><p>Beta</p></li></ul>")
+    expect(html).toContain(
+      '<table><thead><tr><th style="text-align:left">Feature</th><th style="text-align:right">Status</th></tr></thead><tbody><tr><td style="text-align:left">Tables</td><td style="text-align:right"><strong>Ready</strong></td></tr></tbody></table>'
+    )
+    expect(html).toContain('<img src="./img/arch.png" alt="Architecture diagram" title="System overview">')
+    expect(html).toContain(
+      '<ul data-type="taskList"><li data-type="taskItem" data-checked="false"><input type="checkbox" disabled><p>Verify outline</p></li><li data-type="taskItem" data-checked="true"><input type="checkbox" disabled checked><p>Draft opening</p></li></ul>'
+    )
     expect(html).toContain('<pre><code class="language-ts">const ok = a &lt; b &amp;&amp; c &gt; d</code></pre>')
+    expect(html).toContain('<div data-footnote-def="1"><span>[1]</span> Primary source note.</div>')
   })
 
   it("strips YAML front matter so metadata never becomes a bogus heading in HTML export", () => {
@@ -358,12 +504,14 @@ describe("renderMarkdownToHtml & shared canonical schema", () => {
     expect(html).toContain("<p>Body paragraph.</p>")
   })
 
-  it("omits unsafe javascript:, data:, and vbscript: hrefs from exported HTML", () => {
+  it("omits unsafe javascript:, data:, and vbscript: link and image URLs from exported HTML", () => {
     const jsScheme = "javascript"
     const markdown = [
       `Click [bad js](${jsScheme}:alert(1)) or [bad data](data:text/html,hi) or [bad vbs](vbscript:run).`,
       "",
-      "Safe [site](https://example.com) stays linked.",
+      `![Blocked js image](${jsScheme}:alert(1)) and ![Blocked vbs image](vbscript:run).`,
+      "",
+      "Safe [site](https://example.com) and ![Chart](./img/chart.png) stay rendered.",
     ].join("\n")
 
     const html = renderMarkdownToHtml(markdown)
@@ -371,9 +519,129 @@ describe("renderMarkdownToHtml & shared canonical schema", () => {
     expect(html).not.toContain("data:text/html")
     expect(html).not.toContain("vbscript:")
     expect(html).toContain("bad js")
-    expect(html).toContain("bad data")
-    expect(html).toContain("bad vbs")
+    expect(html).toContain("Blocked js image")
+    expect(html).not.toContain('<img src="javascript')
     expect(html).toContain('<a href="https://example.com" target="_blank" rel="noopener noreferrer">site</a>')
+    expect(html).toContain('<img src="./img/chart.png" alt="Chart">')
+  })
+})
+
+describe("DraftEditor integration — YAML front matter, tables, task lists, and safe images", () => {
+  afterEach(() => {
+    cleanup()
+  })
+
+  it("opens front matter + table + task list + images directly in Rich mode and preserves all constructs verbatim on edit and save", async () => {
+    const savedWrites: Array<{ path: string; content: string }> = []
+    const initialContent = [
+      "---",
+      "title: Rich Extensions Post",
+      "draft: true",
+      "tags:",
+      "  - writing",
+      "  - markdown",
+      "---",
+      "",
+      "# Rich Extensions Post",
+      "",
+      "Opening paragraph.",
+      "",
+      "| Feature | Status |",
+      "| --- | --- |",
+      "| Tables | Ready |",
+      "",
+      "- [ ] First item",
+      "- [x] Second item",
+      "",
+      "![Local diagram](./img/arch.png)",
+      "",
+      "![Remote chart](https://example.com/chart.png)",
+      "",
+    ].join("\n")
+
+    const session = new ArticleDocumentSession({
+      writeFile: async (path, content) => {
+        savedWrites.push({ path, content })
+        return { path, content, mtimeMs: 1_700_000_000_001, hash: `h_${savedWrites.length}` }
+      },
+    })
+
+    session.open(
+      { workspacePath: "/ws-rich", filePath: "posts/rich.md" },
+      { path: "posts/rich.md", content: initialContent, mtimeMs: 1_700_000_000_000, hash: "h0" }
+    )
+
+    expect(session.getSnapshot().editorMode).toBe("rich")
+
+    const { container, getByRole, getByLabelText, getByText } = render(
+      createElement(TooltipProvider, null, createElement(DraftEditor, { session, autosaveEnabled: false }))
+    )
+
+    // Subtle front-matter indicator is visible and expandable in Rich mode without polluting ProseMirror.
+    const toggleBtn = getByRole("button", { name: "Front matter preserved" })
+    expect(toggleBtn.getAttribute("aria-expanded")).toBe("false")
+    fireEvent.click(toggleBtn)
+    expect(toggleBtn.getAttribute("aria-expanded")).toBe("true")
+    expect(getByText(/title: Rich Extensions Post/)).not.toBeNull()
+
+    // Table, task list, and local image render in Rich mode; remote image renders as non-fetching placeholder.
+    await waitFor(() => {
+      expect(container.querySelector("table")).not.toBeNull()
+      expect(container.querySelector('ul[data-type="taskList"]')).not.toBeNull()
+      expect(container.querySelector('img[src="./img/arch.png"]')).not.toBeNull()
+    })
+    expect(container.querySelector('img[src^="https://"]')).toBeNull()
+    expect(container.querySelector('[data-remote-src="https://example.com/chart.png"]')).not.toBeNull()
+
+    // Inline image bar rejects unsafe javascript: URLs and accepts safe relative paths.
+    fireEvent.click(getByRole("button", { name: "Insert image" }))
+    const urlInput = getByLabelText("Image URL") as HTMLInputElement
+    fireEvent.change(urlInput, { target: { value: `${"javascript"}:alert(1)` } })
+    fireEvent.click(getByRole("button", { name: "Insert" }))
+    expect(getByRole("alert").textContent).toContain("Only relative workspace paths")
+
+    // Insert a safe relative image, which triggers TipTap onUpdate -> session.applyLocalEdit -> save.
+    fireEvent.change(urlInput, { target: { value: "./img/new-diagram.png" } })
+    fireEvent.change(getByLabelText("Image alt text"), { target: { value: "New diagram" } })
+    fireEvent.click(getByRole("button", { name: "Insert" }))
+
+    await waitFor(() => {
+      expect(session.getSnapshot()).toMatchObject({ isDirty: true })
+    })
+
+    await act(async () => {
+      const flushResult = await session.flush({ saveSource: "manual" })
+      expect(flushResult.status).toBe("saved")
+    })
+
+    expect(savedWrites).toHaveLength(1)
+    const persisted = savedWrites[0]!.content
+    // Exact YAML front matter preserved verbatim at top without becoming a bogus heading.
+    expect(persisted).toMatch(
+      /^---\ntitle: Rich Extensions Post\ndraft: true\ntags:\n {2}- writing\n {2}- markdown\n---\n\n/
+    )
+    expect(persisted).not.toContain("## title:")
+    // Table, task list, existing images, and newly inserted image all persisted cleanly.
+    expect(persisted).toContain("| Feature")
+    expect(persisted).toContain("| Tables")
+    expect(persisted).toContain("- [ ] First item")
+    expect(persisted).toContain("- [x] Second item")
+    expect(persisted).toContain("![Local diagram](./img/arch.png)")
+    expect(persisted).toContain("![Remote chart](https://example.com/chart.png)")
+    expect(persisted).toContain("![New diagram](./img/new-diagram.png)")
+
+    // Clicking "Edit in Source" switches to Source mode with the full YAML + body intact, and returning to Rich preserves edits.
+    fireEvent.click(getByRole("button", { name: "Edit in Source" }))
+    const sourceTextarea = getByLabelText("Markdown source for posts/rich.md") as HTMLTextAreaElement
+    expect(sourceTextarea.value).toContain("title: Rich Extensions Post")
+    fireEvent.change(sourceTextarea, {
+      target: { value: sourceTextarea.value.replace("draft: true", "draft: false") },
+    })
+    fireEvent.click(getByRole("button", { name: "Rich" }))
+    await waitFor(() => {
+      expect(session.getSnapshot().editorMode).toBe("rich")
+      expect(getByText(/draft: false/)).not.toBeNull()
+    })
   })
 })
 
