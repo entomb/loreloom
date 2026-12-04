@@ -1,9 +1,7 @@
-# Loreloom — Product Requirements Document (Full Prototype Spec)
+# Loreloom — Historical v0.1 Product Design Record
 
-> **Status**: Locked for v0.1 prototype implementation
-> **Stage**: Rapid prototype — runs as a **local Node + Vite web app** (`127.0.0.1`) for fast authoring and browser validation; Electron desktop wrapping is deferred to a later phase behind a clean client/server API boundary.
-> **Legacy Reference**: [poc/](poc/) contains the archived "Loreroom" POC for reference only. Do not modify or ship it; `poc/` and `.poc/` are gitignored.
-> **Task Tracking**: Orchestrator task files, status logs, and scratch outputs live under gitignored `.local/tasks/` and `.local/`.
+> [!NOTE]
+> **Historical Document (v0.1 Prototype Design Record)**: This file captures Loreloom's original v0.1 problem statement, user stories, and three-pass section reconciliation rationale. It is no longer the active specification for schemas, runtime boundaries, or desktop packaging. For current domain contracts, settings rules, and architecture, read [AGENTS.md](AGENTS.md), [src/shared/domain-types.ts](src/shared/domain-types.ts), and [src/shared/settings-schema.ts](src/shared/settings-schema.ts).
 
 ---
 
@@ -12,7 +10,7 @@
 Writers drafting blog posts and long-form articles with AI currently hit a structural gap between two tool categories:
 
 - **Linear chat and code editors** (Cursor, Claude Code, ChatGPT) generate prose quickly, but lose article structure as drafts grow. Reordering arguments, keeping reusable brand/product/ICP context attached per post, or regenerating a single section without clobbering manual edits is clumsy.
-- **Visual whiteboards and canvas wikis** (Obsidian Canvas, Miro, the archived [poc/](poc/)) force every thought into a separate file or box, and cannot compile an ordered outline into one clean Markdown article or keep outline and prose synchronized.
+- **Visual whiteboards and canvas wikis** (Obsidian Canvas, Miro, and earlier canvas prototypes) force every thought into a separate file or box, and cannot compile an ordered outline into one clean Markdown article or keep outline and prose synchronized.
 
 Writers need a fast, IDE-grade desktop studio where the outline ("Blueprint") and the Markdown article ("Draft") stay linked in a local folder of plain `.md` files.
 
@@ -96,14 +94,14 @@ Loreloom is a local-first desktop writing studio built around a **Blueprint → 
 | Markdown Editor | **TipTap (ProseMirror + React, OSS only)** + `diff` | Reliable React lifecycle (avoids CodeMirror 6 wrapper issues), clean Markdown round-tripping, native `BubbleMenu` for selection-to-comment, React-rendered accept/reject diff review without paid TipTap Pro extensions. |
 | Agent Runtime | **`@opencode-ai/sdk`** (`createOpencode()`) + **`@modelcontextprotocol/sdk`** (local Loreloom MCP server) | Multi-provider/multi-model support, persistent sessions, built-in web search and file reading, and clean custom tools injected via SDK config without writing `.opencode/` files into user workspaces. |
 | Versioning | **Isolated Git (`GIT_DIR=.loreloom/history.git`, `GIT_WORK_TREE=<workspace>`)** | Real Git deltas, per-file log/diff/restore, zero `.git` collision with user repositories. |
-| Quality Tooling (`/git-setup-repo`) | **`oxlint` + `oxfmt` + `tsc --noEmit` + `vitest`** | Fast, unified Singular-aligned linting, formatting, type checking, and behavior testing on core seams. |
+| Quality Tooling | **`oxlint` + `oxfmt` + `tsc --noEmit` + `vitest`** | Fast, unified linting, formatting, type checking, and behavior testing on core seams. |
 
 ### 4.2 Process & Module Architecture
 
 Keep HTTP/SSE routes thin so all core domain logic lives in clean, testable TypeScript services inside `src/server/` (ready to mount behind Electron IPC later with zero domain changes):
 
 - **Server / Core services (`src/server/`)**:
-  - `WorkspaceService`: Workspace path selection and directory browsing, workspace init (`.loreloom/`), safe path containment (reject lexical traversal and symlink escapes, inherited from POC), `.md` file tree CRUD, `chokidar` debounced watcher.
+  - `WorkspaceService`: Workspace path selection and directory browsing, workspace init (`.loreloom/`), safe path containment (reject lexical traversal and symlink escapes), `.md` file tree CRUD, `chokidar` debounced watcher.
   - `ArticleStore`: Lazy creation and atomic persistence of `.loreloom/articles/<article-id>.json` (blueprint tree, attached context paths, section anchors, `opencodeSessionId`).
   - `SectionReconciler`: Pure Markdown heading-tree parser + 3-pass matcher (exact heading path → content similarity/hash → sibling position) + deterministic section reorderer + auto-recovery for missing/new/renamed sections.
   - `HistoryService`: Wraps `git` with `GIT_DIR=.loreloom/history.git` and `GIT_WORK_TREE=<workspace>`, explicit exclude rules (`.loreloom/`, `.git/`), per-file commit, log, diff, and restore.
@@ -218,13 +216,13 @@ System prompt guidance instructs the agent:
 
 ---
 
-## 6. Repository Conventions & Quality Tooling (`/git-setup-repo` Baseline)
+## 6. Repository Conventions & Quality Tooling (v0.1 Baseline)
 
-Follow Singular repository standards from `git-setup-repo` while keeping v0.1 lightweight for prototyping:
+Initial v0.1 conventions kept the prototype lightweight:
 
-- **Package Manager & Runtime**: Use `npm` with a single `package-lock.json` (matching the local environment). Keep `engines.node` compatible with Node 22+ LTS and current Node 26.
-- **Repo Agent Guide**: Create a root `AGENTS.md` in Slice 01 summarizing stack boundaries, `oxlint`/`oxfmt` rules, and `.local/` scratch conventions so every worker stays aligned.
-- **Git & Worktrees**: Repository uses Git for parallel agent worktrees and clean diffs. `.gitignore` excludes `poc/`, `.poc/`, `.local/`, `node_modules/`, `out/`, `dist/`, `.loreloom/`, and `coverage/`.
+- **Package Manager & Runtime**: Use `npm` with a single `package-lock.json`. Keep `engines.node` compatible with Node 22+ LTS.
+- **Repo Agent Guide**: Maintain a root `AGENTS.md` summarizing stack boundaries and `oxlint`/`oxfmt` rules.
+- **Git & Worktrees**: `.gitignore` excludes `node_modules/`, `out/`, `dist/`, `.loreloom/`, and `coverage/`.
 - **Stable Root Scripts**:
   - `dev` (local Node + Vite HMR dev server on `127.0.0.1`)
   - `build` (builds client + server cleanly)
@@ -236,38 +234,38 @@ Follow Singular repository standards from `git-setup-repo` while keeping v0.1 li
   - Plugins: `eslint`, `typescript`, `oxc`, `import`, `unicorn`, `react`.
   - Categories: `correctness: "error"`, `suspicious: "warn"`, `style: "warn"`.
   - Key rules: `typescript/consistent-type-imports: "error"`, `typescript/consistent-type-exports: "error"`, `unicorn/filename-case: ["error", { "cases": { "kebabCase": true } }]`, `react/jsx-no-undef: "error"`, `react/rules-of-hooks: "error"`, `react/react-in-jsx-scope: "off"`, `oxc/no-barrel-file: "warn"`.
-  - Split environment overrides: `browser: true` ONLY on `src/client/**`; `node: true` ONLY on `src/server/**` and root config files; Vitest plugin + relaxed test rules on `**/*.test.{ts,tsx}`.
-  - Ignore `poc/**`, `.poc/**`, `.local/**`, `out/**`, `dist/**`, `node_modules/**`, `coverage/**`.
+  - Split environment overrides: `browser: true` ONLY on `src/client/**`; `node: true` ONLY on `src/server/**` and root config files; Vitest plugin + relaxed test rules on test files.
+  - Ignore build outputs, dependencies, and coverage folders.
 - **Oxfmt (`.oxfmtrc.json`)**:
   - `printWidth: 120`, `tabWidth: 2`, `semi: false`, `singleQuote: false`, `trailingComma: "es5"`, `arrowParens: "avoid"`, `endOfLine: "lf"`, JSON override `trailingComma: "none"`.
-  - Ignore `poc/**`, `.poc/**`, `out/**`, `dist/**`, lockfiles.
+  - Ignore build outputs and lockfiles.
 - **Code Style**:
   - Cohesive classes/services with explicit dependency injection over hidden globals or tiny scattered one-line helpers.
-  - No barrel re-export files (`index.ts` re-export bags).
+  - Avoid barrel re-export files (`index.ts` re-export bags).
   - Concise comments explaining invariants, ordering, and non-obvious boundaries.
-- **Git**: Never commit `.local/`, `poc/`, or `.poc/`. Keep atomic, well-scoped commits per slice.
+- **Git**: Keep atomic, well-scoped commits.
 
 ---
 
 ## 7. Testing Seams (Prototype Scope)
 
-Because this is a prototype, skip heavy Electron E2E suites and coverage thresholds for v0.1. Concentrate fast Vitest behavior tests on the **three high-value pure/filesystem seams** where bugs would destroy user trust:
+Because this was the v0.1 prototype spec, initial Vitest behavior tests focused on the **three high-value pure/filesystem seams** where bugs would destroy user trust:
 
 1. **`SectionReconciler` (pure unit/behavior tests)**: Markdown heading parsing, 3-pass matching, heading renames, missing-section `unlinked` recovery, external new-heading discovery, and deterministic section reordering.
 2. **`WorkspaceService` + `ArticleStore` (temp-dir integration tests)**: Atomic writes, path-escape/symlink rejection, lazy sidecar creation, and file rename mapping updates.
 3. **`HistoryService` + `ProposalStore` (temp-dir integration tests)**: Isolated `GIT_DIR=.loreloom/history.git` commit/log/diff/restore inside a folder that *already* contains a separate `.git` directory (proving zero collision), plus proposal accept/reject state transitions.
 
-Agent integration (`AgentService` + `LoreloomMcpServer`) is verified with a mock/stub OpenCode client for tool routing plus manual smoke testing against a live local OpenCode server.
+Agent integration (`AgentService` + `LoreloomMcpServer`) was verified with a mock/stub OpenCode client for tool routing plus manual smoke testing against a live local OpenCode server.
 
 ---
 
-## 8. Tracer-Bullet Vertical Slices (Roadmap for `/to-tickets` & `/teamwork`)
+## 8. Tracer-Bullet Vertical Slices (v0.1 Implementation Roadmap)
 
-Each slice cuts vertically through `src/server/`, `src/shared/`, and `src/client/` and produces a demoable milestone:
+Each slice cut vertically through `src/server/`, `src/shared/`, and `src/client/` and produced a demoable milestone:
 
 | Slice | Title | Blocked By | What It Delivers |
 | --- | --- | --- | --- |
-| **01** | **Repo Bootstrap & IDE Shell** | None | Local Node + Vite 7 + React 19 + TS + Tailwind v4 + `shadcn/ui` (Base UI) + `oxlint`/`oxfmt`/`vitest` configured (`poc/` ignored); resizable 3-pane IDE layout with dark/light theme toggle, `Cmd/Ctrl+K` command palette, `/api/health` + SSE skeleton, and Electron-ready `api.ts` transport layer. |
+| **01** | **Repo Bootstrap & IDE Shell** | None | Local Node + Vite 7 + React 19 + TS + Tailwind v4 + `shadcn/ui` (Base UI) + `oxlint`/`oxfmt`/`vitest` configured; resizable 3-pane IDE layout with dark/light theme toggle, `Cmd/Ctrl+K` command palette, `/api/health` + SSE skeleton, and Electron-ready `api.ts` transport layer. |
 | **02** | **Workspace Folder & File Explorer** | 01 | Workspace Picker modal (path input + server folder browser + recents), `.loreloom/workspace.json` init, safe filesystem service + `chokidar` watcher over SSE, `@headless-tree/react` Workspace Explorer with create/rename/move/delete `.md` files and folders, opening any `.md` file in the center pane. |
 | **03** | **Draft Markdown Editor & Context Attachment** | 02 | TipTap Markdown editor with source toggle, autosave/dirty handling, and the Attached Context panel allowing users to attach/detach workspace folders and `.md` files to the active article (persisted lazily in `.loreloom/articles/<id>.json`). |
 | **04** | **Blueprint Tree & Section Reconciliation** | 03 | `@headless-tree/react` Blueprint Tree view (add/edit/nest/drag-reorder/delete nodes with title, prompt, status), `SectionReconciler` 1:1 Markdown mapping with auto-recovery (`unlinked`, new heading discovery, rename preservation), deterministic reorder-to-Markdown, and section gutter jump between Blueprint and Draft. |

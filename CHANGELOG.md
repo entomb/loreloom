@@ -1,0 +1,68 @@
+# Changelog
+
+All notable changes to Loreloom are documented in this file.
+
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+### Added
+
+- Rich TipTap Markdown extensions for tables, images, task lists, footnotes, and YAML front-matter preservation, plus a lossless round-trip guard that opens unsupported Markdown files in Source mode by default.
+- Server-persisted UI session state (`/api/ui-state` stored under `~/.config/loreloom/ui-state.json`) so open tabs, recents, and layout persist across random-port restarts.
+- `SHA256SUMS` checksum generation and attachment in the GitHub Releases desktop pipeline.
+- Community and security documentation (`SECURITY.md`, `CONTRIBUTING.md`, `CHANGELOG.md`, `CODE_OF_CONDUCT.md`) and expanded `README.md` data, network, and threat-model sections.
+- Self-hosted SIL OFL fonts for both the app and landing site so cold launch makes zero external requests.
+- React error boundaries, scoped Studio contexts, and Vitest `happy-dom` client test harness.
+
+### Changed
+
+- Defaulted `updates.checkOnStartup` and `agent.enrichModelsFromCatalog` to `false` for zero-telemetry cold launches.
+- Retired the legacy OpenCode v1 SDK fallback in favor of the OpenCode v2-only `AgentRuntime` seam (`OpencodeSupervisor`, `OpencodeV2Adapter`, `AgentPromptBuilder`).
+- Unified server-side article mutations under `ArticleDocumentService` with strict lock ordering, checkpoint-before-overwrite, and revision/freshness conflict checks, paired with headless `ArticleDocumentSession` on the client.
+- Moved Vite SPA entry to `src/client/index.html` and removed the unused `scripts/sync-shiki-themes.mjs` script and `@shikijs/themes` dev dependency.
+- Updated GitHub Pages landing site with consistent light-theme studio screenshots, updated feature/FAQ copy, and consistent `x64`/`ARM` download labels, and removed duplicate unreferenced root `screenshots/`.
+- Pinned all GitHub Actions workflows to 40-character commit SHAs and updated Linux `.deb` maintainer metadata.
+
+### Security
+
+- Enforced a strict visual-only allowlist (`theme` and `editor.*`) on workspace `.loreloom/settings.json`, keeping `agent.*` and `updates.*` strictly global-only.
+- Hardened OpenCode permission replies to default-deny on Loreloom-owned sessions (`loreloom_*` tools only) and fenced MCP calls to the active workspace.
+- Hardened `HostGuard` with origin pinning and `X-Loreloom-Client` header validation, added Zod route validation, and removed side-effecting CLI execution from `GET /api/skills/search`.
+- Added user-global `.loreloom/history.git` ownership markers (`~/.config/loreloom/history-owners.json`), hardened Git flags/timeouts, strict `articleId` validation, workspace skill symlink containment, and auto-written `.loreloom/.gitignore`.
+- Hardened Electron `DesktopShellController` with strict CSP, deny-all permission handler, origin-pinned navigation, and IPC `senderFrame` origin checks.
+
+## [0.3.0] - 2026-12-03
+
+### Added
+
+- In-app GitHub Releases update checker and Settings updates section.
+- `models.dev` catalog enrichment and improved model picker filtering.
+- TipTap inline triggers (`/` commands, `#section` chips, `$skill` autocomplete), native `/de-slop` command, and Enter-to-send composer.
+- `release-it` tag workflow for desktop releases.
+
+### Changed
+
+- Updated Loreloom logo assets, default theme (`nord`), and streamlined status bar / document bar layout.
+- Moved Pending Diff Review into a resizable bottom split panel and About info into Settings.
+- Restricted `$skill` autocomplete strictly to enabled skills.
+
+## [0.2.1] - 2026-12-03
+
+### Added
+
+- Studio screenshot in `README.md` and streamlined 6-installer desktop release matrix with download table.
+
+## [0.2.0] - 2026-12-03
+
+### Added
+
+- Initial desktop release with Electron shell (macOS ARM, Windows x64 installer + portable, Linux `.deb` + `.AppImage`) and Windows Local / WSL backend switching.
+- Plain-Markdown workspace explorer, two-way Blueprint Tree reconciliation, TipTap Draft Editor, inline selection comments, and Accept/Reject Diff Review.
+- OpenCode runtime integration with custom Loreloom MCP tools, Agent Skills (`SKILL.md` / `skills.sh`), 24 themes, workspace search, Zen Focus mode, and isolated `.loreloom/history.git` revision timeline.
+- MIT License, CI workflow, and release workflow.
+
+[Unreleased]: https://github.com/entomb/loreloom/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/entomb/loreloom/compare/v0.2.1...v0.3.0
+[0.2.1]: https://github.com/entomb/loreloom/compare/v0.2.0...v0.2.1
+[0.2.0]: https://github.com/entomb/loreloom/releases/tag/v0.2.0
