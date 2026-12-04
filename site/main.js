@@ -57,7 +57,7 @@ const OS_META = {
 
 const STUDIO_VIEWS = {
   blueprint: {
-    src: "assets/screenshots/dark-blueprint.webp",
+    src: "assets/screenshots/light-blueprint.webp",
     alt: "Blueprint view showing thesis and nested section cards with sync status",
     width: 2000,
     height: 1250,
@@ -65,8 +65,17 @@ const STUDIO_VIEWS = {
     desc: "Nested section cards with writing prompts, word counts, and live heading sync.",
     accent: "sage",
   },
+  diff: {
+    src: "assets/screenshots/light-diff.webp",
+    alt: "Diff Review view showing proposed section edits with rationale and Accept or Reject controls",
+    width: 2600,
+    height: 1625,
+    title: "Diff Review.",
+    desc: "Every AI rewrite opens as an inline diff with a rationale and Accept or Reject controls.",
+    accent: "terracotta",
+  },
   split: {
-    src: "assets/screenshots/dark-split.webp",
+    src: "assets/screenshots/light-split.webp",
     alt: "Split view with Blueprint outline cards beside the live Markdown draft",
     width: 2000,
     height: 1250,
@@ -74,22 +83,13 @@ const STUDIO_VIEWS = {
     desc: "Blueprint outline cards on the left beside the rich or raw Markdown draft.",
     accent: "ochre",
   },
-  draft: {
-    src: "assets/screenshots/dark-draft.webp",
-    alt: "Draft view with the section outline gutter and formatted Markdown prose",
-    width: 1800,
-    height: 1125,
-    title: "Draft.",
-    desc: "Rich or raw Markdown editor with a section outline gutter and saved indicator.",
-    accent: "sage",
-  },
   history: {
-    src: "assets/screenshots/dark-history.webp",
+    src: "assets/screenshots/light-history.webp",
     alt: "Article History drawer listing isolated Git versions, unified diff, and restore button",
     width: 1800,
     height: 1125,
     title: "History.",
-    desc: "Isolated .loreloom/history.git timeline with parent or current diffs and one-click restore.",
+    desc: "Isolated per-article version history with unified diffs and one-click restore.",
     accent: "ochre",
   },
   focus: {
@@ -99,7 +99,7 @@ const STUDIO_VIEWS = {
     height: 1250,
     title: "Zen Focus.",
     desc: "Distraction-free prose view that hides sidebars while keeping pending diff controls.",
-    accent: "terracotta",
+    accent: "sage",
   },
 }
 
