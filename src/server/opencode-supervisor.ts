@@ -336,18 +336,27 @@ export class OpencodeSupervisor {
         resolve(value)
       }
 
-      const proc = this.spawnProcess(candidatePath, ["--version"], {
-        stdio: ["ignore", "pipe", "pipe"],
-        windowsHide: true,
-        shell: this.needsWindowsShell(candidatePath),
-      })
+      let proc: ChildProcess | null = null
+      try {
+        proc = this.spawnProcess(candidatePath, ["--version"], {
+          stdio: ["ignore", "pipe", "pipe"],
+          windowsHide: true,
+          shell: this.needsWindowsShell(candidatePath),
+        })
+      } catch {
+        // Windows `spawn` can throw synchronously (e.g. EFTYPE/EINVAL) for non-executable files.
+        settled = true
+        resolve(null)
+        return
+      }
+      const activeProc = proc
 
       const timer = setTimeout(() => {
         if (settled) {
           return
         }
         settled = true
-        void this.terminateProcess(proc).finally(() => resolve(null))
+        void this.terminateProcess(activeProc).finally(() => resolve(null))
       }, this.versionTimeoutMs)
       timer.unref?.()
 
@@ -359,10 +368,10 @@ export class OpencodeSupervisor {
         output = appendBoundedOutput(output, text, this.maxCapturedOutputChars)
       }
 
-      proc.stdout?.on("data", onData)
-      proc.stderr?.on("data", onData)
-      proc.once("error", () => finish(null))
-      proc.once("close", () => {
+      activeProc.stdout?.on("data", onData)
+      activeProc.stderr?.on("data", onData)
+      activeProc.once("error", () => finish(null))
+      activeProc.once("close", () => {
         const trimmed = output.trim()
         finish(trimmed.length > 0 ? trimmed : null)
       })

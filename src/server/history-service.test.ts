@@ -362,24 +362,29 @@ describe("HistoryService & History HTTP routes", () => {
     cleanups.add(() => fs.rm(tempDir, { recursive: true, force: true }))
 
     const hangMarker = path.join(tempDir, "hang-once")
-    const fakeGitPath = path.join(tempDir, "fake-git.sh")
+    const fakeGitScript = path.join(tempDir, "fake-git.cjs")
     await fs.writeFile(
-      fakeGitPath,
+      fakeGitScript,
       [
-        "#!/bin/sh",
-        `if [ -f "${hangMarker}" ]; then`,
-        `  rm -f "${hangMarker}"`,
-        "  exec sleep 10",
-        "fi",
-        'exec git "$@"',
+        'const fs = require("node:fs")',
+        'const { spawnSync } = require("node:child_process")',
+        `const hangMarker = ${JSON.stringify(hangMarker)}`,
+        "if (fs.existsSync(hangMarker)) {",
+        "  fs.unlinkSync(hangMarker)",
+        "  setTimeout(() => {}, 10_000)",
+        "} else {",
+        '  const result = spawnSync("git", process.argv.slice(2), { stdio: "inherit", windowsHide: true })',
+        "  if (result.error) throw result.error",
+        "  process.exit(result.status ?? 1)",
+        "}",
         "",
       ].join("\n"),
-      { mode: 0o755 }
+      "utf8"
     )
 
     const harness = await createTempWorkspaceHarness({
       prefix: "loreloom-history-timeout-ws-",
-      historyOptions: { gitBinary: fakeGitPath, gitTimeoutMs: 150 },
+      historyOptions: { gitBinary: process.execPath, gitArgsPrefix: [fakeGitScript], gitTimeoutMs: 600 },
     })
     cleanups.add(harness.cleanup)
 
@@ -393,7 +398,7 @@ describe("HistoryService & History HTTP routes", () => {
     await expect(harness.historyService.commitFile("draft.md", "Hung commit")).rejects.toMatchObject({
       statusCode: 504,
     })
-    expect(Date.now() - startedAt).toBeLessThan(3_000)
+    expect(Date.now() - startedAt).toBeLessThan(5_000)
 
     const recovered = await harness.historyService.commitFile("draft.md", "Recovered commit")
     expect(recovered).toMatchObject({ committed: true, entry: { message: "Recovered commit" } })

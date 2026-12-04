@@ -14,6 +14,10 @@ import { ProposalStore } from "./proposal-store.js"
 import { SseHub } from "./sse-hub.js"
 import { WorkspaceService } from "./workspace-service.js"
 
+const throwEftypeSpawn: SpawnProcessFn = () => {
+  throw Object.assign(new Error("spawn EFTYPE"), { code: "EFTYPE" })
+}
+
 class FakeChildProcess extends EventEmitter {
   readonly stdout = new PassThrough()
   readonly stderr = new PassThrough()
@@ -443,5 +447,23 @@ describe("OpencodeSupervisor process supervision and binary discovery", () => {
     const recoveredStatus = await agentService.reconnect()
     expect(recoveredStatus.state).toBe("ready")
     expect(spawnedServeProcs).toHaveLength(2)
+  })
+
+  it("returns null from readBinaryVersion and fails closed when spawn throws synchronously", async () => {
+    const fakeWindowsScript = String.raw`C:\fake\opencode.sh`
+    const supervisor = new OpencodeSupervisor({
+      platform: "win32",
+      spawnProcess: throwEftypeSpawn,
+    })
+
+    expect(await supervisor.readBinaryVersion(fakeWindowsScript)).toBeNull()
+    await expect(
+      supervisor.startRuntime({
+        binaryPath: fakeWindowsScript,
+        opencodeUrl: null,
+        mcpEndpoint: null,
+        workspacePath: null,
+      })
+    ).rejects.toBeInstanceOf(AgentRuntimeUnavailableError)
   })
 })

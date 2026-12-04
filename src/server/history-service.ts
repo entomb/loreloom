@@ -59,6 +59,8 @@ export interface HistoryServiceOptions {
   gitTimeoutMs?: number
   /** Injectable git executable path for deterministic tests (defaults to `"git"`). */
   gitBinary?: string
+  /** Optional leading arguments prepended before git flags (for cross-platform test wrappers). */
+  gitArgsPrefix?: readonly string[]
 }
 
 export interface RevisionSnapshot {
@@ -127,9 +129,17 @@ function isGitTimeoutError(error: unknown): boolean {
     return false
   }
   const gitError = error as ExecGitError
+  if (gitError.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") {
+    return false
+  }
+  // Windows `TerminateProcess` leaves `signal` null while still marking `killed: true`.
   return (
-    gitError.killed === true &&
-    (gitError.signal === "SIGKILL" || gitError.signal === "SIGTERM" || gitError.code === "ETIMEDOUT")
+    gitError.code === "ETIMEDOUT" ||
+    (gitError.killed === true &&
+      (gitError.signal === "SIGKILL" ||
+        gitError.signal === "SIGTERM" ||
+        gitError.signal === null ||
+        gitError.signal === undefined))
   )
 }
 
@@ -276,6 +286,7 @@ export class HistoryService {
   private readonly hasExplicitOwnersPath: boolean
   private readonly gitTimeoutMs: number
   private readonly gitBinary: string
+  private readonly gitArgsPrefix: readonly string[]
   private readonly unsubscribeWorkspace: () => void
   private readonly inMemoryOwners = new Map<string, string>()
   private readonly writeQueue = new SerialQueue()
@@ -290,6 +301,7 @@ export class HistoryService {
         ? Math.floor(options.gitTimeoutMs)
         : DEFAULT_GIT_TIMEOUT_MS
     this.gitBinary = options.gitBinary ?? "git"
+    this.gitArgsPrefix = options.gitArgsPrefix ? [...options.gitArgsPrefix] : []
     this.unsubscribeWorkspace = this.workspaceService.subscribe(event => {
       if (event.type === "entry:moved") {
         return this.handleEntryMoved(event)
@@ -977,7 +989,7 @@ export class HistoryService {
   }
 
   private async execInitGit(args: string[], realRoot: string): Promise<string> {
-    const fullArgs = [...getHardenedGitArgs(), "-c", "init.defaultBranch=main", ...args]
+    const fullArgs = [...this.gitArgsPrefix, ...getHardenedGitArgs(), "-c", "init.defaultBranch=main", ...args]
     try {
       const { stdout } = await execFileAsync(this.gitBinary, fullArgs, {
         cwd: realRoot,
@@ -1004,6 +1016,7 @@ export class HistoryService {
 
     const gitDir = this.getHistoryGitDir(realRoot)
     const fullArgs = [
+      ...this.gitArgsPrefix,
       ...getHardenedGitArgs(),
       "-c",
       `user.name=${GIT_USER_NAME}`,

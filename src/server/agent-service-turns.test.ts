@@ -112,9 +112,11 @@ describe("formatAgentErrorMessage and resolveOpencodeBinary", () => {
       fs.writeFile(legacyOnlyBin, "#!/bin/sh\necho '1.18.33'\n", { mode: 0o755 }),
     ])
 
-    expect(await resolveOpencodeBinary({ PATH: dirPrimary }, { platform: "linux", homeDir: emptyHome })).toBe(
-      primaryBin
-    )
+    // Use host platform when tempDir has a Windows drive colon so POSIX `:` PATH splitting does not break it.
+    const pathLookupPlatform: NodeJS.Platform = dirPrimary.includes(":") ? process.platform : "linux"
+    expect(
+      await resolveOpencodeBinary({ PATH: dirPrimary }, { platform: pathLookupPlatform, homeDir: emptyHome })
+    ).toBe(primaryBin)
     expect(
       await resolveOpencodeBinary(
         { PATH: dirPrimary, OPENCODE_BIN: siblingLegacyBin },
@@ -270,8 +272,17 @@ describe("AgentService runtime boundaries, turns, reset, skills, and reliability
     expect(JSON.stringify(seenHeaders)).not.toContain("never-leak-this-token")
 
     // 3. Local OpenCode v1 binary fails closed as `unavailable`.
-    const fakeV1Bin = path.join(harness.workspaceDir, ".loreloom", "fake-opencode-v1.sh")
-    await fs.writeFile(fakeV1Bin, "#!/bin/sh\necho '1.19.6'\n", { mode: 0o755 })
+    const isWin32 = process.platform === "win32"
+    const fakeV1Bin = path.join(
+      harness.workspaceDir,
+      ".loreloom",
+      isWin32 ? "fake-opencode-v1.cmd" : "fake-opencode-v1.sh"
+    )
+    await fs.writeFile(
+      fakeV1Bin,
+      isWin32 ? "@echo off\r\necho 1.19.6\r\n" : "#!/bin/sh\necho '1.19.6'\n",
+      isWin32 ? "utf8" : { mode: 0o755 }
+    )
     const legacyBinAgent = new AgentService({
       workspaceService: harness.workspaceService,
       articleStore: harness.articleStore,
@@ -286,6 +297,7 @@ describe("AgentService runtime boundaries, turns, reset, skills, and reliability
     const legacyBinStatus = await legacyBinAgent.getStatus()
     expect(legacyBinStatus.state).toBe("unavailable")
     expect(legacyBinStatus.reason).toMatch(/OpenCode v2 is required/i)
+    expect(legacyBinStatus.reason).toContain("1.19.6")
   })
 
   it("persists session ID, assembles context/blueprint prompts, streams deltas/tools, enforces 1-turn guard, and cancels cleanly", async () => {
