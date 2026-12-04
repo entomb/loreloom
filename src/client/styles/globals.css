@@ -142,7 +142,7 @@
   --shadow-elevated: 0 6px 16px -4px rgba(29, 36, 54, 0.12), 0 1px 3px rgba(29, 36, 54, 0.06);
   --radius: 0.4rem;
   --ui-scale: 1;
-  --ui-density-scale: 1;
+  --ui-font-family: var(--font-sans);
   --editor-font-family: var(--font-serif);
   --editor-mono-font-family: var(--font-mono);
   --editor-font-size: 1rem;
@@ -280,7 +280,7 @@
   }
 
   html {
-    font-size: calc(16px * var(--ui-scale, 1) * var(--ui-density-scale, 1));
+    font-size: calc(16px * var(--ui-scale, 1));
   }
 
   html,
@@ -291,7 +291,7 @@
   }
 
   body {
-    font-family: var(--font-sans);
+    font-family: var(--ui-font-family, var(--font-sans));
     font-feature-settings: "cv02", "cv03", "cv04", "cv11";
     background-color: var(--background);
     color: var(--foreground);
@@ -301,16 +301,6 @@
   [role="button"] {
     cursor: pointer;
   }
-}
-
-/* Compact UI density preference composes multiplicatively with browser-mode --ui-scale */
-[data-density="compact"] {
-  --ui-density-scale: 0.90625;
-}
-
-[data-density="compact"] .loreloom-editor {
-  padding-top: 1.5rem;
-  padding-bottom: 1.5rem;
 }
 
 /* Inner IDE monospace content surfaces (Source editor, diffs, history, frontmatter preview) */

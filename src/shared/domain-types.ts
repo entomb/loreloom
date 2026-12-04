@@ -228,6 +228,9 @@ export const THEME_IDS = [
 /** Curated Loreloom IDE color theme identifiers. */
 export type ThemeId = (typeof THEME_IDS)[number]
 
+/** Font family preset applied to the studio UI chrome (menus, buttons, labels, panels). */
+export type UiFontFamily = "inter" | "system" | "mono"
+
 /** Font family preset applied to the Draft prose editor. */
 export type EditorFontFamily = "serif" | "sans" | "mono"
 
@@ -241,10 +244,7 @@ export type EditorContentFontSize = "small" | "medium" | "large"
 export type UiScale = 50 | 67 | 75 | 90 | 100 | 110 | 125 | 133 | 150 | 167 | 200
 
 /** Maximum readable column width preset for the Draft editor. */
-export type ProseWidth = "narrow" | "comfortable" | "wide" | "full"
-
-/** UI chrome density preset across IDE panels and toolbars. */
-export type UiDensity = "compact" | "comfortable"
+export type ProseWidth = "comfortable" | "full"
 
 /** Supported debounced autosave intervals in milliseconds. */
 export type AutosaveDelayMs = 800 | 1200 | 3000
@@ -255,19 +255,23 @@ export type DefaultCenterView = "blueprint" | "split" | "draft"
 /** Default layout for pending AI edit proposal diff review. */
 export type DefaultDiffLayout = "unified" | "split"
 
+/** Presentation surface used when expanding pending AI edit proposal diff review. */
+export type DiffReviewDisplay = "bottom" | "modal" | "drawer"
+
 /** Writer-configurable typography, layout, autosave, and workflow preferences. */
 export interface EditorSettings {
+  uiFontFamily: UiFontFamily
   fontFamily: EditorFontFamily
   monoFontFamily: EditorMonoFontFamily
   fontSize: number
   proseWidth: ProseWidth
-  uiDensity: UiDensity
   uiScale: UiScale
   showSourceLineNumbers: boolean
   autosaveEnabled: boolean
   autosaveDelayMs: AutosaveDelayMs
   defaultView: DefaultCenterView
   defaultDiffLayout: DefaultDiffLayout
+  diffReviewDisplay: DiffReviewDisplay
   autoCheckpointOnSave: boolean
 }
 

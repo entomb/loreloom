@@ -1,6 +1,6 @@
 import type { NextFunction, Request, Response } from "express"
 import { z } from "zod"
-import type { SettingsScope, UpdateSettingsRequest } from "../../shared/api-contracts.js"
+import type { UpdateSettingsRequest } from "../../shared/api-contracts.js"
 import type { BlueprintNode, ChatTarget, ChatUserAction, SectionAnchor } from "../../shared/domain-types.js"
 import { CHAT_USER_ACTION_KINDS } from "../../shared/domain-types.js"
 import { parseSettingsPatch } from "../settings-service.js"
@@ -270,33 +270,10 @@ export const agentPathBodySchema = z.object({
   path: nonEmptyTrimmedString,
 })
 
-/** Body validator for `PUT /api/settings`, delegating field coercion and allowlists to `settings-schema.ts`. */
+/** Body validator for `PUT /api/settings`, delegating field validation and coercion to `settings-schema.ts`. */
 export const updateSettingsBodySchema = z
   .record(z.string(), z.unknown())
-  .transform((raw, ctx): UpdateSettingsRequest => {
-    const rawScope = raw.scope
-    if (rawScope !== undefined && rawScope !== "global" && rawScope !== "workspace") {
-      ctx.addIssue({
-        code: "custom",
-        message: `Invalid settings scope: ${String(rawScope)}`,
-        path: ["scope"],
-      })
-      return z.NEVER
-    }
-    const scope: SettingsScope | undefined = rawScope
-    const validatedPatch = parseSettingsPatch(raw, { strict: true, scope: scope ?? "global" })
-    return {
-      ...validatedPatch,
-      ...(scope !== undefined ? { scope } : {}),
-    }
-  })
-
-/** Body validator for `POST /api/settings/reset`. */
-export const resetSettingsBodySchema = z
-  .object({
-    scope: z.enum(["global", "workspace", "all"]).optional(),
-  })
-  .default({})
+  .transform((raw): UpdateSettingsRequest => parseSettingsPatch(raw, { strict: true }))
 
 /** Query validator for `GET /api/skills/search`. */
 export const skillsSearchQuerySchema = z.object({

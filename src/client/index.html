@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" class="dark" data-theme="nord" data-mode="dark" data-density="comfortable">
+<html lang="en" class="dark" data-theme="nord" data-mode="dark">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -16,6 +16,7 @@
         for (var vi = 0; vi < BOOT.validThemes.length; vi += 1) {
           VALID_THEMES[BOOT.validThemes[vi]] = true
         }
+        var UI_FONT_MAP = BOOT.uiFontMap
         var FONT_MAP = BOOT.fontMap
         var MONO_FONT_MAP = BOOT.monoFontMap
         var WIDTH_MAP = BOOT.widthMap
@@ -43,8 +44,8 @@
         try {
           var root = document.documentElement
           var theme = DEFAULT_THEME
-          var density = BOOT.defaults.density
           var uiScale = BOOT.defaults.uiScale
+          var uiFontFamily = BOOT.defaults.uiFontFamily
           var fontFamily = BOOT.defaults.fontFamily
           var monoFontFamily = BOOT.defaults.monoFontFamily
           var fontSize = BOOT.defaults.fontSize
@@ -57,11 +58,11 @@
               theme = cached.theme
             }
             if (cached && cached.editor) {
-              if (cached.editor.uiDensity === "compact" || cached.editor.uiDensity === "comfortable") {
-                density = cached.editor.uiDensity
-              }
               if (typeof cached.editor.uiScale === "number" && isFinite(cached.editor.uiScale)) {
                 uiScale = snapUiScale(cached.editor.uiScale)
+              }
+              if (UI_FONT_MAP && UI_FONT_MAP[cached.editor.uiFontFamily]) {
+                uiFontFamily = cached.editor.uiFontFamily
               }
               if (FONT_MAP[cached.editor.fontFamily]) {
                 fontFamily = cached.editor.fontFamily
@@ -92,7 +93,6 @@
           root.classList.toggle("dark", mode === "dark")
           root.dataset.theme = theme
           root.dataset.mode = mode
-          root.dataset.density = density
           root.style.colorScheme = mode
 
           // Rehydrate cached resolved theme CSS custom properties synchronously for zero-flash startup.
@@ -112,6 +112,9 @@
           }
 
           var monoFontSize = Math.max(12, fontSize - 2)
+          if (UI_FONT_MAP && UI_FONT_MAP[uiFontFamily]) {
+            root.style.setProperty("--ui-font-family", UI_FONT_MAP[uiFontFamily])
+          }
           root.style.setProperty("--editor-font-family", FONT_MAP[fontFamily])
           if (MONO_FONT_MAP && MONO_FONT_MAP[monoFontFamily]) {
             root.style.setProperty("--editor-mono-font-family", MONO_FONT_MAP[monoFontFamily])

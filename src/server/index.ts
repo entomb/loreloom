@@ -253,7 +253,7 @@ export function createApp(options: CreateAppOptions = {}): LoreloomAppInstance {
       workspaceService,
       sseHub,
     })
-  const settingsService = options.settingsService ?? new SettingsService({ workspaceService, sseHub })
+  const settingsService = options.settingsService ?? new SettingsService({ sseHub })
   const articleDocumentService =
     options.articleDocumentService ??
     new ArticleDocumentService({

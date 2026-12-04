@@ -34,14 +34,11 @@ export interface StudioSettingsProviderProps {
 }
 
 function LiveStudioSettingsProvider({ children }: { children: ReactNode }) {
-  const { workspace, isLoadingWorkspace } = useWorkspaceContext()
+  const { workspace } = useWorkspaceContext()
   const desktopBackend = useDesktopBackend()
   const { connection, health } = useServerStatus()
 
-  const settingsController = useSettings({
-    workspacePath: workspace?.path ?? null,
-    isWorkspaceLoading: isLoadingWorkspace,
-  })
+  const settingsController = useSettings()
 
   const skillsController = useSkills({
     workspacePath: workspace?.path ?? null,

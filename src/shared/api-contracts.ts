@@ -486,32 +486,18 @@ export interface SseHistoryUpdatedPayload {
   timestamp: string
 }
 
-/** Persistence scope for reading, updating, or resetting studio settings. */
-export type SettingsScope = "global" | "workspace"
-
 /** Response returned by GET /api/settings, PUT /api/settings, and POST /api/settings/reset. */
 export interface SettingsResponse {
   settings: StudioSettings
-  globalSettingsPath: string
-  workspaceSettingsPath: string | null
-  hasWorkspaceOverrides: boolean
   updatedAt: string
 }
 
 /** Request payload for PUT /api/settings. */
-export interface UpdateSettingsRequest extends StudioSettingsPatch {
-  scope?: SettingsScope
-}
-
-/** Request payload for POST /api/settings/reset. */
-export interface ResetSettingsRequest {
-  scope?: SettingsScope | "all"
-}
+export type UpdateSettingsRequest = StudioSettingsPatch
 
 /** Notification emitted over GET /api/events when studio settings are updated or reset. */
 export interface SseSettingsUpdatedPayload {
   settings: StudioSettings
-  scope: SettingsScope | "all"
   timestamp: string
 }
 

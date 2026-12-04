@@ -34,7 +34,6 @@ import type {
   ReorderDraftResponse,
   ResetChatRequest,
   ResetChatResponse,
-  ResetSettingsRequest,
   SendChatRequest,
   SendChatResponse,
   SettingsResponse,
@@ -218,7 +217,7 @@ export interface LoreloomTransport {
   restoreHistoryRevision: (request: HistoryRestoreRequest) => Promise<HistoryRestoreResponse>
   getSettings: (signal?: AbortSignal) => Promise<SettingsResponse>
   updateSettings: (request: UpdateSettingsRequest) => Promise<SettingsResponse>
-  resetSettings: (scope?: ResetSettingsRequest["scope"]) => Promise<SettingsResponse>
+  resetSettings: () => Promise<SettingsResponse>
   listSkills: (signal?: AbortSignal) => Promise<SkillsListResponse>
   searchRemoteSkills: (query: string, signal?: AbortSignal) => Promise<SkillsSearchResponse>
   installSkill: (request: InstallSkillRequest) => Promise<InstallSkillResponse>
@@ -492,12 +491,11 @@ export class LoreloomApiClient implements LoreloomTransport {
     })
   }
 
-  /** Resets global, workspace, or all settings to defaults via POST /api/settings/reset. */
-  async resetSettings(scope?: ResetSettingsRequest["scope"]): Promise<SettingsResponse> {
-    const body: ResetSettingsRequest = scope ? { scope } : {}
+  /** Resets studio settings to defaults via POST /api/settings/reset. */
+  async resetSettings(): Promise<SettingsResponse> {
     return this.requestJson<SettingsResponse>("/api/settings/reset", {
       method: "POST",
-      body: JSON.stringify(body),
+      body: JSON.stringify({}),
     })
   }
 

@@ -73,7 +73,6 @@ async function createEngineFixture(
   })
   const proposalStore = new ProposalStore({ workspaceService, sseHub })
   const settingsService = new SettingsService({
-    workspaceService,
     sseHub,
     globalSettingsPath: path.join(tempRoot, "settings.json"),
   })

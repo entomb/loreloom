@@ -2,7 +2,12 @@ import { act, cleanup, renderHook, waitFor } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { SettingsResponse } from "@shared/api-contracts"
 import type { StudioSettings } from "@shared/domain-types"
-import { DEFAULT_STUDIO_SETTINGS, EDITOR_MONO_FONT_CSS, mergeStudioSettings } from "@shared/settings-schema"
+import {
+  DEFAULT_STUDIO_SETTINGS,
+  EDITOR_MONO_FONT_CSS,
+  mergeStudioSettings,
+  UI_FONT_CSS,
+} from "@shared/settings-schema"
 import { useSettings } from "@/hooks/use-settings"
 import { SseEventBus } from "@/lib/sse-event-bus"
 import { applyStudioSettingsToDocument } from "@/lib/themes"
@@ -53,9 +58,6 @@ function createMemoryLocalStorage(): Storage {
 function makeSettingsResponse(settings: StudioSettings, overrides: Partial<SettingsResponse> = {}): SettingsResponse {
   return {
     settings,
-    globalSettingsPath: "/home/user/.config/loreloom/settings.json",
-    workspaceSettingsPath: "/ws-a/.loreloom/settings.json",
-    hasWorkspaceOverrides: false,
     updatedAt: "2026-01-01T00:00:00.000Z",
     ...overrides,
   }
@@ -86,7 +88,7 @@ describe("useSettings concurrency and SSE guard hardening", () => {
     })
     const wrapper = createClientTestWrapper({ transport, autoStartSse: false })
 
-    const { result } = renderHook(() => useSettings({ workspacePath: "/ws-a" }), { wrapper })
+    const { result } = renderHook(() => useSettings(), { wrapper })
 
     await waitFor(() => {
       expect(result.current.isLoading).toBe(false)
@@ -106,7 +108,6 @@ describe("useSettings concurrency and SSE guard hardening", () => {
     act(() => {
       result.current.handleSettingsUpdated({
         settings: staleSseSettings,
-        scope: "global",
         timestamp: "2026-01-01T00:00:01.000Z",
       })
     })
@@ -138,7 +139,7 @@ describe("useSettings concurrency and SSE guard hardening", () => {
     })
     const wrapper = createClientTestWrapper({ transport, autoStartSse: false })
 
-    const { result } = renderHook(() => useSettings({ workspacePath: "/ws-a" }), { wrapper })
+    const { result } = renderHook(() => useSettings(), { wrapper })
 
     await waitFor(() => {
       expect(result.current.isLoading).toBe(false)
@@ -171,46 +172,36 @@ describe("useSettings concurrency and SSE guard hardening", () => {
     expect(result.current.error).toContain("Disk full on second write")
   })
 
-  it("resyncs settings on SSE reconnect and refreshes workspace override metadata on workspace-scope SSE frames", async () => {
+  it("resyncs settings on SSE updates and reconnect", async () => {
     const initialSettings = mergeStudioSettings(DEFAULT_STUDIO_SETTINGS, { theme: "obsidian" })
-    const workspaceOverrideSettings = mergeStudioSettings(DEFAULT_STUDIO_SETTINGS, { theme: "warm-paper" })
+    const updatedSettings = mergeStudioSettings(DEFAULT_STUDIO_SETTINGS, { theme: "warm-paper" })
     let getCount = 0
 
     const transport = createFakeTransport({
       getSettings: async () => {
         getCount += 1
-        if (getCount === 1) {
-          return makeSettingsResponse(initialSettings, { hasWorkspaceOverrides: false })
-        }
-        return makeSettingsResponse(workspaceOverrideSettings, {
-          hasWorkspaceOverrides: true,
-          workspaceSettingsPath: "/ws-a/.loreloom/settings.json",
-        })
+        return makeSettingsResponse(getCount === 1 ? initialSettings : updatedSettings)
       },
     })
     const sseBus = new SseEventBus(transport)
     const wrapper = createClientTestWrapper({ transport, sseBus, autoStartSse: true })
 
-    const { result } = renderHook(() => useSettings({ workspacePath: "/ws-a" }), { wrapper })
+    const { result } = renderHook(() => useSettings(), { wrapper })
 
     await waitFor(() => {
       expect(result.current.isLoading).toBe(false)
       expect(result.current.settings.theme).toBe("obsidian")
-      expect(result.current.hasWorkspaceOverrides).toBe(false)
     })
 
-    // Workspace-scoped SSE update refreshes metadata so hasWorkspaceOverrides stays accurate.
     act(() => {
       result.current.handleSettingsUpdated({
-        settings: workspaceOverrideSettings,
-        scope: "workspace",
+        settings: updatedSettings,
         timestamp: "2026-01-01T00:00:01.000Z",
       })
     })
 
     await waitFor(() => {
       expect(result.current.settings.theme).toBe("warm-paper")
-      expect(result.current).toMatchObject({ hasWorkspaceOverrides: true })
     })
 
     const countBeforeReconnect = getCount
@@ -226,17 +217,18 @@ describe("useSettings concurrency and SSE guard hardening", () => {
     })
   })
 
-  it("applies --ui-scale in browser mode, delegates native zoomFactor in Electron, and sets shared content font variables", () => {
+  it("applies --ui-scale in browser mode, delegates native zoomFactor in Electron, and sets UI and content font variables", () => {
     const zoomedSettings = mergeStudioSettings(DEFAULT_STUDIO_SETTINGS, {
-      editor: { uiScale: 125, monoFontFamily: "typewriter", fontSize: 18 },
+      editor: { uiScale: 125, uiFontFamily: "system", monoFontFamily: "typewriter", fontSize: 18 },
     })
 
-    // Browser mode: applies --ui-scale directly on documentElement alongside rem-based content sizes.
+    // Browser mode: applies --ui-scale directly on documentElement alongside UI and rem-based content sizes.
     delete window.loreloomDesktop
     applyStudioSettingsToDocument(zoomedSettings)
 
     const rootStyle = document.documentElement.style
     expect(rootStyle.getPropertyValue("--ui-scale")).toBe("1.25")
+    expect(rootStyle.getPropertyValue("--ui-font-family")).toBe(UI_FONT_CSS.system)
     expect(rootStyle.getPropertyValue("--editor-mono-font-family")).toBe(EDITOR_MONO_FONT_CSS.typewriter)
     expect(rootStyle.getPropertyValue("--editor-font-size")).toBe("1.125rem")
     expect(rootStyle.getPropertyValue("--editor-mono-font-size")).toBe("1rem")

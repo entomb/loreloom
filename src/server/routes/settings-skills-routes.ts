@@ -12,7 +12,6 @@ import {
   asyncRoute,
   idParamSchema,
   installSkillBodySchema,
-  resetSettingsBodySchema,
   skillsSearchQuerySchema,
   updateSettingsBodySchema,
 } from "../schemas/api-schemas.js"
@@ -47,9 +46,8 @@ export function createSettingsSkillsRoutes(deps: SettingsSkillsRoutesDeps): Rout
 
   router.post(
     "/api/settings/reset",
-    asyncRoute<SettingsResponse>(async (req, res) => {
-      const body = resetSettingsBodySchema.parse(req.body ?? {})
-      const response = await deps.settingsService.resetSettings(body.scope)
+    asyncRoute<SettingsResponse>(async (_req, res) => {
+      const response = await deps.settingsService.resetSettings()
       res.status(200).json(response)
     })
   )

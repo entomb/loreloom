@@ -1,11 +1,11 @@
 import { z } from "zod"
-import type { SettingsScope } from "./api-contracts.js"
 import type {
   AgentModelRef,
   AgentSettingsPatch,
   AutosaveDelayMs,
   DefaultCenterView,
   DefaultDiffLayout,
+  DiffReviewDisplay,
   EditorContentFontSize,
   EditorFontFamily,
   EditorMonoFontFamily,
@@ -14,7 +14,7 @@ import type {
   StudioSettings,
   StudioSettingsPatch,
   ThemeId,
-  UiDensity,
+  UiFontFamily,
   UiScale,
   UpdateSettings,
   UpdateSettingsPatch,
@@ -62,6 +62,7 @@ export const MAX_DISABLED_PROVIDERS = 100
 export const MAX_ENABLED_SKILL_IDS = 100
 export const MAX_DISMISSED_VERSION_LENGTH = 64
 
+export const UI_FONT_FAMILIES = ["inter", "system", "mono"] as const satisfies readonly UiFontFamily[]
 export const EDITOR_FONT_FAMILIES = ["serif", "sans", "mono"] as const satisfies readonly EditorFontFamily[]
 export const EDITOR_MONO_FONT_FAMILIES = [
   "jetbrains",
@@ -74,11 +75,18 @@ export const EDITOR_CONTENT_FONT_SIZES = [
   "large",
 ] as const satisfies readonly EditorContentFontSize[]
 export const UI_SCALE_STEPS = [50, 67, 75, 90, 100, 110, 125, 133, 150, 167, 200] as const satisfies readonly UiScale[]
-export const PROSE_WIDTHS = ["narrow", "comfortable", "wide", "full"] as const satisfies readonly ProseWidth[]
-export const UI_DENSITIES = ["compact", "comfortable"] as const satisfies readonly UiDensity[]
+export const PROSE_WIDTHS = ["comfortable", "full"] as const satisfies readonly ProseWidth[]
 export const AUTOSAVE_DELAYS_MS = [800, 1200, 3000] as const satisfies readonly AutosaveDelayMs[]
 export const DEFAULT_CENTER_VIEWS = ["blueprint", "split", "draft"] as const satisfies readonly DefaultCenterView[]
 export const DEFAULT_DIFF_LAYOUTS = ["unified", "split"] as const satisfies readonly DefaultDiffLayout[]
+export const DIFF_REVIEW_DISPLAYS = ["bottom", "modal", "drawer"] as const satisfies readonly DiffReviewDisplay[]
+
+/** Canonical CSS font-family stack map for studio UI chrome typography presets. */
+export const UI_FONT_CSS: Readonly<Record<UiFontFamily, string>> = {
+  inter: "var(--font-sans)",
+  system: 'system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
+  mono: "var(--editor-mono-font-family)",
+}
 
 /** Canonical CSS font-family stack variable map for editor prose typography presets. */
 export const EDITOR_FONT_CSS: Readonly<Record<EditorFontFamily, string>> = {
@@ -101,11 +109,9 @@ export const EDITOR_FONT_SIZE_PRESETS: Readonly<Record<EditorContentFontSize, nu
   large: 18,
 }
 
-/** Canonical CSS max-width map for prose column width presets. */
+/** Canonical CSS max-width map for Draft editor width presets. */
 export const PROSE_WIDTH_CSS: Readonly<Record<ProseWidth, string>> = {
-  narrow: "64ch",
   comfortable: "72ch",
-  wide: "88ch",
   full: "100%",
 }
 
@@ -121,51 +127,6 @@ export class SettingsValidationError extends Error {
     super(message)
     this.name = "SettingsValidationError"
   }
-}
-
-/** Declarative metadata describing whether a setting key may be overridden by a workspace. */
-export interface SettingFieldDescriptor {
-  readonly key: string
-  readonly workspaceOverridable: boolean
-}
-
-/**
- * Canonical per-field scope policy table.
- * Only visual and editor layout preferences are workspace-overridable; all `agent.*`
- * and `updates.*` settings are strictly user-global to prevent untrusted workspace hijacking.
- */
-export const SETTINGS_FIELD_DESCRIPTORS = {
-  theme: { key: "theme", workspaceOverridable: true },
-  "editor.fontFamily": { key: "editor.fontFamily", workspaceOverridable: true },
-  "editor.monoFontFamily": { key: "editor.monoFontFamily", workspaceOverridable: true },
-  "editor.fontSize": { key: "editor.fontSize", workspaceOverridable: true },
-  "editor.proseWidth": { key: "editor.proseWidth", workspaceOverridable: true },
-  "editor.uiDensity": { key: "editor.uiDensity", workspaceOverridable: true },
-  "editor.uiScale": { key: "editor.uiScale", workspaceOverridable: true },
-  "editor.showSourceLineNumbers": { key: "editor.showSourceLineNumbers", workspaceOverridable: true },
-  "editor.autosaveEnabled": { key: "editor.autosaveEnabled", workspaceOverridable: true },
-  "editor.autosaveDelayMs": { key: "editor.autosaveDelayMs", workspaceOverridable: true },
-  "editor.defaultView": { key: "editor.defaultView", workspaceOverridable: true },
-  "editor.defaultDiffLayout": { key: "editor.defaultDiffLayout", workspaceOverridable: true },
-  "editor.autoCheckpointOnSave": { key: "editor.autoCheckpointOnSave", workspaceOverridable: true },
-  "agent.defaultModel": { key: "agent.defaultModel", workspaceOverridable: false },
-  "agent.pinnedModels": { key: "agent.pinnedModels", workspaceOverridable: false },
-  "agent.recentModels": { key: "agent.recentModels", workspaceOverridable: false },
-  "agent.disabledProviders": { key: "agent.disabledProviders", workspaceOverridable: false },
-  "agent.enabledSkillIds": { key: "agent.enabledSkillIds", workspaceOverridable: false },
-  "agent.customSystemInstructions": { key: "agent.customSystemInstructions", workspaceOverridable: false },
-  "agent.opencodeBinaryOverride": { key: "agent.opencodeBinaryOverride", workspaceOverridable: false },
-  "agent.opencodeUrlOverride": { key: "agent.opencodeUrlOverride", workspaceOverridable: false },
-  "agent.enrichModelsFromCatalog": { key: "agent.enrichModelsFromCatalog", workspaceOverridable: false },
-  "updates.checkOnStartup": { key: "updates.checkOnStartup", workspaceOverridable: false },
-  "updates.includePrereleases": { key: "updates.includePrereleases", workspaceOverridable: false },
-  "updates.dismissedVersion": { key: "updates.dismissedVersion", workspaceOverridable: false },
-} as const satisfies Record<string, SettingFieldDescriptor>
-
-/** Returns true only when `key` is explicitly declared as workspace-overridable. */
-export function isWorkspaceOverridableSetting(key: string): boolean {
-  const descriptor = (SETTINGS_FIELD_DESCRIPTORS as Record<string, SettingFieldDescriptor | undefined>)[key]
-  return descriptor?.workspaceOverridable === true
 }
 
 /** Type guard verifying that a value is a canonical Loreloom `ThemeId`. */
@@ -328,17 +289,20 @@ const NoNullBytesStringSchema = z.string().refine(value => !value.includes("\0")
 /** Canonical Zod schema for `ThemeId`. */
 export const ThemeIdSchema = z.enum(THEME_IDS)
 
+/** Canonical Zod schema for `UiFontFamily`. */
+export const UiFontFamilySchema = z.enum(UI_FONT_FAMILIES)
+
 /** Canonical Zod schema for `EditorFontFamily`. */
 export const EditorFontFamilySchema = z.enum(EDITOR_FONT_FAMILIES)
 
 /** Canonical Zod schema for `EditorMonoFontFamily`. */
 export const EditorMonoFontFamilySchema = z.enum(EDITOR_MONO_FONT_FAMILIES)
 
-/** Canonical Zod schema for `ProseWidth`. */
-export const ProseWidthSchema = z.enum(PROSE_WIDTHS)
-
-/** Canonical Zod schema for `UiDensity`. */
-export const UiDensitySchema = z.enum(UI_DENSITIES)
+/** Canonical Zod schema for `ProseWidth` (coerces legacy `narrow` and `wide` presets to `comfortable`). */
+export const ProseWidthSchema = z.preprocess(
+  value => (value === "narrow" || value === "wide" ? "comfortable" : value),
+  z.enum(PROSE_WIDTHS)
+)
 
 /** Canonical Zod schema for `UiScale` (snaps any finite percentage to the nearest canonical step). */
 export const UiScaleSchema = z.number().finite().transform(normalizeUiScale)
@@ -351,6 +315,9 @@ export const DefaultCenterViewSchema = z.enum(DEFAULT_CENTER_VIEWS)
 
 /** Canonical Zod schema for `DefaultDiffLayout`. */
 export const DefaultDiffLayoutSchema = z.enum(DEFAULT_DIFF_LAYOUTS)
+
+/** Canonical Zod schema for `DiffReviewDisplay`. */
+export const DiffReviewDisplaySchema = z.enum(DIFF_REVIEW_DISPLAYS)
 
 /** Canonical Zod schema for `AgentModelRef` (trims and requires non-empty IDs). */
 export const AgentModelRefSchema = z.object({
@@ -391,17 +358,18 @@ const DismissedVersionSchema = z.union([
 
 /** Canonical Zod schema for `EditorSettings`. */
 export const EditorSettingsSchema = z.object({
+  uiFontFamily: UiFontFamilySchema,
   fontFamily: EditorFontFamilySchema,
   monoFontFamily: EditorMonoFontFamilySchema,
   fontSize: z.number().finite().transform(clampEditorFontSize),
   proseWidth: ProseWidthSchema,
-  uiDensity: UiDensitySchema,
   uiScale: UiScaleSchema,
   showSourceLineNumbers: z.boolean(),
   autosaveEnabled: z.boolean(),
   autosaveDelayMs: AutosaveDelayMsSchema,
   defaultView: DefaultCenterViewSchema,
   defaultDiffLayout: DefaultDiffLayoutSchema,
+  diffReviewDisplay: DiffReviewDisplaySchema,
   autoCheckpointOnSave: z.boolean(),
 })
 
@@ -435,7 +403,7 @@ export const StudioSettingsSchema = z.object({
   updates: UpdateSettingsSchema,
 })
 
-/** Canonical Zod schema for partial `StudioSettingsPatch` (global scope). */
+/** Canonical Zod schema for partial `StudioSettingsPatch`. */
 export const StudioSettingsPatchSchema = z.object({
   theme: ThemeIdSchema.optional(),
   editor: EditorSettingsSchema.partial().optional(),
@@ -443,28 +411,23 @@ export const StudioSettingsPatchSchema = z.object({
   updates: UpdateSettingsSchema.partial().optional(),
 })
 
-/** Canonical Zod schema for workspace-overridable settings patches (`theme` and `editor.*` only). */
-export const WORKSPACE_OVERRIDABLE_SETTINGS_SCHEMA = z.object({
-  theme: ThemeIdSchema.optional(),
-  editor: EditorSettingsSchema.partial().optional(),
-})
-
 /** Returns a fresh deep copy of Loreloom's canonical default `StudioSettings`. */
 export function createDefaultStudioSettings(): StudioSettings {
   return {
     theme: DEFAULT_THEME_ID,
     editor: {
+      uiFontFamily: "inter",
       fontFamily: "serif",
       monoFontFamily: "jetbrains",
       fontSize: 16,
       proseWidth: "comfortable",
-      uiDensity: "comfortable",
       uiScale: DEFAULT_UI_SCALE,
       showSourceLineNumbers: true,
       autosaveEnabled: true,
       autosaveDelayMs: 1200,
       defaultView: "blueprint",
       defaultDiffLayout: "unified",
+      diffReviewDisplay: "drawer",
       autoCheckpointOnSave: false,
     },
     agent: {
@@ -489,12 +452,10 @@ export function createDefaultStudioSettings(): StudioSettings {
 /** Shared canonical default `StudioSettings` snapshot (do not mutate in place). */
 export const DEFAULT_STUDIO_SETTINGS: StudioSettings = createDefaultStudioSettings()
 
-/** Options controlling validation strictness and scope enforcement for `parseSettingsPatch`. */
+/** Options controlling validation strictness for `parseSettingsPatch`. */
 export interface ParseSettingsPatchOptions {
-  /** When true, throws `SettingsValidationError` on invalid values or disallowed workspace keys. */
+  /** When true, throws `SettingsValidationError` on invalid values. */
   strict: boolean
-  /** Persistence scope: `"workspace"` allows only `workspaceOverridable` keys (`theme`, `editor.*`). */
-  scope?: SettingsScope
 }
 
 function formatZodIssueMessage(error: z.ZodError): string {
@@ -654,15 +615,8 @@ function pruneEmptySections(patch: StudioSettingsPatch): StudioSettingsPatch {
   return cleaned
 }
 
-/**
- * Validates and sanitizes an incoming or persisted `StudioSettingsPatch`.
- * Enforces `workspaceOverridable` allowlist rules whenever `scope === "workspace"`:
- * rejects non-overridable sections (`agent`, `updates`) when `strict: true`, and strips
- * them silently when `strict: false`.
- */
+/** Validates and sanitizes an incoming or persisted `StudioSettingsPatch`. */
 export function parseSettingsPatch(raw: unknown, options: ParseSettingsPatchOptions): StudioSettingsPatch {
-  const scope: SettingsScope = options.scope ?? "global"
-
   if (!isPlainRecord(raw)) {
     if (options.strict) {
       throw new SettingsValidationError("Invalid settings payload: expected a JSON object.")
@@ -671,20 +625,6 @@ export function parseSettingsPatch(raw: unknown, options: ParseSettingsPatchOpti
   }
 
   if (options.strict) {
-    if (scope === "workspace") {
-      if (raw.agent !== undefined) {
-        throw new SettingsValidationError("Agent settings cannot be overridden at workspace scope.")
-      }
-      if (raw.updates !== undefined) {
-        throw new SettingsValidationError("Update settings cannot be overridden at workspace scope.")
-      }
-      const parsed = WORKSPACE_OVERRIDABLE_SETTINGS_SCHEMA.safeParse(raw)
-      if (!parsed.success) {
-        throw new SettingsValidationError(formatZodIssueMessage(parsed.error))
-      }
-      return pruneEmptySections(parsed.data)
-    }
-
     const parsed = StudioSettingsPatchSchema.safeParse(raw)
     if (!parsed.success) {
       throw new SettingsValidationError(formatZodIssueMessage(parsed.error))
@@ -692,7 +632,7 @@ export function parseSettingsPatch(raw: unknown, options: ParseSettingsPatchOpti
     return pruneEmptySections(parsed.data)
   }
 
-  // Lenient mode recovers valid individual fields from disk/cache while dropping malformed entries.
+  // Lenient mode recovers valid individual fields from disk/cache while dropping malformed or retired entries.
   const patch: StudioSettingsPatch = {}
   if (raw.theme !== undefined) {
     const parsedTheme = ThemeIdSchema.safeParse(raw.theme)
@@ -703,13 +643,11 @@ export function parseSettingsPatch(raw: unknown, options: ParseSettingsPatchOpti
   if (raw.editor !== undefined) {
     patch.editor = parseLenientEditorPatch(raw.editor)
   }
-  if (scope !== "workspace") {
-    if (raw.agent !== undefined) {
-      patch.agent = parseLenientAgentPatch(raw.agent)
-    }
-    if (raw.updates !== undefined) {
-      patch.updates = parseLenientUpdatesPatch(raw.updates)
-    }
+  if (raw.agent !== undefined) {
+    patch.agent = parseLenientAgentPatch(raw.agent)
+  }
+  if (raw.updates !== undefined) {
+    patch.updates = parseLenientUpdatesPatch(raw.updates)
   }
 
   return pruneEmptySections(patch)
@@ -772,44 +710,6 @@ export function mergeStudioSettings(base: StudioSettings, ...patches: StudioSett
   return merged
 }
 
-/** Merges an incoming `StudioSettingsPatch` onto an existing sparse patch layer. */
-export function mergeSettingsPatches(
-  existing: StudioSettingsPatch,
-  incoming: StudioSettingsPatch
-): StudioSettingsPatch {
-  const next: StudioSettingsPatch = {
-    ...(existing.theme !== undefined ? { theme: existing.theme } : {}),
-    ...(existing.editor ? { editor: { ...existing.editor } } : {}),
-    ...(existing.agent ? { agent: { ...existing.agent } } : {}),
-    ...(existing.updates ? { updates: { ...existing.updates } } : {}),
-  }
-
-  if (incoming.theme !== undefined) {
-    next.theme = incoming.theme
-  }
-  if (incoming.editor && Object.keys(incoming.editor).length > 0) {
-    next.editor = { ...next.editor, ...incoming.editor }
-  }
-  if (incoming.agent && Object.keys(incoming.agent).length > 0) {
-    next.agent = { ...next.agent, ...incoming.agent }
-  }
-  if (incoming.updates && Object.keys(incoming.updates).length > 0) {
-    next.updates = { ...next.updates, ...incoming.updates }
-  }
-
-  return pruneEmptySections(next)
-}
-
-/** Returns true when a sparse settings patch contains at least one defined override key. */
-export function hasAnySettingsPatchKeys(patch: StudioSettingsPatch): boolean {
-  return (
-    patch.theme !== undefined ||
-    Boolean(patch.editor && Object.keys(patch.editor).length > 0) ||
-    Boolean(patch.agent && Object.keys(patch.agent).length > 0) ||
-    Boolean(patch.updates && Object.keys(patch.updates).length > 0)
-  )
-}
-
 /** Boot-time theme and typography configuration injected into `index.html` by Vite for zero-flash first paint. */
 export interface BootThemeConfig {
   defaultTheme: ThemeId
@@ -817,13 +717,14 @@ export interface BootThemeConfig {
   lightThemes: readonly ThemeId[]
   validThemes: readonly ThemeId[]
   legacyThemeAliases: Readonly<Record<string, ThemeId>>
+  uiFontMap: Readonly<Record<UiFontFamily, string>>
   fontMap: Readonly<Record<EditorFontFamily, string>>
   monoFontMap: Readonly<Record<EditorMonoFontFamily, string>>
   widthMap: Readonly<Record<ProseWidth, string>>
   uiScaleSteps: readonly UiScale[]
   defaults: {
-    density: UiDensity
     uiScale: UiScale
+    uiFontFamily: UiFontFamily
     fontFamily: EditorFontFamily
     monoFontFamily: EditorMonoFontFamily
     fontSize: number
@@ -847,13 +748,14 @@ export function getBootThemeConfig(): BootThemeConfig {
     lightThemes: [...LIGHT_THEME_IDS],
     validThemes: [...THEME_IDS],
     legacyThemeAliases: { ...LEGACY_THEME_ALIASES },
+    uiFontMap: { ...UI_FONT_CSS },
     fontMap: { ...EDITOR_FONT_CSS },
     monoFontMap: { ...EDITOR_MONO_FONT_CSS },
     widthMap: { ...PROSE_WIDTH_CSS },
     uiScaleSteps: [...UI_SCALE_STEPS],
     defaults: {
-      density: defaults.editor.uiDensity,
       uiScale: defaults.editor.uiScale,
+      uiFontFamily: defaults.editor.uiFontFamily,
       fontFamily: defaults.editor.fontFamily,
       monoFontFamily: defaults.editor.monoFontFamily,
       fontSize: defaults.editor.fontSize,

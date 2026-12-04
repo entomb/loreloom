@@ -186,7 +186,6 @@ export async function createTempWorkspaceHarness(
   })
   const proposalStore = new ProposalStore({ workspaceService, sseHub })
   const settingsService = new SettingsService({
-    workspaceService,
     sseHub,
     globalSettingsPath,
   })

@@ -1,11 +1,6 @@
 import type { MutableRefObject } from "react"
 import { useCallback, useEffect, useRef, useState } from "react"
-import type {
-  ResetSettingsRequest,
-  SettingsResponse,
-  SettingsScope,
-  SseSettingsUpdatedPayload,
-} from "@shared/api-contracts"
+import type { SettingsResponse, SseSettingsUpdatedPayload } from "@shared/api-contracts"
 import type { StudioSettings, StudioSettingsPatch, ThemeId, UiScale } from "@shared/domain-types"
 import {
   DEFAULT_LIGHT_THEME_ID,
@@ -30,10 +25,7 @@ function readCachedSettings(): StudioSettings {
     const raw = window.localStorage.getItem(SETTINGS_CACHE_STORAGE_KEY)
     if (raw) {
       const parsed = JSON.parse(raw) as unknown
-      return mergeStudioSettings(
-        DEFAULT_STUDIO_SETTINGS,
-        parseSettingsPatch(parsed, { strict: false, scope: "global" })
-      )
+      return mergeStudioSettings(DEFAULT_STUDIO_SETTINGS, parseSettingsPatch(parsed, { strict: false }))
     }
 
     const legacy = window.localStorage.getItem(LEGACY_THEME_STORAGE_KEY)
@@ -56,38 +48,23 @@ function writeCachedSettings(settings: StudioSettings): void {
   }
 }
 
-function resolveWorkspaceKeyFromSettingsPath(workspaceSettingsPath: string | null): string | null {
-  if (!workspaceSettingsPath) {
-    return null
-  }
-  const stripped = workspaceSettingsPath.replace(/[/\\]\.loreloom[/\\]settings\.json$/, "")
-  return stripped.length > 0 && stripped !== workspaceSettingsPath ? stripped : null
-}
-
 function abortControllerRef(ref: MutableRefObject<AbortController | null>): void {
   ref.current?.abort()
 }
 
-type SseSettingsUpdatedPayloadWithOptionalMeta = SseSettingsUpdatedPayload & {
-  hasWorkspaceOverrides?: boolean
-  workspaceSettingsPath?: string | null
-}
-
 interface ExecuteSettingsFetchParams {
   api: LoreloomTransport
-  targetWorkspaceKey?: string
   silentErrors?: boolean
   fetchAbortRef: MutableRefObject<AbortController | null>
   mutationSeqRef: MutableRefObject<number>
   inFlightMutationCountRef: MutableRefObject<number>
   isMountedRef: MutableRefObject<boolean>
-  onResponse: (response: SettingsResponse, applyDisplay: boolean, targetWorkspaceKey?: string) => void
-  onError: (message: string, targetWorkspaceKey?: string, silentErrors?: boolean) => void
+  onResponse: (response: SettingsResponse, applyDisplay: boolean) => void
+  onError: (message: string, silentErrors?: boolean) => void
 }
 
 function executeSettingsFetch({
   api,
-  targetWorkspaceKey,
   silentErrors = false,
   fetchAbortRef,
   mutationSeqRef,
@@ -108,27 +85,16 @@ function executeSettingsFetch({
         return
       }
       const canApplyDisplay = requestSeq === mutationSeqRef.current && inFlightMutationCountRef.current === 0
-      onResponse(response, canApplyDisplay, targetWorkspaceKey)
+      onResponse(response, canApplyDisplay)
     } catch (loadError) {
       if (!isMountedRef.current || controller.signal.aborted) {
         return
       }
-      onError(
-        loadError instanceof Error ? loadError.message : "Failed to load studio settings",
-        targetWorkspaceKey,
-        silentErrors
-      )
+      onError(loadError instanceof Error ? loadError.message : "Failed to load studio settings", silentErrors)
     }
   })()
 
   return { controller, promise }
-}
-
-export interface UseSettingsOptions {
-  /** Active workspace path so workspace-level `.loreloom/settings.json` overrides reload cleanly on switch. */
-  workspacePath?: string | null
-  /** Defers the initial fetch while workspace bootstrap/switching is in flight to prevent duplicate boot calls. */
-  isWorkspaceLoading?: boolean
 }
 
 export interface SettingsController {
@@ -137,11 +103,8 @@ export interface SettingsController {
   isLoading: boolean
   isSaving: boolean
   error: string | null
-  globalSettingsPath: string | null
-  workspaceSettingsPath: string | null
-  hasWorkspaceOverrides: boolean
-  updateSettings: (patch: StudioSettingsPatch, scope?: SettingsScope) => Promise<SettingsResponse | null>
-  resetSettings: (scope?: ResetSettingsRequest["scope"]) => Promise<SettingsResponse | null>
+  updateSettings: (patch: StudioSettingsPatch) => Promise<SettingsResponse | null>
+  resetSettings: () => Promise<SettingsResponse | null>
   refreshSettings: () => Promise<void>
   setTheme: (themeId: ThemeId) => Promise<void>
   toggleThemeMode: () => Promise<void>
@@ -154,20 +117,15 @@ export interface SettingsController {
 }
 
 /**
- * Manages persisted StudioSettings synced via LoreloomApiClient with an instant localStorage
+ * Manages persisted user-global StudioSettings synced via LoreloomApiClient with an instant localStorage
  * boot cache, optimistic DOM/CSS application, sequential write ordering, and live SSE `settings:updated` synchronization.
  */
-export function useSettings(options: UseSettingsOptions = {}): SettingsController {
+export function useSettings(): SettingsController {
   const api = useLoreloomApi()
-  const workspaceKey = options.workspacePath ?? "__global__"
-  const isWorkspaceLoading = options.isWorkspaceLoading ?? false
   const [settings, setSettings] = useState<StudioSettings>(() => readCachedSettings())
-  const [loadedWorkspaceKey, setLoadedWorkspaceKey] = useState<string | null>(null)
+  const [isLoading, setIsLoading] = useState(true)
   const [isSaving, setIsSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [globalSettingsPath, setGlobalSettingsPath] = useState<string | null>(null)
-  const [workspaceSettingsPath, setWorkspaceSettingsPath] = useState<string | null>(null)
-  const [hasWorkspaceOverrides, setHasWorkspaceOverrides] = useState(false)
 
   const settingsRef = useRef(settings)
   // Last server-confirmed snapshot used as the rollback floor when overlapping optimistic writes fail.
@@ -177,7 +135,6 @@ export function useSettings(options: UseSettingsOptions = {}): SettingsControlle
   const mutationQueueRef = useRef<Promise<void>>(Promise.resolve())
   const deferredSsePayloadRef = useRef<SseSettingsUpdatedPayload | null>(null)
   const fetchAbortRef = useRef<AbortController | null>(null)
-  const lastFetchedWorkspaceKeyRef = useRef<string | null>(null)
   const isMountedRef = useRef(true)
 
   useEffect(() => {
@@ -196,9 +153,6 @@ export function useSettings(options: UseSettingsOptions = {}): SettingsControlle
 
   const applyServerResponse = useCallback((response: SettingsResponse, applyDisplay = true): void => {
     confirmedSettingsRef.current = response.settings
-    setGlobalSettingsPath(response.globalSettingsPath)
-    setWorkspaceSettingsPath(response.workspaceSettingsPath)
-    setHasWorkspaceOverrides(response.hasWorkspaceOverrides)
     if (applyDisplay) {
       settingsRef.current = response.settings
       setSettings(response.settings)
@@ -207,44 +161,26 @@ export function useSettings(options: UseSettingsOptions = {}): SettingsControlle
   }, [])
 
   const handleFetchResponse = useCallback(
-    (response: SettingsResponse, canApplyDisplay: boolean, targetWorkspaceKey?: string): void => {
+    (response: SettingsResponse, canApplyDisplay: boolean): void => {
       if (canApplyDisplay) {
         applyServerResponse(response, true)
-      } else {
-        // Keep metadata synced even if a newer local optimistic edit is currently in flight.
-        setGlobalSettingsPath(response.globalSettingsPath)
-        setWorkspaceSettingsPath(response.workspaceSettingsPath)
-        setHasWorkspaceOverrides(response.hasWorkspaceOverrides)
       }
-      if (targetWorkspaceKey !== undefined) {
-        const resolvedKey = resolveWorkspaceKeyFromSettingsPath(response.workspaceSettingsPath) ?? targetWorkspaceKey
-        lastFetchedWorkspaceKeyRef.current = resolvedKey
-        setLoadedWorkspaceKey(resolvedKey)
-      }
+      setIsLoading(false)
     },
     [applyServerResponse]
   )
 
-  const handleFetchError = useCallback((message: string, targetWorkspaceKey?: string, silentErrors?: boolean): void => {
+  const handleFetchError = useCallback((message: string, silentErrors?: boolean): void => {
     if (!silentErrors) {
       setError(message)
     }
-    if (targetWorkspaceKey !== undefined) {
-      setLoadedWorkspaceKey(targetWorkspaceKey)
-    }
+    setIsLoading(false)
   }, [])
 
-  // Fetch authoritative merged settings once on boot (after workspace hydration) and whenever the workspace changes.
+  // Fetch authoritative user-global settings once on boot.
   useEffect(() => {
-    if (isWorkspaceLoading) {
-      return
-    }
-    if (lastFetchedWorkspaceKeyRef.current === workspaceKey) {
-      return
-    }
     const { controller } = executeSettingsFetch({
       api,
-      targetWorkspaceKey: workspaceKey,
       fetchAbortRef,
       mutationSeqRef,
       inFlightMutationCountRef,
@@ -255,9 +191,7 @@ export function useSettings(options: UseSettingsOptions = {}): SettingsControlle
     return () => {
       controller.abort()
     }
-  }, [api, handleFetchError, handleFetchResponse, isWorkspaceLoading, workspaceKey])
-
-  const isLoading = isWorkspaceLoading || loadedWorkspaceKey !== workspaceKey
+  }, [api, handleFetchError, handleFetchResponse])
 
   const refreshSettings = useCallback(async (): Promise<void> => {
     await executeSettingsFetch({
@@ -288,39 +222,12 @@ export function useSettings(options: UseSettingsOptions = {}): SettingsControlle
 
   useSseReconnect(handleSseReconnect)
 
-  const applySsePayload = useCallback(
-    (payload: SseSettingsUpdatedPayload): void => {
-      mutationSeqRef.current += 1
-      confirmedSettingsRef.current = payload.settings
-      settingsRef.current = payload.settings
-      setSettings(payload.settings)
-
-      const withMeta = payload as SseSettingsUpdatedPayloadWithOptionalMeta
-      let hasInlineMeta = false
-      if (typeof withMeta.hasWorkspaceOverrides === "boolean") {
-        setHasWorkspaceOverrides(withMeta.hasWorkspaceOverrides)
-        hasInlineMeta = true
-      }
-      if (withMeta.workspaceSettingsPath !== undefined) {
-        setWorkspaceSettingsPath(withMeta.workspaceSettingsPath)
-        hasInlineMeta = true
-      }
-      // Refetch metadata when workspace overrides may have changed and SSE frame omitted override flags.
-      if (!hasInlineMeta && (payload.scope === "workspace" || payload.scope === "all")) {
-        void executeSettingsFetch({
-          api,
-          silentErrors: true,
-          fetchAbortRef,
-          mutationSeqRef,
-          inFlightMutationCountRef,
-          isMountedRef,
-          onResponse: handleFetchResponse,
-          onError: handleFetchError,
-        }).promise
-      }
-    },
-    [api, handleFetchError, handleFetchResponse]
-  )
+  const applySsePayload = useCallback((payload: SseSettingsUpdatedPayload): void => {
+    mutationSeqRef.current += 1
+    confirmedSettingsRef.current = payload.settings
+    settingsRef.current = payload.settings
+    setSettings(payload.settings)
+  }, [])
 
   const enqueueMutation = useCallback(async <T>(task: () => Promise<T>): Promise<T> => {
     const previousTail = mutationQueueRef.current
@@ -339,10 +246,10 @@ export function useSettings(options: UseSettingsOptions = {}): SettingsControlle
   }, [])
 
   const updateSettings = useCallback(
-    async (patch: StudioSettingsPatch, scope?: SettingsScope): Promise<SettingsResponse | null> => {
+    async (patch: StudioSettingsPatch): Promise<SettingsResponse | null> => {
       const seq = ++mutationSeqRef.current
       inFlightMutationCountRef.current += 1
-      const sanitizedPatch = parseSettingsPatch(patch, { strict: false, scope: scope ?? "global" })
+      const sanitizedPatch = parseSettingsPatch(patch, { strict: false })
       const optimistic = mergeStudioSettings(settingsRef.current, sanitizedPatch)
 
       settingsRef.current = optimistic
@@ -352,10 +259,7 @@ export function useSettings(options: UseSettingsOptions = {}): SettingsControlle
 
       const result = await enqueueMutation(async () => {
         try {
-          const response = await api.updateSettings({
-            ...patch,
-            ...(scope ? { scope } : {}),
-          })
+          const response = await api.updateSettings(patch)
           if (!isMountedRef.current) {
             return response
           }
@@ -403,59 +307,56 @@ export function useSettings(options: UseSettingsOptions = {}): SettingsControlle
     [api, applyServerResponse, enqueueMutation, handleFetchError, handleFetchResponse]
   )
 
-  const resetSettings = useCallback(
-    async (scope: ResetSettingsRequest["scope"] = "all"): Promise<SettingsResponse | null> => {
-      const seq = ++mutationSeqRef.current
-      inFlightMutationCountRef.current += 1
-      setIsSaving(true)
-      setError(null)
+  const resetSettings = useCallback(async (): Promise<SettingsResponse | null> => {
+    const seq = ++mutationSeqRef.current
+    inFlightMutationCountRef.current += 1
+    setIsSaving(true)
+    setError(null)
 
-      const result = await enqueueMutation(async () => {
-        try {
-          const response = await api.resetSettings(scope)
-          if (!isMountedRef.current) {
-            return response
-          }
-          const isLatest = seq === mutationSeqRef.current
-          applyServerResponse(response, isLatest)
-          if (isLatest) {
-            deferredSsePayloadRef.current = null
-          }
+    const result = await enqueueMutation(async () => {
+      try {
+        const response = await api.resetSettings()
+        if (!isMountedRef.current) {
           return response
-        } catch (resetError) {
-          if (isMountedRef.current && seq === mutationSeqRef.current) {
-            const rollbackTarget = confirmedSettingsRef.current
-            settingsRef.current = rollbackTarget
-            setSettings(rollbackTarget)
-            setError(resetError instanceof Error ? resetError.message : "Failed to reset studio settings")
-          }
-          return null
-        } finally {
-          inFlightMutationCountRef.current = Math.max(0, inFlightMutationCountRef.current - 1)
-          if (isMountedRef.current && inFlightMutationCountRef.current === 0) {
-            setIsSaving(false)
-          }
         }
-      })
-
-      if (isMountedRef.current && inFlightMutationCountRef.current === 0 && deferredSsePayloadRef.current !== null) {
-        deferredSsePayloadRef.current = null
-        void executeSettingsFetch({
-          api,
-          silentErrors: true,
-          fetchAbortRef,
-          mutationSeqRef,
-          inFlightMutationCountRef,
-          isMountedRef,
-          onResponse: handleFetchResponse,
-          onError: handleFetchError,
-        }).promise
+        const isLatest = seq === mutationSeqRef.current
+        applyServerResponse(response, isLatest)
+        if (isLatest) {
+          deferredSsePayloadRef.current = null
+        }
+        return response
+      } catch (resetError) {
+        if (isMountedRef.current && seq === mutationSeqRef.current) {
+          const rollbackTarget = confirmedSettingsRef.current
+          settingsRef.current = rollbackTarget
+          setSettings(rollbackTarget)
+          setError(resetError instanceof Error ? resetError.message : "Failed to reset studio settings")
+        }
+        return null
+      } finally {
+        inFlightMutationCountRef.current = Math.max(0, inFlightMutationCountRef.current - 1)
+        if (isMountedRef.current && inFlightMutationCountRef.current === 0) {
+          setIsSaving(false)
+        }
       }
+    })
 
-      return result
-    },
-    [api, applyServerResponse, enqueueMutation, handleFetchError, handleFetchResponse]
-  )
+    if (isMountedRef.current && inFlightMutationCountRef.current === 0 && deferredSsePayloadRef.current !== null) {
+      deferredSsePayloadRef.current = null
+      void executeSettingsFetch({
+        api,
+        silentErrors: true,
+        fetchAbortRef,
+        mutationSeqRef,
+        inFlightMutationCountRef,
+        isMountedRef,
+        onResponse: handleFetchResponse,
+        onError: handleFetchError,
+      }).promise
+    }
+
+    return result
+  }, [api, applyServerResponse, enqueueMutation, handleFetchError, handleFetchResponse])
 
   const setTheme = useCallback(
     async (themeId: ThemeId): Promise<void> => {
@@ -528,9 +429,6 @@ export function useSettings(options: UseSettingsOptions = {}): SettingsControlle
     isLoading,
     isSaving,
     error,
-    globalSettingsPath,
-    workspaceSettingsPath,
-    hasWorkspaceOverrides,
     updateSettings,
     resetSettings,
     refreshSettings,

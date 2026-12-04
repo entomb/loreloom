@@ -8,6 +8,7 @@ import {
   normalizeUiScale,
   PROSE_WIDTH_CSS,
   THEME_VARS_CACHE_STORAGE_KEY,
+  UI_FONT_CSS,
 } from "@shared/settings-schema"
 import { getDesktopBridge } from "@/lib/desktop-bridge"
 import type { ShikiThemeId } from "@/lib/shiki-palettes"
@@ -49,6 +50,7 @@ export {
   PROSE_WIDTH_CSS,
   SETTINGS_CACHE_STORAGE_KEY,
   THEME_VARS_CACHE_STORAGE_KEY,
+  UI_FONT_CSS,
 } from "@shared/settings-schema"
 
 /** Curated Editorial light signature palette (Loreloom Light: crisp linen paper with deep indigo ink, terracotta & sage). */
@@ -422,7 +424,7 @@ export function applyStudioTheme(themeId: ThemeId, root: HTMLElement = document.
   return definition
 }
 
-/** Applies active theme, appearance mode, UI density, whole-app zoom/scale, and editor CSS variables to `document.documentElement`. */
+/** Applies active theme, appearance mode, whole-app zoom/scale, UI font, and editor CSS variables to `document.documentElement`. */
 export function applyStudioSettingsToDocument(settings: StudioSettings): void {
   const root = document.documentElement
   const clampedFontSize = clampEditorFontSize(settings.editor.fontSize)
@@ -430,8 +432,8 @@ export function applyStudioSettingsToDocument(settings: StudioSettings): void {
   const uiScale = normalizeUiScale(settings.editor.uiScale)
 
   applyStudioTheme(settings.theme, root)
-  root.dataset.density = settings.editor.uiDensity
 
+  root.style.setProperty("--ui-font-family", UI_FONT_CSS[settings.editor.uiFontFamily] ?? UI_FONT_CSS.inter)
   root.style.setProperty("--editor-font-family", EDITOR_FONT_CSS[settings.editor.fontFamily] ?? EDITOR_FONT_CSS.serif)
   root.style.setProperty(
     "--editor-mono-font-family",
