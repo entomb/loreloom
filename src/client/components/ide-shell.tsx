@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import {
   BookOpen,
   Check,
@@ -22,9 +22,9 @@ import { Group, Panel, Separator, useGroupRef, usePanelRef } from "react-resizab
 import type {
   AcceptProposalResponse,
   HistoryRestoreResponse,
+  ReorderDraftResponse,
   SseProposalCreatedPayload,
   SseProposalUpdatedPayload,
-  SseWorkspaceChangedPayload,
 } from "@shared/api-contracts"
 import type {
   AgentModelRef,
@@ -171,7 +171,48 @@ function buildSmoothTransitionsPrompt(orderedNodes: readonly BlueprintGeneration
  */
 export function IdeShell() {
   const desktopBackend = useDesktopBackend()
-  const workspaceController = useWorkspace()
+  const refreshArticleRef = useRef<() => Promise<void>>(async () => {})
+  const activeArticleRef = useRef<{
+    filePath: string | null
+    contextPaths: string[]
+    resolvedContextFiles: string[]
+  }>({
+    filePath: null,
+    contextPaths: [],
+    resolvedContextFiles: [],
+  })
+
+  const handleFileSaved = useCallback((): void => {
+    // Trigger one authoritative sidecar refresh after a save; echoed workspace:changed frames are suppressed (NEW-5).
+    void refreshArticleRef.current()
+  }, [])
+
+  const handleExternalFileChanged = useCallback((changedPaths: string[]): void => {
+    const current = activeArticleRef.current
+    if (!current.filePath) {
+      return
+    }
+    const affectsActiveOrContext = changedPaths.some(
+      changed =>
+        changed === current.filePath ||
+        current.resolvedContextFiles.includes(changed) ||
+        current.contextPaths.some(ctx => changed === ctx || changed.startsWith(`${ctx}/`))
+    )
+    if (affectsActiveOrContext) {
+      void refreshArticleRef.current()
+    }
+  }, [])
+
+  const workspaceController = useWorkspace({
+    onFileSaved: handleFileSaved,
+    onExternalFileChanged: handleExternalFileChanged,
+  })
+  const documentSession = workspaceController.documentSession
+  const docSnapshot = useSyncExternalStore(
+    documentSession.subscribe,
+    documentSession.getSnapshot,
+    documentSession.getSnapshot
+  )
   const settingsController = useSettings({
     workspacePath: workspaceController.workspace?.path ?? null,
     isWorkspaceLoading: workspaceController.isLoadingWorkspace,
@@ -192,7 +233,7 @@ export function IdeShell() {
   })
   const { refreshSkills: handleRefreshSkills, handleSkillsUpdated } = skillsController
   const activeThemeDef = getThemeDefinition(settings.theme)
-  const articleController = useArticle(workspaceController.activeFilePath)
+  const articleController = useArticle(workspaceController.activeFilePath, workspaceController.workspace?.path ?? null)
   const {
     refreshWorkspace: handleRefreshWorkspace,
     handleWorkspaceChanged: handleWorkspaceSseChanged,
@@ -202,7 +243,6 @@ export function IdeShell() {
     renameEntry: handleRenameEntry,
     moveEntry: handleMoveEntry,
     deleteEntry: handleDeleteEntry,
-    saveFile: handleSaveFile,
     acceptDiskFile: handleAcceptDiskFile,
     closeTab: closeWorkspaceTab,
     closeOtherTabs: closeOtherWorkspaceTabs,
@@ -219,38 +259,23 @@ export function IdeShell() {
     handleArticleUpdated,
   } = articleController
 
-  const skipFlushForPathRef = useRef<string | null>(null)
+  const workspacePathRef = useRef<string | null>(workspaceController.workspace?.path ?? null)
 
-  const handleSaveFileAndRefresh = useCallback(
-    async (
-      filePath: string,
-      content: string,
-      options?: Parameters<typeof handleSaveFile>[2]
-    ): ReturnType<typeof handleSaveFile> => {
-      // Suppress DraftEditor's best-effort unmount/switch flush when the writer explicitly chose Discard Changes.
-      if (skipFlushForPathRef.current === filePath) {
-        skipFlushForPathRef.current = null
-        return {
-          path: filePath,
-          content,
-          mtimeMs: Date.now(),
-          hash: options?.expectedHash ?? "",
-        }
-      }
-      const saved = await handleSaveFile(filePath, content, options)
-      void handleRefreshArticle()
-      return saved
-    },
-    [handleRefreshArticle, handleSaveFile]
-  )
-
-  const handleWorkspaceChanged = useCallback(
-    (payload: SseWorkspaceChangedPayload): void => {
-      handleWorkspaceSseChanged(payload)
-      void handleRefreshArticle()
-    },
-    [handleRefreshArticle, handleWorkspaceSseChanged]
-  )
+  useEffect(() => {
+    workspacePathRef.current = workspaceController.workspace?.path ?? null
+    refreshArticleRef.current = handleRefreshArticle
+    activeArticleRef.current = {
+      filePath: workspaceController.activeFilePath,
+      contextPaths: articleController.article?.sidecar.contextPaths ?? [],
+      resolvedContextFiles: articleController.article?.resolvedContextFiles ?? [],
+    }
+  }, [
+    articleController.article?.resolvedContextFiles,
+    articleController.article?.sidecar.contextPaths,
+    handleRefreshArticle,
+    workspaceController.activeFilePath,
+    workspaceController.workspace?.path,
+  ])
 
   const [manualTab, setManualTab] = useState<WorkspaceTab | null>(null)
   const activeTab: WorkspaceTab = manualTab ?? settings.editor.defaultView
@@ -258,10 +283,17 @@ export function IdeShell() {
     (next: WorkspaceTab | ((current: WorkspaceTab) => WorkspaceTab)): void => {
       setManualTab(prev => {
         const current = prev ?? settings.editor.defaultView
-        return typeof next === "function" ? next(current) : next
+        const resolved = typeof next === "function" ? next(current) : next
+        if (current !== "blueprint" && resolved === "blueprint" && settings.editor.autosaveEnabled) {
+          const snap = documentSession.getSnapshot()
+          if (snap.isDirty && snap.conflictFile === null) {
+            void documentSession.flush({ saveSource: "autosave" })
+          }
+        }
+        return resolved
       })
     },
-    [settings.editor.defaultView]
+    [documentSession, settings.editor.autosaveEnabled, settings.editor.defaultView]
   )
 
   const [sidebarView, setSidebarView] = useState<SidebarView>("explorer")
@@ -275,8 +307,6 @@ export function IdeShell() {
   const [historyOpen, setHistoryOpen] = useState(false)
   const [isZenMode, setIsZenMode] = useState(false)
   const [layoutResetNonce, setLayoutResetNonce] = useState(0)
-  const [forceSyncNonce, setForceSyncNonce] = useState(0)
-  const [draftBuffer, setDraftBuffer] = useState<{ path: string; content: string } | null>(null)
   const [isExplorerCollapsed, setIsExplorerCollapsed] = useState(false)
   const [isChatCollapsed, setIsChatCollapsed] = useState(false)
   const [diffReviewOpen, setDiffReviewOpen] = useState(true)
@@ -320,23 +350,57 @@ export function IdeShell() {
 
   const handleHistoryRestored = useCallback(
     (response: HistoryRestoreResponse): void => {
-      setDraftBuffer({ path: response.file.path, content: response.file.content })
-      setForceSyncNonce(nonce => nonce + 1)
+      const wsPath = workspacePathRef.current
+      if (wsPath) {
+        documentSession.applyAuthoritativeReplace(
+          { workspacePath: wsPath, filePath: response.file.path },
+          response.file
+        )
+      }
       handleAcceptDiskFile(response.file)
-      void handleRefreshArticle()
+      handleApplyArticle(response.article)
     },
-    [handleAcceptDiskFile, handleRefreshArticle]
+    [documentSession, handleAcceptDiskFile, handleApplyArticle]
   )
 
   const handleProposalAccepted = useCallback(
     (response: AcceptProposalResponse): void => {
-      setDraftBuffer({ path: response.file.path, content: response.file.content })
-      setForceSyncNonce(nonce => nonce + 1)
+      const wsPath = workspacePathRef.current
+      if (wsPath) {
+        documentSession.applyAuthoritativeReplace(
+          { workspacePath: wsPath, filePath: response.file.path },
+          response.file
+        )
+      }
       handleAcceptDiskFile(response.file)
       handleApplyArticle(response.article)
     },
-    [handleAcceptDiskFile, handleApplyArticle]
+    [documentSession, handleAcceptDiskFile, handleApplyArticle]
   )
+
+  const handleReorderDraftWithFlush = useCallback(async (): Promise<ReorderDraftResponse | null> => {
+    // Flush dirty draft edits before reordering Markdown sections so disk content is never stale (H9).
+    const flushResult = await documentSession.flush({ saveSource: "autosave" })
+    if (flushResult.status === "conflict") {
+      showToast("File changed on disk — resolve the conflict before syncing section order.")
+      return null
+    }
+    if (flushResult.status === "error") {
+      showToast(`Could not save draft edits before reordering: ${flushResult.error.message}`)
+      return null
+    }
+    const postFlushHash =
+      flushResult.status === "saved" ? flushResult.file.hash : documentSession.getSnapshot().baseHash || undefined
+    const result = await handleReorderDraft(postFlushHash)
+    if (result?.changed) {
+      const wsPath = workspacePathRef.current
+      if (wsPath) {
+        documentSession.applyAuthoritativeReplace({ workspacePath: wsPath, filePath: result.file.path }, result.file)
+      }
+      handleAcceptDiskFile(result.file)
+    }
+    return result
+  }, [documentSession, handleAcceptDiskFile, handleReorderDraft, showToast])
 
   const handleProposalCreatedNotice = useCallback((proposal: EditProposal): void => {
     setSelectedProposalId(proposal.id)
@@ -438,7 +502,7 @@ export function IdeShell() {
 
   const { connection, health } = useServerStatus()
 
-  useSseEvent("workspace:changed", handleWorkspaceChanged)
+  useSseEvent("workspace:changed", handleWorkspaceSseChanged)
   useSseEvent("article:updated", handleArticleUpdated)
   useSseEvent("history:updated", handleHistoryUpdated)
   useSseEvent("settings:updated", handleSettingsUpdated)
@@ -487,16 +551,10 @@ export function IdeShell() {
   })
 
   const activeFile = workspaceController.activeFile
-  const isDraftDirty = Boolean(
-    activeFile && draftBuffer?.path === activeFile.path && draftBuffer.content !== activeFile.content
-  )
-  const dirtyFilePath = isDraftDirty && activeFile ? activeFile.path : null
+  const isDraftDirty = docSnapshot.isDirty
+  const dirtyFilePath = docSnapshot.isDirty && docSnapshot.key ? docSnapshot.key.filePath : null
 
-  const effectiveDraftContent = activeFile
-    ? draftBuffer?.path === activeFile.path
-      ? draftBuffer.content
-      : activeFile.content
-    : ""
+  const effectiveDraftContent = docSnapshot.key ? docSnapshot.draftContent : (activeFile?.content ?? "")
   const wordCount = useMemo(
     () => (activeFile ? countWords(effectiveDraftContent) : 0),
     [activeFile, effectiveDraftContent]
@@ -506,22 +564,23 @@ export function IdeShell() {
   const headingCount = articleController.article?.sections.length ?? 0
   const charCount = activeFile ? effectiveDraftContent.length : 0
 
-  const handleDraftContentReport = useCallback((path: string, content: string): void => {
-    setDraftBuffer({ path, content })
-  }, [])
-
   const handleSaveCheckpoint = useCallback(
     async (message?: string): Promise<void> => {
-      const currentFile = workspaceController.activeFile
-      if (!currentFile) {
+      if (!workspaceController.activeFile) {
         return
       }
-      if (draftBuffer?.path === currentFile.path && draftBuffer.content !== currentFile.content) {
-        await handleSaveFileAndRefresh(currentFile.path, draftBuffer.content, { expectedHash: currentFile.hash })
+      const flushResult = await documentSession.flush({ saveSource: "manual" })
+      if (flushResult.status === "conflict") {
+        showToast("File changed on disk — resolve the conflict before saving a checkpoint.")
+        return
+      }
+      if (flushResult.status === "error") {
+        showToast(`Save failed: ${flushResult.error.message}`)
+        return
       }
       await historyController.createCheckpoint(message)
     },
-    [draftBuffer, handleSaveFileAndRefresh, historyController, workspaceController.activeFile]
+    [documentSession, historyController, showToast, workspaceController.activeFile]
   )
 
   const handleRestoreRevision = useCallback(
@@ -766,36 +825,33 @@ export function IdeShell() {
     }
     setIsSavingBeforeClose(true)
     try {
-      if (draftBuffer?.path === activeFile.path && draftBuffer.content !== activeFile.content) {
-        await handleSaveFileAndRefresh(activeFile.path, draftBuffer.content, {
-          expectedHash: activeFile.hash,
-          saveSource: "manual",
-        })
+      const flushResult = await documentSession.flush({ saveSource: "manual" })
+      if (flushResult.status === "conflict") {
+        setPendingCloseAction(null)
+        showToast("File changed on disk — resolve the conflict before closing.")
+        return
+      }
+      if (flushResult.status === "error") {
+        showToast(`Save failed: ${flushResult.error.message}`)
+        return
       }
       const action = pendingCloseAction
       setPendingCloseAction(null)
       await executeTabClose(action)
-    } catch (saveError) {
-      showToast(
-        saveError instanceof Error ? `Save failed: ${saveError.message}` : "Failed to save edits before closing"
-      )
     } finally {
       setIsSavingBeforeClose(false)
     }
-  }, [activeFile, draftBuffer, executeTabClose, handleSaveFileAndRefresh, pendingCloseAction, showToast])
+  }, [activeFile, documentSession, executeTabClose, pendingCloseAction, showToast])
 
   const handleConfirmDiscardAndClose = useCallback((): void => {
     if (!pendingCloseAction) {
       return
     }
     const action = pendingCloseAction
-    if (activeFile) {
-      skipFlushForPathRef.current = activeFile.path
-    }
+    documentSession.discardLocalChanges()
     setPendingCloseAction(null)
-    setDraftBuffer(null)
     void executeTabClose(action)
-  }, [activeFile, executeTabClose, pendingCloseAction])
+  }, [documentSession, executeTabClose, pendingCloseAction])
 
   const handleCopyRelativePath = useCallback(
     (filePath: string): void => {
@@ -996,20 +1052,24 @@ export function IdeShell() {
 
   const handleAcceptProposal = useCallback(
     async (proposalId: string): Promise<void> => {
-      const currentFile = workspaceController.activeFile
       try {
-        // Flush unsaved manual edits before applying an accepted AI proposal so sibling edits are never lost.
-        if (currentFile && draftBuffer?.path === currentFile.path && draftBuffer.content !== currentFile.content) {
-          try {
-            await handleSaveFileAndRefresh(currentFile.path, draftBuffer.content, { expectedHash: currentFile.hash })
-          } catch (saveError) {
-            const message =
-              saveError instanceof Error
-                ? `Could not save unsaved draft edits before applying proposal: ${saveError.message}`
-                : "Could not save unsaved draft edits before applying proposal."
-            handleReportProposalError(message)
-            throw saveError
-          }
+        // Flush unsaved manual edits through ArticleDocumentSession so external conflicts cannot be bypassed (H2).
+        const flushResult = await documentSession.flush({ saveSource: "manual" })
+        if (flushResult.status === "conflict") {
+          handleReportProposalError(
+            "File changed on disk — resolve the conflict in Draft before accepting this proposal."
+          )
+          setSelectedProposalId(proposalId)
+          setDiffReviewOpen(true)
+          return
+        }
+        if (flushResult.status === "error") {
+          handleReportProposalError(
+            `Could not save unsaved draft edits before applying proposal: ${flushResult.error.message}`
+          )
+          setSelectedProposalId(proposalId)
+          setDiffReviewOpen(true)
+          return
         }
         await acceptProposalRequest(proposalId)
       } catch {
@@ -1017,13 +1077,7 @@ export function IdeShell() {
         setDiffReviewOpen(true)
       }
     },
-    [
-      acceptProposalRequest,
-      draftBuffer,
-      handleReportProposalError,
-      handleSaveFileAndRefresh,
-      workspaceController.activeFile,
-    ]
+    [acceptProposalRequest, documentSession, handleReportProposalError]
   )
 
   const handleRejectProposal = useCallback(
@@ -1076,9 +1130,6 @@ export function IdeShell() {
 
   const handleSelectFile = useCallback(
     async (filePath: string): Promise<void> => {
-      if (skipFlushForPathRef.current === filePath) {
-        skipFlushForPathRef.current = null
-      }
       setActiveTab(current => (current === "blueprint" ? "draft" : current))
       await workspaceController.selectFile(filePath)
     },
@@ -1450,6 +1501,7 @@ export function IdeShell() {
 
               <Panel id="workspace" defaultSize="55%" minSize="35%">
                 <WorkspacePane
+                  workspacePath={workspaceController.workspace?.path ?? null}
                   activeTab={activeTab}
                   onTabChange={setActiveTab}
                   openTabs={workspaceController.openTabs}
@@ -1457,6 +1509,7 @@ export function IdeShell() {
                   pendingProposalsByPath={pendingProposalsByPath}
                   wordCount={wordCount}
                   activeFile={workspaceController.activeFile}
+                  documentSession={documentSession}
                   isLoadingFile={workspaceController.isLoadingFile}
                   lastSyncedAt={workspaceController.lastSyncedAt}
                   article={articleController.article}
@@ -1485,9 +1538,8 @@ export function IdeShell() {
                   onDownloadMarkdown={handleDownloadMarkdown}
                   onClearArticleError={handleClearArticleError}
                   onUpdateBlueprint={handleUpdateBlueprint}
-                  onReorderDraft={handleReorderDraft}
+                  onReorderDraft={handleReorderDraftWithFlush}
                   onReconcileArticle={handleReconcileArticle}
-                  onSaveFile={handleSaveFileAndRefresh}
                   onAcceptDiskFile={handleAcceptDiskFile}
                   onDiffReviewOpenChange={setDiffReviewOpen}
                   onSelectProposal={setSelectedProposalId}
@@ -1505,14 +1557,12 @@ export function IdeShell() {
                   onReviewProposal={handleReviewProposal}
                   onTargetSelection={handleTargetSelection}
                   isHistoryOpen={historyOpen}
-                  forceSyncNonce={forceSyncNonce}
                   autosaveEnabled={settings.editor.autosaveEnabled}
                   autosaveDelayMs={settings.editor.autosaveDelayMs}
                   showSourceLineNumbers={settings.editor.showSourceLineNumbers}
                   defaultDiffLayout={settings.editor.defaultDiffLayout}
                   resetLayoutNonce={layoutResetNonce}
                   onToggleHistory={toggleHistory}
-                  onDraftContentReport={handleDraftContentReport}
                 />
               </Panel>
 

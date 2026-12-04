@@ -35,13 +35,11 @@ import { Button } from "@/components/ui/button"
 import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from "@/components/ui/menu"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Tooltip } from "@/components/ui/tooltip"
-import type { ReconcileArticleClientOptions } from "@/hooks/use-article"
-import type { WriteFileApiOptions } from "@/lib/api"
+import type { ReconcileArticleClientOptions, UpdateBlueprintOptions } from "@/hooks/use-article"
+import type { ArticleDocumentSession } from "@/lib/article-document-session"
 import {
   CENTER_DIFF_REVIEW_PANEL_ID,
   CENTER_EDITOR_PANEL_ID,
-  DEFAULT_DIFF_EDITOR_PERCENT,
-  DEFAULT_DIFF_REVIEW_PERCENT,
   DEFAULT_DIFF_REVIEW_SPLIT_LAYOUT,
   MAX_DIFF_REVIEW_PERCENT,
   MIN_DIFF_EDITOR_PERCENT,
@@ -56,6 +54,7 @@ import { cn } from "@/lib/utils"
 export type WorkspaceTab = "blueprint" | "draft" | "split"
 
 export interface WorkspacePaneProps {
+  workspacePath?: string | null
   activeTab: WorkspaceTab
   onTabChange: (tab: WorkspaceTab) => void
   openTabs: string[]
@@ -63,6 +62,7 @@ export interface WorkspacePaneProps {
   pendingProposalsByPath: Record<string, number>
   wordCount: number
   activeFile: WorkspaceFileResponse | null
+  documentSession: ArticleDocumentSession
   isLoadingFile: boolean
   lastSyncedAt: string | null
   article: ArticleSidecarResponse | null
@@ -90,11 +90,14 @@ export interface WorkspacePaneProps {
   onExportHtml: () => void
   onDownloadMarkdown: () => void
   onClearArticleError: () => void
-  onUpdateBlueprint: (nodes: BlueprintNode[], thesis?: string) => Promise<ArticleSidecarResponse | null>
+  onUpdateBlueprint: (
+    nodes: BlueprintNode[],
+    thesis?: string,
+    options?: UpdateBlueprintOptions
+  ) => Promise<ArticleSidecarResponse | null>
   onReorderDraft: (expectedHash?: string) => Promise<ReorderDraftResponse | null>
   onReconcileArticle: (options?: ReconcileArticleClientOptions) => Promise<ArticleSidecarResponse | null>
-  onSaveFile: (filePath: string, content: string, options?: WriteFileApiOptions) => Promise<WorkspaceFileResponse>
-  onAcceptDiskFile: (file: WorkspaceFileResponse) => void
+  onAcceptDiskFile?: (file: WorkspaceFileResponse) => void
   onDiffReviewOpenChange: (open: boolean) => void
   onSelectProposal: (proposalId: string) => void
   onAcceptProposal: (proposalId: string) => Promise<void>
@@ -111,24 +114,24 @@ export interface WorkspacePaneProps {
   onReviewProposal: (proposalId: string) => void
   onTargetSelection: (selectionText: string) => void
   isHistoryOpen: boolean
-  forceSyncNonce: number
   autosaveEnabled?: boolean
   autosaveDelayMs?: AutosaveDelayMs
   showSourceLineNumbers?: boolean
   defaultDiffLayout?: DefaultDiffLayout
   resetLayoutNonce?: number
   onToggleHistory: () => void
-  onDraftContentReport?: (path: string, content: string) => void
 }
 
 /** Center IDE pane housing multi-file tabs, Blueprint/Split/Draft switcher, Export menu, and diff review. */
 export function WorkspacePane({
+  workspacePath = null,
   activeTab,
   onTabChange,
   openTabs,
   dirtyFilePath,
   pendingProposalsByPath,
   activeFile,
+  documentSession,
   isLoadingFile,
   lastSyncedAt,
   article,
@@ -159,7 +162,6 @@ export function WorkspacePane({
   onUpdateBlueprint,
   onReorderDraft,
   onReconcileArticle,
-  onSaveFile,
   onAcceptDiskFile,
   onDiffReviewOpenChange,
   onSelectProposal,
@@ -177,21 +179,27 @@ export function WorkspacePane({
   onReviewProposal,
   onTargetSelection,
   isHistoryOpen,
-  forceSyncNonce,
   autosaveEnabled = true,
   autosaveDelayMs = 1200,
   showSourceLineNumbers = true,
   defaultDiffLayout = "unified",
   resetLayoutNonce = 0,
   onToggleHistory,
-  onDraftContentReport,
 }: WorkspacePaneProps) {
   const [localJumpTarget, setLocalJumpTarget] = useState<DraftJumpTarget | null>(null)
   const [focusedNodeId, setFocusedNodeId] = useState<string | null>(null)
   const [diffSplitLayout, setDiffSplitLayout] = useState<DiffReviewSplitLayout>(() => loadDiffReviewSplitLayout())
   const diffSplitGroupRef = useGroupRef()
+  const centerSplitGroupRef = useGroupRef()
   const lastResetNonceRef = useRef(resetLayoutNonce)
   const jumpNonceRef = useRef(0)
+
+  const activeFilePath = activeFile?.path ?? null
+  const pendingProposals = useMemo(() => proposals.filter(item => item.status === "pending"), [proposals])
+  const hasPendingProposals = Boolean(activeFile && pendingProposals.length > 0)
+  const showExpandedDiffPanel = hasPendingProposals && diffReviewOpen
+  const showBlueprint = activeTab !== "draft"
+  const showDraft = activeTab !== "blueprint"
 
   useEffect(() => {
     if (resetLayoutNonce === lastResetNonceRef.current) {
@@ -201,29 +209,63 @@ export function WorkspacePane({
     clearDiffReviewSplitLayout()
     const defaults = { ...DEFAULT_DIFF_REVIEW_SPLIT_LAYOUT }
     setDiffSplitLayout(defaults)
-    diffSplitGroupRef.current?.setLayout(defaults)
-  }, [diffSplitGroupRef, resetLayoutNonce])
+    if (showExpandedDiffPanel) {
+      try {
+        diffSplitGroupRef.current?.setLayout(defaults)
+      } catch {
+        // Ignore transient panel-registration mismatch during layout reset.
+      }
+    }
+  }, [diffSplitGroupRef, resetLayoutNonce, showExpandedDiffPanel])
 
-  const handleDiffSplitLayoutChanged = useCallback((layout: Layout, meta: LayoutChangedMeta): void => {
-    // Only persist direct pointer/keyboard drags so initial mounts or constraint passes do not overwrite saved sizes.
-    if (!meta.isUserInteraction) {
+  // Sync vertical diff-review split ratios without unmounting the center editor subtree (NEW-2).
+  useEffect(() => {
+    const group = diffSplitGroupRef.current
+    if (!group) {
       return
     }
-    const normalized = saveDiffReviewSplitLayout(meta.requestedLayout ?? layout)
-    if (normalized) {
-      setDiffSplitLayout(normalized)
+    try {
+      if (showExpandedDiffPanel) {
+        group.setLayout(diffSplitLayout)
+      } else {
+        group.setLayout({ [CENTER_EDITOR_PANEL_ID]: 100 })
+      }
+    } catch {
+      // Panels may still be registering on initial mount.
     }
-  }, [])
+  }, [diffSplitGroupRef, diffSplitLayout, showExpandedDiffPanel])
 
-  const activeFilePath = activeFile?.path ?? null
-  const handleDraftContentChange = useCallback(
-    (content: string): void => {
-      if (!activeFilePath) {
+  // Sync horizontal Blueprint/Draft split ratios while keeping mounted panes in fixed slots (NEW-2).
+  useEffect(() => {
+    const group = centerSplitGroupRef.current
+    if (!group) {
+      return
+    }
+    try {
+      if (activeTab === "split") {
+        group.setLayout({ "split-blueprint": 44, "split-draft": 56 })
+      } else if (activeTab === "blueprint") {
+        group.setLayout({ "split-blueprint": 100 })
+      } else {
+        group.setLayout({ "split-draft": 100 })
+      }
+    } catch {
+      // Panels may still be registering on initial mount.
+    }
+  }, [activeTab, centerSplitGroupRef])
+
+  const handleDiffSplitLayoutChanged = useCallback(
+    (layout: Layout, meta: LayoutChangedMeta): void => {
+      // Only persist direct pointer/keyboard drags while both vertical split panels are open.
+      if (!showExpandedDiffPanel || !meta.isUserInteraction) {
         return
       }
-      onDraftContentReport?.(activeFilePath, content)
+      const normalized = saveDiffReviewSplitLayout(meta.requestedLayout ?? layout)
+      if (normalized) {
+        setDiffSplitLayout(normalized)
+      }
     },
-    [activeFilePath, onDraftContentReport]
+    [showExpandedDiffPanel]
   )
 
   const handleJumpToDraftSection = useCallback(
@@ -265,8 +307,6 @@ export function WorkspacePane({
     return externalJumpTarget.nonce >= localJumpTarget.nonce ? externalJumpTarget : localJumpTarget
   }, [externalJumpTarget, localJumpTarget])
 
-  const pendingProposals = useMemo(() => proposals.filter(item => item.status === "pending"), [proposals])
-
   const renderBlueprintContent = () => {
     if (!activeFile) {
       return (
@@ -295,6 +335,7 @@ export function WorkspacePane({
     return (
       <BlueprintTree
         article={article}
+        workspacePath={workspacePath}
         activeFileHash={activeFile.hash}
         isSaving={isSavingArticle}
         isReordering={isReorderingDraft}
@@ -350,42 +391,16 @@ export function WorkspacePane({
 
     return (
       <DraftEditor
-        file={activeFile}
+        session={documentSession}
         sectionGutter={article?.sectionGutter ?? []}
         jumpTarget={activeJumpTarget}
         defaultGutterOpen={activeTab !== "split"}
-        forceSyncNonce={forceSyncNonce}
         autosaveEnabled={autosaveEnabled}
         autosaveDelayMs={autosaveDelayMs}
         showSourceLineNumbers={showSourceLineNumbers}
         onJumpToBlueprintNode={handleJumpToBlueprintNode}
         onTargetSelection={onTargetSelection}
-        onSaveFile={onSaveFile}
-        onAcceptDiskFile={onAcceptDiskFile}
-        onDraftContentChange={handleDraftContentChange}
       />
-    )
-  }
-
-  const hasPendingProposals = Boolean(activeFile && pendingProposals.length > 0)
-
-  const renderCenterSurface = () => {
-    if (activeTab === "blueprint") {
-      return renderBlueprintContent()
-    }
-    if (activeTab === "draft") {
-      return renderDraftContent()
-    }
-    return (
-      <Group id="loreloom-center-split" orientation="horizontal" className="h-full min-h-0 w-full">
-        <Panel id="split-blueprint" defaultSize="44%" minSize="28%">
-          <div className="flex h-full min-h-0 flex-col overflow-hidden">{renderBlueprintContent()}</div>
-        </Panel>
-        <Separator className="ide-resize-handle" aria-label="Resize Blueprint and Draft split" />
-        <Panel id="split-draft" defaultSize="56%" minSize="32%">
-          <div className="flex h-full min-h-0 flex-col overflow-hidden">{renderDraftContent()}</div>
-        </Panel>
-      </Group>
     )
   }
 
@@ -541,41 +556,80 @@ export function WorkspacePane({
           </div>
         </div>
 
-        {/* Center Content Surface + Bottom Pending Diff Review Split */}
-        {hasPendingProposals && diffReviewOpen ? (
-          <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-            <Group
-              id="loreloom-center-diff-split"
-              orientation="vertical"
-              groupRef={diffSplitGroupRef}
-              defaultLayout={diffSplitLayout}
-              onLayoutChanged={handleDiffSplitLayoutChanged}
-              className="h-full min-h-0 w-full"
+        {/* Stable Center Surface + Vertical Diff Review Split (never unmounts DraftEditor/BlueprintTree on toggle) */}
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+          <Group
+            id="loreloom-center-diff-split"
+            orientation="vertical"
+            groupRef={diffSplitGroupRef}
+            defaultLayout={showExpandedDiffPanel ? diffSplitLayout : undefined}
+            onLayoutChanged={handleDiffSplitLayoutChanged}
+            className="min-h-0 flex-1 w-full"
+          >
+            <Panel
+              key={CENTER_EDITOR_PANEL_ID}
+              id={CENTER_EDITOR_PANEL_ID}
+              defaultSize={showExpandedDiffPanel ? `${diffSplitLayout[CENTER_EDITOR_PANEL_ID]}%` : "100%"}
+              minSize={`${MIN_DIFF_EDITOR_PERCENT}%`}
             >
+              <div className="flex h-full min-h-0 flex-col overflow-hidden">
+                <Group
+                  id="loreloom-center-split"
+                  orientation="horizontal"
+                  groupRef={centerSplitGroupRef}
+                  className="h-full min-h-0 w-full"
+                >
+                  {showBlueprint ? (
+                    <Panel
+                      key="split-blueprint"
+                      id="split-blueprint"
+                      defaultSize={showDraft ? "44%" : "100%"}
+                      minSize="28%"
+                    >
+                      <div className="flex h-full min-h-0 flex-col overflow-hidden">{renderBlueprintContent()}</div>
+                    </Panel>
+                  ) : null}
+                  {showBlueprint && showDraft ? (
+                    <Separator
+                      key="split-separator"
+                      className="ide-resize-handle"
+                      aria-label="Resize Blueprint and Draft split"
+                    />
+                  ) : null}
+                  {showDraft ? (
+                    <Panel
+                      key="split-draft"
+                      id="split-draft"
+                      defaultSize={showBlueprint ? "56%" : "100%"}
+                      minSize="32%"
+                    >
+                      <div className="flex h-full min-h-0 flex-col overflow-hidden">{renderDraftContent()}</div>
+                    </Panel>
+                  ) : null}
+                </Group>
+              </div>
+            </Panel>
+            {showExpandedDiffPanel ? (
+              <Separator
+                key="center-diff-separator"
+                className="ide-resize-handle-horizontal"
+                aria-label="Resize editor and diff review split"
+              />
+            ) : null}
+            {showExpandedDiffPanel ? (
               <Panel
-                id={CENTER_EDITOR_PANEL_ID}
-                defaultSize={`${DEFAULT_DIFF_EDITOR_PERCENT}%`}
-                minSize={`${MIN_DIFF_EDITOR_PERCENT}%`}
-              >
-                <div className="flex h-full min-h-0 flex-col overflow-hidden">{renderCenterSurface()}</div>
-              </Panel>
-              <Separator className="ide-resize-handle-horizontal" aria-label="Resize editor and diff review split" />
-              <Panel
+                key={CENTER_DIFF_REVIEW_PANEL_ID}
                 id={CENTER_DIFF_REVIEW_PANEL_ID}
-                defaultSize={`${DEFAULT_DIFF_REVIEW_PERCENT}%`}
+                defaultSize={`${diffSplitLayout[CENTER_DIFF_REVIEW_PANEL_ID]}%`}
                 minSize={`${MIN_DIFF_REVIEW_PERCENT}%`}
                 maxSize={`${MAX_DIFF_REVIEW_PERCENT}%`}
               >
                 <div className="flex h-full min-h-0 flex-col overflow-hidden">{renderDiffReview()}</div>
               </Panel>
-            </Group>
-          </div>
-        ) : (
-          <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-            <div className="flex min-h-0 flex-1 flex-col overflow-hidden">{renderCenterSurface()}</div>
-            {hasPendingProposals ? renderDiffReview() : null}
-          </div>
-        )}
+            ) : null}
+          </Group>
+          {hasPendingProposals && !diffReviewOpen ? renderDiffReview() : null}
+        </div>
       </Tabs>
     </main>
   )

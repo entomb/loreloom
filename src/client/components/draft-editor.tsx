@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import type { FormEvent } from "react"
 import type { Editor, JSONContent } from "@tiptap/core"
 import { EditorContent, useEditor, useEditorState } from "@tiptap/react"
@@ -32,22 +32,18 @@ import {
   Unlink,
   X,
 } from "lucide-react"
-import type { WorkspaceFileResponse } from "@shared/api-contracts"
 import type { AutosaveDelayMs, NodeStatus, SectionGutterItem } from "@shared/domain-types"
 import { Button } from "@/components/ui/button"
 import { Tooltip } from "@/components/ui/tooltip"
-import type { WriteFileApiOptions } from "@/lib/api"
-import { FileConflictApiError } from "@/lib/api"
+import type { ArticleDocumentSession, DocumentKey, EditorMode } from "@/lib/article-document-session"
+import { isSameDocumentKey } from "@/lib/article-document-session"
 import type { UnsupportedMarkdownConstruct } from "@/lib/markdown-schema"
 import {
-  checkMarkdownRichCompatibility,
   createMarkdownEditorExtensions,
   formatUnsupportedConstructList,
   sanitizeMarkdownLinkUrl,
 } from "@/lib/markdown-schema"
 import { cn } from "@/lib/utils"
-
-type EditorMode = "rich" | "source"
 
 interface PendingRichSwitchState {
   filePath: string
@@ -81,13 +77,11 @@ export interface DraftJumpTarget {
 }
 
 export interface DraftEditorProps {
-  file: WorkspaceFileResponse
+  session: ArticleDocumentSession
   sectionGutter?: SectionGutterItem[]
   jumpTarget?: DraftJumpTarget | null
   /** Controls the initial/auto-synced state of the Section Outline gutter (collapsed by default in Split view). */
   defaultGutterOpen?: boolean
-  /** Incremented after an explicit history restore so the editor adopts restored disk content cleanly. */
-  forceSyncNonce?: number
   /** Enables debounced autosave while dirty and conflict-free. */
   autosaveEnabled?: boolean
   /** Debounce interval in milliseconds before autosaving. */
@@ -96,9 +90,6 @@ export interface DraftEditorProps {
   showSourceLineNumbers?: boolean
   onJumpToBlueprintNode?: (nodeId: string) => void
   onTargetSelection?: (selectionText: string) => void
-  onSaveFile: (filePath: string, content: string, options?: WriteFileApiOptions) => Promise<WorkspaceFileResponse>
-  onAcceptDiskFile: (file: WorkspaceFileResponse) => void
-  onDraftContentChange?: (content: string) => void
 }
 
 function formatSerializedMarkdown(markdown: string): string {
@@ -141,39 +132,31 @@ function extractRichSelectionExcerpt(editor: Editor, fullMarkdown: string): stri
 }
 
 /**
- * TipTap v3 OSS Markdown editor with Rich/Source toggle, compact formatting toolbar,
- * debounced autosave + Cmd/Ctrl+S, and non-destructive external edit conflict resolution.
+ * TipTap v3 OSS Markdown editor bound to `ArticleDocumentSession`, with Rich/Source toggle,
+ * lossless Markdown compatibility guard, debounced autosave + Cmd/Ctrl+S, and non-destructive conflict UI.
  */
 export function DraftEditor({
-  file,
+  session,
   sectionGutter = [],
   jumpTarget = null,
   defaultGutterOpen = true,
-  forceSyncNonce = 0,
   autosaveEnabled = true,
   autosaveDelayMs = DEFAULT_AUTOSAVE_DEBOUNCE_MS,
   showSourceLineNumbers = true,
   onJumpToBlueprintNode,
   onTargetSelection,
-  onSaveFile,
-  onAcceptDiskFile,
-  onDraftContentChange,
 }: DraftEditorProps) {
-  const fileCompatibility = useMemo(() => checkMarkdownRichCompatibility(file.content), [file.content])
-  const [trackedFilePath, setTrackedFilePath] = useState(file.path)
-  const [trackedFileHash, setTrackedFileHash] = useState(file.hash)
-  const [trackedForceSyncNonce, setTrackedForceSyncNonce] = useState(forceSyncNonce)
-  const [mode, setMode] = useState<EditorMode>(() => (fileCompatibility.lossless ? "rich" : "source"))
-  const [sourceGuardReasons, setSourceGuardReasons] = useState<UnsupportedMarkdownConstruct[]>(() =>
-    fileCompatibility.lossless ? [] : fileCompatibility.reasons
-  )
+  const doc = useSyncExternalStore(session.subscribe, session.getSnapshot, session.getSnapshot)
+  const filePath = doc.key?.filePath ?? ""
+  const mode = doc.editorMode
+  const sourceGuardReasons = doc.lossyReasons
+  const draftContent = doc.draftContent
+  const isDirty = doc.isDirty
+  const isSaving = doc.isSaving
+  const saveError = doc.saveError
+  const conflictFile = doc.conflictFile
+
   const [pendingRichSwitch, setPendingRichSwitch] = useState<PendingRichSwitchState | null>(null)
-  const [draftContent, setDraftContent] = useState(file.content)
-  const [baseContent, setBaseContent] = useState(file.content)
-  const [baseHash, setBaseHash] = useState(file.hash)
-  const [isSaving, setIsSaving] = useState(false)
-  const [saveError, setSaveError] = useState<string | null>(null)
-  const [conflictFile, setConflictFile] = useState<WorkspaceFileResponse | null>(null)
   const [linkBarOpen, setLinkBarOpen] = useState(false)
   const [linkUrlInput, setLinkUrlInput] = useState("")
   const [linkError, setLinkError] = useState<string | null>(null)
@@ -181,40 +164,7 @@ export function DraftEditor({
   const [activeGutterNodeId, setActiveGutterNodeId] = useState<string | null>(null)
   const [sourceSelection, setSourceSelection] = useState("")
 
-  // Update explicit mode state only on file switches or external disk reloads (never on our own saves).
-  if (trackedFilePath !== file.path) {
-    setTrackedFilePath(file.path)
-    setTrackedFileHash(file.hash)
-    setTrackedForceSyncNonce(forceSyncNonce)
-    setMode(fileCompatibility.lossless ? "rich" : "source")
-    setSourceGuardReasons(fileCompatibility.lossless ? [] : fileCompatibility.reasons)
-    setPendingRichSwitch(null)
-    setLinkError(null)
-  } else if (forceSyncNonce !== trackedForceSyncNonce || file.hash !== trackedFileHash) {
-    const isForcedSync = forceSyncNonce !== trackedForceSyncNonce
-    const isOwnSave = !isForcedSync && (file.hash === baseHash || isSaving)
-    const isConflict = !isForcedSync && !isOwnSave && draftContent !== baseContent && file.content !== draftContent
-
-    setTrackedFileHash(file.hash)
-    setTrackedForceSyncNonce(forceSyncNonce)
-
-    if (isOwnSave) {
-      // Own saves never flip mode; only clear the quiet Source hint once unsupported constructs are removed.
-      if (mode === "source" && fileCompatibility.lossless && sourceGuardReasons.length > 0) {
-        setSourceGuardReasons([])
-      }
-    } else if (!isConflict) {
-      setPendingRichSwitch(null)
-      if (!fileCompatibility.lossless) {
-        setMode("source")
-        setSourceGuardReasons(fileCompatibility.reasons)
-      } else if (sourceGuardReasons.length > 0) {
-        setSourceGuardReasons([])
-      }
-    }
-  }
-
-  const pendingRichSwitchReasons = pendingRichSwitch?.filePath === file.path ? pendingRichSwitch.reasons : null
+  const pendingRichSwitchReasons = pendingRichSwitch?.filePath === filePath ? pendingRichSwitch.reasons : null
 
   const prevDefaultGutterOpenRef = useRef(defaultGutterOpen)
   useEffect(() => {
@@ -224,40 +174,28 @@ export function DraftEditor({
     }
   }, [defaultGutterOpen])
 
-  const filePathRef = useRef(file.path)
   const modeRef = useRef<EditorMode>(mode)
   const draftContentRef = useRef(draftContent)
-  const baseContentRef = useRef(baseContent)
-  const baseHashRef = useRef(baseHash)
-  const isSavingRef = useRef(isSaving)
-  const conflictFileRef = useRef(conflictFile)
+  const sessionRef = useRef(session)
+  const lastDocKeyRef = useRef<DocumentKey | null>(doc.key)
+  const lastSyncedVersionRef = useRef(doc.externalSyncVersion)
   const isSyncingFromExternalRef = useRef(false)
   const autosaveTimerRef = useRef<number | null>(null)
   const linkInputRef = useRef<HTMLInputElement | null>(null)
   const sourceTextareaRef = useRef<HTMLTextAreaElement | null>(null)
   const sourceLineNumbersRef = useRef<HTMLDivElement | null>(null)
-  const onDraftContentChangeRef = useRef(onDraftContentChange)
-  const onSaveFileRef = useRef(onSaveFile)
-  const lastForceSyncNonceRef = useRef(forceSyncNonce)
-
-  const isDirty = draftContent !== baseContent
 
   useEffect(() => {
     modeRef.current = mode
     draftContentRef.current = draftContent
-    baseContentRef.current = baseContent
-    baseHashRef.current = baseHash
-    isSavingRef.current = isSaving
-    conflictFileRef.current = conflictFile
-    onDraftContentChangeRef.current = onDraftContentChange
-    onSaveFileRef.current = onSaveFile
-  }, [baseContent, baseHash, conflictFile, draftContent, isSaving, mode, onDraftContentChange, onSaveFile])
+    sessionRef.current = session
+  }, [draftContent, mode, session])
 
   const extensions = useMemo(() => createMarkdownEditorExtensions({ placeholder: "Start writing..." }), [])
 
   const editor = useEditor({
     extensions,
-    content: fileCompatibility.lossless ? file.content : "",
+    content: mode === "rich" ? draftContent : "",
     contentType: "markdown",
     editorProps: {
       attributes: {
@@ -271,9 +209,7 @@ export function DraftEditor({
       }
       const serialized = formatSerializedMarkdown(currentEditor.getMarkdown())
       draftContentRef.current = serialized
-      setDraftContent(serialized)
-      setSaveError(null)
-      onDraftContentChangeRef.current?.(serialized)
+      sessionRef.current.applyLocalEdit(serialized)
     },
   })
 
@@ -319,185 +255,70 @@ export function DraftEditor({
     [editor]
   )
 
-  // Synchronize buffer when switching files or receiving external disk reloads via SSE.
+  // Synchronize TipTap document only when session applies a file open, external reload, discard, or authoritative replace.
   useEffect(() => {
-    const switchedFile = file.path !== filePathRef.current
-    if (switchedFile) {
-      clearAutosaveTimer()
-      // Best-effort flush of dirty edits for the outgoing file using its optimistic hash.
-      if (
-        draftContentRef.current !== baseContentRef.current &&
-        conflictFileRef.current === null &&
-        !isSavingRef.current
-      ) {
-        void onSaveFileRef
-          .current(filePathRef.current, draftContentRef.current, {
-            expectedHash: baseHashRef.current,
-            saveSource: "autosave",
-          })
-          .catch(() => {})
-      }
-      filePathRef.current = file.path
-      draftContentRef.current = file.content
-      baseContentRef.current = file.content
-      baseHashRef.current = file.hash
-      conflictFileRef.current = null
+    if (doc.externalSyncVersion === lastSyncedVersionRef.current) {
+      return
+    }
+    lastSyncedVersionRef.current = doc.externalSyncVersion
+    clearAutosaveTimer()
 
-      setDraftContent(file.content)
-      setBaseContent(file.content)
-      setBaseHash(file.hash)
-      setConflictFile(null)
-      setSaveError(null)
+    if (!isSameDocumentKey(lastDocKeyRef.current, doc.key)) {
+      lastDocKeyRef.current = doc.key
+      setPendingRichSwitch(null)
       setLinkBarOpen(false)
-      // Only sync into TipTap when the incoming file is lossless; lossy files open in Source mode untouched.
-      if (fileCompatibility.lossless) {
-        syncEditorMarkdown(file.content)
-      }
-      onDraftContentChangeRef.current?.(file.content)
-      return
+      setLinkError(null)
+      setSourceSelection("")
     }
 
-    const forcedSync = forceSyncNonce !== lastForceSyncNonceRef.current
-    if (forcedSync) {
-      lastForceSyncNonceRef.current = forceSyncNonce
+    if (doc.editorMode === "rich") {
+      syncEditorMarkdown(doc.draftContent)
     }
-
-    if (!forcedSync && file.hash === baseHashRef.current) {
-      return
-    }
-
-    const currentlyDirty =
-      !forcedSync && draftContentRef.current !== baseContentRef.current && file.content !== draftContentRef.current
-    if (currentlyDirty) {
-      // Never clobber unsaved edits; pause autosave and let the writer resolve explicitly.
-      clearAutosaveTimer()
-      conflictFileRef.current = file
-      setConflictFile(file)
-      return
-    }
-
-    if (forcedSync) {
-      clearAutosaveTimer()
-    }
-
-    draftContentRef.current = file.content
-    baseContentRef.current = file.content
-    baseHashRef.current = file.hash
-    conflictFileRef.current = null
-
-    setDraftContent(file.content)
-    setBaseContent(file.content)
-    setBaseHash(file.hash)
-    setConflictFile(null)
-    setSaveError(null)
-    if (fileCompatibility.lossless && mode === "rich") {
-      syncEditorMarkdown(file.content)
-    }
-    onDraftContentChangeRef.current?.(file.content)
-  }, [clearAutosaveTimer, file, fileCompatibility.lossless, forceSyncNonce, mode, syncEditorMarkdown])
+  }, [clearAutosaveTimer, doc.draftContent, doc.editorMode, doc.externalSyncVersion, doc.key, syncEditorMarkdown])
 
   const performSave = useCallback(
     async (options: { force?: boolean; saveSource?: "manual" | "autosave" } = {}): Promise<void> => {
       clearAutosaveTimer()
-      if (isSavingRef.current) {
-        return
-      }
-
-      const pathToSave = filePathRef.current
-      const contentToSave = draftContentRef.current
-      const currentlyDirty = contentToSave !== baseContentRef.current
-
-      if (!currentlyDirty && !options.force) {
-        return
-      }
-      if (conflictFileRef.current && !options.force) {
-        return
-      }
-
-      isSavingRef.current = true
-      setIsSaving(true)
-      setSaveError(null)
-
-      try {
-        const expectedHash = options.force ? undefined : baseHashRef.current
-        const saveSource = options.saveSource ?? "manual"
-        const saved = await onSaveFile(pathToSave, contentToSave, {
-          ...(expectedHash !== undefined ? { expectedHash } : {}),
-          saveSource,
-        })
-
-        if (filePathRef.current !== pathToSave) {
-          return
-        }
-
-        baseContentRef.current = saved.content
-        baseHashRef.current = saved.hash
-        conflictFileRef.current = null
-        setBaseContent(saved.content)
-        setBaseHash(saved.hash)
-        setConflictFile(null)
-      } catch (error) {
-        if (filePathRef.current !== pathToSave) {
-          return
-        }
-
-        if (error instanceof FileConflictApiError) {
-          conflictFileRef.current = error.latestFile
-          setConflictFile(error.latestFile)
-        } else {
-          setSaveError(error instanceof Error ? error.message : "Failed to save Markdown file")
-        }
-      } finally {
-        isSavingRef.current = false
-        setIsSaving(false)
-      }
+      await session.flush({
+        saveSource: options.saveSource ?? "manual",
+        ...(options.force !== undefined ? { force: options.force } : {}),
+      })
     },
-    [clearAutosaveTimer, onSaveFile]
+    [clearAutosaveTimer, session]
   )
 
   // Debounced autosave while enabled, dirty, and conflict-free; resets timer whenever draftContent changes.
   useEffect(() => {
     clearAutosaveTimer()
-    if (!autosaveEnabled || draftContent === baseContent || conflictFile !== null || isSaving) {
+    if (
+      !autosaveEnabled ||
+      !isDirty ||
+      draftContent === doc.baseContent ||
+      conflictFile !== null ||
+      isSaving ||
+      !doc.key
+    ) {
       return
     }
 
     autosaveTimerRef.current = window.setTimeout(() => {
       autosaveTimerRef.current = null
-      void performSave({ saveSource: "autosave" })
+      void session.flush({ saveSource: "autosave" })
     }, autosaveDelayMs)
 
     return clearAutosaveTimer
   }, [
     autosaveDelayMs,
     autosaveEnabled,
-    baseContent,
     clearAutosaveTimer,
     conflictFile,
+    doc.baseContent,
+    doc.key,
     draftContent,
+    isDirty,
     isSaving,
-    performSave,
+    session,
   ])
-
-  // Best-effort flush of unsaved conflict-free edits if the editor unmounts (e.g. switching to Blueprint tab).
-  useEffect(
-    () => () => {
-      clearAutosaveTimer()
-      if (
-        draftContentRef.current !== baseContentRef.current &&
-        conflictFileRef.current === null &&
-        !isSavingRef.current
-      ) {
-        void onSaveFileRef
-          .current(filePathRef.current, draftContentRef.current, {
-            expectedHash: baseHashRef.current,
-            saveSource: "autosave",
-          })
-          .catch(() => {})
-      }
-    },
-    [clearAutosaveTimer]
-  )
 
   // Manual Cmd/Ctrl+S save shortcut and Cmd/Ctrl+Shift+L highlight-to-comment shortcut.
   useEffect(() => {
@@ -508,7 +329,7 @@ export function DraftEditor({
       const key = event.key.toLowerCase()
       if (key === "s" && !event.shiftKey) {
         event.preventDefault()
-        void performSave()
+        void performSave({ saveSource: "manual" })
         return
       }
 
@@ -547,15 +368,19 @@ export function DraftEditor({
     }
   }, [linkBarOpen])
 
-  const enterRichMode = (): void => {
-    setSourceGuardReasons([])
+  const enterRichMode = (forceRich: boolean): boolean => {
+    const result = session.setEditorMode("rich", { forceRich })
+    if (!result.switched) {
+      setPendingRichSwitch({ filePath, reasons: result.reasons })
+      return false
+    }
     setPendingRichSwitch(null)
-    syncEditorMarkdown(draftContentRef.current)
     setLinkBarOpen(false)
     setLinkError(null)
     setSourceSelection("")
     modeRef.current = "rich"
-    setMode("rich")
+    syncEditorMarkdown(session.getSnapshot().draftContent)
+    return true
   }
 
   const handleModeSwitch = (nextMode: EditorMode): void => {
@@ -566,12 +391,7 @@ export function DraftEditor({
       return
     }
     if (nextMode === "rich") {
-      const compatibility = checkMarkdownRichCompatibility(draftContentRef.current)
-      if (!compatibility.lossless) {
-        setPendingRichSwitch({ filePath: file.path, reasons: compatibility.reasons })
-        return
-      }
-      enterRichMode()
+      enterRichMode(false)
       return
     }
     setPendingRichSwitch(null)
@@ -579,11 +399,11 @@ export function DraftEditor({
     setLinkError(null)
     setSourceSelection("")
     modeRef.current = "source"
-    setMode("source")
+    session.setEditorMode("source")
   }
 
   const handleConfirmRichSwitch = (): void => {
-    enterRichMode()
+    enterRichMode(true)
   }
 
   const handleCancelRichSwitch = (): void => {
@@ -619,47 +439,19 @@ export function DraftEditor({
 
   const handleSourceChange = (nextContent: string): void => {
     draftContentRef.current = nextContent
-    setDraftContent(nextContent)
-    setSaveError(null)
     setPendingRichSwitch(null)
-    onDraftContentChangeRef.current?.(nextContent)
+    session.applyLocalEdit(nextContent)
   }
 
   const handleReloadFromDisk = (): void => {
-    if (!conflictFile) {
-      return
-    }
     clearAutosaveTimer()
-    const latest = conflictFile
-    draftContentRef.current = latest.content
-    baseContentRef.current = latest.content
-    baseHashRef.current = latest.hash
-    conflictFileRef.current = null
-
-    setDraftContent(latest.content)
-    setBaseContent(latest.content)
-    setBaseHash(latest.hash)
-    setConflictFile(null)
-    setSaveError(null)
     setPendingRichSwitch(null)
-
-    const compatibility = checkMarkdownRichCompatibility(latest.content)
-    if (!compatibility.lossless) {
-      modeRef.current = "source"
-      setMode("source")
-      setSourceGuardReasons(compatibility.reasons)
-    } else {
-      setSourceGuardReasons([])
-      if (modeRef.current === "rich") {
-        syncEditorMarkdown(latest.content)
-      }
-    }
-    onAcceptDiskFile(latest)
-    onDraftContentChangeRef.current?.(latest.content)
+    void session.resolveConflict("reload-disk")
   }
 
   const handleOverwriteDisk = (): void => {
-    void performSave({ force: true })
+    clearAutosaveTimer()
+    void session.resolveConflict("overwrite-disk")
   }
 
   const handleOpenLinkBar = (): void => {
@@ -831,7 +623,7 @@ export function DraftEditor({
     if (!jumpTarget) {
       return
     }
-    if (jumpTarget.filePath && jumpTarget.filePath !== file.path) {
+    if (jumpTarget.filePath && jumpTarget.filePath !== filePath) {
       return
     }
     if (lastHandledJumpNonceRef.current === jumpTarget.nonce) {
@@ -845,7 +637,7 @@ export function DraftEditor({
     return () => {
       window.cancelAnimationFrame(frame)
     }
-  }, [file.path, focusHeadingInEditor, jumpTarget])
+  }, [filePath, focusHeadingInEditor, jumpTarget])
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
@@ -1255,7 +1047,7 @@ export function DraftEditor({
             <AlertTriangle className="size-4 shrink-0 text-status-warn" />
             <span className="leading-snug">
               <strong className="font-medium">File changed on disk:</strong>{" "}
-              <code className="rounded bg-background/70 px-1 py-0.5 font-mono text-[11px]">{file.path}</code>. Autosave
+              <code className="rounded bg-background/70 px-1 py-0.5 font-mono text-[11px]">{filePath}</code>. Autosave
               is paused.
             </span>
           </div>
@@ -1286,7 +1078,7 @@ export function DraftEditor({
             <button
               type="button"
               aria-label="Dismiss save error"
-              onClick={() => setSaveError(null)}
+              onClick={() => session.clearSaveError()}
               className="rounded p-0.5 hover:bg-destructive/15"
             >
               <X className="size-3" />
@@ -1434,7 +1226,7 @@ export function DraftEditor({
                   spellCheck={false}
                   autoCapitalize="off"
                   autoCorrect="off"
-                  aria-label={`Markdown source for ${file.path}`}
+                  aria-label={`Markdown source for ${filePath}`}
                   placeholder="Start writing..."
                   className="min-h-[60vh] w-full flex-1 resize-none bg-transparent p-4 font-mono text-[13px] leading-relaxed text-foreground placeholder:text-foreground-subtle/50 outline-none"
                 />

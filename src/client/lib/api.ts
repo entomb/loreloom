@@ -2,6 +2,7 @@ import type {
   AcceptProposalResponse,
   AgentChatResponse,
   AgentStatusResponse,
+  ApiErrorCode,
   ApiErrorResponse,
   ArticleSidecarResponse,
   CancelChatRequest,
@@ -77,9 +78,28 @@ export class FileConflictApiError extends Error {
   }
 }
 
+/** Structured HTTP API error preserving server status and machine-readable `ApiErrorCode`. */
+export class ApiRequestError extends Error {
+  readonly status: number
+  readonly code: ApiErrorCode | undefined
+
+  constructor(message: string, status: number, code?: ApiErrorCode) {
+    super(message)
+    this.name = "ApiRequestError"
+    this.status = status
+    this.code = code
+  }
+}
+
+/** Type guard matching a specific server-returned `ApiErrorCode`. */
+export function isApiErrorCode(error: unknown, code: ApiErrorCode): error is ApiRequestError {
+  return error instanceof ApiRequestError && error.code === code
+}
+
 export interface WriteFileApiOptions {
   expectedHash?: string
   saveSource?: "manual" | "autosave"
+  workspacePath?: string
 }
 
 export type SseEventListener = (event: Event) => void
@@ -316,6 +336,7 @@ export class LoreloomApiClient implements LoreloomTransport {
       content,
       ...(options.expectedHash !== undefined ? { expectedHash: options.expectedHash } : {}),
       ...(options.saveSource !== undefined ? { saveSource: options.saveSource } : {}),
+      ...(options.workspacePath !== undefined ? { workspacePath: options.workspacePath } : {}),
     }
     return this.requestJson<WorkspaceFileResponse>("/api/workspace/file", {
       method: "PUT",
@@ -652,6 +673,13 @@ export class LoreloomApiClient implements LoreloomTransport {
         const conflict = errorBody as FileConflictResponse
         throw new FileConflictApiError(conflict.error, conflict.latestFile)
       }
+      const errorCode =
+        typeof errorBody === "object" &&
+        errorBody !== null &&
+        "code" in errorBody &&
+        typeof (errorBody as { code?: unknown }).code === "string"
+          ? (errorBody as { code: ApiErrorCode }).code
+          : undefined
       const errorMessage =
         typeof errorBody === "object" &&
         errorBody !== null &&
@@ -660,7 +688,7 @@ export class LoreloomApiClient implements LoreloomTransport {
         (errorBody as ApiErrorResponse).error.length > 0
           ? (errorBody as ApiErrorResponse).error
           : `Request failed (${response.status})`
-      throw new Error(errorMessage)
+      throw new ApiRequestError(errorMessage, response.status, errorCode)
     }
 
     if (response.status === 204) {

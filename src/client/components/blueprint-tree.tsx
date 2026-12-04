@@ -56,6 +56,8 @@ import {
   MenuTrigger,
 } from "@/components/ui/menu"
 import { Tooltip } from "@/components/ui/tooltip"
+import type { UpdateBlueprintOptions } from "@/hooks/use-article"
+import { isApiErrorCode } from "@/lib/api"
 import {
   MAX_BLUEPRINT_DEPTH,
   applyBlueprintDropIntent,
@@ -89,6 +91,7 @@ export interface BlueprintGenerationNode {
 
 export interface BlueprintTreeProps {
   article: ArticleSidecarResponse
+  workspacePath?: string | null
   activeFileHash: string
   isSaving: boolean
   isReordering: boolean
@@ -100,10 +103,14 @@ export interface BlueprintTreeProps {
   isAgentReady?: boolean
   isAgentBusy?: boolean
   onClearError: () => void
-  onUpdateBlueprint: (nodes: BlueprintNode[], thesis?: string) => Promise<ArticleSidecarResponse | null>
+  onUpdateBlueprint: (
+    nodes: BlueprintNode[],
+    thesis?: string,
+    options?: UpdateBlueprintOptions
+  ) => Promise<ArticleSidecarResponse | null>
   onReorderDraft: (expectedHash?: string) => Promise<ReorderDraftResponse | null>
   onReconcileArticle: (options?: { adoptDraftOrder?: boolean }) => Promise<ArticleSidecarResponse | null>
-  onDraftReordered: (file: WorkspaceFileResponse) => void
+  onDraftReordered?: (file: WorkspaceFileResponse) => void
   onJumpToDraftSection: (item: SectionGutterItem) => void
   onTargetNodeInChat?: (node: BlueprintNode) => void
   onToggleChatTargetNode?: (node: BlueprintNode) => void
@@ -412,6 +419,7 @@ function isSameDropIntent(a: BlueprintDropIntent | null, b: BlueprintDropIntent 
  */
 export function BlueprintTree({
   article,
+  workspacePath = null,
   activeFileHash,
   isSaving,
   isReordering,
@@ -447,6 +455,8 @@ export function BlueprintTree({
   const [dropIntent, setDropIntent] = useState<BlueprintDropIntent | null>(null)
   const [isRootDropOver, setIsRootDropOver] = useState(false)
   const [hasUnsavedText, setHasUnsavedText] = useState(false)
+  const [lastSaveFailed, setLastSaveFailed] = useState(false)
+  const [revisionConflict, setRevisionConflict] = useState<string | null>(null)
 
   const localNodesRef = useRef(localNodes)
   const localThesisRef = useRef(localThesis)
@@ -456,9 +466,19 @@ export function BlueprintTree({
   const dropIntentRef = useRef<BlueprintDropIntent | null>(null)
   const dragGhostRef = useRef<HTMLDivElement | null>(null)
   const autoExpandTimerRef = useRef<number | null>(null)
-  const articleFilePathRef = useRef(article.sidecar.filePath)
+  const currentTargetRef = useRef({
+    workspacePath: workspacePath ?? null,
+    filePath: article.sidecar.filePath,
+    articleId: article.sidecar.articleId,
+    revision: article.revision,
+  })
+  const latestArticleRef = useRef(article)
+  const onUpdateBlueprintRef = useRef(onUpdateBlueprint)
   const saveTimerRef = useRef<number | null>(null)
   const pendingTextSaveRef = useRef(false)
+  const hasUnsavedTextRef = useRef(false)
+  const revisionConflictRef = useRef<string | null>(null)
+  const dirtyVersionRef = useRef(0)
   const cardRefs = useRef(new Map<string, HTMLDivElement>())
   const titleInputRefs = useRef(new Map<string, HTMLInputElement>())
 
@@ -469,6 +489,12 @@ export function BlueprintTree({
     localThesisRef.current = localThesis
     isFilteredRef.current = isFiltered
   }, [isFiltered, localNodes, localThesis])
+
+  useEffect(() => {
+    onUpdateBlueprintRef.current = onUpdateBlueprint
+    hasUnsavedTextRef.current = hasUnsavedText
+    revisionConflictRef.current = revisionConflict
+  }, [hasUnsavedText, onUpdateBlueprint, revisionConflict])
 
   useEffect(() => {
     draggingNodeIdRef.current = draggingNodeId
@@ -509,16 +535,55 @@ export function BlueprintTree({
     setIsRootDropOver(false)
   }, [cleanupDragGhost, clearAutoExpandTimer])
 
+  const flushOutgoingArticleSave = useCallback(() => {
+    clearSaveTimer()
+    if (!pendingTextSaveRef.current || revisionConflictRef.current !== null) {
+      return
+    }
+    const outgoingTarget = currentTargetRef.current
+    const nodesToSave = localNodesRef.current
+    const thesisToSave = localThesisRef.current
+    pendingTextSaveRef.current = false
+    void onUpdateBlueprintRef
+      .current(nodesToSave, thesisToSave, {
+        filePath: outgoingTarget.filePath,
+        workspacePath: outgoingTarget.workspacePath,
+        expectedRevision: outgoingTarget.revision,
+      })
+      .catch(() => {})
+  }, [clearSaveTimer])
+
   // Sync local blueprint state when switching articles or receiving fresh server reconciliation updates.
   useEffect(() => {
-    const switchedArticle = article.sidecar.filePath !== articleFilePathRef.current
+    latestArticleRef.current = article
+    const prevTarget = currentTargetRef.current
+    const nextWorkspacePath = workspacePath ?? null
+    const switchedArticle =
+      article.sidecar.filePath !== prevTarget.filePath ||
+      article.sidecar.articleId !== prevTarget.articleId ||
+      nextWorkspacePath !== prevTarget.workspacePath
+
     if (switchedArticle) {
-      clearSaveTimer()
+      // Flush pending debounced edits against the outgoing article before adopting the next one (NEW-1).
+      flushOutgoingArticleSave()
       resetDragState()
       pendingTextSaveRef.current = false
-      articleFilePathRef.current = article.sidecar.filePath
+      hasUnsavedTextRef.current = false
+      revisionConflictRef.current = null
+      dirtyVersionRef.current = 0
+      currentTargetRef.current = {
+        workspacePath: nextWorkspacePath,
+        filePath: article.sidecar.filePath,
+        articleId: article.sidecar.articleId,
+        revision: article.revision,
+      }
+      const normalized = normalizeBlueprintTree(article.sidecar.nodes)
+      localNodesRef.current = normalized
+      localThesisRef.current = article.sidecar.thesis
       setHasUnsavedText(false)
-      setLocalNodes(normalizeBlueprintTree(article.sidecar.nodes))
+      setLastSaveFailed(false)
+      setRevisionConflict(null)
+      setLocalNodes(normalized)
       setLocalThesis(article.sidecar.thesis)
       setCollapsedPrompts(new Set())
       setExpandedProsePreviews(new Set())
@@ -526,33 +591,96 @@ export function BlueprintTree({
       return
     }
 
-    if (pendingTextSaveRef.current) {
+    if (pendingTextSaveRef.current || hasUnsavedTextRef.current) {
+      if (article.revision !== prevTarget.revision) {
+        // Pause debounced autosave instead of silently overwriting a concurrent AI/external blueprint update.
+        clearSaveTimer()
+        revisionConflictRef.current = "Outline changed externally while you were editing."
+        setRevisionConflict("Outline changed externally while you were editing.")
+      }
       return
     }
 
-    setLocalNodes(normalizeBlueprintTree(article.sidecar.nodes))
+    currentTargetRef.current = {
+      ...prevTarget,
+      revision: article.revision,
+    }
+    const normalized = normalizeBlueprintTree(article.sidecar.nodes)
+    localNodesRef.current = normalized
+    localThesisRef.current = article.sidecar.thesis
+    setLocalNodes(normalized)
     setLocalThesis(article.sidecar.thesis)
-  }, [article.sidecar.filePath, article.sidecar.nodes, article.sidecar.thesis, clearSaveTimer, resetDragState])
+  }, [article, clearSaveTimer, flushOutgoingArticleSave, resetDragState, workspacePath])
 
-  // Clean up debounce timers and transient drag DOM artifacts on unmount.
+  // Flush pending debounced text edits and clean up timers/drag artifacts on unmount (NEW-1).
   useEffect(
     () => () => {
-      clearSaveTimer()
+      flushOutgoingArticleSave()
       clearAutoExpandTimer()
       cleanupDragGhost()
     },
-    [cleanupDragGhost, clearAutoExpandTimer, clearSaveTimer]
+    [cleanupDragGhost, clearAutoExpandTimer, flushOutgoingArticleSave]
   )
 
   const persistNow = useCallback(
-    async (nodesToSave: BlueprintNode[], thesisToSave: string): Promise<void> => {
+    async (
+      nodesToSave: BlueprintNode[],
+      thesisToSave: string,
+      options: { expectedRevisionOverride?: string } = {}
+    ): Promise<boolean> => {
       clearSaveTimer()
+      const target = currentTargetRef.current
+      const expectedRevision = options.expectedRevisionOverride ?? target.revision
+      const version = dirtyVersionRef.current
       pendingTextSaveRef.current = false
-      setHasUnsavedText(false)
+
       try {
-        await onUpdateBlueprint(nodesToSave, thesisToSave)
-      } catch {
-        // Error surfaced in banner via useArticle.
+        const updated = await onUpdateBlueprint(nodesToSave, thesisToSave, {
+          filePath: target.filePath,
+          workspacePath: target.workspacePath,
+          expectedRevision,
+        })
+        const stillSameArticle =
+          currentTargetRef.current.filePath === target.filePath &&
+          currentTargetRef.current.articleId === target.articleId &&
+          currentTargetRef.current.workspacePath === target.workspacePath
+        if (!stillSameArticle) {
+          return true
+        }
+        if (updated) {
+          currentTargetRef.current = {
+            ...currentTargetRef.current,
+            revision: updated.revision,
+          }
+        }
+        setLastSaveFailed(false)
+        revisionConflictRef.current = null
+        setRevisionConflict(null)
+        if (dirtyVersionRef.current === version) {
+          hasUnsavedTextRef.current = false
+          setHasUnsavedText(false)
+        }
+        return true
+      } catch (saveError) {
+        const stillSameArticle =
+          currentTargetRef.current.filePath === target.filePath &&
+          currentTargetRef.current.articleId === target.articleId &&
+          currentTargetRef.current.workspacePath === target.workspacePath
+        if (stillSameArticle) {
+          // Retain dirty state so failed or conflicting saves are never silently cleared (NEW-1).
+          pendingTextSaveRef.current = true
+          hasUnsavedTextRef.current = true
+          setHasUnsavedText(true)
+          if (isApiErrorCode(saveError, "BLUEPRINT_CONFLICT")) {
+            const conflictMessage = "Outline changed externally while you were editing."
+            revisionConflictRef.current = conflictMessage
+            setRevisionConflict(conflictMessage)
+            setLastSaveFailed(false)
+          } else {
+            setLastSaveFailed(true)
+          }
+        }
+        return false
       }
     },
     [clearSaveTimer, onUpdateBlueprint]
@@ -560,8 +688,15 @@ export function BlueprintTree({
 
   const scheduleTextPersist = useCallback(() => {
     clearSaveTimer()
+    dirtyVersionRef.current += 1
     pendingTextSaveRef.current = true
+    hasUnsavedTextRef.current = true
     setHasUnsavedText(true)
+    setLastSaveFailed(false)
+    if (revisionConflictRef.current !== null) {
+      // Wait for explicit user conflict resolution instead of auto-clobbering concurrent edits.
+      return
+    }
     saveTimerRef.current = window.setTimeout(() => {
       saveTimerRef.current = null
       void persistNow(localNodesRef.current, localThesisRef.current)
@@ -569,11 +704,42 @@ export function BlueprintTree({
   }, [clearSaveTimer, persistNow])
 
   const flushTextPersist = useCallback(() => {
-    if (!pendingTextSaveRef.current) {
+    if (!pendingTextSaveRef.current || revisionConflictRef.current !== null) {
       return
     }
     void persistNow(localNodesRef.current, localThesisRef.current)
   }, [persistNow])
+
+  const handleReloadLatestBlueprint = useCallback(() => {
+    clearSaveTimer()
+    const latest = latestArticleRef.current
+    pendingTextSaveRef.current = false
+    hasUnsavedTextRef.current = false
+    revisionConflictRef.current = null
+    dirtyVersionRef.current += 1
+    currentTargetRef.current = {
+      workspacePath: workspacePath ?? null,
+      filePath: latest.sidecar.filePath,
+      articleId: latest.sidecar.articleId,
+      revision: latest.revision,
+    }
+    const normalized = normalizeBlueprintTree(latest.sidecar.nodes)
+    localNodesRef.current = normalized
+    localThesisRef.current = latest.sidecar.thesis
+    setLocalNodes(normalized)
+    setLocalThesis(latest.sidecar.thesis)
+    setHasUnsavedText(false)
+    setLastSaveFailed(false)
+    setRevisionConflict(null)
+    onClearError()
+  }, [clearSaveTimer, onClearError, workspacePath])
+
+  const handleOverwriteBlueprintConflict = useCallback(() => {
+    onClearError()
+    void persistNow(localNodesRef.current, localThesisRef.current, {
+      expectedRevisionOverride: latestArticleRef.current.revision,
+    })
+  }, [onClearError, persistNow])
 
   const childrenById = useMemo(() => buildBlueprintChildrenMap(localNodes), [localNodes])
   const indexMap = useMemo(() => buildTreeIndex(localNodes), [localNodes])
@@ -709,15 +875,16 @@ export function BlueprintTree({
 
   // Rebuild headless-tree whenever the blueprint node hierarchy changes and keep parent sections expanded by default.
   const expandedInitializedForRef = useRef<string | null>(null)
+  const articleTreeIdentity = `${workspacePath ?? ""}\0${article.sidecar.articleId}\0${article.sidecar.filePath}`
   useEffect(() => {
     if (indexMap.size > 0) {
       tree.rebuildTree()
     }
-    if (expandedInitializedForRef.current !== article.sidecar.filePath && localNodes.length > 0) {
-      expandedInitializedForRef.current = article.sidecar.filePath
+    if (expandedInitializedForRef.current !== articleTreeIdentity && localNodes.length > 0) {
+      expandedInitializedForRef.current = articleTreeIdentity
       tree.expandAll()
     }
-  }, [article.sidecar.filePath, indexMap, localNodes.length, tree])
+  }, [articleTreeIdentity, indexMap, localNodes.length, tree])
 
   const items = tree.getItems()
   const visibleItems = useMemo(() => {
@@ -924,12 +1091,15 @@ export function BlueprintTree({
 
   const handleSyncOrderToDraft = useCallback(async () => {
     if (pendingTextSaveRef.current) {
-      await persistNow(localNodesRef.current, localThesisRef.current)
+      const saved = await persistNow(localNodesRef.current, localThesisRef.current)
+      if (!saved) {
+        return
+      }
     }
     try {
       const result = await onReorderDraft(activeFileHash)
       if (result?.changed) {
-        onDraftReordered(result.file)
+        onDraftReordered?.(result.file)
       }
     } catch {
       // Error displayed in the Blueprint error banner.
@@ -939,7 +1109,11 @@ export function BlueprintTree({
   const handleResyncFromDraft = useCallback(async () => {
     clearSaveTimer()
     pendingTextSaveRef.current = false
+    hasUnsavedTextRef.current = false
+    revisionConflictRef.current = null
     setHasUnsavedText(false)
+    setLastSaveFailed(false)
+    setRevisionConflict(null)
     try {
       await onReconcileArticle({ adoptDraftOrder: true })
     } catch {
@@ -1353,10 +1527,20 @@ export function BlueprintTree({
         <div className="flex shrink-0 items-center gap-1">
           {/* Sync Status Grouped Directly Beside Re-sync */}
           <div className="flex items-center gap-1">
-            {isSaving || hasUnsavedText ? (
+            {revisionConflict ? (
+              <span className="inline-flex items-center gap-1 font-mono text-[10px] font-medium text-status-warn">
+                <AlertTriangle className="size-2.5" />
+                <span>Conflict</span>
+              </span>
+            ) : isSaving ? (
               <span className="inline-flex items-center gap-1 font-mono text-[10px] text-muted-foreground">
                 <Loader2 className="size-2.5 animate-spin" />
                 <span>Saving…</span>
+              </span>
+            ) : hasUnsavedText ? (
+              <span className="inline-flex items-center gap-1 font-mono text-[10px] text-status-warn">
+                <span className="size-1.5 rounded-full bg-status-warn" />
+                <span>Unsaved</span>
               </span>
             ) : showOrderSyncAction ? (
               <span className="hidden items-center gap-1 font-mono text-[10px] text-accent-warm @[480px]:inline-flex">
@@ -1482,21 +1666,55 @@ export function BlueprintTree({
         </div>
       </div>
 
+      {/* Concurrent Blueprint Revision Conflict Banner */}
+      {revisionConflict ? (
+        <div
+          role="alert"
+          className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-status-warn/40 bg-accent-warm-soft px-4 py-2 text-xs text-foreground"
+        >
+          <div className="flex min-w-0 items-center gap-2">
+            <AlertTriangle className="size-4 shrink-0 text-status-warn" />
+            <span className="leading-snug">{revisionConflict}</span>
+          </div>
+          <div className="flex shrink-0 items-center gap-1.5">
+            <Button variant="secondary" size="xs" onClick={handleReloadLatestBlueprint}>
+              <RefreshCw className="size-3" />
+              <span>Reload latest</span>
+            </Button>
+            <Button variant="accent" size="xs" disabled={isSaving} onClick={handleOverwriteBlueprintConflict}>
+              <span>Keep my edits</span>
+            </Button>
+          </div>
+        </div>
+      ) : null}
+
       {/* Error Banner */}
-      {error ? (
+      {error && !revisionConflict ? (
         <div
           role="alert"
           className="flex shrink-0 items-center justify-between gap-2 border-b border-destructive/30 bg-destructive/10 px-4 py-1.5 text-xs text-destructive"
         >
           <span className="truncate">{error}</span>
-          <button
-            type="button"
-            aria-label="Dismiss blueprint error"
-            onClick={onClearError}
-            className="rounded p-0.5 hover:bg-destructive/15"
-          >
-            <X className="size-3" />
-          </button>
+          <div className="flex shrink-0 items-center gap-1.5">
+            {lastSaveFailed || hasUnsavedText ? (
+              <Button
+                variant="outline"
+                size="xs"
+                disabled={isSaving}
+                onClick={() => void persistNow(localNodesRef.current, localThesisRef.current)}
+              >
+                Retry
+              </Button>
+            ) : null}
+            <button
+              type="button"
+              aria-label="Dismiss blueprint error"
+              onClick={onClearError}
+              className="rounded p-0.5 hover:bg-destructive/15"
+            >
+              <X className="size-3" />
+            </button>
+          </div>
         </div>
       ) : null}
 
