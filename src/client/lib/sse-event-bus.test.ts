@@ -41,6 +41,7 @@ function makeArticleResponse(filePath: string): ArticleSidecarResponse {
       updatedAt: "2026-01-01T00:00:00.000Z",
     },
     persisted: true,
+    revision: "rev_test_1",
     resolvedContextFiles: [],
     contextResolutions: [],
     articleTitle: "Hello World",
