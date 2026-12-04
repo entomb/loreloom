@@ -6,6 +6,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-04
+
+### Fixed
+
+- Handled synchronous Windows `spawn` errors cleanly in `OpencodeSupervisor.readBinaryVersion` so non-executable binaries fail closed as `unavailable`.
+- Recognized Windows `TerminateProcess` timeout errors in `HistoryService` so hung Git operations return `504` consistently across platforms.
+- Made `agent-service-turns` and `history-service` subprocess tests cross-platform for Windows CI runners.
+
 ## [0.4.0] - 2026-12-04
 
 ### Added
@@ -64,7 +72,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - OpenCode runtime integration with custom Loreloom MCP tools, Agent Skills (`SKILL.md` / `skills.sh`), 24 themes, workspace search, Zen Focus mode, and isolated `.loreloom/history.git` revision timeline.
 - MIT License, CI workflow, and release workflow.
 
-[Unreleased]: https://github.com/entomb/loreloom/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/entomb/loreloom/compare/v0.4.1...HEAD
+[0.4.1]: https://github.com/entomb/loreloom/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/entomb/loreloom/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/entomb/loreloom/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/entomb/loreloom/compare/v0.2.0...v0.2.1
