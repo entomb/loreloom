@@ -22,7 +22,6 @@ import { EditorSettingsSection } from "@/components/settings/editor-settings-sec
 import { ShortcutsSettingsSection } from "@/components/settings/shortcuts-settings-section"
 import { SkillsSettingsSection } from "@/components/skills-settings-section"
 import { UpdatesSettingsSection } from "@/components/updates-settings-section"
-import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog"
 import type { SkillsController } from "@/hooks/use-skills"
@@ -40,9 +39,6 @@ export interface SettingsModalProps {
   settings: StudioSettings
   isSaving: boolean
   error: string | null
-  globalSettingsPath: string | null
-  workspaceSettingsPath: string | null
-  hasWorkspaceOverrides: boolean
   agentStatus: AgentStatusResponse | null
   isLoadingAgentStatus: boolean
   isReconnectingAgent: boolean
@@ -136,9 +132,6 @@ function SettingsModalBody({
   settings,
   isSaving,
   error,
-  globalSettingsPath,
-  workspaceSettingsPath,
-  hasWorkspaceOverrides,
   agentStatus,
   isLoadingAgentStatus,
   isReconnectingAgent,
@@ -180,75 +173,48 @@ function SettingsModalBody({
   return (
     <div className="flex min-h-0 flex-1 overflow-hidden">
       {/* Left Navigation Column */}
-      <aside className="flex w-52 shrink-0 flex-col justify-between border-r border-border bg-panel/80 p-3 select-none">
-        <div>
-          <div className="mb-3 flex items-center gap-2 px-2 py-1">
-            <img src="/logo.png" alt="" aria-hidden="true" className="size-5 shrink-0 rounded-full" />
-            <div className="min-w-0">
-              <div className="text-sm font-semibold text-foreground">Studio Settings</div>
-              <div className="font-mono text-xs text-foreground-subtle/70">⌘, to toggle</div>
-            </div>
-          </div>
-
-          <nav aria-label="Settings sections" className="space-y-1">
-            {NAV_ITEMS.map(item => {
-              const Icon = item.icon
-              const isActive = section === item.id
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => setSection(item.id)}
-                  aria-current={isActive ? "page" : undefined}
-                  className={cn(
-                    "relative flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-sm transition-colors outline-none focus-visible:ring-1 focus-visible:ring-ring",
-                    isActive
-                      ? "bg-surface font-medium text-foreground shadow-2xs"
-                      : "text-muted-foreground hover:bg-surface-hover/70 hover:text-foreground"
-                  )}
-                >
-                  {isActive ? (
-                    <span
-                      aria-hidden="true"
-                      className="absolute inset-y-1.5 left-0 w-[2px] rounded-r-full bg-accent-warm"
-                    />
-                  ) : null}
-                  <Icon className={cn("size-3.5 shrink-0", isActive && "text-accent-warm")} />
-                  <span className="min-w-0 flex-1 truncate">{item.label}</span>
-                  {item.id === "skills" && settings.agent.enabledSkillIds.length > 0 ? (
-                    <span className="shrink-0 font-mono text-xs text-muted-foreground">
-                      {settings.agent.enabledSkillIds.length}
-                    </span>
-                  ) : null}
-                  {item.id === "updates" && updateController.hasAvailableUpdate ? (
-                    <span aria-label="Update available" className="size-1.5 shrink-0 rounded-full bg-accent-warm" />
-                  ) : null}
-                </button>
-              )
-            })}
-          </nav>
+      <aside className="flex w-52 shrink-0 flex-col border-r border-border bg-panel/80 p-3 select-none">
+        <div className="mb-4 flex items-center justify-center py-2">
+          <img src="/logo.png" alt="Loreloom" className="size-15 shrink-0 rounded-full" />
         </div>
 
-        <div className="space-y-1.5 border-t border-border/80 pt-3 px-1.5">
-          <div className="flex items-center justify-between gap-1 text-xs text-muted-foreground">
-            <span className="font-mono uppercase tracking-[0.06em]">Storage</span>
-            {hasWorkspaceOverrides ? (
-              <Badge variant="warm" className="px-1.5 py-0 font-mono text-xs">
-                Workspace override
-              </Badge>
-            ) : null}
-          </div>
-          {globalSettingsPath ? (
-            <p title={globalSettingsPath} className="truncate font-mono text-xs text-muted-foreground/85">
-              {globalSettingsPath}
-            </p>
-          ) : null}
-          {workspaceSettingsPath && hasWorkspaceOverrides ? (
-            <p title={workspaceSettingsPath} className="truncate font-mono text-xs text-accent-warm/90">
-              {workspaceSettingsPath}
-            </p>
-          ) : null}
-        </div>
+        <nav aria-label="Settings sections" className="space-y-1">
+          {NAV_ITEMS.map(item => {
+            const Icon = item.icon
+            const isActive = section === item.id
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setSection(item.id)}
+                aria-current={isActive ? "page" : undefined}
+                className={cn(
+                  "relative flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-sm transition-colors outline-none focus-visible:ring-1 focus-visible:ring-ring",
+                  isActive
+                    ? "bg-surface font-medium text-foreground shadow-2xs"
+                    : "text-muted-foreground hover:bg-surface-hover/70 hover:text-foreground"
+                )}
+              >
+                {isActive ? (
+                  <span
+                    aria-hidden="true"
+                    className="absolute inset-y-1.5 left-0 w-[2px] rounded-r-full bg-accent-warm"
+                  />
+                ) : null}
+                <Icon className={cn("size-3.5 shrink-0", isActive && "text-accent-warm")} />
+                <span className="min-w-0 flex-1 truncate">{item.label}</span>
+                {item.id === "skills" && settings.agent.enabledSkillIds.length > 0 ? (
+                  <span className="shrink-0 font-mono text-xs text-muted-foreground">
+                    {settings.agent.enabledSkillIds.length}
+                  </span>
+                ) : null}
+                {item.id === "updates" && updateController.hasAvailableUpdate ? (
+                  <span aria-label="Update available" className="size-1.5 shrink-0 rounded-full bg-accent-warm" />
+                ) : null}
+              </button>
+            )
+          })}
+        </nav>
       </aside>
 
       {/* Right Scrollable Settings Content */}

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react"
 import type { Change } from "diff"
 import {
   AlertCircle,
+  AppWindow,
   Check,
   ChevronDown,
   ChevronUp,
@@ -9,11 +10,13 @@ import {
   FileDiff,
   Loader2,
   MessageSquare,
+  PanelBottom,
+  PanelRight,
   Rows2,
   X,
 } from "lucide-react"
 import type { ArticleSidecarResponse } from "@shared/api-contracts"
-import type { DefaultDiffLayout, EditProposal } from "@shared/domain-types"
+import type { DefaultDiffLayout, DiffReviewDisplay, EditProposal } from "@shared/domain-types"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Tooltip } from "@/components/ui/tooltip"
@@ -28,15 +31,27 @@ const ACCEPT_PROPOSAL_BUTTON_CLASS =
 const REJECT_PROPOSAL_BUTTON_CLASS =
   "border-status-error/35 bg-status-error/10 text-status-error hover:border-status-error/55 hover:bg-status-error/20 hover:text-status-error"
 
+const DIFF_DISPLAY_CYCLE: readonly DiffReviewDisplay[] = ["bottom", "drawer", "modal"]
+
+const DIFF_DISPLAY_META: Readonly<
+  Record<DiffReviewDisplay, { label: string; shortLabel: string; icon: typeof PanelBottom }>
+> = {
+  bottom: { label: "Bottom panel", shortLabel: "Bottom", icon: PanelBottom },
+  drawer: { label: "Side drawer", shortLabel: "Side", icon: PanelRight },
+  modal: { label: "Modal dialog", shortLabel: "Modal", icon: AppWindow },
+}
+
 export interface ProposalDiffReviewProps {
   proposals: EditProposal[]
   article: ArticleSidecarResponse | null
   selectedProposalId: string | null
   expanded: boolean
+  surface?: DiffReviewDisplay
   defaultLayout?: DefaultDiffLayout
   processingProposalId: string | null
   error: string | null
   onExpandedChange: (expanded: boolean) => void
+  onChangeDisplayMode?: (display: DiffReviewDisplay) => void
   onSelectProposal: (proposalId: string) => void
   onAcceptProposal: (proposalId: string) => Promise<void>
   onRejectProposal: (proposalId: string) => Promise<void>
@@ -99,10 +114,12 @@ export function ProposalDiffReview({
   article,
   selectedProposalId,
   expanded,
+  surface = "bottom",
   defaultLayout = "unified",
   processingProposalId,
   error,
   onExpandedChange,
+  onChangeDisplayMode,
   onSelectProposal,
   onAcceptProposal,
   onRejectProposal,
@@ -150,43 +167,72 @@ export function ProposalDiffReview({
   const isProcessingActive = processingProposalId === activeProposal.id
   const isAnyProcessing = processingProposalId !== null
 
+  const isOverlaySurface = expanded && surface !== "bottom"
+  const surfaceIndex = DIFF_DISPLAY_CYCLE.indexOf(surface)
+  const nextSurface = DIFF_DISPLAY_CYCLE[(surfaceIndex + 1) % DIFF_DISPLAY_CYCLE.length] ?? "bottom"
+  const currentSurfaceMeta = DIFF_DISPLAY_META[surface]
+  const nextSurfaceMeta = DIFF_DISPLAY_META[nextSurface]
+  const SurfaceIcon = currentSurfaceMeta.icon
+
   return (
     <section
       aria-label="Pending AI diff review"
       className={cn(
-        "border-t border-accent-warm/35 bg-surface/95 text-foreground shadow-xs",
+        "bg-surface/95 text-foreground shadow-xs",
+        !isOverlaySurface && "border-t border-accent-warm/35",
         expanded ? "flex h-full min-h-0 flex-col" : "shrink-0"
       )}
     >
       {/* Collapsible Banner Header */}
       <div className="loreloom-diff-review-header flex shrink-0 items-center justify-between gap-2 px-3 py-1.5">
-        <button
-          type="button"
-          onClick={() => onExpandedChange(!expanded)}
-          aria-expanded={expanded}
-          className="flex min-w-0 flex-1 items-center gap-2 text-left"
-        >
-          {expanded ? (
-            <ChevronDown className="size-3.5 shrink-0 text-accent-warm" />
-          ) : (
-            <ChevronUp className="size-3.5 shrink-0 text-accent-warm" />
-          )}
-          <FileDiff className="size-3.5 shrink-0 text-accent-warm" />
-          <span className="shrink-0 whitespace-nowrap text-sm font-semibold text-foreground">Pending Diff Review</span>
-          <Badge variant="warm" className="shrink-0 whitespace-nowrap font-mono text-xs">
-            {pendingProposals.length} pending
-          </Badge>
-          <span className="hidden min-w-0 truncate font-mono text-xs text-muted-foreground sm:inline">
-            {targetLabel}
-          </span>
-          <span className="hidden shrink-0 whitespace-nowrap items-center gap-1 font-mono text-xs md:inline-flex">
-            <span className="text-status-ok">+{diffData.additions}</span>
-            <span className="text-status-error">-{diffData.deletions}</span>
-          </span>
-        </button>
+        {isOverlaySurface ? (
+          <div className="flex min-w-0 flex-1 items-center gap-2 text-left">
+            <FileDiff className="size-3.5 shrink-0 text-accent-warm" />
+            <span className="shrink-0 whitespace-nowrap text-sm font-semibold text-foreground">
+              Pending Diff Review
+            </span>
+            <Badge variant="warm" className="shrink-0 whitespace-nowrap font-mono text-xs">
+              {pendingProposals.length} pending
+            </Badge>
+            <span className="hidden min-w-0 truncate font-mono text-xs text-muted-foreground sm:inline">
+              {targetLabel}
+            </span>
+            <span className="hidden shrink-0 whitespace-nowrap items-center gap-1 font-mono text-xs md:inline-flex">
+              <span className="text-status-ok">+{diffData.additions}</span>
+              <span className="text-status-error">-{diffData.deletions}</span>
+            </span>
+          </div>
+        ) : (
+          <button
+            type="button"
+            onClick={() => onExpandedChange(!expanded)}
+            aria-expanded={expanded}
+            className="flex min-w-0 flex-1 items-center gap-2 text-left"
+          >
+            {expanded ? (
+              <ChevronDown className="size-3.5 shrink-0 text-accent-warm" />
+            ) : (
+              <ChevronUp className="size-3.5 shrink-0 text-accent-warm" />
+            )}
+            <FileDiff className="size-3.5 shrink-0 text-accent-warm" />
+            <span className="shrink-0 whitespace-nowrap text-sm font-semibold text-foreground">
+              Pending Diff Review
+            </span>
+            <Badge variant="warm" className="shrink-0 whitespace-nowrap font-mono text-xs">
+              {pendingProposals.length} pending
+            </Badge>
+            <span className="hidden min-w-0 truncate font-mono text-xs text-muted-foreground sm:inline">
+              {targetLabel}
+            </span>
+            <span className="hidden shrink-0 whitespace-nowrap items-center gap-1 font-mono text-xs md:inline-flex">
+              <span className="text-status-ok">+{diffData.additions}</span>
+              <span className="text-status-error">-{diffData.deletions}</span>
+            </span>
+          </button>
+        )}
 
         {/* Compact Actions visible even while collapsed */}
-        <div className="flex shrink-0 items-center gap-1">
+        <div className="flex shrink-0 items-center gap-1.5">
           {!expanded ? (
             <>
               <Button
@@ -211,44 +257,72 @@ export function ProposalDiffReview({
               </Button>
             </>
           ) : (
-            <div
-              role="group"
-              aria-label="Diff layout"
-              className="flex items-center gap-0.5 rounded-md border border-border bg-panel p-0.5"
-            >
-              <Tooltip content="Unified diff view" side="top">
-                <button
-                  type="button"
-                  onClick={() => setViewMode("unified")}
-                  aria-pressed={viewMode === "unified"}
-                  className={cn(
-                    "inline-flex items-center gap-1 rounded-sm px-1.5 py-0.5 text-xs font-medium transition-colors",
-                    viewMode === "unified"
-                      ? "bg-surface text-foreground shadow-2xs"
-                      : "text-muted-foreground hover:text-foreground"
-                  )}
+            <>
+              {onChangeDisplayMode ? (
+                <Tooltip
+                  content={`Display: ${currentSurfaceMeta.label} — click for ${nextSurfaceMeta.label}`}
+                  side="top"
                 >
-                  <Rows2 className="size-3" />
-                  <span>Unified</span>
-                </button>
-              </Tooltip>
-              <Tooltip content="Side-by-side diff view" side="top">
-                <button
-                  type="button"
-                  onClick={() => setViewMode("split")}
-                  aria-pressed={viewMode === "split"}
-                  className={cn(
-                    "inline-flex items-center gap-1 rounded-sm px-1.5 py-0.5 text-xs font-medium transition-colors",
-                    viewMode === "split"
-                      ? "bg-surface text-foreground shadow-2xs"
-                      : "text-muted-foreground hover:text-foreground"
-                  )}
+                  <button
+                    type="button"
+                    onClick={() => onChangeDisplayMode(nextSurface)}
+                    aria-label={`Switch diff display to ${nextSurfaceMeta.label}`}
+                    className="inline-flex h-6 items-center gap-1 rounded-md border border-border bg-panel px-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                  >
+                    <SurfaceIcon className="size-3" />
+                    <span>{currentSurfaceMeta.shortLabel}</span>
+                  </button>
+                </Tooltip>
+              ) : null}
+              <div
+                role="group"
+                aria-label="Diff layout"
+                className="flex items-center gap-0.5 rounded-md border border-border bg-panel p-0.5"
+              >
+                <Tooltip content="Unified diff view" side="top">
+                  <button
+                    type="button"
+                    onClick={() => setViewMode("unified")}
+                    aria-pressed={viewMode === "unified"}
+                    className={cn(
+                      "inline-flex items-center gap-1 rounded-sm px-1.5 py-0.5 text-xs font-medium transition-colors",
+                      viewMode === "unified"
+                        ? "bg-surface text-foreground shadow-2xs"
+                        : "text-muted-foreground hover:text-foreground"
+                    )}
+                  >
+                    <Rows2 className="size-3" />
+                    <span>Unified</span>
+                  </button>
+                </Tooltip>
+                <Tooltip content="Side-by-side diff view" side="top">
+                  <button
+                    type="button"
+                    onClick={() => setViewMode("split")}
+                    aria-pressed={viewMode === "split"}
+                    className={cn(
+                      "inline-flex items-center gap-1 rounded-sm px-1.5 py-0.5 text-xs font-medium transition-colors",
+                      viewMode === "split"
+                        ? "bg-surface text-foreground shadow-2xs"
+                        : "text-muted-foreground hover:text-foreground"
+                    )}
+                  >
+                    <Columns2 className="size-3" />
+                    <span>Split</span>
+                  </button>
+                </Tooltip>
+              </div>
+              {isOverlaySurface ? (
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label="Close diff review"
+                  onClick={() => onExpandedChange(false)}
                 >
-                  <Columns2 className="size-3" />
-                  <span>Split</span>
-                </button>
-              </Tooltip>
-            </div>
+                  <X className="size-3.5" />
+                </Button>
+              ) : null}
+            </>
           )}
         </div>
       </div>
@@ -319,6 +393,18 @@ export function ProposalDiffReview({
               </div>
 
               <div className="flex shrink-0 items-center gap-1.5">
+                <Tooltip content="Ask chat to revise this edit" side="top">
+                  <Button
+                    variant="ghost"
+                    size="xs"
+                    disabled={isAnyProcessing}
+                    onClick={() => onReviseProposal(activeProposal, targetLabel)}
+                  >
+                    <MessageSquare className="size-3" />
+                    <span>Revise in chat</span>
+                  </Button>
+                </Tooltip>
+
                 <Tooltip content="Apply edit and save a history snapshot" side="top">
                   <Button
                     variant="default"
@@ -342,18 +428,6 @@ export function ProposalDiffReview({
                   >
                     <X className="size-3" />
                     <span>Reject</span>
-                  </Button>
-                </Tooltip>
-
-                <Tooltip content="Ask chat to revise this edit" side="top">
-                  <Button
-                    variant="ghost"
-                    size="xs"
-                    disabled={isAnyProcessing}
-                    onClick={() => onReviseProposal(activeProposal, targetLabel)}
-                  >
-                    <MessageSquare className="size-3" />
-                    <span>Revise in chat</span>
                   </Button>
                 </Tooltip>
               </div>

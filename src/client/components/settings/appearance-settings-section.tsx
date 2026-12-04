@@ -7,7 +7,7 @@ import type {
   ProseWidth,
   StudioSettings,
   StudioSettingsPatch,
-  UiDensity,
+  UiFontFamily,
   UiScale,
 } from "@shared/domain-types"
 import {
@@ -19,6 +19,7 @@ import {
   normalizeUiScale,
   resolveContentFontSizePreset,
   stepUiScale,
+  UI_FONT_CSS,
   UI_SCALE_STEPS,
 } from "@shared/settings-schema"
 import { ToggleSwitch } from "@/components/settings/settings-primitives"
@@ -29,6 +30,17 @@ import { DARK_THEMES, LIGHT_THEMES, THEME_DEFINITIONS } from "@/lib/themes"
 import { cn } from "@/lib/utils"
 
 const SCALE_SLIDER_DEBOUNCE_MS = 180
+
+const UI_FONT_OPTIONS: ReadonlyArray<{
+  id: UiFontFamily
+  label: string
+  sample: string
+  caption: string
+}> = [
+  { id: "inter", label: "Inter", sample: "Aa", caption: "Bundled sans" },
+  { id: "system", label: "System UI", sample: "Aa", caption: "OS default" },
+  { id: "mono", label: "Monospace", sample: "Aa", caption: "Uses mono font" },
+]
 
 const MARKDOWN_FONT_OPTIONS: ReadonlyArray<{
   id: EditorFontFamily
@@ -64,16 +76,9 @@ const CONTENT_SIZE_OPTIONS: ReadonlyArray<{
   { id: "large", label: "Large", detail: "18px · 16px mono", fontSize: EDITOR_FONT_SIZE_PRESETS.large },
 ]
 
-const PROSE_WIDTH_OPTIONS: ReadonlyArray<{ id: ProseWidth; label: string; detail: string }> = [
-  { id: "narrow", label: "Narrow", detail: "64ch" },
-  { id: "comfortable", label: "Comfortable", detail: "72ch" },
-  { id: "wide", label: "Wide", detail: "88ch" },
-  { id: "full", label: "Full", detail: "100%" },
-]
-
-const DENSITY_OPTIONS: ReadonlyArray<{ id: UiDensity; label: string; detail: string }> = [
-  { id: "comfortable", label: "Comfortable", detail: "Standard spacing" },
-  { id: "compact", label: "Compact", detail: "Tighter spacing" },
+const EDITOR_WIDTH_OPTIONS: ReadonlyArray<{ id: ProseWidth; label: string; detail: string }> = [
+  { id: "comfortable", label: "Comfortable", detail: "Centered reading column (72ch)" },
+  { id: "full", label: "Full", detail: "Edge-to-edge (100%)" },
 ]
 
 function ThemeCard({ theme, selected, onSelect }: { theme: ThemeDefinition; selected: boolean; onSelect: () => void }) {
@@ -260,104 +265,7 @@ export function AppearanceSettingsSection({ settings, onUpdateSettings }: Appear
   return (
     <div className="space-y-6">
       <section className="space-y-3">
-        <div className="flex items-center justify-between gap-2">
-          <div>
-            <h3 className="text-sm font-semibold text-foreground">Color Theme</h3>
-            <p className="text-xs text-foreground-subtle/75">Click a theme to apply.</p>
-          </div>
-          <Badge variant="muted" className="shrink-0 font-mono text-xs">
-            {filteredThemes.length === THEME_DEFINITIONS.length
-              ? `${THEME_DEFINITIONS.length} themes`
-              : `${filteredThemes.length} / ${THEME_DEFINITIONS.length}`}
-          </Badge>
-        </div>
-
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div
-            role="tablist"
-            aria-label="Filter themes by appearance mode"
-            className="inline-flex items-center gap-0.5 rounded-md border border-border bg-panel p-0.5"
-          >
-            {(
-              [
-                { id: "all", label: "All", count: THEME_DEFINITIONS.length },
-                { id: "dark", label: "Dark", count: DARK_THEMES.length },
-                { id: "light", label: "Light", count: LIGHT_THEMES.length },
-              ] as const
-            ).map(tab => {
-              const active = themeModeFilter === tab.id
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={active}
-                  onClick={() => setThemeModeFilter(tab.id)}
-                  className={cn(
-                    "inline-flex items-center gap-1 rounded-xs px-2 py-1 text-xs font-medium transition-colors outline-none focus-visible:ring-1 focus-visible:ring-ring",
-                    active ? "bg-surface text-foreground shadow-2xs" : "text-muted-foreground hover:text-foreground"
-                  )}
-                >
-                  <span>{tab.label}</span>
-                  <span className="font-mono text-xs opacity-70">{tab.count}</span>
-                </button>
-              )
-            })}
-          </div>
-
-          <div className="relative min-w-44 flex-1 sm:max-w-60">
-            <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
-            <input
-              type="text"
-              value={themeSearch}
-              onChange={event => setThemeSearch(event.target.value)}
-              placeholder="Search themes..."
-              aria-label="Search color themes"
-              className="h-7 w-full rounded-md border border-border bg-panel/70 pr-7 pl-7.5 text-sm text-foreground placeholder:text-foreground-subtle/50 focus:border-accent-warm/70 focus:outline-none focus:ring-1 focus:ring-ring"
-            />
-            {themeSearch ? (
-              <button
-                type="button"
-                aria-label="Clear theme search"
-                onClick={() => setThemeSearch("")}
-                className="absolute top-1/2 right-1.5 -translate-y-1/2 rounded p-0.5 text-muted-foreground hover:text-foreground"
-              >
-                <X className="size-3" />
-              </button>
-            ) : null}
-          </div>
-        </div>
-
-        {filteredThemes.length > 0 ? (
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-            {filteredThemes.map(themeDef => (
-              <ThemeCard
-                key={themeDef.id}
-                theme={themeDef}
-                selected={settings.theme === themeDef.id}
-                onSelect={() => void onUpdateSettings({ theme: themeDef.id })}
-              />
-            ))}
-          </div>
-        ) : (
-          <div className="flex flex-col items-center justify-center gap-2 rounded-lg border border-dashed border-border bg-panel/30 py-8 text-center">
-            <p className="text-sm text-foreground-subtle/70">No themes match &ldquo;{themeSearch}&rdquo;.</p>
-            <Button
-              variant="outline"
-              size="xs"
-              onClick={() => {
-                setThemeModeFilter("all")
-                setThemeSearch("")
-              }}
-            >
-              Reset filters
-            </Button>
-          </div>
-        )}
-      </section>
-
-      <section className="space-y-3 border-t border-border/80 pt-5">
-        <h3 className="text-sm font-semibold text-foreground">Interface Scale & Density</h3>
+        <h3 className="text-sm font-semibold text-foreground">Interface Scale & UI Font</h3>
 
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-border bg-panel/45 px-3.5 py-2.5">
           <div>
@@ -417,23 +325,39 @@ export function AppearanceSettingsSection({ settings, onUpdateSettings }: Appear
         </div>
 
         <div className="space-y-1.5">
-          <div className="text-sm font-medium text-foreground">UI Density</div>
-          <div className="grid grid-cols-2 gap-1.5 rounded-md border border-border bg-panel p-1">
-            {DENSITY_OPTIONS.map(option => {
-              const selected = settings.editor.uiDensity === option.id
+          <div>
+            <div className="text-sm font-medium text-foreground">UI Font</div>
+            <p className="text-xs text-foreground-subtle/75">Font for menus, buttons, panels, and chat messages.</p>
+          </div>
+          <div className="grid grid-cols-3 gap-2">
+            {UI_FONT_OPTIONS.map(font => {
+              const selected = settings.editor.uiFontFamily === font.id
               return (
                 <button
-                  key={option.id}
+                  key={font.id}
                   type="button"
                   aria-pressed={selected}
-                  onClick={() => void onUpdateSettings({ editor: { uiDensity: option.id } })}
+                  onClick={() => void onUpdateSettings({ editor: { uiFontFamily: font.id } })}
                   className={cn(
-                    "flex flex-col items-start rounded-sm px-3 py-1.5 text-left transition-colors",
-                    selected ? "bg-surface text-foreground shadow-2xs" : "text-muted-foreground hover:text-foreground"
+                    "flex flex-col items-start gap-1 rounded-md border px-3 py-2.5 text-left transition-colors outline-none focus-visible:ring-1 focus-visible:ring-ring",
+                    selected
+                      ? "border-accent-warm bg-accent-warm-soft/60 text-foreground"
+                      : "border-border bg-panel/45 text-muted-foreground hover:border-border-strong hover:text-foreground"
                   )}
                 >
-                  <span className="text-sm font-medium">{option.label}</span>
-                  <span className="text-xs text-muted-foreground">{option.detail}</span>
+                  <span
+                    className="text-xl leading-none text-foreground"
+                    style={{
+                      fontFamily:
+                        font.id === "mono"
+                          ? EDITOR_MONO_FONT_CSS[settings.editor.monoFontFamily]
+                          : UI_FONT_CSS[font.id],
+                    }}
+                  >
+                    {font.sample}
+                  </span>
+                  <span className="mt-1 text-sm font-medium text-foreground">{font.label}</span>
+                  <span className="font-mono text-xs text-muted-foreground">{font.caption}</span>
                 </button>
               )
             })}
@@ -545,9 +469,12 @@ export function AppearanceSettingsSection({ settings, onUpdateSettings }: Appear
         </div>
 
         <div className="space-y-1.5">
-          <div className="text-sm font-medium text-foreground">Prose Column Width</div>
-          <div className="grid grid-cols-4 gap-1.5 rounded-md border border-border bg-panel p-1">
-            {PROSE_WIDTH_OPTIONS.map(option => {
+          <div>
+            <div className="text-sm font-medium text-foreground">Editor Width</div>
+            <p className="text-xs text-foreground-subtle/75">Maximum line width for the Draft editor.</p>
+          </div>
+          <div className="grid grid-cols-2 gap-1.5 rounded-md border border-border bg-panel p-1">
+            {EDITOR_WIDTH_OPTIONS.map(option => {
               const selected = settings.editor.proseWidth === option.id
               return (
                 <button
@@ -556,12 +483,12 @@ export function AppearanceSettingsSection({ settings, onUpdateSettings }: Appear
                   aria-pressed={selected}
                   onClick={() => void onUpdateSettings({ editor: { proseWidth: option.id } })}
                   className={cn(
-                    "flex flex-col items-center rounded-sm px-2 py-1.5 text-center transition-colors",
+                    "flex flex-col items-start rounded-sm px-3 py-1.5 text-left transition-colors",
                     selected ? "bg-surface text-foreground shadow-2xs" : "text-muted-foreground hover:text-foreground"
                   )}
                 >
                   <span className="text-sm font-medium">{option.label}</span>
-                  <span className="font-mono text-xs text-muted-foreground">{option.detail}</span>
+                  <span className="text-xs text-muted-foreground">{option.detail}</span>
                 </button>
               )
             })}
@@ -574,6 +501,103 @@ export function AppearanceSettingsSection({ settings, onUpdateSettings }: Appear
           label="Show Source Mode Line Numbers"
           description="Show line numbers in Source mode."
         />
+      </section>
+
+      <section className="space-y-3 border-t border-border/80 pt-5">
+        <div className="flex items-center justify-between gap-2">
+          <div>
+            <h3 className="text-sm font-semibold text-foreground">Color Theme</h3>
+            <p className="text-xs text-foreground-subtle/75">Click a theme to apply.</p>
+          </div>
+          <Badge variant="muted" className="shrink-0 font-mono text-xs">
+            {filteredThemes.length === THEME_DEFINITIONS.length
+              ? `${THEME_DEFINITIONS.length} themes`
+              : `${filteredThemes.length} / ${THEME_DEFINITIONS.length}`}
+          </Badge>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div
+            role="tablist"
+            aria-label="Filter themes by appearance mode"
+            className="inline-flex items-center gap-0.5 rounded-md border border-border bg-panel p-0.5"
+          >
+            {(
+              [
+                { id: "all", label: "All", count: THEME_DEFINITIONS.length },
+                { id: "dark", label: "Dark", count: DARK_THEMES.length },
+                { id: "light", label: "Light", count: LIGHT_THEMES.length },
+              ] as const
+            ).map(tab => {
+              const active = themeModeFilter === tab.id
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => setThemeModeFilter(tab.id)}
+                  className={cn(
+                    "inline-flex items-center gap-1 rounded-xs px-2 py-1 text-xs font-medium transition-colors outline-none focus-visible:ring-1 focus-visible:ring-ring",
+                    active ? "bg-surface text-foreground shadow-2xs" : "text-muted-foreground hover:text-foreground"
+                  )}
+                >
+                  <span>{tab.label}</span>
+                  <span className="font-mono text-xs opacity-70">{tab.count}</span>
+                </button>
+              )
+            })}
+          </div>
+
+          <div className="relative min-w-44 flex-1 sm:max-w-60">
+            <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
+            <input
+              type="text"
+              value={themeSearch}
+              onChange={event => setThemeSearch(event.target.value)}
+              placeholder="Search themes..."
+              aria-label="Search color themes"
+              className="h-7 w-full rounded-md border border-border bg-panel/70 pr-7 pl-7.5 text-sm text-foreground placeholder:text-foreground-subtle/50 focus:border-accent-warm/70 focus:outline-none focus:ring-1 focus:ring-ring"
+            />
+            {themeSearch ? (
+              <button
+                type="button"
+                aria-label="Clear theme search"
+                onClick={() => setThemeSearch("")}
+                className="absolute top-1/2 right-1.5 -translate-y-1/2 rounded p-0.5 text-muted-foreground hover:text-foreground"
+              >
+                <X className="size-3" />
+              </button>
+            ) : null}
+          </div>
+        </div>
+
+        {filteredThemes.length > 0 ? (
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            {filteredThemes.map(themeDef => (
+              <ThemeCard
+                key={themeDef.id}
+                theme={themeDef}
+                selected={settings.theme === themeDef.id}
+                onSelect={() => void onUpdateSettings({ theme: themeDef.id })}
+              />
+            ))}
+          </div>
+        ) : (
+          <div className="flex flex-col items-center justify-center gap-2 rounded-lg border border-dashed border-border bg-panel/30 py-8 text-center">
+            <p className="text-sm text-foreground-subtle/70">No themes match &ldquo;{themeSearch}&rdquo;.</p>
+            <Button
+              variant="outline"
+              size="xs"
+              onClick={() => {
+                setThemeModeFilter("all")
+                setThemeSearch("")
+              }}
+            >
+              Reset filters
+            </Button>
+          </div>
+        )}
       </section>
     </div>
   )

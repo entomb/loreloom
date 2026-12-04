@@ -2,6 +2,7 @@ import type {
   AutosaveDelayMs,
   DefaultCenterView,
   DefaultDiffLayout,
+  DiffReviewDisplay,
   StudioSettings,
   StudioSettingsPatch,
 } from "@shared/domain-types"
@@ -23,6 +24,12 @@ const DEFAULT_VIEW_OPTIONS: ReadonlyArray<{ id: DefaultCenterView; label: string
 const DIFF_LAYOUT_OPTIONS: ReadonlyArray<{ id: DefaultDiffLayout; label: string }> = [
   { id: "unified", label: "Unified" },
   { id: "split", label: "Split" },
+]
+
+const DIFF_DISPLAY_OPTIONS: ReadonlyArray<{ id: DiffReviewDisplay; label: string }> = [
+  { id: "drawer", label: "Side Drawer" },
+  { id: "bottom", label: "Bottom" },
+  { id: "modal", label: "Modal" },
 ]
 
 export interface EditorSettingsSectionProps {
@@ -101,6 +108,34 @@ export function EditorSettingsSection({ settings, onUpdateSettings }: EditorSett
                   type="button"
                   aria-pressed={selected}
                   onClick={() => void onUpdateSettings({ editor: { defaultView: option.id } })}
+                  className={cn(
+                    "rounded-sm px-2.5 py-1 text-sm font-medium transition-colors",
+                    selected ? "bg-surface text-foreground shadow-2xs" : "text-muted-foreground hover:text-foreground"
+                  )}
+                >
+                  {option.label}
+                </button>
+              )
+            })}
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-border bg-panel/45 px-3.5 py-2.5">
+          <div>
+            <div className="text-sm font-medium text-foreground">Diff Review Display</div>
+            <p className="text-xs text-foreground-subtle/75">
+              Where pending AI edit diffs open when expanded from the review bar.
+            </p>
+          </div>
+          <div className="flex items-center gap-1 rounded-md border border-border bg-panel p-0.5">
+            {DIFF_DISPLAY_OPTIONS.map(option => {
+              const selected = settings.editor.diffReviewDisplay === option.id
+              return (
+                <button
+                  key={option.id}
+                  type="button"
+                  aria-pressed={selected}
+                  onClick={() => void onUpdateSettings({ editor: { diffReviewDisplay: option.id } })}
                   className={cn(
                     "rounded-sm px-2.5 py-1 text-sm font-medium transition-colors",
                     selected ? "bg-surface text-foreground shadow-2xs" : "text-muted-foreground hover:text-foreground"

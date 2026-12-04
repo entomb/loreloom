@@ -13,9 +13,10 @@ import {
   RefreshCw,
   Share,
 } from "lucide-react"
+import { Dialog as BaseDialog } from "@base-ui/react/dialog"
 import { Group, Panel, Separator, useGroupRef } from "react-resizable-panels"
 import type { Layout, LayoutChangedMeta } from "react-resizable-panels"
-import type { SectionGutterItem } from "@shared/domain-types"
+import type { DiffReviewDisplay, EditProposal, SectionGutterItem } from "@shared/domain-types"
 import { BlueprintTree } from "@/components/blueprint-tree"
 import { DraftEditor } from "@/components/draft-editor"
 import type { DraftJumpTarget } from "@/components/draft-editor"
@@ -24,6 +25,7 @@ import { ErrorBoundary } from "@/components/error-boundary"
 import { ProposalDiffReview } from "@/components/proposal-diff-review"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog"
 import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from "@/components/ui/menu"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Tooltip } from "@/components/ui/tooltip"
@@ -180,7 +182,7 @@ export function WorkspacePane({
     smoothTransitions,
   } = useArticleProposals()
 
-  const { autosaveEnabled, autosaveDelayMs, showSourceLineNumbers, defaultDiffLayout } =
+  const { autosaveEnabled, autosaveDelayMs, showSourceLineNumbers, defaultDiffLayout, diffReviewDisplay } =
     settingsController.settings.editor
 
   const api = useLoreloomApi()
@@ -213,7 +215,8 @@ export function WorkspacePane({
   const workspacePath = workspace?.path ?? null
   const activeFilePath = activeFile?.path ?? null
   const hasPendingProposals = Boolean(activeFile && pendingProposals.length > 0)
-  const showExpandedDiffPanel = hasPendingProposals && diffReviewOpen
+  const showExpandedDiffPanel = hasPendingProposals && diffReviewOpen && diffReviewDisplay === "bottom"
+  const showOverlayDiffDialog = hasPendingProposals && diffReviewOpen && diffReviewDisplay !== "bottom"
   const showBlueprint = activeTab !== "draft"
   const showDraft = activeTab !== "blueprint"
 
@@ -481,20 +484,39 @@ export function WorkspacePane({
     )
   }
 
-  const renderDiffReview = () => (
+  const handleReviseProposal = useCallback(
+    (proposal: EditProposal, targetLabel: string): void => {
+      if (diffReviewDisplay !== "bottom") {
+        setDiffReviewOpen(false)
+      }
+      reviseProposal(proposal, targetLabel)
+    },
+    [diffReviewDisplay, reviseProposal, setDiffReviewOpen]
+  )
+
+  const handleChangeDiffDisplay = useCallback(
+    (nextDisplay: DiffReviewDisplay): void => {
+      void settingsController.updateSettings({ editor: { diffReviewDisplay: nextDisplay } })
+    },
+    [settingsController]
+  )
+
+  const renderDiffReview = (expanded: boolean, surface: DiffReviewDisplay = diffReviewDisplay) => (
     <ProposalDiffReview
       proposals={pendingProposals}
       article={article}
       selectedProposalId={selectedProposalId}
-      expanded={diffReviewOpen}
+      expanded={expanded}
+      surface={surface}
       defaultLayout={defaultDiffLayout}
       processingProposalId={processingProposalId}
       error={proposalError}
       onExpandedChange={setDiffReviewOpen}
+      onChangeDisplayMode={handleChangeDiffDisplay}
       onSelectProposal={setSelectedProposalId}
       onAcceptProposal={acceptProposal}
       onRejectProposal={rejectProposal}
-      onReviseProposal={reviseProposal}
+      onReviseProposal={handleReviseProposal}
       onClearError={clearProposalError}
     />
   )
@@ -696,13 +718,49 @@ export function WorkspacePane({
                 minSize={`${MIN_DIFF_REVIEW_PERCENT}%`}
                 maxSize={`${MAX_DIFF_REVIEW_PERCENT}%`}
               >
-                <div className="flex h-full min-h-0 flex-col overflow-hidden">{renderDiffReview()}</div>
+                <div className="flex h-full min-h-0 flex-col overflow-hidden">{renderDiffReview(true, "bottom")}</div>
               </Panel>
             ) : null}
           </Group>
-          {hasPendingProposals && !diffReviewOpen ? renderDiffReview() : null}
+          {hasPendingProposals && !showExpandedDiffPanel ? renderDiffReview(false, "bottom") : null}
         </div>
       </Tabs>
+
+      {/* Modal Diff Review Overlay */}
+      {diffReviewDisplay === "modal" ? (
+        <Dialog open={showOverlayDiffDialog} onOpenChange={setDiffReviewOpen}>
+          <DialogContent
+            viewportClassName="items-center pt-4"
+            className="flex h-[84vh] max-h-[820px] max-w-5xl flex-col p-0"
+            aria-label="Pending AI diff review"
+          >
+            <DialogTitle className="sr-only">Pending AI Diff Review</DialogTitle>
+            <DialogDescription className="sr-only">
+              Review, accept, reject, or revise pending AI edit proposals for this article.
+            </DialogDescription>
+            {showOverlayDiffDialog ? renderDiffReview(true, "modal") : null}
+          </DialogContent>
+        </Dialog>
+      ) : null}
+
+      {/* Right Side Drawer Diff Review Overlay (mirrors HistoryDrawer) */}
+      {diffReviewDisplay === "drawer" ? (
+        <BaseDialog.Root open={showOverlayDiffDialog} onOpenChange={setDiffReviewOpen}>
+          <BaseDialog.Portal>
+            <BaseDialog.Backdrop className="fixed inset-0 z-40 bg-black/45 backdrop-blur-[1px] transition-opacity duration-150 data-[starting-style]:opacity-0 data-[ending-style]:opacity-0" />
+            <BaseDialog.Popup
+              aria-label="Pending AI diff review"
+              className="fixed inset-y-0 right-0 z-50 flex w-[min(92vw,58rem)] flex-col border-l border-border bg-surface text-foreground shadow-2xl outline-none transition-transform duration-200 data-[starting-style]:translate-x-full data-[ending-style]:translate-x-full"
+            >
+              <BaseDialog.Title className="sr-only">Pending AI Diff Review</BaseDialog.Title>
+              <BaseDialog.Description className="sr-only">
+                Review, accept, reject, or revise pending AI edit proposals for this article.
+              </BaseDialog.Description>
+              {showOverlayDiffDialog ? renderDiffReview(true, "drawer") : null}
+            </BaseDialog.Popup>
+          </BaseDialog.Portal>
+        </BaseDialog.Root>
+      ) : null}
     </main>
   )
 }

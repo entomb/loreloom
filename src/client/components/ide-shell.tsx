@@ -375,7 +375,7 @@ export function IdeShell() {
     void resetStudioZoom()
   }, [resetStudioZoom])
 
-  const handleResetSettings = useCallback(() => resetStudioSettings("all"), [resetStudioSettings])
+  const handleResetSettings = useCallback(() => resetStudioSettings(), [resetStudioSettings])
 
   const openCommandPalette = useCallback((mode: PaletteMode): void => {
     setPaletteMode(mode)
@@ -1251,9 +1251,6 @@ export function IdeShell() {
           settings={settings}
           isSaving={settingsController.isSaving}
           error={settingsController.error}
-          globalSettingsPath={settingsController.globalSettingsPath}
-          workspaceSettingsPath={settingsController.workspaceSettingsPath}
-          hasWorkspaceOverrides={settingsController.hasWorkspaceOverrides}
           agentStatus={agentStatus}
           isLoadingAgentStatus={isLoadingStatus}
           isReconnectingAgent={isReconnecting}

@@ -17,6 +17,7 @@ import { EditorTabs } from "@/components/editor-tabs"
 import { HistoryDrawer } from "@/components/history-drawer"
 import { AiSettingsSection } from "@/components/settings/ai-settings-section"
 import { AppearanceSettingsSection } from "@/components/settings/appearance-settings-section"
+import { EditorSettingsSection } from "@/components/settings/editor-settings-section"
 import { UpdatesSettingsSection } from "@/components/updates-settings-section"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { WorkspacePane } from "@/components/workspace-pane"
@@ -629,12 +630,83 @@ describe("Task 22 render isolation, performance, and accessibility", () => {
 
     expect(onUpdateSettings).toHaveBeenCalledExactlyOnceWith({ editor: { uiScale: 133 } })
 
-    // Inner content typography: choose System Mono and Large shared content size.
+    // UI font, monospace font, shared Small/Medium/Large content size, and simplified Editor Width.
+    fireEvent.click(getByRole("button", { name: /System UI/ }))
+    expect(onUpdateSettings).toHaveBeenLastCalledWith({ editor: { uiFontFamily: "system" } })
+
     fireEvent.click(getByRole("button", { name: /System Mono/ }))
     expect(onUpdateSettings).toHaveBeenLastCalledWith({ editor: { monoFontFamily: "system" } })
 
     fireEvent.click(getByRole("button", { name: /Large/ }))
     expect(onUpdateSettings).toHaveBeenLastCalledWith({ editor: { fontSize: 18 } })
+
+    fireEvent.click(getByRole("button", { name: /Full/ }))
+    expect(onUpdateSettings).toHaveBeenLastCalledWith({ editor: { proseWidth: "full" } })
+  })
+
+  it("lets writers configure Diff Review Display (Bottom / Modal / Side Drawer) and renders modal/drawer overlays from WorkspacePane", () => {
+    const onUpdateSettings = vi.fn<(patch: StudioSettingsPatch) => Promise<null>>(async () => null)
+    const { getByRole, unmount } = render(
+      <EditorSettingsSection settings={makeTestStudioSettings()} onUpdateSettings={onUpdateSettings} />
+    )
+
+    fireEvent.click(getByRole("button", { name: "Modal" }))
+    expect(onUpdateSettings).toHaveBeenLastCalledWith({ editor: { diffReviewDisplay: "modal" } })
+
+    fireEvent.click(getByRole("button", { name: "Side Drawer" }))
+    expect(onUpdateSettings).toHaveBeenLastCalledWith({ editor: { diffReviewDisplay: "drawer" } })
+    unmount()
+
+    const file: WorkspaceFileResponse = {
+      path: "posts/guide.md",
+      content: "## Opening\n\nOld text.",
+      mtimeMs: 1_700_000_000_000,
+      hash: "h_diff",
+    }
+    const proposal = makePendingProposalFixture(file.path)
+    const setDiffReviewOpen = vi.fn<(open: boolean) => void>()
+    const updateWorkspaceSettings = vi.fn<(patch: StudioSettingsPatch) => Promise<null>>(async () => null)
+    const settingsCtx = makeTestStudioSettingsContext({
+      editor: { ...makeTestStudioSettings().editor, diffReviewDisplay: "modal" },
+    })
+    settingsCtx.settingsController.updateSettings = updateWorkspaceSettings
+
+    const { getByRole: getWorkspaceRole } = render(
+      <TooltipProvider>
+        <StudioTestProviders
+          workspaceValue={makeTestWorkspaceContext({
+            activeFilePath: file.path,
+            activeFile: file,
+            openTabs: [file.path],
+          })}
+          settingsValue={settingsCtx}
+          blueprintValue={makeTestBlueprintContext({ article: makeArticleFixture(file.path) })}
+          proposalsValue={makeTestProposalsContext({
+            proposals: [proposal],
+            pendingProposals: [proposal],
+            selectedProposalId: proposal.id,
+            diffReviewOpen: true,
+            setDiffReviewOpen,
+          })}
+        >
+          <WorkspacePane
+            activeTab="draft"
+            onTabChange={noop}
+            onSelectTab={noop}
+            onCloseTab={noop}
+            onCloseOtherTabs={noop}
+            onCloseAllTabs={noop}
+          />
+        </StudioTestProviders>
+      </TooltipProvider>
+    )
+
+    // Modal diff dialog renders expanded proposal with display-mode cycle button and close control.
+    expect(getWorkspaceRole("dialog", { name: /Pending AI diff review/i })).not.toBeNull()
+    fireEvent.click(getWorkspaceRole("button", { name: "Switch diff display to Bottom panel" }))
+    expect(updateWorkspaceSettings).toHaveBeenCalledExactlyOnceWith({ editor: { diffReviewDisplay: "bottom" } })
+    fireEvent.click(getWorkspaceRole("button", { name: "Close diff review" }))
+    expect(setDiffReviewOpen).toHaveBeenCalledWith(false)
   })
 
   it("preserves models.dev opt-in toggle in AiSettingsSection and opt-in copy in UpdatesSettingsSection", () => {
