@@ -1,5 +1,9 @@
 import type { ChildProcess, spawn as nodeSpawn } from "node:child_process"
+import { spawnSync } from "node:child_process"
 import { EventEmitter } from "node:events"
+import fs from "node:fs/promises"
+import os from "node:os"
+import path from "node:path"
 import { PassThrough } from "node:stream"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import type { RunningServer } from "../server/index.js"
@@ -22,10 +26,28 @@ vi.mock(import("node:child_process"), async importOriginal => {
 })
 
 import type { BackendLifecycleEvent } from "./backend-manager.js"
-import { BackendManager, CHILD_SHUTDOWN_GRACE_MS } from "./backend-manager.js"
+import { BackendManager, CHILD_SHUTDOWN_GRACE_MS, buildWslBootstrapScript } from "./backend-manager.js"
 
 function encodeUtf16LeWithBom(text: string): Buffer {
   return Buffer.concat([Buffer.from([255, 254]), Buffer.from(text, "utf16le")])
+}
+
+async function writeStubNode(binPath: string, version: string): Promise<void> {
+  await fs.mkdir(path.dirname(binPath), { recursive: true })
+  await fs.writeFile(
+    binPath,
+    [
+      "#!/bin/sh",
+      'if [ "$1" = "-v" ]; then',
+      `  echo "${version}"`,
+      "  exit 0",
+      "fi",
+      `echo "LAUNCHED=${binPath}"`,
+      'echo "PATH_VALUE=$PATH"',
+      'echo "ARGS=$*"',
+    ].join("\n"),
+    { mode: 0o755 }
+  )
 }
 
 class ControllableFakeChild extends EventEmitter {
@@ -504,4 +526,82 @@ describe("Electron BackendManager lifecycle, hardening, timeouts, escalation, an
 
     await manager.close()
   })
+
+  it.skipIf(process.platform === "win32")(
+    "probes nvm, XDG nvm, fnm, and mise binaries directly in bash without relying on nvm.sh default aliases or PATH",
+    async () => {
+      const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), "loreloom-wsl-bootstrap-"))
+      const entryPath = "/mnt/c/Program Files/Loreloom/app.asar.unpacked/dist/server/index.js"
+      const script = buildWslBootstrapScript(entryPath)
+      // Single-line script avoids Windows CreateProcess newline quoting hazards when passed to wsl.exe.
+      expect(script).not.toContain("\n")
+
+      try {
+        // 1. Classic ~/.nvm install without nvm.sh or default alias, plus older v18 on PATH.
+        const homeNvm = path.join(tempRoot, "home-nvm")
+        const oldPathBinDir = path.join(tempRoot, "old-path-bin")
+        const oldNode = path.join(oldPathBinDir, "node")
+        const nvmNode = path.join(homeNvm, ".nvm", "versions", "node", "v99.2.0", "bin", "node")
+        await writeStubNode(oldNode, "v18.19.1")
+        await writeStubNode(nvmNode, "v99.2.0")
+
+        const nvmRun = spawnSync("bash", ["-c", script], {
+          encoding: "utf8",
+          env: {
+            HOME: homeNvm,
+            PATH: `${oldPathBinDir}:/usr/bin:/bin`,
+          },
+        })
+        expect(nvmRun.status).toBe(0)
+        expect(nvmRun.stdout).toContain(`LAUNCHED=${nvmNode}`)
+        expect(nvmRun.stdout).toContain(`PATH_VALUE=${path.dirname(nvmNode)}:`)
+        expect(nvmRun.stdout).toContain(`ARGS=${entryPath} --port 0 --mode production --exit-on-stdin-eof`)
+
+        // 2. XDG ~/.config/nvm install when NVM_DIR is unset and PATH has no node at all.
+        const homeXdg = path.join(tempRoot, "home-xdg")
+        const xdgNvmNode = path.join(homeXdg, ".config", "nvm", "versions", "node", "v99.3.1", "bin", "node")
+        await writeStubNode(xdgNvmNode, "v99.3.1")
+
+        const xdgRun = spawnSync("bash", ["-c", script], {
+          encoding: "utf8",
+          env: {
+            HOME: homeXdg,
+            PATH: "/bin",
+          },
+        })
+        expect(xdgRun.status).toBe(0)
+        expect(xdgRun.stdout).toContain(`LAUNCHED=${xdgNvmNode}`)
+        expect(xdgRun.stdout).toContain(`PATH_VALUE=${path.dirname(xdgNvmNode)}:`)
+
+        // 3. fnm + mise: selects the highest version across managers.
+        const homeMulti = path.join(tempRoot, "home-multi")
+        const fnmNode = path.join(
+          homeMulti,
+          ".local",
+          "share",
+          "fnm",
+          "node-versions",
+          "v99.4.0",
+          "installation",
+          "bin",
+          "node"
+        )
+        const miseNode = path.join(homeMulti, ".local", "share", "mise", "installs", "node", "99.5.2", "bin", "node")
+        await writeStubNode(fnmNode, "v99.4.0")
+        await writeStubNode(miseNode, "v99.5.2")
+
+        const multiRun = spawnSync("bash", ["-c", script], {
+          encoding: "utf8",
+          env: {
+            HOME: homeMulti,
+            PATH: "/bin",
+          },
+        })
+        expect(multiRun.status).toBe(0)
+        expect(multiRun.stdout).toContain(`LAUNCHED=${miseNode}`)
+      } finally {
+        await fs.rm(tempRoot, { recursive: true, force: true })
+      }
+    }
+  )
 })

@@ -178,22 +178,85 @@ function terminateChildProcess(child: ChildProcess, platform: NodeJS.Platform, s
   })
 }
 
-function buildWslBootstrapScript(wslServerEntry: string): string {
+/**
+ * Builds the single-line Bash bootstrap script run inside `wsl.exe -d <distro> -- bash -lc ...`.
+ * Checks `PATH` first and then directly scans common Linux Node.js version managers (nvm, XDG nvm,
+ * fnm, volta, mise, asdf, nodenv, n, Linuxbrew) so non-interactive shells, zsh/fish setups, unset
+ * nvm default aliases, or an older `/usr/bin/node` do not block launching Loreloom when Node 22+
+ * is installed. Also ignores Windows DrvFs `/mnt/<drive>/...` shims and prepends the chosen Node
+ * binary's directory to `PATH` so global npm CLIs (such as `opencode`) in that toolchain resolve.
+ */
+/* oxlint-disable no-template-curly-in-string -- Bash parameter expansions (${var}) are intentional here. */
+export function buildWslBootstrapScript(wslServerEntry: string): string {
   const quotedEntry = quotePosixShellArg(wslServerEntry)
-  /*
-   * Non-interactive `bash -lc` may not source `~/.bashrc` where nvm/fnm/volta live.
-   * Probe common user Node managers before verifying Node >= 22 and launching Loreloom.
-   */
+  const checkNodeFn = [
+    "loreloom_check_node() {",
+    'local cand="$1";',
+    '[ -n "$cand" ] || return 0;',
+    'case "$cand" in /mnt/[a-zA-Z]/*) return 0 ;; esac;',
+    'case ":$loreloom_seen:" in *":$cand:"*) return 0 ;; esac;',
+    'loreloom_seen="$loreloom_seen:$cand";',
+    '[ -x "$cand" ] && [ ! -d "$cand" ] || return 0;',
+    "local ver;",
+    'ver=$("$cand" -v 2>/dev/null) || return 0;',
+    "ver=${ver%%[$'\\r\\n']*};",
+    'local clean="${ver#v}";',
+    'local maj="${clean%%.*}";',
+    'case "$maj" in ""|*[!0-9]*) return 0 ;; esac;',
+    'local rest="";',
+    'if [ "$clean" != "${clean#*.}" ]; then rest="${clean#*.}"; fi;',
+    'local min="${rest%%.*}";',
+    'local pat="";',
+    'if [ "$rest" != "${rest#*.}" ]; then pat="${rest#*.}"; fi;',
+    'pat="${pat%%[^0-9]*}";',
+    'case "$min" in ""|*[!0-9]*) min=0 ;; esac;',
+    'case "$pat" in ""|*[!0-9]*) pat=0 ;; esac;',
+    "local score=$((maj * 1000000 + min * 1000 + pat));",
+    'if [ "$score" -gt "$loreloom_best_score" ]; then loreloom_best_score=$score; loreloom_best_maj=$maj; loreloom_best_ver="$ver"; loreloom_best_bin="$cand"; fi;',
+    "}",
+  ].join(" ")
+
+  const candidateGlobs = [
+    '"$HOME"/.nvm/versions/node/*/bin/node',
+    '"${XDG_CONFIG_HOME:-$HOME/.config}"/nvm/versions/node/*/bin/node',
+    '"$HOME"/.config/nvm/versions/node/*/bin/node',
+    '"$HOME"/.fnm/node-versions/*/installation/bin/node',
+    '"$HOME"/.fnm/aliases/default/bin/node',
+    '"${XDG_DATA_HOME:-$HOME/.local/share}"/fnm/node-versions/*/installation/bin/node',
+    '"$HOME"/.local/share/fnm/node-versions/*/installation/bin/node',
+    '"$HOME"/.local/share/fnm/aliases/default/bin/node',
+    '"${VOLTA_HOME:-$HOME/.volta}"/tools/image/node/*/bin/node',
+    '"${VOLTA_HOME:-$HOME/.volta}"/bin/node',
+    '"${XDG_DATA_HOME:-$HOME/.local/share}"/mise/installs/node/*/bin/node',
+    '"$HOME"/.local/share/mise/installs/node/*/bin/node',
+    '"$HOME"/.local/share/mise/shims/node',
+    '"${ASDF_DATA_DIR:-$HOME/.asdf}"/installs/nodejs/*/bin/node',
+    '"$HOME"/.asdf/shims/node',
+    '"${NODENV_ROOT:-$HOME/.nodenv}"/versions/*/bin/node',
+    '"${N_PREFIX:-/usr/local}"/n/versions/node/*/bin/node',
+    "/home/linuxbrew/.linuxbrew/bin/node",
+    "/usr/local/bin/node",
+    "/usr/bin/node",
+  ].join(" ")
+
   return [
-    'if ! command -v node >/dev/null 2>&1; then [ -s "$HOME/.nvm/nvm.sh" ] && . "$HOME/.nvm/nvm.sh" >/dev/null 2>&1; fi',
-    'if ! command -v node >/dev/null 2>&1 && [ -d "$HOME/.volta/bin" ]; then export PATH="$HOME/.volta/bin:$PATH"; fi',
-    'if ! command -v node >/dev/null 2>&1 && [ -d "$HOME/.local/share/fnm" ]; then export PATH="$HOME/.local/share/fnm:$PATH"; eval "$(fnm env 2>/dev/null)" || true; fi',
-    'if ! command -v node >/dev/null 2>&1; then echo "LORELOOM_WSL_NODE_MISSING: Node.js 22+ is not installed in this WSL distro." >&2; exit 127; fi',
-    "NODE_MAJOR=$(node -p \"Number(process.versions.node.split('.')[0])\" 2>/dev/null || echo 0)",
-    'if [ "$NODE_MAJOR" -lt 22 ]; then echo "LORELOOM_WSL_NODE_VERSION: Found Node.js $(node -v), but Loreloom requires Node.js 22+ inside WSL." >&2; exit 126; fi',
-    `exec node ${quotedEntry} --port 0 --mode production --exit-on-stdin-eof`,
+    'loreloom_best_bin=""',
+    'loreloom_best_ver=""',
+    "loreloom_best_maj=0",
+    "loreloom_best_score=-1",
+    'loreloom_seen=""',
+    checkNodeFn,
+    'loreloom_check_node "$(command -v node 2>/dev/null || true)"',
+    `if [ "$loreloom_best_maj" -lt 22 ]; then if [ -n "\${NVM_DIR:-}" ]; then for loreloom_cand in "$NVM_DIR"/versions/node/*/bin/node; do loreloom_check_node "$loreloom_cand"; done; fi; if [ -n "\${FNM_DIR:-}" ]; then for loreloom_cand in "$FNM_DIR"/node-versions/*/installation/bin/node "$FNM_DIR"/aliases/default/bin/node; do loreloom_check_node "$loreloom_cand"; done; fi; for loreloom_cand in ${candidateGlobs}; do loreloom_check_node "$loreloom_cand"; done; fi`,
+    'if [ "$loreloom_best_maj" -lt 22 ]; then for loreloom_nvm in "$HOME/.nvm/nvm.sh" "${XDG_CONFIG_HOME:-$HOME/.config}/nvm/nvm.sh"; do if [ -s "$loreloom_nvm" ]; then . "$loreloom_nvm" >/dev/null 2>&1 || true; loreloom_check_node "$(command -v node 2>/dev/null || true)"; fi; [ "$loreloom_best_maj" -ge 22 ] && break; done; fi',
+    'if [ -z "$loreloom_best_bin" ]; then echo "LORELOOM_WSL_NODE_MISSING: Node.js 22+ is not installed in this WSL distro." >&2; exit 127; fi',
+    'if [ "$loreloom_best_maj" -lt 22 ]; then echo "LORELOOM_WSL_NODE_VERSION: Found Node.js $loreloom_best_ver, but Loreloom requires Node.js 22+ inside WSL." >&2; exit 126; fi',
+    'loreloom_node_dir=$(dirname "$loreloom_best_bin")',
+    'case ":$PATH:" in *":$loreloom_node_dir:"*) ;; *) export PATH="$loreloom_node_dir:$PATH" ;; esac',
+    `exec "$loreloom_best_bin" ${quotedEntry} --port 0 --mode production --exit-on-stdin-eof`,
   ].join("; ")
 }
+/* oxlint-enable no-template-curly-in-string */
 
 function formatWslStartupError(distro: string, detail: string, stderrText: string): Error {
   const trimmedStderr = stderrText.trim()
