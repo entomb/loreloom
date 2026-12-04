@@ -1405,11 +1405,11 @@ export function DraftEditor({
           </aside>
         ) : null}
 
-        <div className="min-h-0 flex-1 overflow-y-auto">
+        <div className={cn("min-h-0 flex-1", mode === "source" ? "overflow-hidden" : "overflow-y-auto")}>
           {mode === "source" ? (
-            <div className="mx-auto flex h-full w-full max-w-4xl flex-col gap-2 px-6 py-5">
+            <div className="flex h-full min-h-0 w-full flex-col">
               {sourceSelection.length > 0 && onTargetSelection ? (
-                <div className="flex shrink-0 items-center justify-between gap-2 rounded-md border border-accent-warm/40 bg-accent-warm-soft/80 px-3 py-1.5 text-sm">
+                <div className="flex shrink-0 items-center justify-between gap-2 border-b border-accent-warm/40 bg-accent-warm-soft/80 px-3 py-1.5 text-sm">
                   <span className="min-w-0 truncate font-mono text-xs text-foreground">
                     Selected: &ldquo;
                     {sourceSelection.replace(/\s+/g, " ").length > 56
@@ -1432,12 +1432,12 @@ export function DraftEditor({
                   </Button>
                 </div>
               ) : null}
-              <div className="flex min-h-[60vh] flex-1 overflow-hidden rounded-md border border-border bg-surface/65 transition-colors focus-within:border-border-strong">
+              <div className="flex min-h-0 flex-1 overflow-hidden bg-surface/40">
                 {showSourceLineNumbers ? (
                   <div
                     ref={sourceLineNumbersRef}
                     aria-hidden="true"
-                    className="w-11 shrink-0 select-none overflow-hidden whitespace-pre border-r border-border/70 bg-panel/60 py-4 pr-2.5 text-right loreloom-content-mono leading-relaxed text-muted-foreground/70"
+                    className="w-11 shrink-0 select-none overflow-hidden whitespace-pre border-r border-border/70 bg-panel/60 py-3 pr-2.5 text-right loreloom-content-mono leading-relaxed text-muted-foreground/70"
                   >
                     {sourceLineNumbersText}
                   </div>
@@ -1461,7 +1461,7 @@ export function DraftEditor({
                   aria-label={`Markdown source for ${filePath}`}
                   placeholder="Start writing..."
                   className={cn(
-                    "min-h-[60vh] w-full flex-1 resize-none bg-transparent p-4 loreloom-content-mono leading-relaxed text-foreground placeholder:text-foreground-subtle/50 outline-none",
+                    "h-full w-full flex-1 resize-none bg-transparent px-4 py-3 loreloom-content-mono leading-relaxed text-foreground placeholder:text-foreground-subtle/50 outline-none",
                     showSourceLineNumbers && "whitespace-pre overflow-x-auto"
                   )}
                 />

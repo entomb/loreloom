@@ -1179,9 +1179,6 @@ export function ChatPaneView({
             </div>
 
             <div className="flex shrink-0 items-center gap-1.5">
-              <span className="hidden text-xs text-foreground-subtle/55 @[310px]:inline">
-                Enter to send · Shift+Enter for newline
-              </span>
               {isBusy ? (
                 <Tooltip content="Stop current turn" side="top">
                   <Button
