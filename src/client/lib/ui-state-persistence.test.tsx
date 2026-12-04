@@ -12,6 +12,7 @@ import type { BackendState, BackendTarget, DesktopBridge } from "@shared/desktop
 import { useAgentChat } from "@/hooks/use-agent-chat"
 import { useDesktopBackend } from "@/hooks/use-desktop-backend"
 import { useWorkspace } from "@/hooks/use-workspace"
+import { resolveBestWorkspaceForOpenFile } from "@/lib/desktop-bridge"
 import {
   CENTER_DIFF_REVIEW_PANEL_ID,
   CENTER_EDITOR_PANEL_ID,
@@ -266,6 +267,8 @@ describe("Server-persisted UI state hydration across Electron port restarts (H7)
       listWslDistros: async () => ({ supported: true, distros: ["Ubuntu"], error: null }),
       switchBackend: switchBackendMock,
       setZoomFactor: async () => undefined,
+      consumePendingOpenFile: async () => null,
+      onOpenFile: () => () => {},
       onBackendStateChanged: listener => {
         listeners.add(listener)
         return () => {
@@ -306,5 +309,43 @@ describe("Server-persisted UI state hydration across Electron port restarts (H7)
     expect(switchBackendMock).toHaveBeenCalledWith({ kind: "wsl", distro: "Ubuntu" })
     expect(result.current.isCrashed).toBe(false)
     expect(result.current.backendState?.url).toBe("http://127.0.0.1:42009")
+  })
+
+  it("resolves OS Open With file targets against active workspace, deepest recent workspace, or fallback folder", () => {
+    const recents = [
+      { path: "/home/jt/writing", name: "writing", lastOpenedAt: "2026-01-01T00:00:00.000Z" },
+      { path: "/home/jt/writing/blog", name: "blog", lastOpenedAt: "2026-01-02T00:00:00.000Z" },
+    ]
+    const target = {
+      absoluteFilePath: "/home/jt/writing/blog/posts/intro.md",
+      workspacePath: "/home/jt/writing/blog/posts",
+      relativeFilePath: "intro.md",
+    }
+
+    expect(resolveBestWorkspaceForOpenFile(target, "/home/jt/writing/blog", recents)).toEqual({
+      workspacePath: "/home/jt/writing/blog",
+      filePath: "posts/intro.md",
+      needsWorkspaceSwitch: false,
+    })
+    expect(resolveBestWorkspaceForOpenFile(target, "/home/jt/other", recents)).toEqual({
+      workspacePath: "/home/jt/writing/blog",
+      filePath: "posts/intro.md",
+      needsWorkspaceSwitch: true,
+    })
+    expect(
+      resolveBestWorkspaceForOpenFile(
+        {
+          absoluteFilePath: "/tmp/scratch/note.md",
+          workspacePath: "/tmp/scratch",
+          relativeFilePath: "note.md",
+        },
+        "/home/jt/other",
+        recents
+      )
+    ).toEqual({
+      workspacePath: "/tmp/scratch",
+      filePath: "note.md",
+      needsWorkspaceSwitch: true,
+    })
   })
 })

@@ -168,7 +168,8 @@ function toPosixPath(relPath: string): string {
 }
 
 function isMarkdownFile(filePath: string): boolean {
-  return filePath.toLowerCase().endsWith(".md")
+  const lower = filePath.toLowerCase()
+  return lower.endsWith(".md") || lower.endsWith(".markdown")
 }
 
 function isIgnoredSegment(segment: string): boolean {

@@ -23,6 +23,16 @@ export interface WslDistroListResult {
   error: string | null
 }
 
+/** Resolved Markdown file target passed from the OS shell ("Open With" or CLI argument). */
+export interface DesktopOpenFileTarget {
+  /** Absolute file path in the active backend's filesystem (POSIX path when WSL backend is active). */
+  absoluteFilePath: string
+  /** Suggested workspace folder (nearest ancestor containing `.loreloom/workspace.json`, or parent folder). */
+  workspacePath: string
+  /** Workspace-relative POSIX path to the Markdown file inside `workspacePath`. */
+  relativeFilePath: string
+}
+
 /** Canonical IPC channel names shared between Electron main and preload. */
 export const DESKTOP_IPC_CHANNELS = {
   pickFolder: "loreloom:pick-folder",
@@ -31,6 +41,8 @@ export const DESKTOP_IPC_CHANNELS = {
   switchBackend: "loreloom:switch-backend",
   backendStateChanged: "loreloom:backend-state-changed",
   setZoomFactor: "loreloom:set-zoom-factor",
+  consumePendingOpenFile: "loreloom:consume-pending-open-file",
+  openFile: "loreloom:open-file",
 } as const
 
 export type DesktopIpcChannelMap = typeof DESKTOP_IPC_CHANNELS
@@ -44,5 +56,7 @@ export interface DesktopBridge {
   listWslDistros: () => Promise<WslDistroListResult>
   switchBackend: (target: BackendTarget) => Promise<BackendState>
   setZoomFactor: (factor: number) => Promise<void>
+  consumePendingOpenFile: () => Promise<DesktopOpenFileTarget | null>
+  onOpenFile: (listener: (target: DesktopOpenFileTarget) => void) => () => void
   onBackendStateChanged: (listener: (state: BackendState) => void) => () => void
 }

@@ -23,6 +23,7 @@ import {
   X,
 } from "lucide-react"
 import { Group, Panel, Separator, useGroupRef, usePanelRef } from "react-resizable-panels"
+import type { DesktopOpenFileTarget } from "@shared/desktop-types"
 import type { ThemeId } from "@shared/domain-types"
 import { DEFAULT_UI_SCALE, MAX_UI_SCALE, MIN_UI_SCALE } from "@shared/settings-schema"
 import { ActivityRail } from "@/components/activity-rail"
@@ -56,7 +57,12 @@ import { useStudioSettings } from "@/context/studio-settings-context"
 import { useDraftMetrics, useStudioToast, useWorkspaceContext } from "@/context/workspace-context"
 import { ZEN_MODE_SHORTCUT_LABEL, useStudioShortcuts } from "@/hooks/use-studio-shortcuts"
 import { useLoreloomApi } from "@/lib/api-context"
-import { formatBrowserRuntimeHostLabel, formatRuntimeHostLabel } from "@/lib/desktop-bridge"
+import {
+  formatBrowserRuntimeHostLabel,
+  formatRuntimeHostLabel,
+  getDesktopBridge,
+  resolveBestWorkspaceForOpenFile,
+} from "@/lib/desktop-bridge"
 import { clearPersistedDiffReviewSplitLayout } from "@/lib/diff-review-layout"
 import { copyArticleHtml, copyCleanMarkdown, downloadMarkdownFile } from "@/lib/export-article"
 import { formatVersionTag, getBasename } from "@/lib/studio-format"
@@ -157,6 +163,7 @@ export function IdeShell() {
     activeFilePath,
     activeFile,
     documentSession,
+    isLoadingWorkspace,
     openWorkspace,
     selectFile,
     createFile,
@@ -219,6 +226,7 @@ export function IdeShell() {
   const [isSavingBeforeClose, setIsSavingBeforeClose] = useState(false)
 
   const jumpNonceRef = useRef(0)
+  const consumedPendingOpenFileRef = useRef(false)
   const lastChatOpenRequestNonceRef = useRef(chatOpenRequestNonce)
   const preZenLayoutRef = useRef<{ explorerCollapsed: boolean; chatCollapsed: boolean }>({
     explorerCollapsed: false,
@@ -551,6 +559,57 @@ export function IdeShell() {
     },
     [selectFile, setActiveTab, showToast]
   )
+
+  const handleDesktopOpenFile = useCallback(
+    async (target: DesktopOpenFileTarget): Promise<void> => {
+      const resolved = resolveBestWorkspaceForOpenFile(target, workspace?.path ?? null, recents)
+      try {
+        await (resolved.needsWorkspaceSwitch
+          ? openWorkspace(resolved.workspacePath, { initialFilePath: resolved.filePath })
+          : selectFile(resolved.filePath))
+        setActiveTab("draft")
+      } catch (openError) {
+        showToast(openError instanceof Error ? openError.message : "Could not open Markdown file")
+      }
+    },
+    [openWorkspace, recents, selectFile, setActiveTab, showToast, workspace?.path]
+  )
+
+  const handleDesktopOpenFileRef = useRef(handleDesktopOpenFile)
+  useEffect(() => {
+    handleDesktopOpenFileRef.current = handleDesktopOpenFile
+  }, [handleDesktopOpenFile])
+
+  // Subscribe to OS "Open With" file opens pushed while Loreloom is running.
+  useEffect(() => {
+    const bridge = getDesktopBridge()
+    if (!bridge || typeof bridge.onOpenFile !== "function") {
+      return
+    }
+    return bridge.onOpenFile(target => {
+      void handleDesktopOpenFileRef.current(target)
+    })
+  }, [])
+
+  // Consume any startup OS "Open With" file once initial workspace hydration finishes.
+  useEffect(() => {
+    if (isLoadingWorkspace || consumedPendingOpenFileRef.current) {
+      return
+    }
+    const bridge = getDesktopBridge()
+    if (!bridge || typeof bridge.consumePendingOpenFile !== "function") {
+      return
+    }
+    consumedPendingOpenFileRef.current = true
+    void bridge
+      .consumePendingOpenFile()
+      .then(target => {
+        if (target) {
+          void handleDesktopOpenFileRef.current(target)
+        }
+      })
+      .catch(() => {})
+  }, [isLoadingWorkspace])
 
   const handleSelectWorkspaceTab = useCallback(
     (filePath: string): void => {

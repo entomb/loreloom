@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url"
 import { app, BrowserWindow, dialog, ipcMain, session, shell } from "electron"
 import { DESKTOP_IPC_CHANNELS } from "../shared/desktop-types.js"
 import { BackendManager } from "./backend-manager.js"
-import { DesktopShellController, FileDesktopStateStore } from "./desktop-shell-controller.js"
+import { DesktopShellController, extractMarkdownFileArg, FileDesktopStateStore } from "./desktop-shell-controller.js"
 
 const DESKTOP_STATE_FILENAME = "desktop-state.json"
 const WINDOW_BACKGROUND_COLOR = "#141210"
@@ -51,6 +51,15 @@ if (!singleInstanceLock) {
       sendBackendStateChanged: state => {
         if (mainWindow && !mainWindow.isDestroyed()) {
           mainWindow.webContents.send(DESKTOP_IPC_CHANNELS.backendStateChanged, state)
+        }
+      },
+      sendOpenFile: target => {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          if (mainWindow.isMinimized()) {
+            mainWindow.restore()
+          }
+          mainWindow.focus()
+          mainWindow.webContents.send(DESKTOP_IPC_CHANNELS.openFile, target)
         }
       },
       openExternal: url => shell.openExternal(url),
@@ -167,16 +176,31 @@ if (!singleInstanceLock) {
     ipcMain.handle(DESKTOP_IPC_CHANNELS.setZoomFactor, (event, rawFactor: unknown) => {
       controller.handleSetZoomFactor(event.senderFrame?.url, rawFactor)
     })
+    ipcMain.handle(DESKTOP_IPC_CHANNELS.consumePendingOpenFile, event =>
+      controller.handleConsumePendingOpenFile(event.senderFrame?.url)
+    )
   }
 
-  app.on("second-instance", () => {
-    if (!mainWindow) {
-      return
+  // Register macOS Finder "Open With" handler before `whenReady` so cold-start file opens are captured.
+  app.on("open-file", (event, filePath) => {
+    event.preventDefault()
+    void controller.queueOpenFileFromPath(filePath)
+  })
+
+  app.on("second-instance", (_event, commandLine, workingDirectory) => {
+    if (mainWindow) {
+      if (mainWindow.isMinimized()) {
+        mainWindow.restore()
+      }
+      mainWindow.focus()
     }
-    if (mainWindow.isMinimized()) {
-      mainWindow.restore()
+    const fileArg = extractMarkdownFileArg(commandLine, {
+      isPackaged: app.isPackaged,
+      workingDirectory,
+    })
+    if (fileArg) {
+      void controller.queueOpenFileFromPath(fileArg, workingDirectory)
     }
-    mainWindow.focus()
   })
 
   app.on("before-quit", event => {
@@ -216,6 +240,11 @@ if (!singleInstanceLock) {
 
   process.on("SIGINT", handleProcessSignal)
   process.on("SIGTERM", handleProcessSignal)
+
+  const startupFileArg = extractMarkdownFileArg(process.argv, { isPackaged: app.isPackaged })
+  if (startupFileArg) {
+    void controller.queueOpenFileFromPath(startupFileArg)
+  }
 
   void app
     .whenReady()

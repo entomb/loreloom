@@ -1,5 +1,6 @@
 import type { HealthResponse } from "@shared/api-contracts"
-import type { BackendState, BackendTarget, DesktopBridge } from "@shared/desktop-types"
+import type { BackendState, BackendTarget, DesktopBridge, DesktopOpenFileTarget } from "@shared/desktop-types"
+import type { RecentWorkspace } from "@shared/domain-types"
 
 declare global {
   interface Window {
@@ -93,4 +94,79 @@ export function formatBackendStateTooltip(state: BackendState): string {
     return `Backend running in WSL (${state.target.distro}) · ${state.url}`
   }
   return `Backend running locally on ${formatPlatformName(state.platform)} · ${state.url}`
+}
+
+function normalizeComparablePath(rawPath: string): string {
+  const slashes = rawPath.replace(/\\/g, "/").replace(/\/{2,}/g, "/")
+  if (slashes.length > 1 && slashes.endsWith("/")) {
+    return slashes.slice(0, -1)
+  }
+  return slashes
+}
+
+/**
+ * Returns the workspace-relative POSIX path when `absoluteFilePath` resides inside `workspacePath`,
+ * or `null` otherwise (handles both POSIX and Windows drive paths).
+ */
+export function resolveRelativePathInWorkspace(workspacePath: string, absoluteFilePath: string): string | null {
+  const normWs = normalizeComparablePath(workspacePath)
+  const normFile = normalizeComparablePath(absoluteFilePath)
+  if (!normWs || !normFile) {
+    return null
+  }
+
+  const isWindowsDrive = /^[a-z]:/i.test(normWs) && /^[a-z]:/i.test(normFile)
+  const comparableWs = isWindowsDrive ? normWs.toLowerCase() : normWs
+  const comparableFile = isWindowsDrive ? normFile.toLowerCase() : normFile
+  const prefix = comparableWs === "/" ? "/" : `${comparableWs}/`
+
+  if (!comparableFile.startsWith(prefix)) {
+    return null
+  }
+  const relative = normFile.slice(prefix.length)
+  return relative.length > 0 ? relative : null
+}
+
+/**
+ * Chooses the best workspace + relative file path for an OS "Open With" file target:
+ * prefers the active workspace, then the deepest matching recent workspace, then Electron's suggested root.
+ */
+export function resolveBestWorkspaceForOpenFile(
+  target: DesktopOpenFileTarget,
+  currentWorkspacePath: string | null,
+  recents: readonly RecentWorkspace[]
+): { workspacePath: string; filePath: string; needsWorkspaceSwitch: boolean } {
+  if (currentWorkspacePath) {
+    const inCurrent = resolveRelativePathInWorkspace(currentWorkspacePath, target.absoluteFilePath)
+    if (inCurrent) {
+      return { workspacePath: currentWorkspacePath, filePath: inCurrent, needsWorkspaceSwitch: false }
+    }
+  }
+
+  let bestRecent: { workspacePath: string; filePath: string; depthLen: number } | null = null
+  for (const recent of recents) {
+    const inRecent = resolveRelativePathInWorkspace(recent.path, target.absoluteFilePath)
+    if (inRecent) {
+      const depthLen = normalizeComparablePath(recent.path).length
+      if (!bestRecent || depthLen > bestRecent.depthLen) {
+        bestRecent = { workspacePath: recent.path, filePath: inRecent, depthLen }
+      }
+    }
+  }
+  if (bestRecent) {
+    return {
+      workspacePath: bestRecent.workspacePath,
+      filePath: bestRecent.filePath,
+      needsWorkspaceSwitch: true,
+    }
+  }
+
+  const needsWorkspaceSwitch =
+    !currentWorkspacePath ||
+    normalizeComparablePath(currentWorkspacePath) !== normalizeComparablePath(target.workspacePath)
+  return {
+    workspacePath: target.workspacePath,
+    filePath: target.relativeFilePath,
+    needsWorkspaceSwitch,
+  }
 }

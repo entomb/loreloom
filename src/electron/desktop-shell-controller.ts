@@ -1,8 +1,16 @@
 import fsp from "node:fs/promises"
-import type { BackendState, BackendTarget, WslDistroListResult } from "../shared/desktop-types.js"
+import path from "node:path"
+import { fileURLToPath } from "node:url"
+import type {
+  BackendState,
+  BackendTarget,
+  DesktopOpenFileTarget,
+  WslDistroListResult,
+} from "../shared/desktop-types.js"
 import { MAX_UI_SCALE, MIN_UI_SCALE } from "../shared/settings-schema.js"
 import { atomicWriteJsonFile } from "../server/lib/atomic-fs.js"
 import type { BackendLifecycleEvent } from "./backend-manager.js"
+import { windowsPathToWslPath } from "./wsl-utils.js"
 
 const LOOPBACK_HOSTNAMES = new Set(["127.0.0.1", "localhost", "::1", "[::1]"])
 
@@ -21,6 +29,7 @@ export interface DesktopStateStore {
 export interface DesktopWindowHost {
   loadURL: (url: string) => Promise<void> | void
   sendBackendStateChanged: (state: BackendState) => void
+  sendOpenFile: (target: DesktopOpenFileTarget) => void
   openExternal: (url: string) => Promise<void> | void
   showOpenDirectoryDialog: () => Promise<string | null>
   setZoomFactor: (factor: number) => void
@@ -48,6 +57,138 @@ export interface DesktopShellControllerOptions {
 export interface WillNavigateDecision {
   allow: boolean
   openExternal: boolean
+}
+
+/** Returns true when `rawPath` ends with `.md` or `.markdown` and contains no NUL bytes. */
+export function isSupportedMarkdownFilePath(rawPath: string): boolean {
+  const trimmed = rawPath.trim()
+  if (!trimmed || trimmed.includes("\0")) {
+    return false
+  }
+  const lower = trimmed.toLowerCase()
+  return lower.endsWith(".md") || lower.endsWith(".markdown")
+}
+
+function normalizeFileArg(rawArg: string, workingDirectory?: string): string | null {
+  const trimmed = rawArg.trim()
+  if (!trimmed || trimmed.includes("\0")) {
+    return null
+  }
+  if (trimmed.toLowerCase().startsWith("file://")) {
+    try {
+      const converted = fileURLToPath(trimmed)
+      return isSupportedMarkdownFilePath(converted) ? converted : null
+    } catch {
+      return null
+    }
+  }
+  if (!isSupportedMarkdownFilePath(trimmed)) {
+    return null
+  }
+  if (path.isAbsolute(trimmed) || /^(?:\\\\|\/\/)[a-zA-Z0-9._$-]+/.test(trimmed) || /^[a-zA-Z]:[\\/]/.test(trimmed)) {
+    return trimmed
+  }
+  return path.resolve(workingDirectory ?? process.cwd(), trimmed)
+}
+
+/**
+ * Extracts the first `.md` or `.markdown` file argument from an Electron `argv` array
+ * (ignoring executable, app entry script in unpackaged dev runs, and `--flags`).
+ */
+export function extractMarkdownFileArg(
+  argv: readonly string[],
+  options: { isPackaged?: boolean; workingDirectory?: string } = {}
+): string | null {
+  const startIndex = options.isPackaged ? 1 : 2
+  for (let index = startIndex; index < argv.length; index += 1) {
+    const raw = argv[index]
+    if (!raw || raw === "--" || raw.startsWith("-")) {
+      continue
+    }
+    const normalized = normalizeFileArg(raw, options.workingDirectory)
+    if (normalized) {
+      return normalized
+    }
+  }
+  return null
+}
+
+async function findNearestLoreloomWorkspace(startDir: string): Promise<string | null> {
+  let current = path.resolve(startDir)
+  for (let depth = 0; depth < 32; depth += 1) {
+    const marker = path.join(current, ".loreloom", "workspace.json")
+    try {
+      const stat = await fsp.stat(marker)
+      if (stat.isFile()) {
+        return current
+      }
+    } catch {
+      // No marker at this level; keep walking upward.
+    }
+    const parent = path.dirname(current)
+    if (parent === current) {
+      break
+    }
+    current = parent
+  }
+  return null
+}
+
+/**
+ * Resolves an OS-supplied Markdown file path into a workspace + relative POSIX path target.
+ * Translates Windows/WSL UNC paths when the active backend runs inside WSL.
+ */
+export async function resolveOpenFileTarget(
+  rawFilePath: string,
+  backendTarget: BackendTarget,
+  workingDirectory?: string
+): Promise<DesktopOpenFileTarget | null> {
+  const normalized = normalizeFileArg(rawFilePath, workingDirectory)
+  if (!normalized) {
+    return null
+  }
+
+  if (backendTarget.kind === "wsl") {
+    try {
+      const wslPath = windowsPathToWslPath(normalized, { expectedDistro: backendTarget.distro })
+      const workspacePath = path.posix.dirname(wslPath)
+      const relativeFilePath = path.posix.basename(wslPath)
+      if (!workspacePath || !relativeFilePath) {
+        return null
+      }
+      return {
+        absoluteFilePath: wslPath,
+        workspacePath,
+        relativeFilePath,
+      }
+    } catch {
+      return null
+    }
+  }
+
+  const absPath = path.resolve(normalized)
+  try {
+    const stat = await fsp.stat(absPath)
+    if (!stat.isFile()) {
+      return null
+    }
+  } catch {
+    return null
+  }
+
+  const parentDir = path.dirname(absPath)
+  const ancestorWorkspace = await findNearestLoreloomWorkspace(parentDir)
+  const workspacePath = ancestorWorkspace ?? parentDir
+  const relativeFilePath = path.relative(workspacePath, absPath).split(path.sep).join("/")
+  if (!relativeFilePath || relativeFilePath.startsWith("..")) {
+    return null
+  }
+
+  return {
+    absoluteFilePath: absPath,
+    workspacePath,
+    relativeFilePath,
+  }
 }
 
 /** Validates an untrusted value as a Local or named WSL `BackendTarget`. */
@@ -144,6 +285,9 @@ export class DesktopShellController {
   private readonly unsubscribeBackend: () => void
 
   private allowedOrigin: string | null = null
+  private pendingRawOpenFile: { filePath: string; workingDirectory?: string } | null = null
+  private pendingOpenFile: DesktopOpenFileTarget | null = null
+  private rendererReadyForOpenFile = false
 
   constructor(options: DesktopShellControllerOptions) {
     this.backendManager = options.backendManager
@@ -177,6 +321,16 @@ export class DesktopShellController {
     const savedTarget = await this.stateStore.readTarget()
     const state = await this.bootTargetWithFallback(savedTarget)
     this.allowedOrigin = parseUrlOrigin(state.url)
+
+    // Resolve any OS file-open request received before the backend finished booting.
+    if (this.pendingRawOpenFile) {
+      const queued = this.pendingRawOpenFile
+      this.pendingRawOpenFile = null
+      const resolved = await resolveOpenFileTarget(queued.filePath, state.target, queued.workingDirectory)
+      if (resolved) {
+        this.pendingOpenFile = resolved
+      }
+    }
     return state
   }
 
@@ -284,12 +438,43 @@ export class DesktopShellController {
     }
 
     if (nextState.url && nextState.url !== previousUrl) {
+      this.rendererReadyForOpenFile = false
       this.scheduleNavigation(() => {
         void this.windowHost.loadURL(nextState.url)
       })
     }
 
     return nextState
+  }
+
+  /**
+   * Queues or immediately forwards an OS "Open With" / CLI Markdown file request to the renderer.
+   * Safe to call before `start()` (e.g. macOS cold-launch `open-file` events).
+   */
+  async queueOpenFileFromPath(rawFilePath: string, workingDirectory?: string): Promise<DesktopOpenFileTarget | null> {
+    if (!this.allowedOrigin) {
+      this.pendingRawOpenFile = { filePath: rawFilePath, workingDirectory }
+      return null
+    }
+    const target = await resolveOpenFileTarget(rawFilePath, this.backendManager.getState().target, workingDirectory)
+    if (!target) {
+      return null
+    }
+    if (this.rendererReadyForOpenFile) {
+      this.windowHost.sendOpenFile(target)
+    } else {
+      this.pendingOpenFile = target
+    }
+    return target
+  }
+
+  /** Atomically consumes any pending startup file-open target once the authorized renderer mounts. */
+  handleConsumePendingOpenFile(senderUrl: string | null | undefined): DesktopOpenFileTarget | null {
+    this.assertAllowedIpcSender(senderUrl)
+    this.rendererReadyForOpenFile = true
+    const target = this.pendingOpenFile
+    this.pendingOpenFile = null
+    return target
   }
 
   /** Applies a clamped native Chromium zoom factor (`0.5`–`2.0`) for authorized renderer frames. */

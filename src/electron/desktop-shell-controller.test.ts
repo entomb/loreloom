@@ -2,10 +2,20 @@ import fsp from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import { afterEach, describe, expect, it, vi } from "vitest"
-import type { BackendState, BackendTarget, WslDistroListResult } from "../shared/desktop-types.js"
+import type {
+  BackendState,
+  BackendTarget,
+  DesktopOpenFileTarget,
+  WslDistroListResult,
+} from "../shared/desktop-types.js"
 import type { BackendLifecycleEvent } from "./backend-manager.js"
 import type { DesktopBackendSupervisor, DesktopStateStore, DesktopWindowHost } from "./desktop-shell-controller.js"
-import { DesktopShellController, FileDesktopStateStore } from "./desktop-shell-controller.js"
+import {
+  DesktopShellController,
+  extractMarkdownFileArg,
+  FileDesktopStateStore,
+  resolveOpenFileTarget,
+} from "./desktop-shell-controller.js"
 
 function makeBackendState(overrides: Partial<BackendState> = {}): BackendState {
   return {
@@ -97,11 +107,13 @@ function createFakeWindowHost(): {
   host: DesktopWindowHost
   loadedUrls: string[]
   sentStates: BackendState[]
+  sentOpenFiles: DesktopOpenFileTarget[]
   openedExternal: string[]
   zoomFactors: number[]
 } {
   const loadedUrls: string[] = []
   const sentStates: BackendState[] = []
+  const sentOpenFiles: DesktopOpenFileTarget[] = []
   const openedExternal: string[] = []
   const zoomFactors: number[] = []
   return {
@@ -111,6 +123,9 @@ function createFakeWindowHost(): {
       },
       sendBackendStateChanged: state => {
         sentStates.push(state)
+      },
+      sendOpenFile: target => {
+        sentOpenFiles.push(target)
       },
       openExternal: url => {
         openedExternal.push(url)
@@ -122,6 +137,7 @@ function createFakeWindowHost(): {
     },
     loadedUrls,
     sentStates,
+    sentOpenFiles,
     openedExternal,
     zoomFactors,
   }
@@ -299,6 +315,7 @@ describe("DesktopShellController & FileDesktopStateStore", () => {
       sendBackendStateChanged: state => {
         sentStates.push(state)
       },
+      sendOpenFile: vi.fn<(target: DesktopOpenFileTarget) => void>(),
       openExternal: vi.fn<(url: string) => void>(),
       showOpenDirectoryDialog: async () => null,
       setZoomFactor: vi.fn<(factor: number) => void>(),
@@ -358,6 +375,86 @@ describe("DesktopShellController & FileDesktopStateStore", () => {
     expect(recovered.target).toEqual({ kind: "local" })
     expect(recovered.url).toBe("http://127.0.0.1:41002")
     expect(controller.getAllowedOrigin()).toBe("http://127.0.0.1:41002")
+
+    await controller.close()
+  })
+
+  it("extracts Markdown CLI/file:// args, resolves ancestor .loreloom workspaces and WSL paths, and queues/dispatches OS open-file IPC", async () => {
+    const tmpDir = await fsp.mkdtemp(path.join(os.tmpdir(), "loreloom-open-file-"))
+    tempDirs.push(tmpDir)
+
+    // Create a workspace with `.loreloom/workspace.json` and a nested `.md` file, plus a standalone `.markdown` file.
+    const wsRoot = path.join(tmpDir, "blog")
+    const nestedDir = path.join(wsRoot, "posts", "2026")
+    await fsp.mkdir(path.join(wsRoot, ".loreloom"), { recursive: true })
+    await fsp.mkdir(nestedDir, { recursive: true })
+    await fsp.writeFile(path.join(wsRoot, ".loreloom", "workspace.json"), '{"version":1,"articles":{}}\n', "utf8")
+    const nestedMd = path.join(nestedDir, "launch.md")
+    await fsp.writeFile(nestedMd, "# Launch\n", "utf8")
+
+    const standaloneDir = path.join(tmpDir, "notes")
+    await fsp.mkdir(standaloneDir, { recursive: true })
+    const standaloneMd = path.join(standaloneDir, "scratch.markdown")
+    await fsp.writeFile(standaloneMd, "# Scratch\n", "utf8")
+
+    // Argument extraction skips flags, non-markdown args, and dev entry scripts while unwrapping file:// URLs.
+    expect(extractMarkdownFileArg(["electron", ".", "--inspect", nestedMd], { isPackaged: false })).toBe(nestedMd)
+    expect(extractMarkdownFileArg(["Loreloom", "--flag", `file://${standaloneMd}`], { isPackaged: true })).toBe(
+      standaloneMd
+    )
+    expect(extractMarkdownFileArg(["Loreloom", "README.txt"], { isPackaged: true })).toBeNull()
+
+    // Ancestor `.loreloom/workspace.json` wins for nested files; parent directory is used for standalone files.
+    const nestedTarget = await resolveOpenFileTarget(nestedMd, { kind: "local" })
+    expect(nestedTarget).toEqual({
+      absoluteFilePath: nestedMd,
+      workspacePath: wsRoot,
+      relativeFilePath: "posts/2026/launch.md",
+    })
+
+    const standaloneTarget = await resolveOpenFileTarget(standaloneMd, { kind: "local" })
+    expect(standaloneTarget).toEqual({
+      absoluteFilePath: standaloneMd,
+      workspacePath: standaloneDir,
+      relativeFilePath: "scratch.markdown",
+    })
+
+    // WSL backend translates Windows/WSL UNC paths into POSIX paths.
+    const wslTarget = await resolveOpenFileTarget(String.raw`\\wsl.localhost\Ubuntu\home\jt\docs\guide.md`, {
+      kind: "wsl",
+      distro: "Ubuntu",
+    })
+    expect(wslTarget).toEqual({
+      absoluteFilePath: "/home/jt/docs/guide.md",
+      workspacePath: "/home/jt/docs",
+      relativeFilePath: "guide.md",
+    })
+
+    // Cold-start queue before `start()` is consumed once by an authorized renderer, then subsequent opens push live.
+    const backend = createFakeBackendSupervisor()
+    const stateStore: DesktopStateStore = {
+      readTarget: async () => ({ kind: "local" }),
+      saveTarget: async () => undefined,
+    }
+    const windowHost = createFakeWindowHost()
+    const controller = new DesktopShellController({
+      backendManager: backend.supervisor,
+      stateStore,
+      windowHost: windowHost.host,
+      scheduleNavigation: fn => fn(),
+    })
+
+    await controller.queueOpenFileFromPath(nestedMd)
+    await controller.start()
+
+    const validSender = "http://127.0.0.1:41001/"
+    expect(() => controller.handleConsumePendingOpenFile("https://evil.example/")).toThrow(/Unauthorized/i)
+    expect(controller.handleConsumePendingOpenFile(validSender)).toEqual(nestedTarget)
+    expect(controller.handleConsumePendingOpenFile(validSender)).toBeNull()
+
+    // Live open while running dispatches directly to `sendOpenFile`.
+    await controller.queueOpenFileFromPath(standaloneMd)
+    expect(windowHost.sentOpenFiles).toEqual([standaloneTarget])
 
     await controller.close()
   })

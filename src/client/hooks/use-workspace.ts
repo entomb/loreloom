@@ -108,6 +108,11 @@ export interface UseWorkspaceOptions {
   selfWriteSuppressionMs?: number
 }
 
+export interface OpenWorkspaceOptions {
+  /** Workspace-relative POSIX file path to open immediately instead of the last-active tab. */
+  initialFilePath?: string
+}
+
 export interface WorkspaceController {
   workspace: WorkspaceInfo | null
   tree: WorkspaceTreeNode[]
@@ -122,7 +127,7 @@ export interface WorkspaceController {
   isLoadingWorkspace: boolean
   isLoadingFile: boolean
   error: string | null
-  openWorkspace: (dirPath: string) => Promise<void>
+  openWorkspace: (dirPath: string, options?: OpenWorkspaceOptions) => Promise<void>
   refreshWorkspace: () => Promise<void>
   selectFile: (filePath: string) => Promise<void>
   closeTab: (filePath: string) => Promise<void>
@@ -419,7 +424,7 @@ export function useWorkspace(options: UseWorkspaceOptions = {}): WorkspaceContro
   )
 
   const restoreLastFileForWorkspace = useCallback(
-    async (state: WorkspaceStateResponse, expectedWorkspaceSeq?: number): Promise<void> => {
+    async (state: WorkspaceStateResponse, expectedWorkspaceSeq?: number, preferredFilePath?: string): Promise<void> => {
       if (expectedWorkspaceSeq !== undefined && expectedWorkspaceSeq !== workspaceRequestSeqRef.current) {
         return
       }
@@ -445,8 +450,11 @@ export function useWorkspace(options: UseWorkspaceOptions = {}): WorkspaceContro
 
       const storedTabs = rawTabs.filter(tabPath => findNodeInTree(state.tree, tabPath)?.kind === "file")
       const storedRecents = rawRecents.filter(recentPath => findNodeInTree(state.tree, recentPath)?.kind === "file")
+      const validPreferredFile =
+        preferredFilePath && findNodeInTree(state.tree, preferredFilePath)?.kind === "file" ? preferredFilePath : null
       const validSavedFile =
-        savedFilePath && findNodeInTree(state.tree, savedFilePath)?.kind === "file" ? savedFilePath : null
+        validPreferredFile ??
+        (savedFilePath && findNodeInTree(state.tree, savedFilePath)?.kind === "file" ? savedFilePath : null)
 
       const initialTabs =
         validSavedFile && !storedTabs.includes(validSavedFile) ? [...storedTabs, validSavedFile] : storedTabs
@@ -550,7 +558,7 @@ export function useWorkspace(options: UseWorkspaceOptions = {}): WorkspaceContro
   }, [api, applyWorkspaceState, beginWorkspaceRequest, persistLastWorkspacePath, restoreLastFileForWorkspace])
 
   const openWorkspace = useCallback(
-    async (dirPath: string): Promise<void> => {
+    async (dirPath: string, openOptions?: OpenWorkspaceOptions): Promise<void> => {
       setError(null)
       // Flush active document against Workspace A BEFORE switching server workspace root (H3).
       if (documentSession.getSnapshot().key !== null) {
@@ -579,7 +587,7 @@ export function useWorkspace(options: UseWorkspaceOptions = {}): WorkspaceContro
           return
         }
         applyWorkspaceState(opened)
-        await restoreLastFileForWorkspace(opened, seq)
+        await restoreLastFileForWorkspace(opened, seq, openOptions?.initialFilePath)
       } catch (openError) {
         if (isMountedRef.current && seq === workspaceRequestSeqRef.current) {
           const message = openError instanceof Error ? openError.message : "Unable to open workspace"

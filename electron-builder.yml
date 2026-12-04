@@ -1,6 +1,15 @@
 appId: com.loreloom.studio
 productName: Loreloom
 publish: null
+fileAssociations:
+  - ext: md
+    name: Markdown Document
+    mimeType: text/markdown
+    role: Editor
+  - ext: markdown
+    name: Markdown Document
+    mimeType: text/x-markdown
+    role: Editor
 directories:
   buildResources: src/electron/assets
   output: release
@@ -52,6 +61,9 @@ linux:
   icon: src/electron/assets/icon.png
   category: Office
   maintainer: Loreloom <57768+entomb@users.noreply.github.com>
+  mimeTypes:
+    - text/markdown
+    - text/x-markdown
   target:
     - target: AppImage
       arch:

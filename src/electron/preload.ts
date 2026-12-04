@@ -5,6 +5,7 @@ import type {
   BackendTarget,
   DesktopBridge,
   DesktopIpcChannelMap,
+  DesktopOpenFileTarget,
   WslDistroListResult,
 } from "../shared/desktop-types.js"
 
@@ -19,6 +20,8 @@ const CHANNELS: DesktopIpcChannelMap = {
   switchBackend: "loreloom:switch-backend",
   backendStateChanged: "loreloom:backend-state-changed",
   setZoomFactor: "loreloom:set-zoom-factor",
+  consumePendingOpenFile: "loreloom:consume-pending-open-file",
+  openFile: "loreloom:open-file",
 }
 
 const desktopBridge: DesktopBridge = {
@@ -29,6 +32,17 @@ const desktopBridge: DesktopBridge = {
   listWslDistros: () => ipcRenderer.invoke(CHANNELS.listWslDistros) as Promise<WslDistroListResult>,
   switchBackend: (target: BackendTarget) => ipcRenderer.invoke(CHANNELS.switchBackend, target) as Promise<BackendState>,
   setZoomFactor: (factor: number) => ipcRenderer.invoke(CHANNELS.setZoomFactor, factor) as Promise<void>,
+  consumePendingOpenFile: () =>
+    ipcRenderer.invoke(CHANNELS.consumePendingOpenFile) as Promise<DesktopOpenFileTarget | null>,
+  onOpenFile: (listener: (target: DesktopOpenFileTarget) => void) => {
+    const wrapped = (_event: IpcRendererEvent, target: DesktopOpenFileTarget): void => {
+      listener(target)
+    }
+    ipcRenderer.on(CHANNELS.openFile, wrapped)
+    return () => {
+      ipcRenderer.removeListener(CHANNELS.openFile, wrapped)
+    }
+  },
   onBackendStateChanged: (listener: (state: BackendState) => void) => {
     const wrapped = (_event: IpcRendererEvent, state: BackendState): void => {
       listener(state)

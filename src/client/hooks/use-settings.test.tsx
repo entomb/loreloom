@@ -254,6 +254,8 @@ describe("useSettings concurrency and SSE guard hardening", () => {
         throw new Error("not implemented")
       },
       setZoomFactor,
+      consumePendingOpenFile: async () => null,
+      onOpenFile: () => noop,
       onBackendStateChanged: () => noop,
     }
 
