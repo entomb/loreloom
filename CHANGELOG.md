@@ -6,6 +6,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.4.2] - 2026-12-04
+
+### Fixed
+
+- Raised `server-electron` Vitest timeout headroom and added Windows temp-directory `fs.rm` retries so multi-Git integration tests pass reliably on Windows CI runners.
+
 ## [0.4.1] - 2026-12-04
 
 ### Fixed
@@ -72,7 +78,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - OpenCode runtime integration with custom Loreloom MCP tools, Agent Skills (`SKILL.md` / `skills.sh`), 24 themes, workspace search, Zen Focus mode, and isolated `.loreloom/history.git` revision timeline.
 - MIT License, CI workflow, and release workflow.
 
-[Unreleased]: https://github.com/entomb/loreloom/compare/v0.4.1...HEAD
+[Unreleased]: https://github.com/entomb/loreloom/compare/v0.4.2...HEAD
+[0.4.2]: https://github.com/entomb/loreloom/compare/v0.4.1...v0.4.2
 [0.4.1]: https://github.com/entomb/loreloom/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/entomb/loreloom/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/entomb/loreloom/compare/v0.2.1...v0.3.0
