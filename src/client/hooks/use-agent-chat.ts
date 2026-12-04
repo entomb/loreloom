@@ -26,7 +26,6 @@ import { fetchUiStateSafe, patchUiStateSafe } from "@/lib/ui-state-persistence"
 
 const LEGACY_SELECTED_MODEL_STORAGE_KEY = "loreloom:selected-agent-model"
 const DEFAULT_TARGET: ChatTarget = { kind: "article" }
-const LORELOOM_MCP_TOOL_COUNT = 6
 const EMPTY_MESSAGES: ChatMessage[] = []
 const EMPTY_PROPOSALS: EditProposal[] = []
 
@@ -66,7 +65,6 @@ function buildErrorAgentStatus(reason: string, setupInstructions: string): Agent
     serverUrl: null,
     runtimeVersion: null,
     mcpStatus: "unavailable",
-    mcpToolCount: LORELOOM_MCP_TOOL_COUNT,
     providers: [],
     models: [],
     defaultModel: null,
@@ -620,8 +618,9 @@ export function useAgentChat(activeFilePath: string | null, options: UseAgentCha
       }
 
       const { target: targetOverride, action, skillIds } = sendOptions
-      const effectiveTarget = targetOverride ?? target
-      if (targetOverride) {
+      // `/help` questions are independent of any sticky selection or section target in the pane.
+      const effectiveTarget = action?.kind === "help" ? DEFAULT_TARGET : (targetOverride ?? target)
+      if (targetOverride && action?.kind !== "help") {
         setTargetState({ key: currentKey, target: targetOverride })
       }
 

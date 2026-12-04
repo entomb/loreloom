@@ -8,6 +8,8 @@ export interface ChatComposerSubmission {
   targetOverride?: ChatTarget
   action?: ChatUserAction
   skillIds?: string[]
+  /** Client-side command resolution handled by the pane directly. */
+  clientAction?: "open-help"
 }
 
 /** Normalizes repeated horizontal whitespace per line while preserving intentional line breaks. */
@@ -150,6 +152,14 @@ export function extractComposerSubmission(
       target: effectiveTarget,
       sectionTargets: sectionRefs,
     })
+    // `/help` is independent of article targeting and editorial skills.
+    if (activeCommand.actionKind === "help") {
+      return {
+        message: built.prompt,
+        action: built.action,
+        ...(built.clientAction ? { clientAction: built.clientAction } : {}),
+      }
+    }
     return {
       message: built.prompt,
       ...(targetOverride ? { targetOverride } : {}),

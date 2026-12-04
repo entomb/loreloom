@@ -1,4 +1,4 @@
-import { Files, History, Maximize2, Minimize2, Moon, Search, Settings, Sun } from "lucide-react"
+import { CircleQuestionMark, Files, History, Maximize2, Minimize2, Moon, Search, Settings, Sun } from "lucide-react"
 import type { ThemeId } from "@shared/domain-types"
 import { ThemeQuickPicker } from "@/components/theme-quick-picker"
 import { Tooltip } from "@/components/ui/tooltip"
@@ -20,6 +20,7 @@ export interface ActivityRailProps {
   onToggleZenMode: () => void
   onSelectTheme: (themeId: ThemeId) => void
   onOpenSettings: () => void
+  onOpenHelp: () => void
 }
 
 interface RailIconButtonProps {
@@ -73,6 +74,7 @@ export function ActivityRail({
   onToggleZenMode,
   onSelectTheme,
   onOpenSettings,
+  onOpenHelp,
 }: ActivityRailProps) {
   const explorerActive = !isSidebarCollapsed && sidebarView === "explorer"
   const searchActive = !isSidebarCollapsed && sidebarView === "search"
@@ -151,6 +153,10 @@ export function ActivityRail({
             style={{ backgroundColor: themeDef.swatches.accent }}
           />
         </ThemeQuickPicker>
+
+        <RailIconButton label="Help" tooltip="Help" onClick={onOpenHelp}>
+          <CircleQuestionMark className="size-[17px]" />
+        </RailIconButton>
 
         <RailIconButton label="Settings" tooltip="Settings (⌘,)" onClick={onOpenSettings}>
           <Settings className="size-[17px]" />

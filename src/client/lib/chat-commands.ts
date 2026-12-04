@@ -76,6 +76,13 @@ export const CHAT_COMMANDS: readonly ChatCommandDefinition[] = [
     description: "Trim filler by ~20–30% while keeping voice",
     actionKind: "tighten",
   },
+  {
+    id: "help",
+    slash: "/help",
+    label: "Help with Loreloom",
+    description: "Ask how to use Loreloom, or open the help articles",
+    actionKind: "help",
+  },
 ]
 
 /** Returns all built-in `/` chat commands in display order. */
@@ -280,6 +287,30 @@ function buildCommandPromptBody(command: ChatCommandDefinition, scope: ReturnTyp
   }
 }
 
+/** Result of expanding a native `/` command for submission to the chat. */
+export interface ChatCommandSubmission {
+  prompt: string
+  action: ChatUserAction
+  /** Client-side resolution handled by the pane directly. */
+  clientAction?: "open-help"
+}
+
+const HELP_COMMAND_PROMPT = [
+  "The writer is asking how to use Loreloom itself.",
+  "Call `search_help` with the question, then call `read_help` for the relevant articles. Reply directly in chat with short numbered steps grounded in those articles, and name the articles you used. If the help articles lack coverage for the question, state that plainly and point to Settings → About → Report an Issue.",
+].join("\n\n")
+
+/** `/help` needs no article scope: it either opens the help reader or asks the agent to use the docs. */
+function buildHelpCommandSubmission(question: string): ChatCommandSubmission {
+  if (!question) {
+    return { prompt: "", action: { kind: "help", label: "/help" }, clientAction: "open-help" }
+  }
+  return {
+    prompt: `${HELP_COMMAND_PROMPT}\n\nQuestion: ${question}`,
+    action: { kind: "help", label: "/help", subject: truncateInline(question, 80) },
+  }
+}
+
 /**
  * Expands a native `/` command into the structured agent prompt and compact
  * `ChatUserAction` pill metadata while preserving any trailing user instructions.
@@ -289,9 +320,15 @@ export function buildChatCommandSubmission(params: {
   userNote?: string
   target?: ChatTarget
   sectionTargets?: readonly ChatCommandSectionRef[]
-}): { prompt: string; action: ChatUserAction } {
+}): ChatCommandSubmission {
   const { command, userNote, target, sectionTargets } = params
   const cleanNote = userNote?.trim() ?? ""
+
+  // Resolve before scope formatting so `/help` never inherits "Target the full article" instructions.
+  if (command.actionKind === "help") {
+    return buildHelpCommandSubmission(cleanNote)
+  }
+
   const uniqueSections = dedupeSectionRefs(sectionTargets)
   const scope = formatScopeSummary(target, uniqueSections)
   const body = buildCommandPromptBody(command, scope)

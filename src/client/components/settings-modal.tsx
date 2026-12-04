@@ -3,6 +3,7 @@ import {
   AlertCircle,
   BookOpen,
   Check,
+  CircleQuestionMark,
   Download,
   Info,
   Keyboard,
@@ -15,6 +16,7 @@ import {
 } from "lucide-react"
 import type { AgentStatusResponse } from "@shared/api-contracts"
 import type { StudioSettings, StudioSettingsPatch } from "@shared/domain-types"
+import { HelpBrowser } from "@/help/help-browser"
 import { AboutSettingsSection } from "@/components/settings/about-settings-section"
 import { AiSettingsSection } from "@/components/settings/ai-settings-section"
 import { AppearanceSettingsSection } from "@/components/settings/appearance-settings-section"
@@ -30,11 +32,14 @@ import { formatVersionTag } from "@/lib/studio-format"
 import { THEME_DEFINITIONS } from "@/lib/themes"
 import { cn } from "@/lib/utils"
 
-export type SettingsSection = "appearance" | "editor" | "ai" | "skills" | "updates" | "shortcuts" | "about"
+export type SettingsSection = "appearance" | "editor" | "ai" | "skills" | "updates" | "shortcuts" | "help" | "about"
+
+/** Settings tab id, optionally deep-linked to a help article (`help:<section>/<article>`). */
+export type SettingsSectionTarget = SettingsSection | `help:${string}`
 
 export interface SettingsModalProps {
   open: boolean
-  initialSection?: SettingsSection
+  initialSection?: SettingsSectionTarget
   onOpenChange: (open: boolean) => void
   settings: StudioSettings
   isSaving: boolean
@@ -96,6 +101,12 @@ const NAV_ITEMS: ReadonlyArray<{
     icon: Keyboard,
   },
   {
+    id: "help",
+    label: "Help",
+    subtitle: "Guides, commands, and troubleshooting",
+    icon: CircleQuestionMark,
+  },
+  {
     id: "about",
     label: "About",
     subtitle: "Version, runtime, and project links",
@@ -105,19 +116,20 @@ const NAV_ITEMS: ReadonlyArray<{
 
 /**
  * 2-column IDE Settings Dialog (`Cmd/Ctrl+,`) composing focused section modules
- * (Appearance, Editor, AI, Skills, Updates, Shortcuts, About). Mounts its body only while open.
+ * (Appearance, Editor, AI, Skills, Updates, Shortcuts, Help, About). Mounts its body only while open.
  */
 export function SettingsModal(props: SettingsModalProps) {
   return (
     <Dialog open={props.open} onOpenChange={props.onOpenChange}>
       <DialogContent
         viewportClassName="items-center pt-4"
-        className="flex h-[86vh] max-h-[760px] max-w-4xl flex-col p-0"
+        className="flex h-[86vh] max-h-[760px] max-w-5xl flex-col p-0"
         aria-label="Studio Settings"
       >
         <DialogTitle className="sr-only">Loreloom Studio Settings</DialogTitle>
         <DialogDescription className="sr-only">
-          Configure color themes, typography, editor behavior, OpenCode AI runtime providers, and keyboard shortcuts.
+          Configure color themes, typography, editor behavior, OpenCode AI runtime providers, and keyboard shortcuts, or
+          browse help articles.
         </DialogDescription>
 
         {props.open ? <SettingsModalBody key={props.initialSection ?? "appearance"} {...props} /> : null}
@@ -145,7 +157,9 @@ function SettingsModalBody({
   onReconnectAgent,
   onClearError,
 }: SettingsModalProps) {
-  const [section, setSection] = useState<SettingsSection>(initialSection)
+  const initialTab: SettingsSection = initialSection.startsWith("help:") ? "help" : (initialSection as SettingsSection)
+  const initialHelpArticleId = initialSection.startsWith("help:") ? initialSection.slice("help:".length) : undefined
+  const [section, setSection] = useState<SettingsSection>(initialTab)
   const [confirmReset, setConfirmReset] = useState(false)
 
   const handleToggleSkill = (skillId: string, enabled: boolean): void => {
@@ -262,7 +276,8 @@ function SettingsModalBody({
           </div>
         ) : null}
 
-        <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
+        {/* Help owns two independently scrolling panes, so it opts out of the shared scroll wrapper. */}
+        <div className={cn("min-h-0 flex-1", section === "help" ? "overflow-hidden" : "overflow-y-auto px-5 py-4")}>
           {section === "appearance" ? (
             <AppearanceSettingsSection settings={settings} onUpdateSettings={onUpdateSettings} />
           ) : null}
@@ -303,6 +318,8 @@ function SettingsModalBody({
           ) : null}
 
           {section === "shortcuts" ? <ShortcutsSettingsSection /> : null}
+
+          {section === "help" ? <HelpBrowser articleId={initialHelpArticleId} /> : null}
 
           {section === "about" ? (
             <AboutSettingsSection

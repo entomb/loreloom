@@ -5,6 +5,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js"
 import type { Request, RequestHandler, Response } from "express"
 import { z } from "zod"
+import { findHelpArticle, searchHelp } from "../shared/help.js"
 import { ArticleDocumentService } from "./article-document-service.js"
 import type { ArticleStore } from "./article-store.js"
 import type { ProposalStore } from "./proposal-store.js"
@@ -16,9 +17,6 @@ import type { WorkspaceService } from "./workspace-service.js"
 
 const MCP_SERVER_NAME = "loreloom"
 const MCP_SERVER_VERSION = readPackageVersion()
-
-/** Number of Loreloom MCP tools registered on every server instance. */
-export const LORELOOM_MCP_TOOL_COUNT = 6
 
 /** HTTP header carrying the canonical workspace root that fences `/api/mcp` tool calls. */
 export const LORELOOM_MCP_WORKSPACE_HEADER = "x-loreloom-workspace"
@@ -90,8 +88,8 @@ function getErrorMessage(error: unknown): string {
 }
 
 /**
- * Thin stateless Model Context Protocol adapter exposing Loreloom's 6 blueprint, edit-proposal,
- * and skill tools over loopback Streamable HTTP protected by an ephemeral Bearer token.
+ * Thin stateless Model Context Protocol adapter exposing Loreloom's blueprint, edit-proposal,
+ * skill, and help tools over loopback Streamable HTTP protected by an ephemeral Bearer token.
  * Delegates all article, blueprint, and proposal operations directly to `ArticleDocumentService`.
  */
 export class LoreloomMcpServer {
@@ -140,7 +138,7 @@ export class LoreloomMcpServer {
   }
 
   /**
-   * Builds a configured `McpServer` instance with all 6 Loreloom tools registered.
+   * Builds a configured `McpServer` instance with every Loreloom tool registered.
    * Suitable for both per-request Streamable HTTP transport and `InMemoryTransport` tests.
    */
   createMcpServer(options: CreateMcpServerOptions = {}): McpServer {
@@ -320,6 +318,49 @@ export class LoreloomMcpServer {
       }
     )
 
+    server.registerTool(
+      "search_help",
+      {
+        title: "Search Help Docs",
+        description:
+          "Search Loreloom's help docs. Use it whenever the writer asks how to use Loreloom itself (a feature, command, setting, shortcut, or workflow). Returns the best-matching articles; pass an empty query to list every article, then call read_help for the full text.",
+        inputSchema: {
+          query: z.string().describe("Search query, or an empty string to list every help article."),
+        },
+      },
+      async ({ query }) => {
+        try {
+          this.assertWorkspaceFence(expectedWorkspaceRoot)
+          return formatToolJson(this.handleSearchHelp(query))
+        } catch (error) {
+          return formatToolError(getErrorMessage(error))
+        }
+      }
+    )
+
+    server.registerTool(
+      "read_help",
+      {
+        title: "Read Help Article",
+        description:
+          "Returns one full help article as Markdown, using an articleId from search_help. Base how-to answers directly on the returned article.",
+        inputSchema: {
+          articleId: z
+            .string()
+            .min(1)
+            .describe('Help article id in "section/article" form, e.g. "getting-started/welcome".'),
+        },
+      },
+      async ({ articleId }) => {
+        try {
+          this.assertWorkspaceFence(expectedWorkspaceRoot)
+          return formatToolJson(this.handleReadHelp(articleId))
+        } catch (error) {
+          return formatToolError(getErrorMessage(error))
+        }
+      }
+    )
+
     return server
   }
 
@@ -419,6 +460,35 @@ export class LoreloomMcpServer {
       description: skill.description,
       source: skill.source,
       content,
+    }
+  }
+
+  private handleSearchHelp(query: string) {
+    // A real query wants a few focused hits; the empty-query listing hands the model the whole map.
+    const trimmed = query.trim()
+    const results = searchHelp(trimmed, trimmed ? 5 : Infinity)
+    return {
+      results: results.map(article => ({
+        id: article.id,
+        title: article.title,
+        section: article.sectionTitle,
+        summary: article.summary,
+      })),
+      hint: "Call read_help({ articleId }) for the full article before answering.",
+    }
+  }
+
+  private handleReadHelp(articleId: string) {
+    const article = findHelpArticle(articleId)
+    if (!article) {
+      throw new Error(`No help article with id "${articleId}".`)
+    }
+    return {
+      id: article.id,
+      title: article.title,
+      section: article.sectionTitle,
+      summary: article.summary,
+      content: article.markdown,
     }
   }
 }

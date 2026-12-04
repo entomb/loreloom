@@ -256,6 +256,7 @@ export function buildAgentTurnPrompts(params: BuildAgentTurnPromptsParams): { sy
     "3. NEVER directly write, edit, or overwrite the active article Markdown file on disk with native file-editing tools. Every prose edit MUST go through `propose_section_edit` or `propose_selection_edit` so the writer can accept or reject the diff.",
     "4. Respect parent/child hierarchy (`A -> (B, C)`): when drafting or revising a child section, stay focused on that node's scope without duplicating its parent or sibling sections.",
     "5. Keep your chat responses concise, editorial, and grounded in the article's attached context documents.",
+    "6. When the writer asks how to use Loreloom itself (a feature, command, setting, shortcut, or workflow), call `search_help` with the question (an empty query lists every article), then call `read_help` for the relevant articles and base your answer strictly on them. If the help articles lack coverage for the question, state that plainly.",
   ]
 
   const trimmedCustom = customSystemInstructions?.trim()

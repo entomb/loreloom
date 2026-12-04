@@ -133,7 +133,7 @@ describe("OpencodeV2Adapter HTTP, MCP registration, permission allowlist, SSE, a
       data: { id: "perm_foreign_edit", sessionID: "ses_foreign_unrelated", action: "edit" },
     })
 
-    // All 6 Loreloom MCP tools on the owned session are approved with `{ decision: "once" }`.
+    // All 8 Loreloom MCP tools on the owned session are approved with `{ decision: "once" }`.
     const allowedActions = [
       "loreloom_get_blueprint",
       "loreloom_update_blueprint",
@@ -141,6 +141,8 @@ describe("OpencodeV2Adapter HTTP, MCP registration, permission allowlist, SSE, a
       "loreloom_propose_section_edit",
       "loreloom_propose_selection_edit",
       "loreloom_read_skill",
+      "loreloom_search_help",
+      "loreloom_read_help",
     ]
     for (const action of allowedActions) {
       fakeServer.emitSse({

@@ -176,6 +176,22 @@ describe("AgentPromptBuilder prompt assembly and skill budgeting", () => {
     expect(built.prompt).toContain(`${USER_MESSAGE_MARKER}Sharpen the opening paragraph.`)
   })
 
+  it("routes how-to questions about Loreloom to the help tools without guessing app behavior", () => {
+    const built = buildAgentTurnPrompts({
+      workspacePath: null,
+      article: makeArticleFixture(),
+      target: { kind: "article" },
+      userMessage: "How do I restore an old version?",
+    })
+
+    expect(built.system).toContain("6. When the writer asks how to use Loreloom itself")
+    expect(built.system).toContain("`search_help`")
+    expect(built.system).toContain("`read_help`")
+    expect(built.system).toContain("base your answer strictly on them")
+    // The rule only names the tools; no article table of contents is injected into every turn.
+    expect(built.system).not.toContain("section/article")
+  })
+
   it("normalizes skill IDs and round-trips trusted action headers without allowing prose spoofing", () => {
     const noisyIds = [
       " loreloom:a ",

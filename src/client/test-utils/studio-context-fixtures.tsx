@@ -320,7 +320,6 @@ export function makeTestAgentRuntimeContext(
       serverUrl: null,
       runtimeVersion: null,
       mcpStatus: "connected",
-      mcpToolCount: 6,
       providers: [],
       models: [],
       defaultModel: null,

@@ -82,7 +82,6 @@ function makeAgentStatus(): AgentStatusResponse {
     serverUrl: "http://127.0.0.1:4096",
     runtimeVersion: "1.0.0",
     mcpStatus: "connected",
-    mcpToolCount: 6,
     providers: [{ id: "anthropic", name: "Anthropic", modelCount: 1, freeModelCount: 0 }],
     models: [
       {

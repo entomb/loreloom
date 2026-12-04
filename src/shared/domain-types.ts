@@ -190,7 +190,6 @@ export interface AgentStatus {
   serverUrl: string | null
   runtimeVersion: string | null
   mcpStatus: AgentMcpStatus
-  mcpToolCount: number
   providers: AgentProviderSummary[]
   models: AgentModelOption[]
   defaultModel: AgentModelRef | null
@@ -384,6 +383,7 @@ export const CHAT_USER_ACTION_KINDS = [
   "analyze",
   "outline",
   "tighten",
+  "help",
 ] as const
 
 /** Structured kind for auto-generated editorial workflow actions dispatched from the UI. */

@@ -3,6 +3,7 @@ import { Command } from "cmdk"
 import {
   BookOpen,
   Check,
+  CircleQuestionMark,
   Clock,
   Code2,
   Columns2,
@@ -808,6 +809,17 @@ function CommandPaletteBody({
                 <span className="flex items-center gap-2">
                   <Keyboard className="size-3.5 text-muted-foreground" />
                   <span>Keyboard Shortcuts Reference</span>
+                </span>
+              </Command.Item>
+
+              <Command.Item
+                value="help docs guide how to wiki manual documentation support"
+                onSelect={() => runAndClose(() => onOpenSettings("help"))}
+                className={ITEM_CLASS}
+              >
+                <span className="flex items-center gap-2">
+                  <CircleQuestionMark className="size-3.5 text-muted-foreground" />
+                  <span>Open Help</span>
                 </span>
               </Command.Item>
 

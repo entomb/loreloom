@@ -37,6 +37,8 @@ const LORELOOM_MCP_ALLOWED_TOOLS = new Set([
   "propose_section_edit",
   "propose_selection_edit",
   "read_skill",
+  "search_help",
+  "read_help",
 ])
 
 const VALID_MODEL_STATUSES = new Set<AgentModelStatus>(["alpha", "beta", "deprecated", "active"])
@@ -222,6 +224,12 @@ function formatToolTitle(toolName: string, stateTitle?: string): string {
     }
     case "read_skill": {
       return "Read skill"
+    }
+    case "search_help": {
+      return "Search help"
+    }
+    case "read_help": {
+      return "Read help"
     }
     case "websearch":
     case "web_search":

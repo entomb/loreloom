@@ -65,7 +65,6 @@ function makeAgentStatus(overrides: Partial<AgentStatusResponse> = {}): AgentSta
     serverUrl: "http://127.0.0.1:4096",
     runtimeVersion: "1.0.0",
     mcpStatus: "connected",
-    mcpToolCount: 6,
     providers: [],
     models: [],
     defaultModel: { providerID: "google", modelID: "gemini-2.5-flash" },
@@ -499,7 +498,8 @@ describe("useAgentChat concurrency and race hardening", () => {
     expect(statusFetchCount).toBeGreaterThanOrEqual(2)
   })
 
-  it("reports mcpToolCount: 6 in error fallbacks", async () => {
+  it("reports unavailable error fallback status and sends /help turns with article scope without clearing sticky selection", async () => {
+    const sentTargets: unknown[] = []
     const transport = createFakeTransport({
       getAgentStatus: async () => {
         throw new Error("OpenCode offline")
@@ -508,6 +508,16 @@ describe("useAgentChat concurrency and race hardening", () => {
         throw new Error("Reconnect failed")
       },
       getAgentChat: async filePath => makeChatResponse(filePath),
+      sendAgentMessage: async request => {
+        sentTargets.push(request.target)
+        return {
+          path: request.path,
+          sessionId: "sess_help",
+          userMessage: makeMessage("u1", "user", { text: request.message }),
+          assistantMessageId: "a1",
+          isBusy: true,
+        } satisfies SendChatResponse
+      },
     })
     const wrapper = createClientTestWrapper({ transport, autoStartSse: false })
 
@@ -518,7 +528,7 @@ describe("useAgentChat concurrency and race hardening", () => {
     })
     expect(result.current.agentStatus).toMatchObject({
       state: "error",
-      mcpToolCount: 6,
+      mcpStatus: "unavailable",
     })
 
     let reconnectResult: AgentStatusResponse | undefined = undefined
@@ -527,7 +537,18 @@ describe("useAgentChat concurrency and race hardening", () => {
     })
     expect(reconnectResult).toMatchObject({
       state: "error",
-      mcpToolCount: 6,
+      mcpStatus: "unavailable",
     })
+
+    act(() => {
+      result.current.setTarget({ kind: "selection", text: "Highlighted sentence." })
+    })
+    await act(async () => {
+      await result.current.sendMessage("Question: how do I export?", {
+        action: { kind: "help", label: "/help", subject: "how do I export?" },
+      })
+    })
+    expect(sentTargets).toEqual([{ kind: "article" }])
+    expect(result.current.target).toEqual({ kind: "selection", text: "Highlighted sentence." })
   })
 })

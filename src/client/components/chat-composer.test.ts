@@ -199,6 +199,40 @@ describe("chat-composer submission serialization", () => {
     expect(cleanResult?.message).not.toContain("Writer note:")
   })
 
+  it("flags bare /help as a local open-help action and expands /help <question> without article scope", () => {
+    const bareChip = extractComposerSubmission(makeDoc([[chipNode("/", "help", "help")]]), articleTarget)
+    expect(bareChip).toEqual({ message: "", action: { kind: "help", label: "/help" }, clientAction: "open-help" })
+
+    const bareText = extractComposerSubmission(makeDoc([[textNode("/help")]]), selectionTarget)
+    expect(bareText?.clientAction).toBe("open-help")
+
+    const question = extractComposerSubmission(
+      makeDoc([[chipNode("/", "help", "help"), textNode(" how do I restore an old version?")]]),
+      selectionTarget
+    )
+    expect(question?.clientAction).toBeUndefined()
+    expect(question?.action).toEqual({ kind: "help", label: "/help", subject: "how do I restore an old version?" })
+    expect(question?.message).toContain("Question: how do I restore an old version?")
+    expect(question?.message).not.toContain("highlighted selection")
+    expect(question?.targetOverride).toBeUndefined()
+
+    const withChips = extractComposerSubmission(
+      makeDoc([
+        [
+          chipNode("/", "help", "/help"),
+          textNode(" "),
+          chipNode("#", "sec-1", "Intro"),
+          textNode(" "),
+          chipNode("$", "loreloom:voice", "voice"),
+          textNode(" how do I export?"),
+        ],
+      ]),
+      articleTarget
+    )
+    expect(withChips?.targetOverride).toBeUndefined()
+    expect(withChips?.skillIds).toBeUndefined()
+  })
+
   it("sets targetOverride for a single #section chip unless selection target is active", () => {
     const doc = makeDoc([
       [textNode("Rewrite "), chipNode("#", "sec-1", "Architecture"), textNode(" with clearer steps")],

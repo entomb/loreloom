@@ -17,7 +17,6 @@ import {
 import type { AgentRuntimeEvent, AgentRuntimeFactory, McpEndpointInfo } from "./agent-runtime.js"
 import { cloneChatMessage, formatAgentErrorMessage, isAgentNotFoundError } from "./agent-runtime.js"
 import type { ArticleStore } from "./article-store.js"
-import { LORELOOM_MCP_TOOL_COUNT } from "./loreloom-mcp-server.js"
 import { ModelCatalogService, resolveTurnModel } from "./model-catalog-service.js"
 import { AgentRuntimeHost, OpencodeSupervisor } from "./opencode-supervisor.js"
 import type { ProposalStore } from "./proposal-store.js"
@@ -122,7 +121,6 @@ export class AgentService {
       runtimeFactory: options.runtimeFactory,
       explicitOpencodeUrl:
         options.opencodeUrl !== undefined ? options.opencodeUrl : (process.env.OPENCODE_URL?.trim() ?? null),
-      mcpToolCount: LORELOOM_MCP_TOOL_COUNT,
       eventStreamReconnectDelaysMs: options.eventStreamReconnectDelaysMs,
       getMcpEndpoint: options.getMcpEndpoint,
       getWorkspacePath: () => this.workspaceService.getCurrentWorkspace()?.path ?? null,

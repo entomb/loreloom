@@ -11,7 +11,6 @@ import type {
   RawRuntimeProvider,
 } from "./agent-runtime.js"
 import { AgentService } from "./agent-service.js"
-import { LORELOOM_MCP_TOOL_COUNT } from "./loreloom-mcp-server.js"
 import { createDefaultStudioSettings, SettingsService } from "./settings-service.js"
 import { createStubAgentRuntime } from "./test-utils/opencode-v2-harness.js"
 import { createCleanupStack, createTempWorkspaceHarness, startTestHttpServer } from "./test-utils/server-harness.js"
@@ -613,7 +612,6 @@ describe("SettingsService & Slice 10 Settings/Agent integration", () => {
     expect(initialStatus.binaryPath).toBe("/custom/initial/opencode")
     expect(initialStatus.runtimeVersion).toBe("v2.4.2")
     expect(initialStatus.mcpStatus).toBe("registered")
-    expect(initialStatus.mcpToolCount).toBe(LORELOOM_MCP_TOOL_COUNT)
     expect(initialStatus.providers).toEqual([
       { id: "anthropic", name: "Anthropic", modelCount: 1, freeModelCount: 0 },
       { id: "opencode", name: "OpenCode", modelCount: 2, freeModelCount: 1 },
@@ -769,7 +767,6 @@ describe("SettingsService & Slice 10 Settings/Agent integration", () => {
     expect(reconnectRes.status).toBe(200)
     const reconnectPayload = (await reconnectRes.json()) as AgentStatusResponse
     expect(reconnectPayload.state).toBe("ready")
-    expect(reconnectPayload.mcpToolCount).toBe(LORELOOM_MCP_TOOL_COUNT)
     expect(reconnectPayload.providers).toHaveLength(2)
     expect(closeCount).toBe(1)
     expect(factoryCalls).toHaveLength(2)

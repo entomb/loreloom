@@ -200,9 +200,8 @@ export function AiSettingsSection({
             : "Error"
 
   const formattedRuntimeVersion = formatRuntimeVersion(agentStatus?.runtimeVersion)
-  const mcpToolCount = agentStatus?.mcpToolCount ?? 6
   const mcpStatusLabel = isLoadingAgentStatus ? "checking" : (agentStatus?.mcpStatus ?? "unavailable")
-  const advancedSummary = `MCP · ${mcpToolCount} tools · ${mcpStatusLabel}`
+  const advancedSummary = `MCP · ${mcpStatusLabel}`
   const instructionsSummary = settings.agent.customSystemInstructions.trim().length > 0 ? "Active" : "Not set"
   const pinnedSummary = `${visiblePinnedModels.length} pinned`
 
@@ -526,9 +525,7 @@ export function AiSettingsSection({
               </div>
               <div className="min-w-0">
                 <div className="text-xs uppercase tracking-[0.06em] text-muted-foreground">Loreloom MCP</div>
-                <div className="mt-0.5 truncate text-foreground">
-                  {mcpToolCount} tools · {mcpStatusLabel}
-                </div>
+                <div className="mt-0.5 truncate text-foreground">{mcpStatusLabel}</div>
               </div>
             </div>
 

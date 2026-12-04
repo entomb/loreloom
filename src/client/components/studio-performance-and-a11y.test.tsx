@@ -504,6 +504,7 @@ describe("Task 22 render isolation, performance, and accessibility", () => {
       onSelectModel: noop,
       onTogglePinModel: noop,
       onOpenAiSettings: noop,
+      onOpenHelp: noop,
       onResetSession: noopAsync,
       onResetTarget: noop,
       onRefreshStatus: noopAsync,
@@ -731,7 +732,6 @@ describe("Task 22 render isolation, performance, and accessibility", () => {
             serverUrl: null,
             runtimeVersion: null,
             mcpStatus: "connected",
-            mcpToolCount: 6,
             providers: [],
             models: [],
             defaultModel: null,
@@ -823,7 +823,6 @@ describe("Task 22 render isolation, performance, and accessibility", () => {
             serverUrl: null,
             runtimeVersion: null,
             mcpStatus: "unavailable",
-            mcpToolCount: 6,
             providers: [],
             models: [],
             defaultModel: null,
@@ -846,6 +845,7 @@ describe("Task 22 render isolation, performance, and accessibility", () => {
           onSelectModel={noop}
           onTogglePinModel={noop}
           onOpenAiSettings={noop}
+          onOpenHelp={noop}
           onResetSession={noopAsync}
           onResetTarget={noop}
           onRefreshStatus={noopAsync}

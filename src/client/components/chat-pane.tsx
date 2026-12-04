@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronRight,
+  CircleQuestionMark,
   Copy,
   Eraser,
   FileDiff,
@@ -89,6 +90,7 @@ export interface ChatPaneViewProps {
   onSelectModel: (model: AgentModelRef) => void
   onTogglePinModel: (model: AgentModelRef) => void
   onOpenAiSettings: () => void
+  onOpenHelp: (articleId?: string) => void
   onResetSession: () => Promise<void>
   onResetTarget: () => void
   onRefreshStatus: () => Promise<void>
@@ -103,8 +105,12 @@ export interface ChatPaneViewProps {
 
 export interface ChatPaneProps {
   onOpenAiSettings: () => void
+  onOpenHelp: (articleId?: string) => void
   onCollapse: () => void
 }
+
+/** Help article opened by the OpenCode setup card's guide link. */
+const SETUP_GUIDE_ARTICLE_ID = "ai-chat/set-up-ai"
 
 const QUICK_PROMPTS = [
   {
@@ -213,6 +219,16 @@ function formatHumanToolLabel(tool: ChatToolActivity, nodeTitleById: ReadonlyMap
     return "Update blueprint"
   }
 
+  if (cleanName === "search_help") {
+    const query = extractInputField(tool.inputSummary, ["query", "q"])
+    return query ? `Search help · ${truncateLabel(query, 28)}` : "Search help"
+  }
+
+  if (cleanName === "read_help") {
+    const articleId = extractInputField(tool.inputSummary, ["articleId"])
+    return articleId ? `Read help · ${truncateLabel(articleId)}` : "Read help"
+  }
+
   if (cleanName === "websearch" || cleanName === "web_search") {
     const query = extractInputField(tool.inputSummary, ["query", "q"])
     return query ? `Search web · ${truncateLabel(query, 28)}` : "Search web"
@@ -272,6 +288,10 @@ function formatMessageTime(iso?: string): string | null {
 
 function ToolKindIcon({ toolName }: { toolName: string }) {
   const lower = toolName.toLowerCase()
+  // Help tools must be classified before the generic `search` rule, which would draw a globe.
+  if (lower.includes("help")) {
+    return <CircleQuestionMark className="size-3 shrink-0 text-muted-foreground" />
+  }
   if (lower.includes("web") || lower.includes("search")) {
     return <Globe className="size-3 shrink-0 text-muted-foreground" />
   }
@@ -390,6 +410,9 @@ function UserActionKindIcon({ kind }: { kind: ChatUserAction["kind"] }) {
     }
     case "tighten": {
       return <Scissors className="size-3 shrink-0 text-accent-warm" />
+    }
+    case "help": {
+      return <CircleQuestionMark className="size-3 shrink-0 text-accent-warm" />
     }
     default: {
       return <Sparkles className="size-3 shrink-0 text-accent-warm" />
@@ -595,10 +618,12 @@ function AgentSetupCard({
   status,
   isLoading,
   onRetry,
+  onOpenHelp,
 }: {
   status: AgentStatusResponse
   isLoading: boolean
   onRetry: () => void
+  onOpenHelp: () => void
 }) {
   const setupCommands =
     status.setupCommands && status.setupCommands.length > 0 ? status.setupCommands : getFallbackOpencodeSetupCommands()
@@ -624,6 +649,15 @@ function AgentSetupCard({
         <RefreshCw className={cn("size-3", isLoading && "animate-spin")} />
         Retry OpenCode connection
       </Button>
+      {/* The composer is disabled until the runtime is ready, so `/help` cannot be typed here. */}
+      <button
+        type="button"
+        onClick={onOpenHelp}
+        className="mx-auto mt-2.5 inline-flex items-center gap-1.5 rounded text-xs text-foreground-subtle/75 transition-colors hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
+      >
+        <CircleQuestionMark className="size-3.5" />
+        <span>Read the setup guide</span>
+      </button>
     </div>
   )
 }
@@ -655,6 +689,7 @@ export function ChatPaneView({
   onSelectModel,
   onTogglePinModel,
   onOpenAiSettings,
+  onOpenHelp,
   onResetSession,
   onResetTarget,
   onRefreshStatus,
@@ -810,6 +845,11 @@ export function ChatPaneView({
   }
 
   const handleComposerSubmit = async (submission: ChatComposerSubmission): Promise<void> => {
+    // Bare `/help` resolves locally: open the help reader instead of starting a model turn.
+    if (submission.clientAction === "open-help") {
+      onOpenHelp()
+      return
+    }
     if (!canCompose || isBusy || isSending) {
       return
     }
@@ -943,7 +983,12 @@ export function ChatPaneView({
           className="min-h-0 flex-1 overflow-y-auto"
         >
           {agentStatus && (agentStatus.state === "unavailable" || agentStatus.state === "error") ? (
-            <AgentSetupCard status={agentStatus} isLoading={isLoadingStatus} onRetry={() => void onRefreshStatus()} />
+            <AgentSetupCard
+              status={agentStatus}
+              isLoading={isLoadingStatus}
+              onRetry={() => void onRefreshStatus()}
+              onOpenHelp={() => onOpenHelp(SETUP_GUIDE_ARTICLE_ID)}
+            />
           ) : !activeFilePath ? (
             <div className="flex h-full flex-col items-center justify-center px-5 py-8 text-center">
               <MessageSquare className="mb-2.5 size-5 text-foreground-subtle/45" />
@@ -1217,7 +1262,7 @@ export function ChatPaneView({
 }
 
 /** Context-connected ChatPane isolating high-frequency `useStreamingChat()` updates from the surrounding IDE shell. */
-export function ChatPane({ onOpenAiSettings, onCollapse }: ChatPaneProps) {
+export function ChatPane({ onOpenAiSettings, onOpenHelp, onCollapse }: ChatPaneProps) {
   const { activeFilePath } = useWorkspaceContext()
   const { settingsController, skillsController } = useStudioSettings()
   const { article } = useArticleBlueprint()
@@ -1272,6 +1317,7 @@ export function ChatPane({ onOpenAiSettings, onCollapse }: ChatPaneProps) {
       onSelectModel={selectChatModel}
       onTogglePinModel={togglePinModel}
       onOpenAiSettings={onOpenAiSettings}
+      onOpenHelp={onOpenHelp}
       onResetSession={resetSession}
       onResetTarget={resetTarget}
       onRefreshStatus={refreshStatus}

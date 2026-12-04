@@ -846,7 +846,6 @@ export interface AgentRuntimeHostOptions {
   modelCatalogService: ModelCatalogService
   runtimeFactory?: AgentRuntimeFactory
   explicitOpencodeUrl: string | null
-  mcpToolCount: number
   eventStreamReconnectDelaysMs?: readonly number[]
   getMcpEndpoint: () => McpEndpointInfo | null
   getWorkspacePath: () => string | null
@@ -866,7 +865,6 @@ export class AgentRuntimeHost {
   private readonly runtimeFactory: AgentRuntimeFactory
   private readonly usesDefaultSupervisor: boolean
   private readonly explicitOpencodeUrl: string | null
-  private readonly mcpToolCount: number
   private readonly eventStreamReconnectDelaysMs: readonly number[]
   private readonly getMcpEndpoint: () => McpEndpointInfo | null
   private readonly getWorkspacePath: () => string | null
@@ -895,7 +893,6 @@ export class AgentRuntimeHost {
     this.usesDefaultSupervisor = options.runtimeFactory === undefined
     this.runtimeFactory = options.runtimeFactory ?? (params => this.supervisor.startRuntime(params))
     this.explicitOpencodeUrl = options.explicitOpencodeUrl
-    this.mcpToolCount = options.mcpToolCount
     this.eventStreamReconnectDelaysMs =
       options.eventStreamReconnectDelaysMs && options.eventStreamReconnectDelaysMs.length > 0
         ? options.eventStreamReconnectDelaysMs
@@ -978,7 +975,6 @@ export class AgentRuntimeHost {
       serverUrl: this.runtime?.serverUrl ?? null,
       runtimeVersion: this.runtimeVersion,
       mcpStatus: this.computeMcpStatus(),
-      mcpToolCount: this.mcpToolCount,
       providers: this.providers.map(item => ({ ...item })),
       models: this.models.map(item => ({ ...item })),
       defaultModel: this.defaultModel ? { ...this.defaultModel } : null,

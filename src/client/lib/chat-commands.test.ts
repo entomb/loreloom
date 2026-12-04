@@ -10,9 +10,9 @@ import {
 } from "./chat-commands"
 
 describe("chat-commands", () => {
-  it("lists and filters all six native slash commands", () => {
+  it("lists and filters all seven native slash commands", () => {
     const all = listChatCommands()
-    expect(all).toHaveLength(6)
+    expect(all).toHaveLength(7)
     expect(all.map(cmd => cmd.slash)).toEqual([
       "/de-slop",
       "/smooth-transitions",
@@ -20,6 +20,7 @@ describe("chat-commands", () => {
       "/analyze",
       "/outline",
       "/tighten",
+      "/help",
     ])
 
     expect(filterChatCommands("").map(c => c.id)).toEqual(CHAT_COMMANDS.map(c => c.id))
@@ -31,6 +32,39 @@ describe("chat-commands", () => {
     expect(findChatCommand("/de-slop")?.actionKind).toBe("de-slop")
     expect(findChatCommand("ANALYZE")?.actionKind).toBe("analyze")
     expect(findChatCommand("unknown")).toBeUndefined()
+  })
+
+  it("opens the help reader locally for bare /help and asks the docs for /help <question>", () => {
+    const help = findChatCommand("help")!
+    expect(help.actionKind).toBe("help")
+
+    const bare = buildChatCommandSubmission({ command: help, target: { kind: "article" } })
+    expect(bare).toEqual({ prompt: "", action: { kind: "help", label: "/help" }, clientAction: "open-help" })
+
+    const question = buildChatCommandSubmission({
+      command: help,
+      userNote: "  How do I restore an old version?  ",
+      target: { kind: "node", nodeId: "sec_1", title: "Opening" },
+      sectionTargets: [{ nodeId: "sec_1", title: "Opening" }],
+    })
+    expect(question.clientAction).toBeUndefined()
+    expect(question.action).toEqual({ kind: "help", label: "/help", subject: "How do I restore an old version?" })
+    expect(question.prompt).toContain("Question: How do I restore an old version?")
+    expect(question.prompt).toContain("`search_help`")
+    expect(question.prompt).toContain("`read_help`")
+    // A how-to question is not an editing task, so it must not inherit article scope instructions.
+    expect(question.prompt).not.toContain("Target")
+    expect(question.prompt).not.toContain("nodeId")
+    expect(question.prompt).not.toContain("Writer note:")
+  })
+
+  it("truncates long /help questions in the action pill but keeps them intact in the prompt", () => {
+    const longQuestion = "How do I ".concat("very-long-question ".repeat(12)).trim()
+    const built = buildChatCommandSubmission({ command: findChatCommand("help")!, userNote: longQuestion })
+
+    expect(built.action.subject?.length).toBeLessThanOrEqual(80)
+    expect(built.action.subject).toMatch(/…$/)
+    expect(built.prompt).toContain(`Question: ${longQuestion}`)
   })
 
   it("parses leading slash commands while preserving trailing user notes", () => {

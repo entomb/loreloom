@@ -39,7 +39,7 @@ import { ConnectedHistoryDrawer } from "@/components/history-drawer"
 import { SearchPane } from "@/components/search-pane"
 import type { SearchMatchSelection } from "@/components/search-pane"
 import { SettingsModal } from "@/components/settings-modal"
-import type { SettingsSection } from "@/components/settings-modal"
+import type { SettingsSectionTarget } from "@/components/settings-modal"
 import { ThemeQuickPicker } from "@/components/theme-quick-picker"
 import { WorkspacePane } from "@/components/workspace-pane"
 import type { WorkspaceTab } from "@/components/workspace-pane"
@@ -216,7 +216,7 @@ export function IdeShell() {
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [paletteMode, setPaletteMode] = useState<PaletteMode>("commands")
   const [settingsOpen, setSettingsOpen] = useState(false)
-  const [settingsSection, setSettingsSection] = useState<SettingsSection>("appearance")
+  const [settingsSection, setSettingsSection] = useState<SettingsSectionTarget>("appearance")
   const [pickerOpen, setPickerOpen] = useState(false)
   const [isZenMode, setIsZenMode] = useState(false)
   const [layoutResetNonce, setLayoutResetNonce] = useState(0)
@@ -340,7 +340,7 @@ export function IdeShell() {
     }
   }, [chatPanelRef, explorerPanelRef, isChatCollapsed, isExplorerCollapsed, isZenMode])
 
-  const handleOpenSettings = useCallback((section: SettingsSection = "appearance"): void => {
+  const handleOpenSettings = useCallback((section: SettingsSectionTarget = "appearance"): void => {
     setSettingsSection(section)
     setSettingsOpen(true)
   }, [])
@@ -645,6 +645,14 @@ export function IdeShell() {
     handleOpenSettings("ai")
   }, [handleOpenSettings])
 
+  // Opens Settings → Help, optionally deep-linked to one article (`help:<section>/<article>`).
+  const handleOpenHelp = useCallback(
+    (articleId?: string): void => {
+      handleOpenSettings(articleId ? `help:${articleId}` : "help")
+    },
+    [handleOpenSettings]
+  )
+
   useStudioShortcuts({
     activeFilePath,
     paletteOpen,
@@ -887,6 +895,7 @@ export function IdeShell() {
               onToggleZenMode={handleToggleZenMode}
               onSelectTheme={handleSelectTheme}
               onOpenSettings={() => handleOpenSettings("appearance")}
+              onOpenHelp={() => handleOpenHelp()}
             />
           ) : null}
 
@@ -960,7 +969,11 @@ export function IdeShell() {
                 }}
               >
                 <ErrorBoundary name="Article Chat" resetKey={activeFilePath}>
-                  <ChatPane onOpenAiSettings={handleOpenAiSettings} onCollapse={toggleChat} />
+                  <ChatPane
+                    onOpenAiSettings={handleOpenAiSettings}
+                    onOpenHelp={handleOpenHelp}
+                    onCollapse={toggleChat}
+                  />
                 </ErrorBoundary>
               </Panel>
             </Group>

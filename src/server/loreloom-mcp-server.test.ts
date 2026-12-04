@@ -1,6 +1,7 @@
 import fs from "node:fs/promises"
 import path from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
+import { helpArticles } from "../shared/help.js"
 import { LORELOOM_MCP_WORKSPACE_HEADER, LoreloomMcpServer } from "./loreloom-mcp-server.js"
 import { SkillsService } from "./skills-service.js"
 import { connectInMemoryMcpClient, extractMcpToolText } from "./test-utils/mcp-harness.js"
@@ -36,7 +37,7 @@ describe("LoreloomMcpServer tools, skills gate, Bearer auth, and workspace fenci
     await cleanups.run()
   })
 
-  it("exposes all 6 MCP tools and never silently overwrites Markdown files on propose", async () => {
+  it("exposes all 8 MCP tools and never silently overwrites Markdown files on propose", async () => {
     const harness = await createTempWorkspaceHarness({
       prefix: "loreloom-mcp-tools-",
       files: DEFAULT_FILES,
@@ -56,7 +57,9 @@ describe("LoreloomMcpServer tools, skills gate, Bearer auth, and workspace fenci
       "get_section",
       "propose_section_edit",
       "propose_selection_edit",
+      "read_help",
       "read_skill",
+      "search_help",
       "update_blueprint",
     ])
 
@@ -466,6 +469,58 @@ describe("LoreloomMcpServer tools, skills gate, Bearer auth, and workspace fenci
 
     const stillDisabled = await mcpClient.callToolRaw("read_skill", { skillId: "local:disabled-local" })
     expect(stillDisabled).toMatchObject({ isError: true })
+  })
+
+  it("serves search_help and read_help from the bundled help wiki behind the workspace fence", async () => {
+    const harness = await createTempWorkspaceHarness({ prefix: "loreloom-mcp-help-", files: DEFAULT_FILES })
+    cleanups.add(harness.cleanup)
+
+    const mcpClient = await connectInMemoryMcpClient(harness.mcpServer)
+    cleanups.add(mcpClient.close)
+
+    const search = await mcpClient.callToolJson<{
+      results: Array<{ id: string; title: string; section: string; summary: string }>
+      hint: string
+    }>("search_help", { query: "how do I review a proposal?" })
+    expect(search.results[0]).toMatchObject({
+      id: "ai-chat/review-proposals",
+      title: "Review proposals",
+      section: "AI & chat",
+    })
+    expect(search.results[0]?.summary).toContain("diffs")
+    expect(search.hint).toContain("read_help")
+
+    const listing = await mcpClient.callToolJson<{ results: Array<{ id: string }> }>("search_help", { query: "" })
+    expect(listing.results.map(result => result.id)).toEqual(helpArticles.map(article => article.id))
+
+    const read = await mcpClient.callToolJson<{ id: string; title: string; summary: string; content: string }>(
+      "read_help",
+      { articleId: "ai-chat/review-proposals" }
+    )
+    expect(read).toMatchObject({
+      id: "ai-chat/review-proposals",
+      title: "Review proposals",
+      section: "AI & chat",
+    })
+    expect(read.summary).toContain("diffs")
+    expect(read.content).toContain("## Accept, reject, or revise")
+
+    const missing = await mcpClient.callToolRaw("read_help", { articleId: "getting-started/ghost" })
+    expect(missing).toMatchObject({ isError: true })
+    expect(extractMcpToolText(missing)).toMatch(/No help article with id "getting-started\/ghost"/)
+
+    // A call fenced to a different workspace root is refused like every other Loreloom tool.
+    const fencedClient = await connectInMemoryMcpClient(harness.mcpServer, {
+      serverOptions: { expectedWorkspaceRoot: harness.tempRoot },
+    })
+    cleanups.add(fencedClient.close)
+    const deniedSearch = await fencedClient.callToolRaw("search_help", { query: "proposals" })
+    expect(deniedSearch).toMatchObject({ isError: true })
+    expect(extractMcpToolText(deniedSearch)).toMatch(/Workspace mismatch/)
+
+    const deniedRead = await fencedClient.callToolRaw("read_help", { articleId: "ai-chat/review-proposals" })
+    expect(deniedRead).toMatchObject({ isError: true })
+    expect(extractMcpToolText(deniedRead)).toMatch(/Workspace mismatch/)
   })
 
   it("enforces Bearer auth (missing, wrong, different-length) and X-Loreloom-Workspace fencing over Streamable HTTP", async () => {
