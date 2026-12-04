@@ -6,10 +6,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-04
+
 ### Added
 
+- Built-in offline Help wiki (21 articles across 6 sections) under **Settings → Help** with instant MiniSearch filtering, cross-article links, rail/Command Palette entry points, `/help` chat command, and `search_help` / `read_help` MCP tools so the assistant answers Loreloom questions from the same bundled docs.
 - CLI folder and Markdown launching (`loreloom <file.md>` / `loreloom <folder>`) with automatic WSL backend switching on `--wsl <distro>` or `\\wsl.localhost\...` paths.
 - Windows NSIS installer `PATH` registration for `bin/loreloom.cmd` and the POSIX `bin/loreloom` WSL shim (portable `.exe` leaves `PATH` untouched), plus an optional **Shell command** PATH installer in Settings → About for packaged macOS (`.dmg`) and Linux `.AppImage` builds.
+
+### Changed
+
+- Compiled `src/client/help/` Markdown guides automatically into typed `src/shared/docs.gen.ts` via a Vite plugin (`scripts/help-vite-plugin.ts`), replaced inline build scripts with a cross-platform `scripts/build.mjs` runner, and removed manual MCP tool-count tracking.
 
 ### Fixed
 
@@ -128,7 +135,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - OpenCode runtime integration with custom Loreloom MCP tools, Agent Skills (`SKILL.md` / `skills.sh`), 24 themes, workspace search, Zen Focus mode, and isolated `.loreloom/history.git` revision timeline.
 - MIT License, CI workflow, and release workflow.
 
-[Unreleased]: https://github.com/entomb/loreloom/compare/v0.4.6...HEAD
+[Unreleased]: https://github.com/entomb/loreloom/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/entomb/loreloom/compare/v0.4.6...v0.5.0
 [0.4.6]: https://github.com/entomb/loreloom/compare/v0.4.5...v0.4.6
 [0.4.5]: https://github.com/entomb/loreloom/compare/v0.4.4...v0.4.5
 [0.4.4]: https://github.com/entomb/loreloom/compare/v0.4.3...v0.4.4
