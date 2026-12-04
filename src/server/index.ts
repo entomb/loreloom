@@ -476,7 +476,10 @@ export async function startServer(
 
   if (mode === "development") {
     const { createServer: createViteServer } = await import("vite")
+    const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
     const viteServer = await createViteServer({
+      configFile: path.join(repoRoot, "vite.config.ts"),
+      root: path.join(repoRoot, "src/client"),
       server: { middlewareMode: true },
       appType: "spa",
     })

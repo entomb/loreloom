@@ -508,9 +508,9 @@ function createMockSiteAnchor(assetKey?: string) {
 describe("zero-telemetry static asset hygiene & landing page release URL pinning", () => {
   const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 
-  it("contains zero Google Fonts URLs in index.html and site/index.html and bundles all declared local woff2 assets", async () => {
+  it("contains zero Google Fonts URLs in src/client/index.html and site/index.html and bundles all declared local woff2 assets", async () => {
     const [appHtml, siteHtml, appCss, siteCss] = await Promise.all([
-      fs.readFile(path.join(repoRoot, "index.html"), "utf8"),
+      fs.readFile(path.join(repoRoot, "src/client/index.html"), "utf8"),
       fs.readFile(path.join(repoRoot, "site/index.html"), "utf8"),
       fs.readFile(path.join(repoRoot, "src/client/styles/globals.css"), "utf8"),
       fs.readFile(path.join(repoRoot, "site/styles.css"), "utf8"),

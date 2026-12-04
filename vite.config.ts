@@ -17,16 +17,20 @@ function loreloomBootThemePlugin(): Plugin {
   }
 }
 
+const rootDir = import.meta.dirname
+
 export default defineConfig({
+  root: path.resolve(rootDir, "src/client"),
+  publicDir: path.resolve(rootDir, "public"),
   plugins: [react(), tailwindcss(), loreloomBootThemePlugin()],
   resolve: {
     alias: {
-      "@": path.resolve(import.meta.dirname, "src/client"),
-      "@shared": path.resolve(import.meta.dirname, "src/shared"),
+      "@": path.resolve(rootDir, "src/client"),
+      "@shared": path.resolve(rootDir, "src/shared"),
     },
   },
   build: {
-    outDir: "dist/client",
+    outDir: path.resolve(rootDir, "dist/client"),
     emptyOutDir: true,
     rollupOptions: {
       output: {

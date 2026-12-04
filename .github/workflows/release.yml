@@ -30,7 +30,7 @@ jobs:
       prerelease: ${{ steps.meta.outputs.prerelease }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
 
@@ -133,12 +133,14 @@ jobs:
             printf '## Downloads\n\n'
             printf '| Platform | Download | Notes |\n'
             printf '| --- | --- | --- |\n'
-            printf '| macOS (Apple Silicon) | [%s](%s/%s) | Disk image for M-series Macs (`arm64`) |\n' "${MAC_DMG}" "${BASE_URL}" "${MAC_DMG}"
-            printf '| Windows (Installer) | [%s](%s/%s) | Standard x64 installer with Start Menu & Desktop shortcuts |\n' "${WIN_SETUP}" "${BASE_URL}" "${WIN_SETUP}"
-            printf '| Windows (Portable) | [%s](%s/%s) | Standalone x64 executable, no installation required |\n' "${WIN_PORTABLE}" "${BASE_URL}" "${WIN_PORTABLE}"
-            printf '| Linux (Debian / Ubuntu x64) | [%s](%s/%s) | `.deb` package for 64-bit x86 (`amd64`) |\n' "${LINUX_DEB_AMD64}" "${BASE_URL}" "${LINUX_DEB_AMD64}"
-            printf '| Linux (Debian / Ubuntu ARM64) | [%s](%s/%s) | `.deb` package for 64-bit ARM (`arm64`) |\n' "${LINUX_DEB_ARM64}" "${BASE_URL}" "${LINUX_DEB_ARM64}"
-            printf '| Linux (Universal x64) | [%s](%s/%s) | Portable AppImage for any x86_64 Linux distro |\n' "${LINUX_APPIMAGE}" "${BASE_URL}" "${LINUX_APPIMAGE}"
+            printf '| macOS (ARM) | [%s](%s/%s) | Disk image for 64-bit ARM Macs |\n' "${MAC_DMG}" "${BASE_URL}" "${MAC_DMG}"
+            printf '| Windows Installer (x64) | [%s](%s/%s) | Standard x64 installer with Start Menu & Desktop shortcuts |\n' "${WIN_SETUP}" "${BASE_URL}" "${WIN_SETUP}"
+            printf '| Windows Portable (x64) | [%s](%s/%s) | Standalone x64 executable, no installation required |\n' "${WIN_PORTABLE}" "${BASE_URL}" "${WIN_PORTABLE}"
+            printf '| Linux .deb (x64) | [%s](%s/%s) | `.deb` package for 64-bit x86 Debian / Ubuntu |\n' "${LINUX_DEB_AMD64}" "${BASE_URL}" "${LINUX_DEB_AMD64}"
+            printf '| Linux .deb (ARM) | [%s](%s/%s) | `.deb` package for 64-bit ARM Debian / Ubuntu |\n' "${LINUX_DEB_ARM64}" "${BASE_URL}" "${LINUX_DEB_ARM64}"
+            printf '| Linux AppImage (x64) | [%s](%s/%s) | Portable AppImage for 64-bit x86 Linux |\n' "${LINUX_APPIMAGE}" "${BASE_URL}" "${LINUX_APPIMAGE}"
+            printf '\n### Verification\n\n'
+            printf 'Checksums for all installers are published in [SHA256SUMS](%s/SHA256SUMS). Verify with `sha256sum -c SHA256SUMS` (Linux) or `shasum -a 256 -c SHA256SUMS` (macOS). Prebuilt installers are currently unsigned, so macOS Gatekeeper or Windows SmartScreen may prompt on first launch.\n' "${BASE_URL}"
             printf '\n%s\n\n%s\n' "${HEADING}" "${COMMITS}"
             if [[ -n "${PREV_TAG}" ]]; then
               printf '\n**Full Changelog**: https://github.com/%s/compare/%s...%s\n' "${GITHUB_REPOSITORY}" "${PREV_TAG}" "${TAG}"
@@ -150,7 +152,7 @@ jobs:
           echo "prerelease=${PRERELEASE}" >> "${GITHUB_OUTPUT}"
 
       - name: Upload release notes
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: release-notes
           path: release-notes.md
@@ -190,10 +192,10 @@ jobs:
         run: git config --global core.autocrlf false
 
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Setup Node.js 22
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: "22"
           cache: npm
@@ -222,7 +224,7 @@ jobs:
           CSC_IDENTITY_AUTO_DISCOVERY: false
 
       - name: Upload build artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: loreloom-${{ matrix.platform }}
           path: ${{ matrix.artifact_paths }}
@@ -239,14 +241,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Download build artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           pattern: loreloom-*
           path: release-artifacts
           merge-multiple: true
 
       - name: Download release notes
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: release-notes
           path: release-notes
@@ -273,8 +275,25 @@ jobs:
             fi
           done
 
+      - name: Generate SHA256SUMS
+        shell: bash
+        env:
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          cd release-artifacts
+          sha256sum \
+            "Loreloom-v${RELEASE_VERSION}-mac-arm64.dmg" \
+            "Loreloom-v${RELEASE_VERSION}-win-x64-setup.exe" \
+            "Loreloom-v${RELEASE_VERSION}-win-x64-portable.exe" \
+            "Loreloom-v${RELEASE_VERSION}-linux-amd64.deb" \
+            "Loreloom-v${RELEASE_VERSION}-linux-arm64.deb" \
+            "Loreloom-v${RELEASE_VERSION}-linux-x86_64.AppImage" \
+            > SHA256SUMS
+          cat SHA256SUMS
+
       - name: Publish release assets
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
           tag_name: ${{ needs.prepare.outputs.tag }}
           target_commitish: ${{ github.sha }}

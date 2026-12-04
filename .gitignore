@@ -23,3 +23,9 @@ coverage/
 npm-debug.log*
 .DS_Store
 Thumbs.db
+
+# Editor and local AI tool state
+.vscode/
+.idea/
+.claude/
+.zcode/

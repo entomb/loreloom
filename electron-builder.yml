@@ -51,7 +51,7 @@ dmg:
 linux:
   icon: build/icon.png
   category: Office
-  maintainer: Loreloom <support@loreloom.local>
+  maintainer: Loreloom <57768+entomb@users.noreply.github.com>
   target:
     - target: AppImage
       arch:
