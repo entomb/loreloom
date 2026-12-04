@@ -311,7 +311,7 @@ function ChatToolPillInner({
   return (
     <div
       className={cn(
-        "overflow-hidden rounded-md border bg-surface/80 text-[11px] transition-colors",
+        "overflow-hidden rounded-md border bg-surface/80 text-xs transition-colors",
         tool.status === "error" ? "border-status-error/35" : "border-border"
       )}
     >
@@ -330,7 +330,7 @@ function ChatToolPillInner({
         <span className="min-w-0 flex-1 truncate font-medium text-foreground" title={label}>
           {label}
         </span>
-        {duration ? <span className="shrink-0 font-mono text-[10px] text-muted-foreground">{duration}</span> : null}
+        {duration ? <span className="shrink-0 font-mono text-xs text-muted-foreground">{duration}</span> : null}
         {hasDetails ? (
           expanded ? (
             <ChevronDown className="size-3 shrink-0 text-muted-foreground" />
@@ -340,8 +340,8 @@ function ChatToolPillInner({
         ) : null}
       </button>
       {expanded && hasDetails ? (
-        <div className="space-y-1.5 border-t border-border/70 bg-background/45 px-2.5 py-2 font-mono text-[10px] text-muted-foreground">
-          <div className="flex items-center justify-between gap-2 text-[9px] text-muted-foreground/85">
+        <div className="space-y-1.5 border-t border-border/70 bg-background/45 px-2.5 py-2 font-mono text-xs text-muted-foreground">
+          <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground/85">
             <span className="truncate">{tool.tool}</span>
             <span className="shrink-0 uppercase">{tool.status}</span>
           </div>
@@ -402,7 +402,7 @@ function ChatUserActionPillInner({ action, promptText }: { action: ChatUserActio
   const hasPrompt = promptText.trim().length > 0
 
   return (
-    <div className="w-full overflow-hidden rounded-md border border-accent-warm/30 bg-accent-warm-soft/55 text-[11px] shadow-2xs transition-colors">
+    <div className="w-full overflow-hidden rounded-md border border-accent-warm/30 bg-accent-warm-soft/55 text-xs shadow-2xs transition-colors">
       <button
         type="button"
         onClick={() => hasPrompt && setExpanded(open => !open)}
@@ -429,14 +429,14 @@ function ChatUserActionPillInner({ action, promptText }: { action: ChatUserActio
           <span className="min-w-0 flex-1" />
         )}
         {hasPrompt ? (
-          <span className="inline-flex shrink-0 items-center gap-0.5 text-[10px] text-muted-foreground/80">
+          <span className="inline-flex shrink-0 items-center gap-0.5 text-xs text-muted-foreground/80">
             <span className="hidden @[260px]:inline">{expanded ? "Hide" : "Prompt"}</span>
             {expanded ? <ChevronDown className="size-3" /> : <ChevronRight className="size-3" />}
           </span>
         ) : null}
       </button>
       {expanded && hasPrompt ? (
-        <div className="border-t border-accent-warm/20 bg-background/55 px-2.5 py-2 text-[11px] leading-relaxed whitespace-pre-wrap break-words text-muted-foreground">
+        <div className="border-t border-accent-warm/20 bg-background/55 px-2.5 py-2 text-xs leading-relaxed whitespace-pre-wrap break-words text-muted-foreground">
           {promptText}
         </div>
       ) : null}
@@ -493,11 +493,11 @@ function ChatMessageRowInner({ message, nodeTitleById, modelLabelByKey, onRender
     return (
       <div className="flex flex-col items-end gap-1">
         {message.target && message.target.kind !== "article" ? (
-          <Badge variant="outline" className="font-mono text-[9px]">
+          <Badge variant="outline" className="font-mono text-xs">
             {formatTargetChipLabel(message.target)}
           </Badge>
         ) : null}
-        <div className="max-w-[92%] rounded-lg border border-border bg-surface px-3 py-2 text-xs leading-relaxed text-foreground shadow-2xs">
+        <div className="max-w-[92%] rounded-lg border border-border bg-surface px-3 py-2 text-sm leading-relaxed text-foreground shadow-2xs">
           <p className="whitespace-pre-wrap break-words">{message.text}</p>
         </div>
       </div>
@@ -521,32 +521,32 @@ function ChatMessageRowInner({ message, nodeTitleById, modelLabelByKey, onRender
       ) : null}
 
       {message.text ? (
-        <div className="loreloom-chat-md text-xs leading-relaxed text-foreground">
+        <div className="loreloom-chat-md text-sm leading-relaxed text-foreground">
           <SafeMarkdown>{message.text}</SafeMarkdown>
         </div>
       ) : message.status === "streaming" ? (
-        <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+        <div className="flex items-center gap-1.5 text-sm text-muted-foreground">
           <Loader2 className="size-3 animate-spin text-accent-warm" />
           <span>Thinking...</span>
         </div>
       ) : null}
 
       {message.status === "cancelled" ? (
-        <div className="flex items-center gap-1 font-mono text-[10px] text-muted-foreground">
+        <div className="flex items-center gap-1 font-mono text-xs text-muted-foreground">
           <Square className="size-2.5" />
           <span>Stopped</span>
         </div>
       ) : null}
 
       {message.status === "error" && message.error ? (
-        <div className="flex items-start gap-1.5 rounded-md border border-status-error/40 bg-status-error/10 px-2.5 py-1.5 text-[11px] text-status-error">
+        <div className="flex items-start gap-1.5 rounded-md border border-status-error/40 bg-status-error/10 px-2.5 py-1.5 text-xs text-status-error">
           <AlertCircle className="mt-0.5 size-3 shrink-0" />
           <span className="break-words">{message.error}</span>
         </div>
       ) : null}
 
       {showFooter ? (
-        <div className="flex items-center justify-between gap-2 pt-0.5 text-[10px] text-muted-foreground/85 opacity-80 transition-opacity group-hover/msg:opacity-100 focus-within:opacity-100">
+        <div className="flex items-center justify-between gap-2 pt-0.5 text-xs text-muted-foreground/85 opacity-80 transition-opacity group-hover/msg:opacity-100 focus-within:opacity-100">
           <div className="flex min-w-0 items-center gap-1.5 font-mono">
             {modelCaption ? (
               <span className="truncate" title={modelCaption}>
@@ -563,7 +563,7 @@ function ChatMessageRowInner({ message, nodeTitleById, modelLabelByKey, onRender
               onClick={handleCopyMarkdown}
               aria-label={copied ? "Copied markdown" : "Copy assistant markdown"}
               className={cn(
-                "inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[10px] transition-colors",
+                "inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-xs transition-colors",
                 copied
                   ? "bg-status-ok/12 text-status-ok"
                   : "text-muted-foreground hover:bg-surface-hover hover:text-foreground"
@@ -604,20 +604,20 @@ function AgentSetupCard({
     status.setupCommands && status.setupCommands.length > 0 ? status.setupCommands : getFallbackOpencodeSetupCommands()
 
   return (
-    <div className="m-3 rounded-lg border border-border bg-surface p-3.5 text-xs">
+    <div className="m-3 rounded-lg border border-border bg-surface p-3.5 text-sm">
       <div className="flex items-center gap-2 text-foreground">
         <Terminal className="size-3.5 shrink-0 text-accent-warm" />
         <span className="font-medium">OpenCode setup required</span>
       </div>
       {status.reason ? <p className="mt-1.5 leading-relaxed text-muted-foreground">{status.reason}</p> : null}
-      <div className="mt-2.5 space-y-1.5 rounded-md border border-border bg-background/70 p-2 font-mono text-[10px] text-foreground">
+      <div className="mt-2.5 space-y-1.5 rounded-md border border-border bg-background/70 p-2 font-mono text-xs text-foreground">
         {setupCommands.map(command => (
           <div key={command}>{command}</div>
         ))}
       </div>
-      <p className="mt-2 text-[11px] leading-relaxed text-foreground-subtle/75">
+      <p className="mt-2 text-xs leading-relaxed text-foreground-subtle/75">
         Or set{" "}
-        <code className="rounded bg-muted px-1 py-0.5 font-mono text-[10px] text-foreground-muted">OPENCODE_URL</code>{" "}
+        <code className="rounded bg-muted px-1 py-0.5 font-mono text-xs text-foreground-muted">OPENCODE_URL</code>{" "}
         before starting Loreloom.
       </p>
       <Button variant="secondary" size="sm" className="mt-3 w-full gap-1.5" disabled={isLoading} onClick={onRetry}>
@@ -861,11 +861,11 @@ export function ChatPaneView({
       {/* Pane Header */}
       <div className="flex h-9 shrink-0 items-center justify-between border-b border-border/60 px-3">
         <div className="flex min-w-0 items-center gap-2">
-          <span className="text-[11px] font-semibold tracking-[0.08em] text-muted-foreground/85 uppercase">
+          <span className="text-xs font-semibold tracking-[0.08em] text-muted-foreground/85 uppercase">
             Article Chat
           </span>
           <Tooltip content={statusTitle} side="bottom">
-            <span className="flex items-center gap-1 rounded border border-border/60 bg-background/55 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+            <span className="flex items-center gap-1 rounded border border-border/60 bg-background/55 px-1.5 py-0.5 font-mono text-xs text-muted-foreground">
               <span className={cn("size-1.5 rounded-full", statusDotClass)} />
               <span>OpenCode</span>
             </span>
@@ -908,13 +908,13 @@ export function ChatPaneView({
       </div>
 
       {isConfirmingReset ? (
-        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-accent-warm/30 bg-accent-warm-soft/75 px-3 py-1.5 text-[11px]">
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-accent-warm/30 bg-accent-warm-soft/75 px-3 py-1.5 text-xs">
           <span className="min-w-0 truncate text-foreground">Start a fresh session?</span>
           <div className="flex shrink-0 items-center gap-1">
             <Button
               variant="ghost"
               size="xs"
-              className="h-5 px-1.5 text-[10px]"
+              className="h-5 px-1.5 text-xs"
               disabled={isResetting}
               onClick={() => setConfirmResetForPath(null)}
             >
@@ -923,7 +923,7 @@ export function ChatPaneView({
             <Button
               variant="accent"
               size="xs"
-              className="h-5 gap-1 px-2 text-[10px]"
+              className="h-5 gap-1 px-2 text-xs"
               disabled={isResetting}
               onClick={() => void handleConfirmReset()}
             >
@@ -947,10 +947,10 @@ export function ChatPaneView({
           ) : !activeFilePath ? (
             <div className="flex h-full flex-col items-center justify-center px-5 py-8 text-center">
               <MessageSquare className="mb-2.5 size-5 text-foreground-subtle/45" />
-              <p className="text-xs text-foreground-subtle/65">Open a file to chat.</p>
+              <p className="text-sm text-foreground-subtle/65">Open a file to chat.</p>
             </div>
           ) : isLoadingChat ? (
-            <div className="flex h-full items-center justify-center gap-2 text-xs text-foreground-subtle/70">
+            <div className="flex h-full items-center justify-center gap-2 text-sm text-foreground-subtle/70">
               <Loader2 className="size-3.5 animate-spin text-accent-warm" />
               <span>Loading chat...</span>
             </div>
@@ -958,8 +958,8 @@ export function ChatPaneView({
             <div className="flex flex-col gap-4 px-4 py-6">
               <div className="flex flex-col items-center text-center">
                 <Sparkles className="mb-2 size-4 text-accent-warm/70" />
-                <h2 className="text-xs font-medium text-foreground-muted">{fileName}</h2>
-                <p className="mt-1 max-w-[26ch] text-xs leading-relaxed text-foreground-subtle/65">
+                <h2 className="text-sm font-medium text-foreground-muted">{fileName}</h2>
+                <p className="mt-1 max-w-[26ch] text-sm leading-relaxed text-foreground-subtle/65">
                   Ask to outline, draft, or edit this file.
                 </p>
               </div>
@@ -971,7 +971,7 @@ export function ChatPaneView({
                     type="button"
                     disabled={!canCompose || isBusy}
                     onClick={() => void handleQuickPromptSubmit(item.prompt)}
-                    className="rounded-md border border-border/70 bg-surface/75 px-2.5 py-2 text-left text-xs text-foreground-muted transition-colors hover:border-border-strong hover:bg-surface-hover hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
+                    className="rounded-md border border-border/70 bg-surface/75 px-2.5 py-2 text-left text-sm text-foreground-muted transition-colors hover:border-border-strong hover:bg-surface-hover hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
                   >
                     {item.label}
                   </button>
@@ -997,7 +997,7 @@ export function ChatPaneView({
             <button
               type="button"
               onClick={handleJumpToBottom}
-              className="pointer-events-auto inline-flex items-center gap-1 rounded-full border border-border-strong bg-surface/95 px-2.5 py-1 text-[11px] font-medium text-foreground shadow-md backdrop-blur-xs transition-colors hover:border-accent-warm/50 hover:text-accent-warm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+              className="pointer-events-auto inline-flex items-center gap-1 rounded-full border border-border-strong bg-surface/95 px-2.5 py-1 text-xs font-medium text-foreground shadow-md backdrop-blur-xs transition-colors hover:border-accent-warm/50 hover:text-accent-warm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
             >
               <ArrowDown className="size-3" />
               <span>Jump to bottom</span>
@@ -1012,14 +1012,14 @@ export function ChatPaneView({
           <div className="flex items-center justify-between gap-2">
             <div className="flex min-w-0 items-center gap-1.5">
               <FileDiff className="size-3.5 shrink-0 text-accent-warm" />
-              <span className="truncate text-[11px] font-medium text-foreground">
+              <span className="truncate text-xs font-medium text-foreground">
                 {pendingProposals.length} pending {pendingProposals.length === 1 ? "edit proposal" : "edit proposals"}
               </span>
             </div>
             <Button
               variant="ghost"
               size="xs"
-              className="h-5 px-1.5 text-[10px] text-accent-warm"
+              className="h-5 px-1.5 text-xs text-accent-warm"
               onClick={() => {
                 const latest = pendingProposals[pendingProposals.length - 1]
                 if (latest) {
@@ -1038,7 +1038,7 @@ export function ChatPaneView({
               return (
                 <div
                   key={proposal.id}
-                  className="flex items-center gap-1 rounded border border-accent-warm/30 bg-accent-warm-soft/75 px-1.5 py-1 text-[10px]"
+                  className="flex items-center gap-1 rounded border border-accent-warm/30 bg-accent-warm-soft/75 px-1.5 py-1 text-xs"
                 >
                   <button
                     type="button"
@@ -1047,13 +1047,13 @@ export function ChatPaneView({
                     className="flex min-w-0 flex-1 flex-col text-left transition-opacity hover:opacity-85"
                   >
                     <span className="flex items-center gap-1">
-                      <span className="shrink-0 font-mono text-[9px] font-semibold uppercase text-accent-warm">
+                      <span className="shrink-0 font-mono text-xs font-semibold uppercase text-accent-warm">
                         {proposal.kind}
                       </span>
                       <span className="truncate font-medium text-foreground">{targetLabel}</span>
                     </span>
                     {proposal.rationale ? (
-                      <span className="truncate text-[10px] text-muted-foreground">{proposal.rationale}</span>
+                      <span className="truncate text-xs text-muted-foreground">{proposal.rationale}</span>
                     ) : null}
                   </button>
                   <div className="flex shrink-0 items-center gap-0.5">
@@ -1099,7 +1099,7 @@ export function ChatPaneView({
 
       {/* Error Banner */}
       {error ? (
-        <div className="flex shrink-0 items-start justify-between gap-2 border-t border-status-error/30 bg-status-error/10 px-3 py-2 text-[11px] text-status-error">
+        <div className="flex shrink-0 items-start justify-between gap-2 border-t border-status-error/30 bg-status-error/10 px-3 py-2 text-xs text-status-error">
           <div className="flex min-w-0 items-start gap-1.5">
             <AlertCircle className="mt-0.5 size-3.5 shrink-0" />
             <span className="break-words">{error}</span>
@@ -1120,7 +1120,7 @@ export function ChatPaneView({
         <div className="elevation-card rounded-md border border-border/70 bg-surface p-2.5 transition-shadow focus-within:border-accent-warm/70 focus-within:shadow-sm">
           {target.kind !== "article" ? (
             <div className="mb-2 flex items-center justify-between gap-1.5">
-              <Badge variant="warm" className="max-w-full gap-1 truncate font-mono text-[10px]">
+              <Badge variant="warm" className="max-w-full gap-1 truncate font-mono text-xs">
                 <Sparkles className="size-2.5 shrink-0" />
                 <span className="truncate">{formatTargetChipLabel(target)}</span>
               </Badge>
@@ -1179,7 +1179,7 @@ export function ChatPaneView({
             </div>
 
             <div className="flex shrink-0 items-center gap-1.5">
-              <span className="hidden text-[10px] text-foreground-subtle/55 @[310px]:inline">
+              <span className="hidden text-xs text-foreground-subtle/55 @[310px]:inline">
                 Enter to send · Shift+Enter for newline
               </span>
               {isBusy ? (

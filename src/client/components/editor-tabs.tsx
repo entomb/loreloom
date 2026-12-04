@@ -256,7 +256,7 @@ export function EditorTabs({
                   setRovingTabPath(tabPath)
                   onSelectTab(tabPath)
                 }}
-                className="flex h-full min-w-0 flex-1 items-center gap-1.5 py-0 pr-1 pl-2.5 text-left text-xs outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+                className="flex h-full min-w-0 flex-1 items-center gap-1.5 py-0 pr-1 pl-2.5 text-left text-sm outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
               >
                 <FileText
                   className={cn("size-3.5 shrink-0", isActive ? "text-accent-warm" : "text-muted-foreground/75")}
@@ -265,7 +265,7 @@ export function EditorTabs({
                 <span className="truncate font-medium">{fileName}</span>
 
                 {parentHint ? (
-                  <span className="max-w-20 truncate font-mono text-[10px] text-muted-foreground/75">{parentHint}</span>
+                  <span className="max-w-20 truncate font-mono text-xs text-muted-foreground/75">{parentHint}</span>
                 ) : null}
 
                 {pendingCount > 0 ? (
@@ -273,7 +273,7 @@ export function EditorTabs({
                     content={`${pendingCount} pending AI ${pendingCount === 1 ? "diff" : "diffs"}`}
                     side="bottom"
                   >
-                    <span className="inline-flex items-center gap-0.5 rounded bg-accent-warm-soft px-1 py-0.5 font-mono text-[9px] font-medium text-accent-warm">
+                    <span className="inline-flex items-center gap-0.5 rounded bg-accent-warm-soft px-1 py-0.5 font-mono text-xs font-medium text-accent-warm">
                       <FileDiff className="size-2.5" />
                       <span>{pendingCount}</span>
                     </span>
@@ -317,11 +317,11 @@ export function EditorTabs({
           <Tooltip content="Open Tabs & Tab Actions" side="bottom">
             <MenuTrigger
               aria-label="Tab actions and open tabs"
-              className="flex h-7 items-center gap-1 rounded-sm px-1.5 text-[11px] text-muted-foreground transition-colors outline-none hover:bg-surface-hover hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring"
+              className="flex h-7 items-center gap-1 rounded-sm px-1.5 text-xs text-muted-foreground transition-colors outline-none hover:bg-surface-hover hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring"
             >
               {openTabs.length > 1 ? (
                 <>
-                  <span className="font-mono text-[10px] tabular-nums">{openTabs.length}</span>
+                  <span className="font-mono text-xs tabular-nums">{openTabs.length}</span>
                   <ChevronDown className="size-3" />
                 </>
               ) : (
@@ -347,7 +347,7 @@ export function EditorTabs({
                           <span className={cn("truncate", isActive && "font-medium")}>{getBasename(tabPath)}</span>
                           {isDirty ? <span className="size-1.5 shrink-0 rounded-full bg-accent-warm" /> : null}
                         </span>
-                        <span className="max-w-20 truncate font-mono text-[10px] text-muted-foreground">
+                        <span className="max-w-20 truncate font-mono text-xs text-muted-foreground">
                           {tabPath.includes("/") ? tabPath.slice(0, tabPath.lastIndexOf("/")) : ""}
                         </span>
                       </MenuItem>
@@ -391,7 +391,7 @@ export function EditorTabs({
                             <Paperclip className="size-3 shrink-0 text-accent-warm" />
                             <span className="truncate">{getBasename(tabPath)}</span>
                           </span>
-                          <span className="font-mono text-[10px] text-muted-foreground">
+                          <span className="font-mono text-xs text-muted-foreground">
                             {attached ? "Attached" : "Attach"}
                           </span>
                         </MenuItem>
@@ -439,10 +439,10 @@ export function EditorTabs({
                 setContextMenuState(null)
                 onCloseTab(contextMenuPath)
               }}
-              className="flex w-full items-center justify-between rounded-sm px-2 py-1.5 text-left text-xs outline-none hover:bg-surface-hover focus-visible:bg-surface-hover"
+              className="flex w-full items-center justify-between rounded-sm px-2 py-1.5 text-left text-sm outline-none hover:bg-surface-hover focus-visible:bg-surface-hover"
             >
               <span>Close</span>
-              <kbd className="font-mono text-[10px] text-muted-foreground">⌘W</kbd>
+              <kbd className="font-mono text-xs text-muted-foreground">⌘W</kbd>
             </button>
 
             <button
@@ -453,7 +453,7 @@ export function EditorTabs({
                 setContextMenuState(null)
                 onCloseOtherTabs(contextMenuPath)
               }}
-              className="flex w-full items-center rounded-sm px-2 py-1.5 text-left text-xs outline-none hover:bg-surface-hover focus-visible:bg-surface-hover disabled:pointer-events-none disabled:opacity-45"
+              className="flex w-full items-center rounded-sm px-2 py-1.5 text-left text-sm outline-none hover:bg-surface-hover focus-visible:bg-surface-hover disabled:pointer-events-none disabled:opacity-45"
             >
               Close Others
             </button>
@@ -465,7 +465,7 @@ export function EditorTabs({
                 setContextMenuState(null)
                 onCloseAllTabs()
               }}
-              className="flex w-full items-center rounded-sm px-2 py-1.5 text-left text-xs outline-none hover:bg-surface-hover focus-visible:bg-surface-hover"
+              className="flex w-full items-center rounded-sm px-2 py-1.5 text-left text-sm outline-none hover:bg-surface-hover focus-visible:bg-surface-hover"
             >
               Close All
             </button>
@@ -479,7 +479,7 @@ export function EditorTabs({
                 setContextMenuState(null)
                 onCopyRelativePath(contextMenuPath)
               }}
-              className="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-xs outline-none hover:bg-surface-hover focus-visible:bg-surface-hover"
+              className="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm outline-none hover:bg-surface-hover focus-visible:bg-surface-hover"
             >
               <Copy className="size-3.5 text-muted-foreground" />
               <span>Copy Relative Path</span>
@@ -494,14 +494,14 @@ export function EditorTabs({
                   setContextMenuState(null)
                   onAttachAsContext?.(contextMenuPath)
                 }}
-                className="flex w-full items-center justify-between gap-2 rounded-sm px-2 py-1.5 text-left text-xs outline-none hover:bg-surface-hover focus-visible:bg-surface-hover disabled:pointer-events-none disabled:opacity-45"
+                className="flex w-full items-center justify-between gap-2 rounded-sm px-2 py-1.5 text-left text-sm outline-none hover:bg-surface-hover focus-visible:bg-surface-hover disabled:pointer-events-none disabled:opacity-45"
               >
                 <span className="flex items-center gap-2">
                   <Paperclip className="size-3.5 text-accent-warm" />
                   <span>Attach as Context</span>
                 </span>
                 {isAlreadyAttached(contextMenuPath) ? (
-                  <span className="font-mono text-[10px] text-muted-foreground">Added</span>
+                  <span className="font-mono text-xs text-muted-foreground">Added</span>
                 ) : null}
               </button>
             ) : null}

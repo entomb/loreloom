@@ -117,7 +117,7 @@ function WorkspaceHistoryToggleButton() {
         aria-label="Toggle Article History"
         aria-pressed={historyOpen}
         onClick={toggleHistory}
-        className={cn("h-7 gap-1.5 px-2 text-xs", historyOpen && "bg-surface-hover text-foreground")}
+        className={cn("h-7 gap-1.5 px-2 text-sm", historyOpen && "bg-surface-hover text-foreground")}
       >
         <History className="size-3.5 text-accent-warm" />
         <span className="hidden sm:inline">History</span>
@@ -388,10 +388,10 @@ export function WorkspacePane({
     if (!activeFile) {
       return (
         <div className="flex min-h-0 flex-1 flex-col items-center justify-center px-6 py-12 text-center">
-          <p className="text-sm font-medium text-foreground-muted">No file open</p>
-          <p className="mt-1.5 text-xs text-foreground-subtle/65">
+          <p className="text-base font-medium text-foreground-muted">No file open</p>
+          <p className="mt-1.5 text-sm text-foreground-subtle/65">
             Select a Markdown file from the Explorer or press{" "}
-            <kbd className="rounded border border-border/70 bg-muted/60 px-1 py-0.5 font-mono text-[10px] text-foreground-muted">
+            <kbd className="rounded border border-border/70 bg-muted/60 px-1 py-0.5 font-mono text-xs text-foreground-muted">
               ⌘P
             </kbd>{" "}
             to view its outline.
@@ -402,7 +402,7 @@ export function WorkspacePane({
 
     if (isLoadingArticle || !article) {
       return (
-        <div className="flex flex-1 items-center justify-center gap-2 text-xs text-foreground-subtle/70">
+        <div className="flex flex-1 items-center justify-center gap-2 text-sm text-foreground-subtle/70">
           <Loader2 className="size-4 animate-spin" />
           <span>Loading outline...</span>
         </div>
@@ -444,7 +444,7 @@ export function WorkspacePane({
   const renderDraftContent = () => {
     if (isLoadingFile) {
       return (
-        <div className="flex flex-1 items-center justify-center gap-2 text-xs text-foreground-subtle/70">
+        <div className="flex flex-1 items-center justify-center gap-2 text-sm text-foreground-subtle/70">
           <Loader2 className="size-4 animate-spin" />
           <span>Loading file...</span>
         </div>
@@ -454,10 +454,10 @@ export function WorkspacePane({
     if (!activeFile) {
       return (
         <div className="flex min-h-0 flex-1 flex-col items-center justify-center px-6 py-12 text-center">
-          <p className="text-sm font-medium text-foreground-muted">Open a file to start writing</p>
-          <p className="mt-1.5 text-xs text-foreground-subtle/65">
+          <p className="text-base font-medium text-foreground-muted">Open a file to start writing</p>
+          <p className="mt-1.5 text-sm text-foreground-subtle/65">
             Pick a Markdown file from the Explorer or press{" "}
-            <kbd className="rounded border border-border/70 bg-muted/60 px-1 py-0.5 font-mono text-[10px] text-foreground-muted">
+            <kbd className="rounded border border-border/70 bg-muted/60 px-1 py-0.5 font-mono text-xs text-foreground-muted">
               ⌘P
             </kbd>
             .
@@ -550,7 +550,7 @@ export function WorkspacePane({
                   size="xs"
                   aria-pressed={diffReviewOpen}
                   onClick={() => setDiffReviewOpen(!diffReviewOpen)}
-                  className="h-6 gap-1 px-2 font-mono text-[10px]"
+                  className="h-6 gap-1 px-2 font-mono text-xs"
                 >
                   <FileDiff className="size-3" />
                   <span>
@@ -561,13 +561,13 @@ export function WorkspacePane({
             ) : null}
 
             {activeFile && activeTab === "draft" && article && !article.orderMatchesDraft ? (
-              <Badge variant="warm" className="hidden font-mono text-[10px] md:inline-flex">
+              <Badge variant="warm" className="hidden font-mono text-xs md:inline-flex">
                 Order out of sync
               </Badge>
             ) : null}
 
             {activeFile && activeTab === "draft" && lastSyncedAt ? (
-              <span className="hidden items-center gap-1 font-mono text-[10px] text-status-ok lg:inline-flex">
+              <span className="hidden items-center gap-1 font-mono text-xs text-status-ok lg:inline-flex">
                 <RefreshCw className="size-2.5" />
                 <span>Synced</span>
               </span>
@@ -579,7 +579,7 @@ export function WorkspacePane({
                   <Tooltip content="Export" side="bottom">
                     <MenuTrigger
                       aria-label="Export article"
-                      className="inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-xs font-medium text-muted-foreground/85 transition-colors outline-none hover:bg-surface-hover/80 hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring"
+                      className="inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-sm font-medium text-muted-foreground/85 transition-colors outline-none hover:bg-surface-hover/80 hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring"
                     >
                       <Share className="size-3.5" />
                       <span className="hidden sm:inline">Export</span>
@@ -613,7 +613,7 @@ export function WorkspacePane({
                 <WorkspaceHistoryToggleButton />
               </>
             ) : (
-              <Badge variant="muted" className="font-mono text-[10px]">
+              <Badge variant="muted" className="font-mono text-xs">
                 Workspace
               </Badge>
             )}

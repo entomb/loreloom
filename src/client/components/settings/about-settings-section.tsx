@@ -54,22 +54,22 @@ export function AboutSettingsSection({
           <img src="/logo.png" alt="Loreloom" className="size-12 shrink-0 rounded-full border border-border/70" />
           <div className="min-w-0 space-y-1">
             <div className="flex flex-wrap items-center gap-2">
-              <h3 className="text-sm font-semibold tracking-tight text-foreground">Loreloom</h3>
-              <Badge variant="outline" className="font-mono text-[10px]">
+              <h3 className="text-base font-semibold tracking-tight text-foreground">Loreloom</h3>
+              <Badge variant="outline" className="font-mono text-xs">
                 {runningVersionTag}
               </Badge>
               {hasAvailableUpdate && latestVersionTag ? (
                 <button
                   type="button"
                   onClick={onOpenUpdates}
-                  className="inline-flex items-center gap-1 rounded border border-accent-warm/35 bg-accent-warm-soft px-1.5 py-0.5 font-mono text-[10px] font-medium text-accent-warm transition-colors hover:border-accent-warm/60 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                  className="inline-flex items-center gap-1 rounded border border-accent-warm/35 bg-accent-warm-soft px-1.5 py-0.5 font-mono text-xs font-medium text-accent-warm transition-colors hover:border-accent-warm/60 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
                 >
                   <Download className="size-2.5 shrink-0" />
                   <span>{latestVersionTag} available</span>
                 </button>
               ) : null}
             </div>
-            <p className="text-xs leading-relaxed text-foreground-subtle/75">
+            <p className="text-sm leading-relaxed text-foreground-subtle/75">
               Local-first AI writing studio for plain Markdown folders.
             </p>
           </div>
@@ -82,10 +82,8 @@ export function AboutSettingsSection({
       </div>
 
       <section className="space-y-1.5">
-        <h3 className="font-mono text-[10px] font-semibold uppercase tracking-[0.08em] text-muted-foreground">
-          Runtime
-        </h3>
-        <div className="divide-y divide-border/60 rounded-md border border-border bg-panel/45 text-xs">
+        <h3 className="font-mono text-xs font-semibold uppercase tracking-[0.08em] text-muted-foreground">Runtime</h3>
+        <div className="divide-y divide-border/60 rounded-md border border-border bg-panel/45 text-sm">
           <div className="flex items-center justify-between gap-3 px-3.5 py-2">
             <span className="text-muted-foreground">Version</span>
             <span className="font-mono text-foreground">{runningVersionTag}</span>
@@ -108,7 +106,7 @@ export function AboutSettingsSection({
       </section>
 
       <section className="space-y-1.5">
-        <h3 className="font-mono text-[10px] font-semibold uppercase tracking-[0.08em] text-muted-foreground">Links</h3>
+        <h3 className="font-mono text-xs font-semibold uppercase tracking-[0.08em] text-muted-foreground">Links</h3>
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
           {ABOUT_LINKS.map(link => {
             const Icon = link.icon
@@ -118,15 +116,13 @@ export function AboutSettingsSection({
                 href={link.href}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="group flex items-center justify-between gap-2.5 rounded-md border border-border bg-panel/45 px-3.5 py-2.5 text-xs transition-colors hover:border-border-strong hover:bg-surface-hover/60 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                className="group flex items-center justify-between gap-2.5 rounded-md border border-border bg-panel/45 px-3.5 py-2.5 text-sm transition-colors hover:border-border-strong hover:bg-surface-hover/60 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
               >
                 <span className="flex min-w-0 items-center gap-2.5">
                   <Icon className="size-3.5 shrink-0 text-muted-foreground transition-colors group-hover:text-accent-warm" />
                   <span className="min-w-0">
                     <span className="block truncate font-medium text-foreground">{link.label}</span>
-                    <span className="block truncate font-mono text-[10px] text-foreground-subtle/65">
-                      {link.detail}
-                    </span>
+                    <span className="block truncate font-mono text-xs text-foreground-subtle/65">{link.detail}</span>
                   </span>
                 </span>
                 <ExternalLink className="size-3.5 shrink-0 text-foreground-subtle/60 transition-colors group-hover:text-foreground-subtle" />

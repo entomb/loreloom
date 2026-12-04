@@ -603,9 +603,9 @@ export function ChatComposer({
         <div
           role="listbox"
           aria-label={`${getSuggestionHeaderLabel(activeSuggestion.kind)} suggestions`}
-          className="elevation-active absolute right-0 bottom-full left-0 z-40 mb-2 overflow-hidden rounded-md border border-border-strong bg-surface text-xs"
+          className="elevation-active absolute right-0 bottom-full left-0 z-40 mb-2 overflow-hidden rounded-md border border-border-strong bg-surface text-sm"
         >
-          <div className="flex items-center justify-between border-b border-border/70 bg-panel/75 px-2.5 py-1 text-[10px] font-medium tracking-wide text-muted-foreground uppercase">
+          <div className="flex items-center justify-between border-b border-border/70 bg-panel/75 px-2.5 py-1 text-xs font-medium tracking-wide text-muted-foreground uppercase">
             <span>{getSuggestionHeaderLabel(activeSuggestion.kind)}</span>
             {activeSuggestion.query ? (
               <span className="truncate font-mono lowercase text-foreground-subtle">
@@ -617,7 +617,7 @@ export function ChatComposer({
 
           <div className="max-h-56 overflow-y-auto p-1">
             {activeSuggestion.items.length === 0 ? (
-              <div className="px-2 py-2 text-[11px] text-foreground-subtle/70">
+              <div className="px-2 py-2 text-xs text-foreground-subtle/70">
                 {getSuggestionEmptyMessage(activeSuggestion.kind, {
                   hasEnabledSkills: enabledSkills.length > 0,
                 })}
@@ -648,10 +648,10 @@ export function ChatComposer({
                     <Terminal className="mt-0.5 size-3.5 shrink-0 text-accent-warm" />
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-1.5">
-                        <span className="font-mono text-[11px] font-semibold text-accent-warm">{item.slash}</span>
-                        <span className="truncate text-[11px] font-medium text-foreground">{item.label}</span>
+                        <span className="font-mono text-xs font-semibold text-accent-warm">{item.slash}</span>
+                        <span className="truncate text-xs font-medium text-foreground">{item.label}</span>
                       </div>
-                      <p className="truncate text-[10px] text-muted-foreground">{item.description}</p>
+                      <p className="truncate text-xs text-muted-foreground">{item.description}</p>
                     </div>
                   </button>
                 )
@@ -682,13 +682,11 @@ export function ChatComposer({
                     <Sparkles className="mt-0.5 size-3.5 shrink-0 text-accent-warm" />
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center justify-between gap-1.5">
-                        <span className="truncate font-mono text-[11px] font-medium text-foreground">${item.name}</span>
-                        <span className="shrink-0 truncate text-[9px] text-foreground-subtle/75">
-                          {item.sourceLabel}
-                        </span>
+                        <span className="truncate font-mono text-xs font-medium text-foreground">${item.name}</span>
+                        <span className="shrink-0 truncate text-xs text-foreground-subtle/75">{item.sourceLabel}</span>
                       </div>
                       {item.description ? (
-                        <p className="truncate text-[10px] text-muted-foreground">{item.description}</p>
+                        <p className="truncate text-xs text-muted-foreground">{item.description}</p>
                       ) : null}
                     </div>
                   </button>
@@ -719,14 +717,14 @@ export function ChatComposer({
                     )}
                   >
                     <Hash className="size-3 shrink-0 text-muted-foreground" />
-                    <span className="shrink-0 rounded border border-border/70 bg-panel px-1 py-px font-mono text-[9px] text-muted-foreground">
+                    <span className="shrink-0 rounded border border-border/70 bg-panel px-1 py-px font-mono text-xs text-muted-foreground">
                       H{item.headingLevel}
                     </span>
-                    <span className="min-w-0 flex-1 truncate text-[11px] font-medium text-foreground">
+                    <span className="min-w-0 flex-1 truncate text-xs font-medium text-foreground">
                       {item.title || "Untitled section"}
                     </span>
                     <span
-                      className="flex shrink-0 items-center gap-1 text-[9px] text-foreground-subtle/75"
+                      className="flex shrink-0 items-center gap-1 text-xs text-foreground-subtle/75"
                       title={statusMeta.label}
                     >
                       <span className={cn("size-1.5 rounded-full", statusMeta.dotClass)} />
@@ -738,7 +736,7 @@ export function ChatComposer({
             )}
           </div>
 
-          <div className="flex items-center justify-between border-t border-border/60 bg-panel/60 px-2.5 py-1 text-[10px] text-foreground-subtle/65">
+          <div className="flex items-center justify-between border-t border-border/60 bg-panel/60 px-2.5 py-1 text-xs text-foreground-subtle/65">
             <span>↑↓ navigate · ↵ select</span>
             <span>esc close</span>
           </div>

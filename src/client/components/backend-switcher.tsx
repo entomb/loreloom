@@ -62,8 +62,8 @@ export function BackendSwitcher({
           className={cn(
             "inline-flex shrink-0 items-center gap-1.5 font-mono text-muted-foreground",
             variant === "header"
-              ? "rounded-md border border-border bg-background/70 px-2 py-1 text-[10px]"
-              : "px-1 py-0.5 text-[10px]"
+              ? "rounded-md border border-border bg-background/70 px-2 py-1 text-xs"
+              : "px-1 py-0.5 text-xs"
           )}
         >
           <HostIcon className={cn("size-2.5 shrink-0", isWslActive ? "text-accent-warm" : "text-muted-foreground")} />
@@ -88,8 +88,8 @@ export function BackendSwitcher({
           className={cn(
             "inline-flex shrink-0 items-center gap-1.5 font-mono transition-colors outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:opacity-60",
             variant === "header"
-              ? "rounded-md border border-border-strong bg-background/80 px-2 py-1 text-[11px] text-foreground hover:border-accent-warm/50 hover:bg-surface-hover"
-              : "rounded px-1.5 py-0.5 text-[10px] text-muted-foreground hover:bg-surface-hover hover:text-foreground"
+              ? "rounded-md border border-border-strong bg-background/80 px-2 py-1 text-xs text-foreground hover:border-accent-warm/50 hover:bg-surface-hover"
+              : "rounded px-1.5 py-0.5 text-xs text-muted-foreground hover:bg-surface-hover hover:text-foreground"
           )}
         >
           {isSwitching ? (
@@ -125,7 +125,7 @@ export function BackendSwitcher({
               <Monitor className="size-3.5 shrink-0 text-muted-foreground" />
               <span className="min-w-0">
                 <span className="block truncate">{localLabel}</span>
-                <span className="block truncate text-[10px] font-normal text-foreground-subtle/75">
+                <span className="block truncate text-xs font-normal text-foreground-subtle/75">
                   Windows folders and OpenCode
                 </span>
               </span>
@@ -167,7 +167,7 @@ export function BackendSwitcher({
                     <Terminal className="size-3.5 shrink-0 text-accent-warm" />
                     <span className="min-w-0">
                       <span className="block truncate">WSL ({distro})</span>
-                      <span className="block truncate text-[10px] font-normal text-foreground-subtle/75">
+                      <span className="block truncate text-xs font-normal text-foreground-subtle/75">
                         Linux folders and OpenCode in {distro}
                       </span>
                     </span>
@@ -177,7 +177,7 @@ export function BackendSwitcher({
               )
             })
           ) : (
-            <div className="px-2 py-1.5 text-[11px] text-foreground-subtle/70">
+            <div className="px-2 py-1.5 text-xs text-foreground-subtle/70">
               {isLoadingDistros ? "Checking WSL distros..." : (wslError ?? "No WSL distros found.")}
             </div>
           )}

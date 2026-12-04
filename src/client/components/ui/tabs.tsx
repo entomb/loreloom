@@ -22,7 +22,7 @@ export function TabsTrigger({ className, ...props }: ComponentProps<typeof BaseT
   return (
     <BaseTabs.Tab
       className={cn(
-        "inline-flex items-center justify-center gap-1.5 rounded-[5px] border border-transparent px-2.5 py-1 text-xs font-medium text-muted-foreground/85 transition-colors outline-none",
+        "inline-flex items-center justify-center gap-1.5 rounded-[5px] border border-transparent px-2.5 py-1 text-sm font-medium text-muted-foreground/85 transition-colors outline-none",
         "hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring",
         "data-[active]:border-border/60 data-[active]:bg-surface data-[active]:text-foreground data-[active]:shadow-xs",
         className

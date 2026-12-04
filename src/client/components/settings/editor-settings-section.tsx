@@ -35,7 +35,7 @@ export function EditorSettingsSection({ settings, onUpdateSettings }: EditorSett
   return (
     <div className="space-y-5">
       <section className="space-y-3">
-        <h3 className="text-xs font-semibold text-foreground">Saving & Version Checkpoints</h3>
+        <h3 className="text-sm font-semibold text-foreground">Saving & Version Checkpoints</h3>
 
         <ToggleSwitch
           checked={settings.editor.autosaveEnabled}
@@ -51,8 +51,8 @@ export function EditorSettingsSection({ settings, onUpdateSettings }: EditorSett
           )}
         >
           <div>
-            <div className="text-xs font-medium text-foreground">Autosave Delay</div>
-            <p className="text-[11px] text-foreground-subtle/75">Wait time before saving.</p>
+            <div className="text-sm font-medium text-foreground">Autosave Delay</div>
+            <p className="text-xs text-foreground-subtle/75">Wait time before saving.</p>
           </div>
           <div className="flex items-center gap-1 rounded-md border border-border bg-panel p-0.5">
             {AUTOSAVE_DELAY_OPTIONS.map(option => {
@@ -65,7 +65,7 @@ export function EditorSettingsSection({ settings, onUpdateSettings }: EditorSett
                   aria-pressed={selected}
                   onClick={() => void onUpdateSettings({ editor: { autosaveDelayMs: option.value } })}
                   className={cn(
-                    "rounded-sm px-2.5 py-1 font-mono text-[11px] font-medium transition-colors",
+                    "rounded-sm px-2.5 py-1 font-mono text-xs font-medium transition-colors",
                     selected ? "bg-surface text-foreground shadow-2xs" : "text-muted-foreground hover:text-foreground"
                   )}
                 >
@@ -85,12 +85,12 @@ export function EditorSettingsSection({ settings, onUpdateSettings }: EditorSett
       </section>
 
       <section className="space-y-3 border-t border-border/80 pt-5">
-        <h3 className="text-xs font-semibold text-foreground">Default Workspace Layout</h3>
+        <h3 className="text-sm font-semibold text-foreground">Default Workspace Layout</h3>
 
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-border bg-panel/45 px-3.5 py-2.5">
           <div>
-            <div className="text-xs font-medium text-foreground">Default Center View</div>
-            <p className="text-[11px] text-foreground-subtle/75">View shown on startup (switch with ⌘1, ⌘2, ⌘3).</p>
+            <div className="text-sm font-medium text-foreground">Default Center View</div>
+            <p className="text-xs text-foreground-subtle/75">View shown on startup (switch with ⌘1, ⌘2, ⌘3).</p>
           </div>
           <div className="flex items-center gap-1 rounded-md border border-border bg-panel p-0.5">
             {DEFAULT_VIEW_OPTIONS.map(option => {
@@ -102,7 +102,7 @@ export function EditorSettingsSection({ settings, onUpdateSettings }: EditorSett
                   aria-pressed={selected}
                   onClick={() => void onUpdateSettings({ editor: { defaultView: option.id } })}
                   className={cn(
-                    "rounded-sm px-2.5 py-1 text-xs font-medium transition-colors",
+                    "rounded-sm px-2.5 py-1 text-sm font-medium transition-colors",
                     selected ? "bg-surface text-foreground shadow-2xs" : "text-muted-foreground hover:text-foreground"
                   )}
                 >
@@ -115,8 +115,8 @@ export function EditorSettingsSection({ settings, onUpdateSettings }: EditorSett
 
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-border bg-panel/45 px-3.5 py-2.5">
           <div>
-            <div className="text-xs font-medium text-foreground">Default Diff Review Layout</div>
-            <p className="text-[11px] text-foreground-subtle/75">Default layout for pending diffs.</p>
+            <div className="text-sm font-medium text-foreground">Default Diff Review Layout</div>
+            <p className="text-xs text-foreground-subtle/75">Default layout for pending diffs.</p>
           </div>
           <div className="flex items-center gap-1 rounded-md border border-border bg-panel p-0.5">
             {DIFF_LAYOUT_OPTIONS.map(option => {
@@ -128,7 +128,7 @@ export function EditorSettingsSection({ settings, onUpdateSettings }: EditorSett
                   aria-pressed={selected}
                   onClick={() => void onUpdateSettings({ editor: { defaultDiffLayout: option.id } })}
                   className={cn(
-                    "rounded-sm px-2.5 py-1 text-xs font-medium transition-colors",
+                    "rounded-sm px-2.5 py-1 text-sm font-medium transition-colors",
                     selected ? "bg-surface text-foreground shadow-2xs" : "text-muted-foreground hover:text-foreground"
                   )}
                 >

@@ -89,8 +89,8 @@ function ErrorBoundaryFallback({ name, variant, error, documentSession, onReset 
         <div className="flex items-start gap-2.5">
           <AlertTriangle className="mt-0.5 size-4 shrink-0 text-status-warn" />
           <div className="min-w-0 flex-1">
-            <h2 className="text-sm font-semibold text-foreground">{name} ran into an error</h2>
-            <p className="mt-1 text-xs leading-relaxed text-foreground-subtle/75">
+            <h2 className="text-base font-semibold text-foreground">{name} ran into an error</h2>
+            <p className="mt-1 text-sm leading-relaxed text-foreground-subtle/75">
               {isAppVariant
                 ? "The studio hit an unexpected error. Reload to recover."
                 : "Other panes are unaffected. Reload this pane to recover."}
@@ -99,7 +99,7 @@ function ErrorBoundaryFallback({ name, variant, error, documentSession, onReset 
         </div>
 
         {error.message ? (
-          <pre className="mt-3 max-h-24 overflow-auto rounded-md border border-border bg-panel/60 px-2.5 py-2 font-mono text-[11px] whitespace-pre-wrap break-words text-muted-foreground">
+          <pre className="mt-3 max-h-24 overflow-auto rounded-md border border-border bg-panel/60 px-2.5 py-2 font-mono text-xs whitespace-pre-wrap break-words text-muted-foreground">
             {error.message}
           </pre>
         ) : null}
@@ -125,7 +125,7 @@ function ErrorBoundaryFallback({ name, variant, error, documentSession, onReset 
         </div>
 
         {copyFailed ? (
-          <p className="mt-2 text-[11px] text-status-error">Clipboard unavailable. Use Download .md instead.</p>
+          <p className="mt-2 text-xs text-status-error">Clipboard unavailable. Use Download .md instead.</p>
         ) : null}
       </div>
     </div>

@@ -40,7 +40,7 @@ export function createBlueprintDragGhost(params: BlueprintDragGhostParams): HTML
   levelBadge.style.backgroundColor = "var(--muted)"
   levelBadge.style.color = "var(--muted-foreground)"
   levelBadge.style.fontFamily = "var(--font-mono)"
-  levelBadge.style.fontSize = "10px"
+  levelBadge.style.fontSize = "0.6875rem"
   levelBadge.style.fontWeight = "600"
   ghost.append(levelBadge)
 
@@ -51,7 +51,7 @@ export function createBlueprintDragGhost(params: BlueprintDragGhostParams): HTML
   titleEl.style.overflow = "hidden"
   titleEl.style.textOverflow = "ellipsis"
   titleEl.style.whiteSpace = "nowrap"
-  titleEl.style.fontSize = "13px"
+  titleEl.style.fontSize = "0.875rem"
   titleEl.style.fontWeight = "500"
   ghost.append(titleEl)
 
@@ -64,7 +64,7 @@ export function createBlueprintDragGhost(params: BlueprintDragGhostParams): HTML
     nestedPill.style.backgroundColor = "var(--accent-warm-soft)"
     nestedPill.style.color = "var(--accent-warm)"
     nestedPill.style.fontFamily = "var(--font-mono)"
-    nestedPill.style.fontSize = "10px"
+    nestedPill.style.fontSize = "0.6875rem"
     nestedPill.style.fontWeight = "600"
     ghost.append(nestedPill)
   }

@@ -202,7 +202,7 @@ export function SearchPane({
     <aside className="flex h-full flex-col bg-panel text-foreground select-none">
       {/* Search Header */}
       <div className="flex h-9 shrink-0 items-center justify-between gap-1 border-b border-border/60 px-2.5">
-        <span className="truncate pl-0.5 text-[11px] font-semibold tracking-[0.08em] text-muted-foreground/85 uppercase">
+        <span className="truncate pl-0.5 text-xs font-semibold tracking-[0.08em] text-muted-foreground/85 uppercase">
           Search
         </span>
 
@@ -231,11 +231,11 @@ export function SearchPane({
       {!workspace ? (
         <div className="flex-1 overflow-y-auto p-3">
           <div className="rounded-md border border-dashed border-border-strong bg-background/50 p-3.5">
-            <div className="mb-1.5 flex items-center gap-2 text-xs font-medium text-foreground-muted">
+            <div className="mb-1.5 flex items-center gap-2 text-sm font-medium text-foreground-muted">
               <Search className="size-3.5 text-accent-warm" />
               <span>No folder open</span>
             </div>
-            <p className="text-xs leading-relaxed text-foreground-subtle/65">Open a folder to search your files.</p>
+            <p className="text-sm leading-relaxed text-foreground-subtle/65">Open a folder to search your files.</p>
             <div className="mt-3">
               <Button variant="default" size="sm" className="w-full" onClick={onOpenWorkspacePicker}>
                 <FolderOpen className="size-3.5" />
@@ -268,7 +268,7 @@ export function SearchPane({
                 }}
                 placeholder="Search files..."
                 aria-label="Search across workspace Markdown files"
-                className="min-w-0 flex-1 bg-transparent text-xs text-foreground placeholder:text-foreground-subtle/50 focus:outline-none"
+                className="min-w-0 flex-1 bg-transparent text-sm text-foreground placeholder:text-foreground-subtle/50 focus:outline-none"
               />
 
               {query ? (
@@ -292,7 +292,7 @@ export function SearchPane({
                   aria-pressed={caseSensitive}
                   onClick={() => setCaseSensitive(current => !current)}
                   className={cn(
-                    "rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold transition-colors",
+                    "rounded px-1.5 py-0.5 font-mono text-xs font-semibold transition-colors",
                     caseSensitive
                       ? "border border-accent-warm/40 bg-accent-warm-soft text-accent-warm"
                       : "border border-transparent text-muted-foreground hover:bg-surface-hover hover:text-foreground"
@@ -304,13 +304,13 @@ export function SearchPane({
             </div>
 
             {result && hasActiveQuery ? (
-              <div className="mt-2 flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
-                <span className="truncate font-mono text-[10px]">
+              <div className="mt-2 flex items-center justify-between gap-2 text-xs text-muted-foreground">
+                <span className="truncate font-mono text-xs">
                   {result.totalMatches} {result.totalMatches === 1 ? "result" : "results"} in {result.files.length}{" "}
                   {result.files.length === 1 ? "file" : "files"}
                 </span>
                 {result.truncated ? (
-                  <Badge variant="warm" className="px-1.5 py-0 font-mono text-[9px]">
+                  <Badge variant="warm" className="px-1.5 py-0 font-mono text-xs">
                     Capped
                   </Badge>
                 ) : null}
@@ -321,7 +321,7 @@ export function SearchPane({
           {error ? (
             <div
               role="alert"
-              className="flex items-start gap-1.5 border-b border-destructive/30 bg-destructive/10 px-2.5 py-2 text-[11px] text-destructive"
+              className="flex items-start gap-1.5 border-b border-destructive/30 bg-destructive/10 px-2.5 py-2 text-xs text-destructive"
             >
               <AlertCircle className="mt-0.5 size-3.5 shrink-0" />
               <span className="leading-snug">{error}</span>
@@ -332,12 +332,12 @@ export function SearchPane({
           <div className="min-h-0 flex-1 overflow-y-auto py-1.5">
             {!hasActiveQuery ? (
               <div className="px-3 py-6 text-center">
-                <p className="text-xs text-foreground-subtle/65">
+                <p className="text-sm text-foreground-subtle/65">
                   Search files in <span className="font-medium text-foreground-muted">{workspace.name}</span>.
                 </p>
               </div>
             ) : result && fileResults.length === 0 && !isSearching ? (
-              <div className="px-3 py-6 text-center text-xs text-foreground-subtle/65">
+              <div className="px-3 py-6 text-center text-sm text-foreground-subtle/65">
                 No matches for <span className="font-mono text-foreground-muted">&ldquo;{query}&rdquo;</span>.
               </div>
             ) : (
@@ -359,13 +359,11 @@ export function SearchPane({
                           <ChevronDown className="size-3 shrink-0 text-muted-foreground" />
                         )}
                         <FileText className="size-3 shrink-0 text-accent-warm/85" />
-                        <span className="min-w-0 flex-1 truncate text-xs font-medium text-foreground">{file.name}</span>
+                        <span className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">{file.name}</span>
                         {parentDir ? (
-                          <span className="max-w-20 truncate font-mono text-[10px] text-muted-foreground">
-                            {parentDir}
-                          </span>
+                          <span className="max-w-20 truncate font-mono text-xs text-muted-foreground">{parentDir}</span>
                         ) : null}
-                        <span className="rounded bg-muted px-1 py-0.5 font-mono text-[9px] text-muted-foreground tabular-nums">
+                        <span className="rounded bg-muted px-1 py-0.5 font-mono text-xs text-muted-foreground tabular-nums">
                           {file.matches.length}
                         </span>
                       </button>
@@ -392,10 +390,10 @@ export function SearchPane({
                                 title={`${file.path}:${match.line}:${match.column}`}
                                 className="group flex w-full items-baseline gap-2 rounded px-1.5 py-1 text-left transition-colors hover:bg-surface-hover"
                               >
-                                <span className="w-6 shrink-0 text-right font-mono text-[10px] text-muted-foreground/75 tabular-nums group-hover:text-muted-foreground">
+                                <span className="w-6 shrink-0 text-right font-mono text-xs text-muted-foreground/75 tabular-nums group-hover:text-muted-foreground">
                                   {match.line}
                                 </span>
-                                <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-muted-foreground group-hover:text-foreground">
+                                <span className="min-w-0 flex-1 truncate font-mono text-xs text-muted-foreground group-hover:text-foreground">
                                   {snippet.prefixEllipsis ? "…" : ""}
                                   {snippet.before}
                                   <mark className="rounded-[2px] bg-accent-warm/25 px-0.5 font-medium text-foreground">

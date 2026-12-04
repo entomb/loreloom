@@ -91,24 +91,24 @@ function SkillRow({
               type="button"
               onClick={onTogglePreview}
               aria-expanded={isPreviewOpen}
-              className="truncate text-left text-xs font-medium text-foreground transition-colors hover:text-accent-warm focus-visible:underline focus-visible:outline-none"
+              className="truncate text-left text-sm font-medium text-foreground transition-colors hover:text-accent-warm focus-visible:underline focus-visible:outline-none"
             >
               {skill.name}
             </button>
             <span
               title={skill.sourceLabel}
-              className="rounded border border-border bg-muted/50 px-1.5 py-0 font-mono text-[10px] text-muted-foreground"
+              className="rounded border border-border bg-muted/50 px-1.5 py-0 font-mono text-xs text-muted-foreground"
             >
               {sourceTag}
             </span>
             {skill.packageRef ? (
-              <span className="truncate font-mono text-[10px] text-muted-foreground/85">{skill.packageRef}</span>
+              <span className="truncate font-mono text-xs text-muted-foreground/85">{skill.packageRef}</span>
             ) : skill.source === "local" ? (
-              <span className="truncate font-mono text-[10px] text-muted-foreground/75">{skill.sourceLabel}</span>
+              <span className="truncate font-mono text-xs text-muted-foreground/75">{skill.sourceLabel}</span>
             ) : null}
           </div>
           {skill.description ? (
-            <p className="mt-0.5 line-clamp-2 text-[11px] leading-snug text-muted-foreground">{skill.description}</p>
+            <p className="mt-0.5 line-clamp-2 text-xs leading-snug text-muted-foreground">{skill.description}</p>
           ) : null}
         </div>
 
@@ -153,21 +153,21 @@ function SkillRow({
 
       {isPreviewOpen ? (
         <div className="border-t border-border/60 bg-background/60 px-3.5 py-2.5">
-          <div className="mb-1.5 flex items-center justify-between gap-2 font-mono text-[10px] text-muted-foreground">
+          <div className="mb-1.5 flex items-center justify-between gap-2 font-mono text-xs text-muted-foreground">
             <span title={skill.filePath} className="truncate">
               {skill.filePath}
             </span>
             <span className="shrink-0">SKILL.md</span>
           </div>
           {preview?.isLoading ? (
-            <div className="flex items-center gap-1.5 py-3 text-[11px] text-muted-foreground">
+            <div className="flex items-center gap-1.5 py-3 text-xs text-muted-foreground">
               <Loader2 className="size-3 animate-spin" />
               <span>Loading SKILL.md...</span>
             </div>
           ) : preview?.error ? (
-            <div className="py-1 text-[11px] text-status-error">{preview.error}</div>
+            <div className="py-1 text-xs text-status-error">{preview.error}</div>
           ) : (
-            <pre className="max-h-56 overflow-y-auto whitespace-pre-wrap break-words rounded border border-border/70 bg-panel/50 p-2.5 font-mono text-[11px] leading-relaxed text-foreground/90">
+            <pre className="max-h-56 overflow-y-auto whitespace-pre-wrap break-words rounded border border-border/70 bg-panel/50 p-2.5 font-mono text-xs leading-relaxed text-foreground/90">
               {preview?.content ?? ""}
             </pre>
           )}
@@ -306,7 +306,7 @@ export function SkillsSettingsSection({
       {error ? (
         <div
           role="alert"
-          className="flex items-center justify-between gap-2 rounded-md border border-status-error/30 bg-status-error/10 px-3.5 py-2 text-xs text-status-error"
+          className="flex items-center justify-between gap-2 rounded-md border border-status-error/30 bg-status-error/10 px-3.5 py-2 text-sm text-status-error"
         >
           <div className="flex min-w-0 items-center gap-2">
             <AlertCircle className="size-3.5 shrink-0" />
@@ -327,11 +327,11 @@ export function SkillsSettingsSection({
       <section className="space-y-2.5">
         <div className="flex items-baseline justify-between gap-2">
           <div>
-            <h3 className="text-xs font-semibold text-foreground">Active &amp; Installed Skills</h3>
-            <p className="mt-0.5 text-[11px] text-foreground-subtle/75">Enabled skills apply to every chat turn.</p>
+            <h3 className="text-sm font-semibold text-foreground">Active &amp; Installed Skills</h3>
+            <p className="mt-0.5 text-xs text-foreground-subtle/75">Enabled skills apply to every chat turn.</p>
           </div>
           <div className="flex shrink-0 items-center gap-2">
-            <span className="font-mono text-[11px] text-muted-foreground">{activeSkillsCount} active</span>
+            <span className="font-mono text-xs text-muted-foreground">{activeSkillsCount} active</span>
             <Button
               variant="ghost"
               size="icon-sm"
@@ -361,7 +361,7 @@ export function SkillsSettingsSection({
             ))}
           </div>
         ) : (
-          <div className="rounded-md border border-dashed border-border bg-panel/30 px-3.5 py-3 text-[11px] text-foreground-subtle/70">
+          <div className="rounded-md border border-dashed border-border bg-panel/30 px-3.5 py-3 text-xs text-foreground-subtle/70">
             {isLoading ? "Loading skills..." : "No installed or workspace skills yet."}
           </div>
         )}
@@ -383,11 +383,11 @@ export function SkillsSettingsSection({
                 )}
               />
               <div className="min-w-0">
-                <div className="truncate text-xs font-medium text-foreground">Local Auto-Discovered Skills</div>
-                <div className="truncate text-[11px] text-foreground-subtle/75">Off by default.</div>
+                <div className="truncate text-sm font-medium text-foreground">Local Auto-Discovered Skills</div>
+                <div className="truncate text-xs text-foreground-subtle/75">Off by default.</div>
               </div>
             </div>
-            <span className="shrink-0 font-mono text-[11px] text-muted-foreground">{localSummary}</span>
+            <span className="shrink-0 font-mono text-xs text-muted-foreground">{localSummary}</span>
           </button>
 
           {localDisclosureOpen ? (
@@ -402,12 +402,12 @@ export function SkillsSettingsSection({
                       onChange={event => setLocalSearch(event.target.value)}
                       placeholder="Filter local skills..."
                       aria-label="Filter local skills"
-                      className="h-8 w-full rounded-md border border-border bg-background pr-3 pl-8 text-xs text-foreground placeholder:text-foreground-subtle/50 outline-none focus:border-ring"
+                      className="h-8 w-full rounded-md border border-border bg-background pr-3 pl-8 text-sm text-foreground placeholder:text-foreground-subtle/50 outline-none focus:border-ring"
                     />
                   </div>
 
                   {filteredLocalSkills.length === 0 ? (
-                    <div className="py-4 text-center text-[11px] text-foreground-subtle/70">
+                    <div className="py-4 text-center text-xs text-foreground-subtle/70">
                       No local skills match &ldquo;{localSearch}&rdquo;.
                     </div>
                   ) : (
@@ -428,11 +428,11 @@ export function SkillsSettingsSection({
                   )}
                 </>
               ) : (
-                <p className="text-[11px] text-muted-foreground">
-                  No local skills found in <code className="font-mono text-[10px]">~/.agents/skills</code>,{" "}
-                  <code className="font-mono text-[10px]">~/.config/opencode/skills</code>,{" "}
-                  <code className="font-mono text-[10px]">~/.claude/skills</code>, or{" "}
-                  <code className="font-mono text-[10px]">~/.gemini/config/skills</code>.
+                <p className="text-xs text-muted-foreground">
+                  No local skills found in <code className="font-mono text-xs">~/.agents/skills</code>,{" "}
+                  <code className="font-mono text-xs">~/.config/opencode/skills</code>,{" "}
+                  <code className="font-mono text-xs">~/.claude/skills</code>, or{" "}
+                  <code className="font-mono text-xs">~/.gemini/config/skills</code>.
                 </p>
               )}
             </div>
@@ -443,10 +443,8 @@ export function SkillsSettingsSection({
       {/* Discover on skills.sh */}
       <section className="space-y-3 border-t border-border/80 pt-5">
         <div>
-          <h3 className="text-xs font-semibold text-foreground">Discover on skills.sh</h3>
-          <p className="mt-0.5 text-[11px] text-foreground-subtle/75">
-            Search and install writing skills into Loreloom.
-          </p>
+          <h3 className="text-sm font-semibold text-foreground">Discover on skills.sh</h3>
+          <p className="mt-0.5 text-xs text-foreground-subtle/75">Search and install writing skills into Loreloom.</p>
         </div>
 
         <form onSubmit={handleCatalogSubmit} className="flex items-center gap-2">
@@ -458,7 +456,7 @@ export function SkillsSettingsSection({
               onChange={event => setCatalogInput(event.target.value)}
               placeholder="Search skills.sh..."
               aria-label="Search skills.sh"
-              className="h-8 w-full rounded-md border border-border bg-background pr-3 pl-8 text-xs text-foreground placeholder:text-foreground-subtle/50 outline-none focus:border-ring"
+              className="h-8 w-full rounded-md border border-border bg-background pr-3 pl-8 text-sm text-foreground placeholder:text-foreground-subtle/50 outline-none focus:border-ring"
             />
           </div>
           <Button type="submit" variant="outline" size="sm" disabled={isSearching || !catalogInput.trim()}>
@@ -469,7 +467,7 @@ export function SkillsSettingsSection({
 
         {/* Quick Writing Chips */}
         <div className="flex flex-wrap items-center gap-1.5">
-          <span className="font-mono text-[10px] text-muted-foreground">Try:</span>
+          <span className="font-mono text-xs text-muted-foreground">Try:</span>
           {WRITING_QUICK_CHIPS.map(chip => {
             const isActiveChip = searchQuery.trim().toLowerCase() === chip
             return (
@@ -478,7 +476,7 @@ export function SkillsSettingsSection({
                 type="button"
                 onClick={() => handleQuickChip(chip)}
                 className={cn(
-                  "rounded-md border px-2 py-0.5 font-mono text-[10px] transition-colors outline-none focus-visible:ring-1 focus-visible:ring-ring",
+                  "rounded-md border px-2 py-0.5 font-mono text-xs transition-colors outline-none focus-visible:ring-1 focus-visible:ring-ring",
                   isActiveChip
                     ? "border-border-strong bg-surface text-foreground"
                     : "border-border bg-panel/45 text-muted-foreground hover:border-border-strong hover:text-foreground"
@@ -493,7 +491,7 @@ export function SkillsSettingsSection({
         {searchError ? (
           <div
             role="alert"
-            className="flex items-center justify-between gap-2 rounded-md border border-status-error/30 bg-status-error/10 px-3 py-2 text-[11px] text-status-error"
+            className="flex items-center justify-between gap-2 rounded-md border border-status-error/30 bg-status-error/10 px-3 py-2 text-xs text-status-error"
           >
             <div className="flex min-w-0 items-center gap-2">
               <AlertCircle className="size-3.5 shrink-0" />
@@ -511,7 +509,7 @@ export function SkillsSettingsSection({
         ) : null}
 
         {isSearching ? (
-          <div className="flex items-center gap-2 rounded-md border border-border bg-panel/35 px-3.5 py-4 text-xs text-muted-foreground">
+          <div className="flex items-center gap-2 rounded-md border border-border bg-panel/35 px-3.5 py-4 text-sm text-muted-foreground">
             <Loader2 className="size-3.5 animate-spin" />
             <span>Searching skills.sh for &ldquo;{catalogInput.trim()}&rdquo;...</span>
           </div>
@@ -526,16 +524,16 @@ export function SkillsSettingsSection({
                 <div key={result.packageRef} className="flex items-start justify-between gap-3 px-3.5 py-2.5">
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-baseline gap-2">
-                      <span className="truncate text-xs font-medium text-foreground">{result.name}</span>
-                      <span className="truncate font-mono text-[10px] text-muted-foreground">
+                      <span className="truncate text-sm font-medium text-foreground">{result.name}</span>
+                      <span className="truncate font-mono text-xs text-muted-foreground">
                         {result.owner}/{result.repo}
                       </span>
                       {installsLabel ? (
-                        <span className="shrink-0 font-mono text-[10px] text-muted-foreground/80">{installsLabel}</span>
+                        <span className="shrink-0 font-mono text-xs text-muted-foreground/80">{installsLabel}</span>
                       ) : null}
                     </div>
                     {result.description ? (
-                      <p className="mt-0.5 line-clamp-2 text-[11px] leading-snug text-muted-foreground">
+                      <p className="mt-0.5 line-clamp-2 text-xs leading-snug text-muted-foreground">
                         {result.description}
                       </p>
                     ) : null}
@@ -581,7 +579,7 @@ export function SkillsSettingsSection({
             })}
           </div>
         ) : searchQuery.trim() && !searchError ? (
-          <div className="rounded-md border border-dashed border-border bg-panel/30 px-3.5 py-4 text-center text-[11px] text-foreground-subtle/70">
+          <div className="rounded-md border border-dashed border-border bg-panel/30 px-3.5 py-4 text-center text-xs text-foreground-subtle/70">
             No skills found for &ldquo;{searchQuery.trim()}&rdquo;.
           </div>
         ) : null}

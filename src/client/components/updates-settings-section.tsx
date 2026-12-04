@@ -75,8 +75,8 @@ function UpdateToggleRow({
   return (
     <div className="flex items-center justify-between gap-4 rounded-md border border-border bg-panel/45 px-3.5 py-2.5">
       <div className="min-w-0">
-        <div className="text-xs font-medium text-foreground">{label}</div>
-        <p className="mt-0.5 text-[11px] leading-snug text-foreground-subtle/75">{description}</p>
+        <div className="text-sm font-medium text-foreground">{label}</div>
+        <p className="mt-0.5 text-xs leading-snug text-foreground-subtle/75">{description}</p>
       </div>
       <Switch checked={checked} onCheckedChange={onCheckedChange} ariaLabel={label} disabled={disabled} />
     </div>
@@ -122,7 +122,7 @@ export function UpdatesSettingsSection({
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="min-w-0 space-y-1">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="text-xs font-semibold text-foreground">Loreloom {runningVersionTag}</span>
+              <span className="text-sm font-semibold text-foreground">Loreloom {runningVersionTag}</span>
 
               {updateInfo?.status === "up-to-date" ? (
                 <Badge variant="default" className="border-status-ok/30 bg-status-ok/10 text-status-ok">
@@ -143,7 +143,7 @@ export function UpdatesSettingsSection({
               )}
             </div>
 
-            <p className="text-[11px] text-foreground-subtle/70">
+            <p className="text-xs text-foreground-subtle/70">
               {isChecking
                 ? "Checking GitHub Releases..."
                 : checkedTimeLabel
@@ -167,7 +167,7 @@ export function UpdatesSettingsSection({
         {updateInfo?.error ? (
           <p
             className={cn(
-              "mt-2 border-t border-border/60 pt-2 text-[11px] leading-snug",
+              "mt-2 border-t border-border/60 pt-2 text-xs leading-snug",
               updateInfo.status === "error" ? "text-status-error" : "text-foreground-subtle/75"
             )}
           >
@@ -182,18 +182,18 @@ export function UpdatesSettingsSection({
           <div className="flex flex-wrap items-start justify-between gap-2">
             <div className="min-w-0 space-y-0.5">
               <div className="flex flex-wrap items-center gap-1.5">
-                <h3 className="text-xs font-semibold text-foreground">Loreloom {latestVersionTag}</h3>
+                <h3 className="text-sm font-semibold text-foreground">Loreloom {latestVersionTag}</h3>
                 {latest.prerelease ? <Badge variant="muted">Pre-release</Badge> : null}
                 {isDismissed ? <Badge variant="muted">Skipped</Badge> : null}
               </div>
               {publishedDateLabel ? (
-                <p className="font-mono text-[10px] text-foreground-subtle/70">Published {publishedDateLabel}</p>
+                <p className="font-mono text-xs text-foreground-subtle/70">Published {publishedDateLabel}</p>
               ) : null}
             </div>
 
             {isDismissed ? (
               <div className="flex items-center gap-1.5">
-                <span className="font-mono text-[10px] text-foreground-subtle/70">Skipped {latestVersionTag}</span>
+                <span className="font-mono text-xs text-foreground-subtle/70">Skipped {latestVersionTag}</span>
                 <Button
                   variant="ghost"
                   size="xs"
@@ -221,7 +221,7 @@ export function UpdatesSettingsSection({
               href={primaryDownloadUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex h-7 items-center justify-center gap-1.5 rounded-md border border-accent-warm/40 bg-accent-warm-soft px-2.5 text-[11px] font-medium text-accent-warm shadow-xs transition-colors outline-none hover:bg-accent-warm/20 focus-visible:ring-1 focus-visible:ring-ring"
+              className="inline-flex h-7 items-center justify-center gap-1.5 rounded-md border border-accent-warm/40 bg-accent-warm-soft px-2.5 text-xs font-medium text-accent-warm shadow-xs transition-colors outline-none hover:bg-accent-warm/20 focus-visible:ring-1 focus-visible:ring-ring"
             >
               <Download className="size-3.5 shrink-0" />
               <span>Download {latestVersionTag}</span>
@@ -231,7 +231,7 @@ export function UpdatesSettingsSection({
               href={latest.releaseUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex h-7 items-center justify-center gap-1.5 rounded-md border border-border/70 bg-transparent px-2.5 text-[11px] font-medium text-foreground transition-colors outline-none hover:bg-surface-hover focus-visible:ring-1 focus-visible:ring-ring"
+              className="inline-flex h-7 items-center justify-center gap-1.5 rounded-md border border-border/70 bg-transparent px-2.5 text-xs font-medium text-foreground transition-colors outline-none hover:bg-surface-hover focus-visible:ring-1 focus-visible:ring-ring"
             >
               <span>Release Notes</span>
               <ExternalLink className="size-3 shrink-0 text-muted-foreground" />
@@ -239,7 +239,7 @@ export function UpdatesSettingsSection({
           </div>
 
           {recommendedAsset ? (
-            <div className="flex flex-wrap items-center gap-1.5 font-mono text-[10px] text-foreground-subtle/75">
+            <div className="flex flex-wrap items-center gap-1.5 font-mono text-xs text-foreground-subtle/75">
               <span className="truncate">{recommendedAsset.name}</span>
               {recommendedSize ? (
                 <>
@@ -252,7 +252,7 @@ export function UpdatesSettingsSection({
 
           {otherAssets.length > 0 ? (
             <div className="space-y-1.5 border-t border-border/70 pt-2.5">
-              <div className="font-mono text-[10px] uppercase tracking-[0.06em] text-foreground-subtle/70">
+              <div className="font-mono text-xs uppercase tracking-[0.06em] text-foreground-subtle/70">
                 {recommendedAsset ? "Other platform downloads" : "Platform downloads"}
               </div>
               <div className="divide-y divide-border/60 overflow-hidden rounded-md border border-border bg-background/45">
@@ -264,10 +264,10 @@ export function UpdatesSettingsSection({
                       href={asset.downloadUrl}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="flex items-center justify-between gap-2 px-2.5 py-1.5 text-[11px] text-foreground transition-colors hover:bg-surface-hover/60 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+                      className="flex items-center justify-between gap-2 px-2.5 py-1.5 text-xs text-foreground transition-colors hover:bg-surface-hover/60 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
                     >
                       <span className="truncate font-mono">{asset.name}</span>
-                      <span className="flex shrink-0 items-center gap-1.5 font-mono text-[10px] text-foreground-subtle/70">
+                      <span className="flex shrink-0 items-center gap-1.5 font-mono text-xs text-foreground-subtle/70">
                         {assetSize ? <span>{assetSize}</span> : null}
                         <Download className="size-3 text-muted-foreground" />
                       </span>
@@ -282,7 +282,7 @@ export function UpdatesSettingsSection({
 
       {/* Update Preferences */}
       <section className="space-y-2.5 border-t border-border/80 pt-5">
-        <h3 className="text-xs font-semibold text-foreground">Update Preferences</h3>
+        <h3 className="text-sm font-semibold text-foreground">Update Preferences</h3>
 
         <UpdateToggleRow
           checked={updateSettings.checkOnStartup}
@@ -302,7 +302,7 @@ export function UpdatesSettingsSection({
 
         {hasUnmatchedDismissedVersion && updateSettings.dismissedVersion ? (
           <div className="flex items-center justify-between gap-3 rounded-md border border-border bg-panel/35 px-3.5 py-2">
-            <span className="text-[11px] text-foreground-subtle/75">
+            <span className="text-xs text-foreground-subtle/75">
               Skipped reminder for{" "}
               <span className="font-mono text-foreground">{formatVersionTag(updateSettings.dismissedVersion)}</span>.
             </span>
@@ -313,7 +313,7 @@ export function UpdatesSettingsSection({
         ) : null}
       </section>
 
-      <p className="text-[11px] leading-snug text-foreground-subtle/60">
+      <p className="text-xs leading-snug text-foreground-subtle/60">
         Downloads open GitHub Releases directly. Loreloom never downloads or installs updates automatically.
       </p>
     </div>

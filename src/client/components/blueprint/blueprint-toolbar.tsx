@@ -107,7 +107,7 @@ export function BlueprintToolbar({
               size="sm"
               disabled={!canRunAgentActions || generatableCount === 0}
               onClick={onGenerateAll}
-              className="h-7 px-2.5 text-xs font-medium"
+              className="h-7 px-2.5 text-sm font-medium"
             >
               {isAgentBusy ? <Loader2 className="size-3.5 animate-spin" /> : <Sparkles className="size-3.5" />}
               <span>Generate all{generatableCount > 0 ? ` (${generatableCount})` : ""}</span>
@@ -187,27 +187,27 @@ export function BlueprintToolbar({
       <div className="flex shrink-0 items-center gap-1">
         <div className="flex items-center gap-1">
           {revisionConflict ? (
-            <span className="inline-flex items-center gap-1 font-mono text-[10px] font-medium text-status-warn">
+            <span className="inline-flex items-center gap-1 font-mono text-xs font-medium text-status-warn">
               <AlertTriangle className="size-2.5" />
               <span>Conflict</span>
             </span>
           ) : isSaving ? (
-            <span className="inline-flex items-center gap-1 font-mono text-[10px] text-muted-foreground">
+            <span className="inline-flex items-center gap-1 font-mono text-xs text-muted-foreground">
               <Loader2 className="size-2.5 animate-spin" />
               <span>Saving…</span>
             </span>
           ) : hasUnsavedText ? (
-            <span className="inline-flex items-center gap-1 font-mono text-[10px] text-status-warn">
+            <span className="inline-flex items-center gap-1 font-mono text-xs text-status-warn">
               <span className="size-1.5 rounded-full bg-status-warn" />
               <span>Unsaved</span>
             </span>
           ) : showOrderSyncAction ? (
-            <span className="hidden items-center gap-1 font-mono text-[10px] text-accent-warm @[480px]:inline-flex">
+            <span className="hidden items-center gap-1 font-mono text-xs text-accent-warm @[480px]:inline-flex">
               <span className="size-1.5 rounded-full bg-accent-warm" />
               <span>Order changed</span>
             </span>
           ) : (
-            <span className="hidden items-center gap-1 font-mono text-[10px] text-status-ok/90 @[480px]:inline-flex">
+            <span className="hidden items-center gap-1 font-mono text-xs text-status-ok/90 @[480px]:inline-flex">
               <span className="size-1.5 rounded-full bg-status-ok" />
               <span>Synced</span>
             </span>
@@ -233,7 +233,7 @@ export function BlueprintToolbar({
             type="button"
             onClick={() => onSelectStatusFilter("all")}
             title="Clear filter"
-            className="inline-flex h-6 shrink-0 items-center gap-1 rounded-full border border-accent-warm/40 bg-accent-warm-soft px-2 font-mono text-[10px] font-medium text-accent-warm transition-colors hover:bg-accent-warm/20"
+            className="inline-flex h-6 shrink-0 items-center gap-1 rounded-full border border-accent-warm/40 bg-accent-warm-soft px-2 font-mono text-xs font-medium text-accent-warm transition-colors hover:bg-accent-warm/20"
           >
             <span>
               {activeFilterMeta.label} ({visibleItemCount})
@@ -282,7 +282,7 @@ export function BlueprintToolbar({
                         <Check className={cn("size-3 text-accent-warm", !isSelected && "opacity-0")} />
                         <span className={cn(isSelected && "font-medium text-foreground")}>{pill.label}</span>
                       </span>
-                      <span className="font-mono text-[10px] text-muted-foreground tabular-nums">{pill.count}</span>
+                      <span className="font-mono text-xs text-muted-foreground tabular-nums">{pill.count}</span>
                     </MenuItem>
                   )
                 })}

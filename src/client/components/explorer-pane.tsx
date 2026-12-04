@@ -63,7 +63,7 @@ export function ExplorerPane({ onCollapse, onOpenWorkspacePicker, onSelectFile, 
     <aside className="flex h-full flex-col bg-panel text-foreground select-none">
       {/* Explorer Header */}
       <div className="flex h-9 shrink-0 items-center justify-between gap-1 border-b border-border/60 px-2.5">
-        <span className="truncate pl-0.5 text-[11px] font-semibold tracking-[0.08em] text-muted-foreground/85 uppercase">
+        <span className="truncate pl-0.5 text-xs font-semibold tracking-[0.08em] text-muted-foreground/85 uppercase">
           {workspace ? workspace.name : "Explorer"}
         </span>
 
@@ -128,7 +128,7 @@ export function ExplorerPane({ onCollapse, onOpenWorkspacePicker, onSelectFile, 
       {error ? (
         <div
           role="alert"
-          className="flex items-start justify-between gap-2 border-b border-destructive/30 bg-destructive/10 px-2.5 py-2 text-[11px] text-destructive"
+          className="flex items-start justify-between gap-2 border-b border-destructive/30 bg-destructive/10 px-2.5 py-2 text-xs text-destructive"
         >
           <span className="flex items-start gap-1.5">
             <AlertCircle className="mt-0.5 size-3.5 shrink-0" />
@@ -148,7 +148,7 @@ export function ExplorerPane({ onCollapse, onOpenWorkspacePicker, onSelectFile, 
       {/* Tree or Empty Workspace State */}
       <div className="flex min-h-0 flex-1 flex-col">
         {isLoadingWorkspace && !workspace ? (
-          <div className="flex flex-1 items-center justify-center gap-2 text-xs text-foreground-subtle/65">
+          <div className="flex flex-1 items-center justify-center gap-2 text-sm text-foreground-subtle/65">
             <Loader2 className="size-3.5 animate-spin" />
             <span>Loading...</span>
           </div>
@@ -171,11 +171,11 @@ export function ExplorerPane({ onCollapse, onOpenWorkspacePicker, onSelectFile, 
         ) : (
           <div className="flex-1 overflow-y-auto p-3">
             <div className="rounded-md border border-dashed border-border-strong bg-background/50 p-3.5">
-              <div className="mb-1.5 flex items-center gap-2 text-xs font-medium text-foreground-muted">
+              <div className="mb-1.5 flex items-center gap-2 text-sm font-medium text-foreground-muted">
                 <FolderOpen className="size-3.5 text-accent-warm" />
                 <span>No folder open</span>
               </div>
-              <p className="text-xs leading-relaxed text-foreground-subtle/65">
+              <p className="text-sm leading-relaxed text-foreground-subtle/65">
                 Open a folder of Markdown files to get started.
               </p>
               <div className="mt-3">
@@ -188,7 +188,7 @@ export function ExplorerPane({ onCollapse, onOpenWorkspacePicker, onSelectFile, 
 
             {recents.length > 0 ? (
               <div className="mt-4 space-y-1.5">
-                <div className="flex items-center gap-1.5 text-[10px] font-semibold tracking-[0.08em] text-muted-foreground uppercase">
+                <div className="flex items-center gap-1.5 text-xs font-semibold tracking-[0.08em] text-muted-foreground uppercase">
                   <Clock className="size-3" />
                   <span>Recent</span>
                 </div>
@@ -200,8 +200,8 @@ export function ExplorerPane({ onCollapse, onOpenWorkspacePicker, onSelectFile, 
                       onClick={() => void openWorkspace(recent.path).catch(() => {})}
                       className="flex w-full flex-col rounded-md border border-transparent px-2 py-1.5 text-left transition-colors hover:border-border hover:bg-surface-hover"
                     >
-                      <span className="truncate text-xs font-medium text-foreground">{recent.name}</span>
-                      <span className="truncate font-mono text-[10px] text-muted-foreground">{recent.path}</span>
+                      <span className="truncate text-sm font-medium text-foreground">{recent.name}</span>
+                      <span className="truncate font-mono text-xs text-muted-foreground">{recent.path}</span>
                     </button>
                   ))}
                 </div>

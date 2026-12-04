@@ -149,7 +149,7 @@ function InlineCreateForm({ request, onCancel, onCreateFile, onCreateFolder }: I
 
   return (
     <form onSubmit={event => void handleSubmit(event)} className="border-b border-border bg-background/75 px-2.5 py-2">
-      <div className="mb-1 flex items-center justify-between text-[10px] text-muted-foreground">
+      <div className="mb-1 flex items-center justify-between text-xs text-muted-foreground">
         <span className="flex items-center gap-1 font-medium text-foreground">
           {request.kind === "file" ? (
             <FilePlus className="size-3 text-accent-warm" />
@@ -176,7 +176,7 @@ function InlineCreateForm({ request, onCancel, onCreateFile, onCreateFolder }: I
           }}
           placeholder={request.kind === "file" ? "launch-post.md" : "research"}
           aria-label={request.kind === "file" ? "New file name" : "New folder name"}
-          className="h-7 flex-1 rounded border border-accent-warm/60 bg-background px-2 font-mono text-xs text-foreground placeholder:text-foreground-subtle/50 focus:outline-none"
+          className="h-7 flex-1 rounded border border-accent-warm/60 bg-background px-2 font-mono text-sm text-foreground placeholder:text-foreground-subtle/50 focus:outline-none"
         />
         <Button type="submit" variant="default" size="xs">
           Add
@@ -185,7 +185,7 @@ function InlineCreateForm({ request, onCancel, onCreateFile, onCreateFolder }: I
           Cancel
         </Button>
       </div>
-      {createError ? <p className="mt-1 text-[11px] text-destructive">{createError}</p> : null}
+      {createError ? <p className="mt-1 text-xs text-destructive">{createError}</p> : null}
     </form>
   )
 }
@@ -405,7 +405,7 @@ export function WorkspaceTree({
         className="flex-1 overflow-y-auto px-1.5 py-1.5 focus:outline-none"
       >
         {items.length === 0 ? (
-          <div className="px-3 py-6 text-center text-xs text-foreground-subtle/65">No files yet.</div>
+          <div className="px-3 py-6 text-center text-sm text-foreground-subtle/65">No files yet.</div>
         ) : (
           items.map(item => {
             const data = item.getItemData()
@@ -423,7 +423,7 @@ export function WorkspaceTree({
                 {...itemProps}
                 style={{ paddingLeft: `${level * 14 + 8}px` }}
                 className={cn(
-                  "group relative flex h-7 cursor-pointer items-center justify-between gap-1.5 rounded-sm pr-1.5 text-xs transition-colors outline-none",
+                  "group relative flex h-7 cursor-pointer items-center justify-between gap-1.5 rounded-sm pr-1.5 text-sm transition-colors outline-none",
                   isActiveFile
                     ? "bg-accent-warm-soft/75 font-medium text-foreground"
                     : item.isFocused()
@@ -462,7 +462,7 @@ export function WorkspaceTree({
                       {...item.getRenameInputProps()}
                       onClick={event => event.stopPropagation()}
                       onDoubleClick={event => event.stopPropagation()}
-                      className="h-5 min-w-0 flex-1 rounded border border-accent-warm bg-background px-1.5 font-mono text-[11px] text-foreground focus:outline-none"
+                      className="h-5 min-w-0 flex-1 rounded border border-accent-warm bg-background px-1.5 font-mono text-xs text-foreground focus:outline-none"
                     />
                   ) : (
                     <span className="truncate">{data.name}</span>
@@ -518,7 +518,7 @@ export function WorkspaceTree({
           onDragLeave={() => setIsRootDragOver(false)}
           onDrop={event => void handleRootDrop(event)}
           className={cn(
-            "mt-2 flex min-h-8 items-center justify-center rounded-sm border border-dashed border-transparent px-2 text-[10px] text-foreground-subtle/65 transition-colors",
+            "mt-2 flex min-h-8 items-center justify-center rounded-sm border border-dashed border-transparent px-2 text-xs text-foreground-subtle/65 transition-colors",
             isRootDragOver && "border-accent-warm bg-accent-warm-soft/50 text-foreground"
           )}
         >
@@ -538,14 +538,9 @@ export function WorkspaceTree({
         <DialogContent className="max-w-sm p-4" aria-label="Confirm delete">
           <DialogTitle>Move to workspace trash?</DialogTitle>
           <DialogDescription className="mt-1.5 leading-relaxed">
-            <code className="rounded bg-muted px-1 py-0.5 font-mono text-[11px] text-foreground">
-              {deleteTarget?.id}
-            </code>{" "}
+            <code className="rounded bg-muted px-1 py-0.5 font-mono text-xs text-foreground">{deleteTarget?.id}</code>{" "}
             will be moved to{" "}
-            <code className="rounded bg-muted px-1 py-0.5 font-mono text-[11px] text-foreground">
-              .loreloom/.trash/
-            </code>
-            .
+            <code className="rounded bg-muted px-1 py-0.5 font-mono text-xs text-foreground">.loreloom/.trash/</code>.
           </DialogDescription>
           <div className="mt-4 flex items-center justify-end gap-2">
             <Button type="button" variant="ghost" size="sm" onClick={() => setDeleteTarget(null)}>

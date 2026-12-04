@@ -16,8 +16,8 @@ export function ToggleSwitch({ checked, onCheckedChange, label, description, dis
   return (
     <div className="flex items-center justify-between gap-4 rounded-md border border-border bg-panel/45 px-3.5 py-2.5">
       <div className="min-w-0">
-        <div className="text-xs font-medium text-foreground">{label}</div>
-        <p className="mt-0.5 text-[11px] leading-snug text-foreground-subtle/75">{description}</p>
+        <div className="text-sm font-medium text-foreground">{label}</div>
+        <p className="mt-0.5 text-xs leading-snug text-foreground-subtle/75">{description}</p>
       </div>
       <Switch checked={checked} onCheckedChange={onCheckedChange} ariaLabel={label} disabled={disabled} />
     </div>
@@ -52,9 +52,9 @@ export function SettingsDisclosure({ id, title, summary, open, onToggle, childre
               open && "rotate-90"
             )}
           />
-          <span className="truncate text-xs font-medium text-foreground">{title}</span>
+          <span className="truncate text-sm font-medium text-foreground">{title}</span>
         </span>
-        <span className="shrink-0 font-mono text-[11px] text-muted-foreground">{summary}</span>
+        <span className="shrink-0 font-mono text-xs text-muted-foreground">{summary}</span>
       </button>
       {open ? (
         <div id={contentId} className="border-t border-border/70 px-3.5 py-3">

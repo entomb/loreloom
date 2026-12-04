@@ -35,9 +35,9 @@ export function DialogContent({
 }
 
 export function DialogTitle({ className, ...props }: ComponentProps<typeof BaseDialog.Title>) {
-  return <BaseDialog.Title className={cn("text-sm font-medium text-foreground", className)} {...props} />
+  return <BaseDialog.Title className={cn("text-base font-medium text-foreground", className)} {...props} />
 }
 
 export function DialogDescription({ className, ...props }: ComponentProps<typeof BaseDialog.Description>) {
-  return <BaseDialog.Description className={cn("text-xs text-muted-foreground", className)} {...props} />
+  return <BaseDialog.Description className={cn("text-sm text-muted-foreground", className)} {...props} />
 }

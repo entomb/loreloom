@@ -143,7 +143,7 @@ export function BlueprintTree({
       {controller.revisionConflict ? (
         <div
           role="alert"
-          className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-status-warn/40 bg-accent-warm-soft px-4 py-2 text-xs text-foreground"
+          className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-status-warn/40 bg-accent-warm-soft px-4 py-2 text-sm text-foreground"
         >
           <div className="flex min-w-0 items-center gap-2">
             <AlertTriangle className="size-4 shrink-0 text-status-warn" />
@@ -170,7 +170,7 @@ export function BlueprintTree({
       {error && !controller.revisionConflict ? (
         <div
           role="alert"
-          className="flex shrink-0 items-center justify-between gap-2 border-b border-destructive/30 bg-destructive/10 px-4 py-1.5 text-xs text-destructive"
+          className="flex shrink-0 items-center justify-between gap-2 border-b border-destructive/30 bg-destructive/10 px-4 py-1.5 text-sm text-destructive"
         >
           <span className="truncate">{error}</span>
           <div className="flex shrink-0 items-center gap-1.5">
@@ -199,12 +199,12 @@ export function BlueprintTree({
             <div className="mb-2 flex items-center justify-between gap-2">
               <label
                 htmlFor="blueprint-thesis-input"
-                className="font-mono text-[10px] font-semibold uppercase tracking-[0.08em] text-foreground-subtle/75"
+                className="font-mono text-xs font-semibold uppercase tracking-[0.08em] text-foreground-subtle/75"
               >
                 Thesis
               </label>
               {article.articleTitle ? (
-                <span className="truncate font-serif text-xs text-muted-foreground" title={article.articleTitle}>
+                <span className="truncate font-serif text-sm text-muted-foreground" title={article.articleTitle}>
                   # {article.articleTitle}
                 </span>
               ) : null}
@@ -216,16 +216,16 @@ export function BlueprintTree({
               onChange={event => controller.handleThesisChange(event.target.value)}
               onBlur={flushTextPersist}
               placeholder="Main idea, audience, or angle..."
-              className="min-h-[2.25rem] text-xs leading-relaxed text-foreground placeholder:text-foreground-subtle/50"
+              className="min-h-[2.25rem] text-sm leading-relaxed text-foreground placeholder:text-foreground-subtle/50"
             />
           </div>
 
           {/* Pending Order Sync Callout */}
           {!article.orderMatchesDraft && controller.localNodes.length > 0 ? (
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-accent-warm/35 bg-accent-warm-soft px-3.5 py-2 text-xs shadow-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-accent-warm/35 bg-accent-warm-soft px-3.5 py-2 text-sm shadow-xs">
               <span className="text-foreground">
-                Outline order differs from <code className="font-mono text-[11px]">{article.sidecar.filePath}</code>.
-                Sync to reorder headings without changing text.
+                Outline order differs from <code className="font-mono text-xs">{article.sidecar.filePath}</code>. Sync
+                to reorder headings without changing text.
               </span>
               <Button
                 variant="accent"
@@ -246,12 +246,10 @@ export function BlueprintTree({
           >
             {controller.localNodes.length === 0 ? (
               <div className="rounded-md border border-dashed border-border/75 bg-surface/40 px-6 py-10 text-center">
-                <p className="text-xs font-medium text-foreground-muted">No sections yet</p>
-                <p className="mx-auto mt-1 max-w-sm text-xs leading-relaxed text-foreground-subtle/65">
+                <p className="text-sm font-medium text-foreground-muted">No sections yet</p>
+                <p className="mx-auto mt-1 max-w-sm text-sm leading-relaxed text-foreground-subtle/65">
                   Add a section below, or write{" "}
-                  <code className="rounded bg-muted/70 px-1 py-0.5 font-mono text-[11px] text-foreground-muted">
-                    ##
-                  </code>{" "}
+                  <code className="rounded bg-muted/70 px-1 py-0.5 font-mono text-xs text-foreground-muted">##</code>{" "}
                   headings in Draft.
                 </p>
                 <div className="mt-4 flex items-center justify-center gap-2">
@@ -263,8 +261,8 @@ export function BlueprintTree({
               </div>
             ) : controller.visibleItems.length === 0 ? (
               <div className="rounded-md border border-dashed border-border/75 bg-surface/40 px-6 py-8 text-center">
-                <p className="text-xs font-medium text-foreground-muted">No {controller.statusFilter} sections</p>
-                <p className="mt-1 text-[11px] text-foreground-subtle/65">
+                <p className="text-sm font-medium text-foreground-muted">No {controller.statusFilter} sections</p>
+                <p className="mt-1 text-xs text-foreground-subtle/65">
                   Clear the filter to show all {controller.localNodes.length}{" "}
                   {controller.localNodes.length === 1 ? "section" : "sections"}.
                 </p>
@@ -370,7 +368,7 @@ export function BlueprintTree({
                     onDragLeave={() => controller.setIsRootDropOver(false)}
                     onDrop={event => void controller.handleRootDrop(event)}
                     className={cn(
-                      "flex min-h-9 items-center justify-center rounded-md border border-dashed px-3 text-[11px] transition-colors",
+                      "flex min-h-9 items-center justify-center rounded-md border border-dashed px-3 text-xs transition-colors",
                       controller.isRootDropOver
                         ? "border-accent-warm bg-accent-warm-soft/65 font-medium text-accent-warm"
                         : "border-border/70 bg-panel/30 text-foreground-subtle/70"
@@ -386,7 +384,7 @@ export function BlueprintTree({
                   className="group/add mt-0.5 flex w-full items-center gap-2 rounded-md border border-dashed border-border/60 bg-transparent px-3.5 py-2.5 text-left transition-colors hover:border-accent-warm/60 hover:bg-surface-hover/50 focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
                 >
                   <Plus className="size-3.5 text-foreground-subtle/55 transition-colors group-hover/add:text-accent-warm" />
-                  <span className="text-xs text-foreground-subtle/65 transition-colors group-hover/add:text-foreground">
+                  <span className="text-sm text-foreground-subtle/65 transition-colors group-hover/add:text-foreground">
                     Add section
                   </span>
                 </button>

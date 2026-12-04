@@ -151,7 +151,7 @@ function ContextPickerDialogBody({
         </DialogTitle>
         <DialogDescription className="mt-1 text-foreground-subtle/75">
           Choose folders or files to use as reference for{" "}
-          <code className="rounded bg-muted px-1 py-0.5 font-mono text-[11px] text-foreground">{activeFilePath}</code>.
+          <code className="rounded bg-muted px-1 py-0.5 font-mono text-xs text-foreground">{activeFilePath}</code>.
         </DialogDescription>
       </div>
 
@@ -164,7 +164,7 @@ function ContextPickerDialogBody({
             onChange={event => setSearchQuery(event.target.value)}
             placeholder="Filter files..."
             aria-label="Filter context entries"
-            className="w-full bg-transparent text-xs text-foreground outline-none placeholder:text-foreground-subtle/50"
+            className="w-full bg-transparent text-sm text-foreground outline-none placeholder:text-foreground-subtle/50"
           />
           {searchQuery ? (
             <button
@@ -182,7 +182,7 @@ function ContextPickerDialogBody({
       {pickerError ? (
         <div
           role="alert"
-          className="border-b border-destructive/30 bg-destructive/10 px-4 py-2 text-xs text-destructive"
+          className="border-b border-destructive/30 bg-destructive/10 px-4 py-2 text-sm text-destructive"
         >
           {pickerError}
         </div>
@@ -190,7 +190,7 @@ function ContextPickerDialogBody({
 
       <div className="max-h-72 overflow-y-auto p-2">
         {filteredEntries.length === 0 ? (
-          <div className="px-3 py-8 text-center text-xs text-foreground-subtle/65">
+          <div className="px-3 py-8 text-center text-sm text-foreground-subtle/65">
             {selectableEntries.length === 0 ? "No other files in this folder." : "No matching files."}
           </div>
         ) : (
@@ -206,7 +206,7 @@ function ContextPickerDialogBody({
                   onClick={() => handleToggleDraftPath(entry.path)}
                   style={{ paddingLeft: `${8 + (searchQuery.trim() ? 0 : entry.depth * 14)}px` }}
                   className={cn(
-                    "flex w-full items-center justify-between gap-2 rounded-md py-1.5 pr-2.5 text-left text-xs transition-colors",
+                    "flex w-full items-center justify-between gap-2 rounded-md py-1.5 pr-2.5 text-left text-sm transition-colors",
                     selected ? "bg-accent-warm-soft text-foreground" : "text-foreground/90 hover:bg-surface-hover"
                   )}
                 >
@@ -228,7 +228,7 @@ function ContextPickerDialogBody({
                       <FileText className="size-3.5 shrink-0 text-muted-foreground" />
                     )}
 
-                    <span className="truncate font-mono text-[11px]">
+                    <span className="truncate font-mono text-xs">
                       {searchQuery.trim()
                         ? entry.kind === "folder"
                           ? `${entry.path}/`
@@ -240,7 +240,7 @@ function ContextPickerDialogBody({
                   </span>
 
                   {entry.kind === "folder" ? (
-                    <span className="shrink-0 font-mono text-[10px] text-muted-foreground">
+                    <span className="shrink-0 font-mono text-xs text-muted-foreground">
                       {entry.markdownCount} {entry.markdownCount === 1 ? "md" : "mds"}
                     </span>
                   ) : null}
@@ -252,7 +252,7 @@ function ContextPickerDialogBody({
       </div>
 
       <div className="flex items-center justify-between border-t border-border bg-panel/50 px-4 py-2.5">
-        <span className="font-mono text-[11px] text-muted-foreground">
+        <span className="font-mono text-xs text-muted-foreground">
           {draftSelection.length} {draftSelection.length === 1 ? "path" : "paths"} selected
         </span>
         <div className="flex items-center gap-2">
@@ -311,7 +311,7 @@ export function ContextPanel({
       <Separator className="mb-2.5 bg-border/60" />
 
       <div className="mb-1.5 flex items-center justify-between gap-1">
-        <span className="flex min-w-0 items-center gap-1.5 text-[11px] font-semibold tracking-[0.08em] text-muted-foreground/85 uppercase">
+        <span className="flex min-w-0 items-center gap-1.5 text-xs font-semibold tracking-[0.08em] text-muted-foreground/85 uppercase">
           <BookMarked className="size-3 shrink-0 text-accent-warm" />
           <span className="truncate">Attached Context</span>
         </span>
@@ -325,7 +325,7 @@ export function ContextPanel({
             }
             side="top"
           >
-            <Badge variant={resolvedCount > 0 ? "warm" : "outline"} className="font-mono text-[10px]">
+            <Badge variant={resolvedCount > 0 ? "warm" : "outline"} className="font-mono text-xs">
               {resolvedCount} {resolvedCount === 1 ? "file" : "files"}
             </Badge>
           </Tooltip>
@@ -349,7 +349,7 @@ export function ContextPanel({
       {error ? (
         <div
           role="alert"
-          className="mb-2 flex items-start justify-between gap-1.5 rounded border border-destructive/30 bg-destructive/10 px-2 py-1.5 text-[11px] text-destructive"
+          className="mb-2 flex items-start justify-between gap-1.5 rounded border border-destructive/30 bg-destructive/10 px-2 py-1.5 text-xs text-destructive"
         >
           <span className="flex items-start gap-1">
             <AlertCircle className="mt-0.5 size-3 shrink-0" />
@@ -367,15 +367,15 @@ export function ContextPanel({
       ) : null}
 
       {!activeFilePath ? (
-        <p className="text-[11px] leading-relaxed text-foreground-subtle/65">Open a file to attach reference notes.</p>
+        <p className="text-xs leading-relaxed text-foreground-subtle/65">Open a file to attach reference notes.</p>
       ) : isLoading && !article ? (
-        <div className="flex items-center gap-1.5 py-1.5 text-[11px] text-foreground-subtle/65">
+        <div className="flex items-center gap-1.5 py-1.5 text-xs text-foreground-subtle/65">
           <Loader2 className="size-3 animate-spin" />
           <span>Loading...</span>
         </div>
       ) : attachedPaths.length === 0 ? (
         <div className="space-y-2">
-          <p className="text-[11px] leading-relaxed text-foreground-subtle/65">No context files attached.</p>
+          <p className="text-xs leading-relaxed text-foreground-subtle/65">No context files attached.</p>
           <Button
             variant="secondary"
             size="xs"
@@ -404,7 +404,7 @@ export function ContextPanel({
                       ? `${entryPath}/ — ${count} Markdown ${count === 1 ? "file" : "files"}`
                       : entryPath
                 }
-                className="group flex items-center justify-between gap-1.5 rounded-md border border-border/55 bg-background/45 px-2 py-1 text-[11px] transition-colors hover:border-border-strong hover:bg-surface-hover/60"
+                className="group flex items-center justify-between gap-1.5 rounded-md border border-border/55 bg-background/45 px-2 py-1 text-xs transition-colors hover:border-border-strong hover:bg-surface-hover/60"
               >
                 <span className="flex min-w-0 items-center gap-1.5">
                   {kind === "missing" ? (
@@ -416,7 +416,7 @@ export function ContextPanel({
                   )}
                   <span
                     className={cn(
-                      "truncate font-mono text-[11px]",
+                      "truncate font-mono text-xs",
                       kind === "missing" ? "text-muted-foreground line-through" : "text-foreground"
                     )}
                   >
@@ -426,9 +426,9 @@ export function ContextPanel({
 
                 <span className="flex shrink-0 items-center gap-1">
                   {kind === "missing" ? (
-                    <span className="font-mono text-[10px] text-status-warn">missing</span>
+                    <span className="font-mono text-xs text-status-warn">missing</span>
                   ) : kind === "folder" ? (
-                    <span className="rounded bg-muted px-1 py-0.2 font-mono text-[10px] text-muted-foreground">
+                    <span className="rounded bg-muted px-1 py-0.2 font-mono text-xs text-muted-foreground">
                       {count}
                     </span>
                   ) : null}

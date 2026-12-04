@@ -41,7 +41,7 @@ export function MenuItem({ className, ...props }: ComponentProps<typeof BaseMenu
   return (
     <BaseMenu.Item
       className={cn(
-        "flex cursor-pointer items-center justify-between gap-2 rounded-sm px-2 py-1.5 text-xs text-foreground outline-none transition-colors select-none",
+        "flex cursor-pointer items-center justify-between gap-2 rounded-sm px-2 py-1.5 text-sm text-foreground outline-none transition-colors select-none",
         "data-[highlighted]:bg-surface-hover data-[disabled]:pointer-events-none data-[disabled]:opacity-45",
         className
       )}
@@ -57,7 +57,7 @@ export function MenuSeparator({ className, ...props }: ComponentProps<typeof Bas
 export function MenuGroupLabel({ className, ...props }: ComponentProps<typeof BaseMenu.GroupLabel>) {
   return (
     <BaseMenu.GroupLabel
-      className={cn("px-2 py-1 text-[10px] font-semibold tracking-[0.08em] text-muted-foreground uppercase", className)}
+      className={cn("px-2 py-1 text-xs font-semibold tracking-[0.08em] text-muted-foreground uppercase", className)}
       {...props}
     />
   )

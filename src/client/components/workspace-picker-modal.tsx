@@ -229,7 +229,7 @@ function WorkspacePickerBody({
           onChange={event => setPathInput(event.target.value)}
           placeholder="/path/to/folder"
           aria-label="Workspace directory path"
-          className="h-8 flex-1 rounded-md border border-border-strong bg-background px-2.5 font-mono text-xs text-foreground placeholder:text-foreground-subtle/50 focus:border-accent-warm focus:outline-none"
+          className="h-8 flex-1 rounded-md border border-border-strong bg-background px-2.5 font-mono text-sm text-foreground placeholder:text-foreground-subtle/50 focus:border-accent-warm focus:outline-none"
         />
         {showOsFolderPicker ? (
           <Button
@@ -257,7 +257,7 @@ function WorkspacePickerBody({
       {displayedError ? (
         <div
           role="alert"
-          className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+          className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
         >
           {displayedError}
         </div>
@@ -295,7 +295,7 @@ function WorkspacePickerBody({
             >
               <Home className="size-3.5" />
             </Button>
-            <span title={browseData?.currentPath} className="ml-1 truncate font-mono text-[11px] text-muted-foreground">
+            <span title={browseData?.currentPath} className="ml-1 truncate font-mono text-xs text-muted-foreground">
               {browseData?.currentPath ?? "Loading..."}
             </span>
           </div>
@@ -317,7 +317,7 @@ function WorkspacePickerBody({
 
         <div className="max-h-56 overflow-y-auto p-1">
           {isBrowsing ? (
-            <div className="flex items-center justify-center gap-2 py-8 text-xs text-foreground-subtle/65">
+            <div className="flex items-center justify-center gap-2 py-8 text-sm text-foreground-subtle/65">
               <Loader2 className="size-3.5 animate-spin" />
               <span>Loading folders...</span>
             </div>
@@ -328,7 +328,7 @@ function WorkspacePickerBody({
                 return (
                   <li
                     key={dir.path}
-                    className="group flex items-center justify-between gap-2 rounded-sm px-2 py-1.5 text-xs transition-colors hover:bg-surface-hover"
+                    className="group flex items-center justify-between gap-2 rounded-sm px-2 py-1.5 text-sm transition-colors hover:bg-surface-hover"
                   >
                     <button
                       type="button"
@@ -343,13 +343,13 @@ function WorkspacePickerBody({
                       />
                       <span className="truncate text-foreground">{dir.name}</span>
                       {dir.isWorkspace ? (
-                        <Badge variant="warm" className="shrink-0 px-1.5 py-0 font-mono text-[9px]">
+                        <Badge variant="warm" className="shrink-0 px-1.5 py-0 font-mono text-xs">
                           <Sparkles className="mr-0.5 size-2.5" />
                           Loreloom
                         </Badge>
                       ) : null}
                       {isCurrent ? (
-                        <span className="inline-flex shrink-0 items-center gap-0.5 font-mono text-[10px] text-status-ok">
+                        <span className="inline-flex shrink-0 items-center gap-0.5 font-mono text-xs text-status-ok">
                           <Check className="size-3" />
                           Open
                         </span>
@@ -362,7 +362,7 @@ function WorkspacePickerBody({
                       size="xs"
                       disabled={isOpening}
                       onClick={() => void handleOpenPath(dir.path)}
-                      className="h-5 px-2 text-[11px] opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100"
+                      className="h-5 px-2 text-xs opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100"
                     >
                       Open
                     </Button>
@@ -371,7 +371,7 @@ function WorkspacePickerBody({
               })}
             </ul>
           ) : (
-            <div className="py-8 text-center text-xs text-foreground-subtle/65">No subfolders here.</div>
+            <div className="py-8 text-center text-sm text-foreground-subtle/65">No subfolders here.</div>
           )}
         </div>
       </div>
@@ -379,7 +379,7 @@ function WorkspacePickerBody({
       {/* Recent Workspaces */}
       {recents.length > 0 ? (
         <div className="space-y-1.5">
-          <div className="flex items-center gap-1.5 text-[11px] font-semibold tracking-[0.07em] text-muted-foreground uppercase">
+          <div className="flex items-center gap-1.5 text-xs font-semibold tracking-[0.07em] text-muted-foreground uppercase">
             <Clock className="size-3" />
             <span>Recent Workspaces</span>
           </div>
@@ -399,17 +399,17 @@ function WorkspacePickerBody({
                   )}
                 >
                   <div className="min-w-0">
-                    <div className="flex items-center gap-1.5 text-xs font-medium text-foreground">
+                    <div className="flex items-center gap-1.5 text-sm font-medium text-foreground">
                       <span className="truncate">{recent.name}</span>
                       {isCurrent ? (
-                        <Badge variant="warm" className="font-mono text-[9px]">
+                        <Badge variant="warm" className="font-mono text-xs">
                           Current
                         </Badge>
                       ) : null}
                     </div>
-                    <div className="truncate font-mono text-[10px] text-muted-foreground">{recent.path}</div>
+                    <div className="truncate font-mono text-xs text-muted-foreground">{recent.path}</div>
                   </div>
-                  <span className="shrink-0 font-mono text-[10px] text-muted-foreground">
+                  <span className="shrink-0 font-mono text-xs text-muted-foreground">
                     {formatRecentTime(recent.lastOpenedAt)}
                   </span>
                 </button>
@@ -441,8 +441,8 @@ export function WorkspacePickerModal({
           <div className="flex min-w-0 items-center gap-2">
             <FolderOpen className="size-4 shrink-0 text-accent-warm" />
             <div className="min-w-0">
-              <DialogTitle className="text-sm font-semibold">Open Workspace Folder</DialogTitle>
-              <DialogDescription className="text-[11px] text-foreground-subtle/75">
+              <DialogTitle className="text-base font-semibold">Open Workspace Folder</DialogTitle>
+              <DialogDescription className="text-xs text-foreground-subtle/75">
                 Choose a local folder of Markdown files.
               </DialogDescription>
             </div>

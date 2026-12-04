@@ -212,11 +212,11 @@ export function AiSettingsSection({
         <div className="flex items-center justify-between gap-3 rounded-md border border-border bg-panel/45 px-3.5 py-2.5">
           <div className="flex min-w-0 items-center gap-2">
             <span className={cn("size-2 shrink-0 rounded-full", runtimeStatusDot)} />
-            <span className="truncate text-xs font-medium text-foreground">
+            <span className="truncate text-sm font-medium text-foreground">
               OpenCode{formattedRuntimeVersion ? ` ${formattedRuntimeVersion}` : ""}
             </span>
             <span className="text-border-strong">·</span>
-            <span className="shrink-0 text-[11px] text-muted-foreground">{runtimeStatusLabel}</span>
+            <span className="shrink-0 text-xs text-muted-foreground">{runtimeStatusLabel}</span>
           </div>
 
           <Button
@@ -234,27 +234,27 @@ export function AiSettingsSection({
         {reconnectNote ? (
           <p
             className={cn(
-              "px-1 text-[11px] leading-snug",
+              "px-1 text-xs leading-snug",
               reconnectNote.ok ? "text-muted-foreground" : "text-status-error"
             )}
           >
             {reconnectNote.text}
           </p>
         ) : agentStatus?.reason ? (
-          <p className="px-1 text-[11px] leading-snug text-muted-foreground">{agentStatus.reason}</p>
+          <p className="px-1 text-xs leading-snug text-muted-foreground">{agentStatus.reason}</p>
         ) : null}
       </section>
 
       <section className="space-y-2">
         <div className="flex items-baseline justify-between gap-2">
           <div>
-            <h3 className="text-xs font-semibold text-foreground">Providers</h3>
-            <p className="mt-0.5 text-[11px] text-foreground-subtle/75">
+            <h3 className="text-sm font-semibold text-foreground">Providers</h3>
+            <p className="mt-0.5 text-xs text-foreground-subtle/75">
               Choose which providers appear in Loreloom. API keys stay in OpenCode.
             </p>
           </div>
           {discoveredProviders.length > 0 ? (
-            <span className="shrink-0 font-mono text-[11px] text-muted-foreground">
+            <span className="shrink-0 font-mono text-xs text-muted-foreground">
               {enabledProviderCount === discoveredProviders.length
                 ? `${enabledProviderCount} enabled`
                 : `${enabledProviderCount}/${discoveredProviders.length} enabled`}
@@ -276,8 +276,8 @@ export function AiSettingsSection({
                   )}
                 >
                   <div className="flex min-w-0 items-baseline gap-2">
-                    <span className="truncate text-xs font-medium text-foreground">{provider.name}</span>
-                    <span className="shrink-0 font-mono text-[11px] text-muted-foreground">
+                    <span className="truncate text-sm font-medium text-foreground">{provider.name}</span>
+                    <span className="shrink-0 font-mono text-xs text-muted-foreground">
                       {provider.modelCount} {provider.modelCount === 1 ? "model" : "models"}
                       {provider.freeModelCount > 0 ? ` · ${provider.freeModelCount} free` : ""}
                     </span>
@@ -292,17 +292,15 @@ export function AiSettingsSection({
             })}
           </div>
         ) : (
-          <div className="rounded-md border border-dashed border-border bg-panel/30 px-3.5 py-3 text-[11px] text-foreground-subtle/75">
+          <div className="rounded-md border border-dashed border-border bg-panel/30 px-3.5 py-3 text-xs text-foreground-subtle/75">
             No providers found. Run{" "}
-            <code className="rounded bg-muted px-1 py-0.5 font-mono text-[10px] text-foreground">
-              opencode auth login
-            </code>
-            , then click <strong className="font-medium text-foreground">Reconnect</strong>.
+            <code className="rounded bg-muted px-1 py-0.5 font-mono text-xs text-foreground">opencode auth login</code>,
+            then click <strong className="font-medium text-foreground">Reconnect</strong>.
           </div>
         )}
 
         {allProvidersDisabled ? (
-          <p className="px-1 text-[11px] text-foreground-subtle/75">
+          <p className="px-1 text-xs text-foreground-subtle/75">
             All providers are disabled. Enable at least one to use chat.
           </p>
         ) : null}
@@ -310,10 +308,10 @@ export function AiSettingsSection({
 
       <section className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-border bg-panel/45 px-3.5 py-2.5">
         <div className="min-w-0">
-          <label htmlFor="settings-default-model" className="text-xs font-medium text-foreground">
+          <label htmlFor="settings-default-model" className="text-sm font-medium text-foreground">
             Default Model
           </label>
-          <p className="mt-0.5 text-[11px] text-foreground-subtle/75">Used for new chat sessions.</p>
+          <p className="mt-0.5 text-xs text-foreground-subtle/75">Used for new chat sessions.</p>
         </div>
         <select
           id="settings-default-model"
@@ -323,7 +321,7 @@ export function AiSettingsSection({
             const decoded = event.target.value ? decodeModelKey(event.target.value) : null
             void onUpdateSettings({ agent: { defaultModel: decoded } })
           }}
-          className="h-8 max-w-64 rounded-md border border-border bg-background px-2.5 font-mono text-[11px] text-foreground outline-none focus:border-ring disabled:cursor-not-allowed disabled:opacity-55"
+          className="h-8 max-w-64 rounded-md border border-border bg-background px-2.5 font-mono text-xs text-foreground outline-none focus:border-ring disabled:cursor-not-allowed disabled:opacity-55"
         >
           <option value="">{allProvidersDisabled ? "No enabled providers" : "Auto (Recommended)"}</option>
           {activeDefaultModel &&
@@ -367,9 +365,7 @@ export function AiSettingsSection({
           onToggle={() => setPinnedDisclosureOpen(open => !open)}
         >
           <div className="space-y-2.5">
-            <p className="text-[11px] text-foreground-subtle/75">
-              Keep favorite models at the top of the model picker.
-            </p>
+            <p className="text-xs text-foreground-subtle/75">Keep favorite models at the top of the model picker.</p>
 
             {visiblePinnedModels.length > 0 ? (
               <div className="flex flex-wrap gap-1.5">
@@ -379,11 +375,11 @@ export function AiSettingsSection({
                   return (
                     <span
                       key={key}
-                      className="inline-flex items-center gap-1.5 rounded-md border border-border bg-surface px-2 py-0.5 text-[11px] text-foreground"
+                      className="inline-flex items-center gap-1.5 rounded-md border border-border bg-surface px-2 py-0.5 text-xs text-foreground"
                     >
                       <Pin className="size-2.5 text-muted-foreground" />
                       <span className="font-medium">{match?.name ?? ref.modelID}</span>
-                      <span className="font-mono text-[10px] text-muted-foreground">
+                      <span className="font-mono text-xs text-muted-foreground">
                         {match?.providerName ?? ref.providerID}
                       </span>
                       <button
@@ -410,13 +406,13 @@ export function AiSettingsSection({
                     onChange={event => setModelSearch(event.target.value)}
                     placeholder="Filter models..."
                     aria-label="Filter models to pin"
-                    className="h-8 w-full rounded-md border border-border bg-background pr-3 pl-8 text-xs text-foreground placeholder:text-foreground-subtle/50 outline-none focus:border-ring"
+                    className="h-8 w-full rounded-md border border-border bg-background pr-3 pl-8 text-sm text-foreground placeholder:text-foreground-subtle/50 outline-none focus:border-ring"
                   />
                 </div>
 
                 <div className="max-h-44 divide-y divide-border/50 overflow-y-auto rounded-md border border-border bg-background/50">
                   {filteredModels.length === 0 ? (
-                    <div className="px-3 py-4 text-center text-[11px] text-foreground-subtle/70">
+                    <div className="px-3 py-4 text-center text-xs text-foreground-subtle/70">
                       No models match &ldquo;{modelSearch}&rdquo;.
                     </div>
                   ) : (
@@ -426,18 +422,18 @@ export function AiSettingsSection({
                       return (
                         <div
                           key={key}
-                          className="flex items-center justify-between gap-2 px-3 py-1.5 text-xs hover:bg-surface-hover/50"
+                          className="flex items-center justify-between gap-2 px-3 py-1.5 text-sm hover:bg-surface-hover/50"
                         >
                           <div className="min-w-0">
                             <div className="flex items-center gap-1.5">
                               <span className="truncate font-medium text-foreground">{model.name}</span>
                               {model.free ? (
-                                <span className="rounded border border-border bg-muted/60 px-1 font-mono text-[9px] text-muted-foreground">
+                                <span className="rounded border border-border bg-muted/60 px-1 font-mono text-xs text-muted-foreground">
                                   free
                                 </span>
                               ) : null}
                             </div>
-                            <div className="truncate font-mono text-[10px] text-muted-foreground">
+                            <div className="truncate font-mono text-xs text-muted-foreground">
                               {model.providerName} · {model.modelID}
                             </div>
                           </div>
@@ -459,7 +455,7 @@ export function AiSettingsSection({
                 </div>
               </div>
             ) : (
-              <p className="text-[11px] text-foreground-subtle/70">
+              <p className="text-xs text-foreground-subtle/70">
                 {allProvidersDisabled
                   ? "Enable a provider above to browse models."
                   : "Connect OpenCode to browse models."}
@@ -477,7 +473,7 @@ export function AiSettingsSection({
         >
           <div className="space-y-2">
             <div className="flex items-center justify-between gap-2">
-              <label htmlFor="settings-system-instructions" className="text-[11px] text-foreground-subtle/75">
+              <label htmlFor="settings-system-instructions" className="text-xs text-foreground-subtle/75">
                 Added to every chat turn.
               </label>
               {instructionsDirty ? (
@@ -502,7 +498,7 @@ export function AiSettingsSection({
                 }
               }}
               placeholder="Optional style notes for the assistant..."
-              className="w-full resize-y rounded-md border border-border bg-background p-2.5 text-xs leading-relaxed text-foreground placeholder:text-foreground-subtle/50 outline-none focus:border-ring"
+              className="w-full resize-y rounded-md border border-border bg-background p-2.5 text-sm leading-relaxed text-foreground placeholder:text-foreground-subtle/50 outline-none focus:border-ring"
             />
           </div>
         </SettingsDisclosure>
@@ -515,21 +511,21 @@ export function AiSettingsSection({
           onToggle={() => setAdvancedDisclosureOpen(open => !open)}
         >
           <div className="space-y-3">
-            <div className="grid grid-cols-1 gap-2 rounded-md border border-border/80 bg-background/60 p-2.5 font-mono text-[11px] sm:grid-cols-3">
+            <div className="grid grid-cols-1 gap-2 rounded-md border border-border/80 bg-background/60 p-2.5 font-mono text-xs sm:grid-cols-3">
               <div className="min-w-0">
-                <div className="text-[9px] uppercase tracking-[0.06em] text-muted-foreground">Binary Path</div>
+                <div className="text-xs uppercase tracking-[0.06em] text-muted-foreground">Binary Path</div>
                 <div title={agentStatus?.binaryPath ?? undefined} className="mt-0.5 truncate text-foreground">
                   {agentStatus?.binaryPath ?? "(auto-discovered)"}
                 </div>
               </div>
               <div className="min-w-0">
-                <div className="text-[9px] uppercase tracking-[0.06em] text-muted-foreground">Server URL</div>
+                <div className="text-xs uppercase tracking-[0.06em] text-muted-foreground">Server URL</div>
                 <div title={agentStatus?.serverUrl ?? undefined} className="mt-0.5 truncate text-foreground">
                   {agentStatus?.serverUrl ?? "(not connected)"}
                 </div>
               </div>
               <div className="min-w-0">
-                <div className="text-[9px] uppercase tracking-[0.06em] text-muted-foreground">Loreloom MCP</div>
+                <div className="text-xs uppercase tracking-[0.06em] text-muted-foreground">Loreloom MCP</div>
                 <div className="mt-0.5 truncate text-foreground">
                   {mcpToolCount} tools · {mcpStatusLabel}
                 </div>
@@ -540,7 +536,7 @@ export function AiSettingsSection({
               <div className="space-y-1">
                 <label
                   htmlFor="settings-opencode-bin"
-                  className="font-mono text-[10px] font-medium uppercase tracking-[0.06em] text-muted-foreground"
+                  className="font-mono text-xs font-medium uppercase tracking-[0.06em] text-muted-foreground"
                 >
                   OPENCODE_BIN Override
                 </label>
@@ -555,14 +551,14 @@ export function AiSettingsSection({
                     })
                   }
                   placeholder="/usr/local/bin/opencode (optional)"
-                  className="h-8 w-full rounded-md border border-border bg-background px-2.5 font-mono text-[11px] text-foreground placeholder:text-foreground-subtle/50 outline-none focus:border-ring"
+                  className="h-8 w-full rounded-md border border-border bg-background px-2.5 font-mono text-xs text-foreground placeholder:text-foreground-subtle/50 outline-none focus:border-ring"
                 />
               </div>
 
               <div className="space-y-1">
                 <label
                   htmlFor="settings-opencode-url"
-                  className="font-mono text-[10px] font-medium uppercase tracking-[0.06em] text-muted-foreground"
+                  className="font-mono text-xs font-medium uppercase tracking-[0.06em] text-muted-foreground"
                 >
                   OPENCODE_URL Override
                 </label>
@@ -577,7 +573,7 @@ export function AiSettingsSection({
                     })
                   }
                   placeholder="http://127.0.0.1:4096 (optional)"
-                  className="h-8 w-full rounded-md border border-border bg-background px-2.5 font-mono text-[11px] text-foreground placeholder:text-foreground-subtle/50 outline-none focus:border-ring"
+                  className="h-8 w-full rounded-md border border-border bg-background px-2.5 font-mono text-xs text-foreground placeholder:text-foreground-subtle/50 outline-none focus:border-ring"
                 />
               </div>
             </div>

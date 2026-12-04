@@ -45,10 +45,10 @@ const SPOTLIGHT_FRONTIER_FAMILIES = new Set(["HY", "MiniMax", "Kimi", "GLM"])
 const EXCLUDED_RECOMMENDED_PATTERN = /\bfable\b|\bastra\b/i
 
 const ITEM_CLASS =
-  "group/item flex cursor-pointer items-center justify-between gap-2 rounded-md px-2 py-1.5 text-xs text-foreground outline-none transition-colors data-[selected=true]:bg-surface-hover"
+  "group/item flex cursor-pointer items-center justify-between gap-2 rounded-md px-2 py-1.5 text-sm text-foreground outline-none transition-colors data-[selected=true]:bg-surface-hover"
 
 const GROUP_CLASS =
-  "mt-1 first:mt-0 [&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:py-1 [&_[cmdk-group-heading]]:text-[10px] [&_[cmdk-group-heading]]:font-semibold [&_[cmdk-group-heading]]:tracking-[0.06em] [&_[cmdk-group-heading]]:text-muted-foreground [&_[cmdk-group-heading]]:uppercase"
+  "mt-1 first:mt-0 [&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:py-1 [&_[cmdk-group-heading]]:text-xs [&_[cmdk-group-heading]]:font-semibold [&_[cmdk-group-heading]]:tracking-[0.06em] [&_[cmdk-group-heading]]:text-muted-foreground [&_[cmdk-group-heading]]:uppercase"
 
 export function isFlashModel(model: Pick<AgentModelOption, "modelID" | "name">): boolean {
   const haystack = `${model.modelID} ${model.name}`.toLowerCase()
@@ -265,7 +265,7 @@ function ModelOptionRow({
           <div className="flex items-center gap-1.5">
             <span
               className={cn(
-                "truncate text-[11px]",
+                "truncate text-xs",
                 isSelected ? "font-semibold text-foreground" : "font-medium",
                 isDeprecated && "text-muted-foreground"
               )}
@@ -278,7 +278,7 @@ function ModelOptionRow({
               </span>
             ) : null}
           </div>
-          <div className="flex items-center gap-1 truncate font-mono text-[10px] text-muted-foreground">
+          <div className="flex items-center gap-1 truncate font-mono text-xs text-muted-foreground">
             {showProviderName ? (
               <>
                 <span className="shrink-0 text-foreground/75">{model.providerName}</span>
@@ -293,22 +293,22 @@ function ModelOptionRow({
 
       <div className="flex shrink-0 items-center gap-1">
         {isDeprecated ? (
-          <span className="rounded border border-border bg-muted/65 px-1 py-0.2 font-mono text-[9px] text-foreground-subtle/70">
+          <span className="rounded border border-border bg-muted/65 px-1 py-0.2 font-mono text-xs text-foreground-subtle/70">
             deprecated
           </span>
         ) : null}
         {noTools ? (
-          <span className="rounded border border-border bg-muted/65 px-1 py-0.2 font-mono text-[9px] text-foreground-subtle/70">
+          <span className="rounded border border-border bg-muted/65 px-1 py-0.2 font-mono text-xs text-foreground-subtle/70">
             no tools
           </span>
         ) : null}
         {model.free ? (
-          <span className="rounded border border-status-ok/35 bg-status-ok/10 px-1 py-0.2 font-mono text-[9px] font-medium text-status-ok">
+          <span className="rounded border border-status-ok/35 bg-status-ok/10 px-1 py-0.2 font-mono text-xs font-medium text-status-ok">
             free
           </span>
         ) : null}
         {flash ? (
-          <span className="inline-flex items-center gap-0.5 rounded border border-accent-warm/35 bg-accent-warm-soft px-1 py-0.2 font-mono text-[9px] font-medium text-accent-warm">
+          <span className="inline-flex items-center gap-0.5 rounded border border-accent-warm/35 bg-accent-warm-soft px-1 py-0.2 font-mono text-xs font-medium text-accent-warm">
             <Zap className="size-2.5" />
             <span>flash</span>
           </span>
@@ -519,7 +519,7 @@ export function ModelPicker({
         aria-label="Select OpenCode model"
         aria-expanded={open}
         className={cn(
-          "flex min-w-0 items-center justify-between gap-1.5 rounded-md border text-left text-[11px] text-foreground transition-colors outline-none",
+          "flex min-w-0 items-center justify-between gap-1.5 rounded-md border text-left text-xs text-foreground transition-colors outline-none",
           "focus-visible:border-accent-warm focus-visible:ring-1 focus-visible:ring-ring",
           "disabled:cursor-not-allowed disabled:opacity-60",
           isComposerVariant
@@ -537,19 +537,19 @@ export function ModelPicker({
           {isLoadingStatus && models.length === 0 ? (
             <>
               <Loader2 className="size-3 shrink-0 animate-spin text-muted-foreground" />
-              <span className="truncate font-mono text-[11px] text-muted-foreground">Loading models...</span>
+              <span className="truncate font-mono text-xs text-muted-foreground">Loading models...</span>
             </>
           ) : allProvidersDisabled ? (
             <span
               title="All providers disabled — enable one in Settings"
-              className="truncate text-[11px] text-muted-foreground"
+              className="truncate text-xs text-muted-foreground"
             >
               {isComposerVariant ? "No providers enabled" : "All providers disabled — enable one in Settings"}
             </span>
           ) : activeModelOption ? (
             <>
               {!isComposerVariant ? (
-                <span className="shrink-0 rounded bg-muted px-1 py-0.2 font-mono text-[9px] text-muted-foreground">
+                <span className="shrink-0 rounded bg-muted px-1 py-0.2 font-mono text-xs text-muted-foreground">
                   {activeModelOption.providerName}
                 </span>
               ) : null}
@@ -563,9 +563,9 @@ export function ModelPicker({
               </span>
             </>
           ) : selectedModel ? (
-            <span className="min-w-0 truncate font-mono text-[11px] text-foreground">{selectedModel.modelID}</span>
+            <span className="min-w-0 truncate font-mono text-xs text-foreground">{selectedModel.modelID}</span>
           ) : (
-            <span className="truncate font-mono text-[11px] text-muted-foreground">
+            <span className="truncate font-mono text-xs text-muted-foreground">
               {isRuntimeReady ? "Select model..." : "No models available"}
             </span>
           )}
@@ -573,12 +573,12 @@ export function ModelPicker({
 
         <div className="flex shrink-0 items-center gap-1">
           {activeModelOption?.free ? (
-            <span className="rounded border border-status-ok/35 bg-status-ok/10 px-1 py-0.2 font-mono text-[9px] font-medium text-status-ok">
+            <span className="rounded border border-status-ok/35 bg-status-ok/10 px-1 py-0.2 font-mono text-xs font-medium text-status-ok">
               free
             </span>
           ) : null}
           {!isComposerVariant && activeIsFlash ? (
-            <span className="hidden items-center gap-0.5 rounded border border-accent-warm/35 bg-accent-warm-soft px-1 py-0.2 font-mono text-[9px] font-medium text-accent-warm sm:inline-flex">
+            <span className="hidden items-center gap-0.5 rounded border border-accent-warm/35 bg-accent-warm-soft px-1 py-0.2 font-mono text-xs font-medium text-accent-warm sm:inline-flex">
               <Zap className="size-2.5" />
               <span>flash</span>
             </span>
@@ -603,8 +603,8 @@ export function ModelPicker({
           >
             {open && allProvidersDisabled ? (
               <div className="flex flex-col items-center gap-2.5 bg-surface px-4 py-6 text-center text-foreground">
-                <p className="text-xs font-medium text-foreground">All providers disabled</p>
-                <p className="text-[11px] leading-relaxed text-foreground-subtle/75">
+                <p className="text-sm font-medium text-foreground">All providers disabled</p>
+                <p className="text-xs leading-relaxed text-foreground-subtle/75">
                   Enable a provider in Settings to use chat.
                 </p>
                 <button
@@ -613,7 +613,7 @@ export function ModelPicker({
                     handleOpenChange(false)
                     onOpenAiSettings()
                   }}
-                  className="inline-flex items-center gap-1.5 rounded-md border border-border bg-panel px-2.5 py-1.5 text-xs font-medium text-foreground transition-colors hover:border-border-strong hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                  className="inline-flex items-center gap-1.5 rounded-md border border-border bg-panel px-2.5 py-1.5 text-sm font-medium text-foreground transition-colors hover:border-border-strong hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
                 >
                   <Settings2 className="size-3.5 text-muted-foreground" />
                   <span>Open AI &amp; Providers Settings</span>
@@ -630,7 +630,7 @@ export function ModelPicker({
                     onValueChange={setSearch}
                     placeholder="Search models..."
                     aria-label="Search OpenCode models"
-                    className="h-9 w-full bg-transparent text-xs text-foreground placeholder:text-foreground-subtle/50 focus:outline-none"
+                    className="h-9 w-full bg-transparent text-sm text-foreground placeholder:text-foreground-subtle/50 focus:outline-none"
                   />
                   {search ? (
                     <button
@@ -642,9 +642,7 @@ export function ModelPicker({
                       <X className="size-3" />
                     </button>
                   ) : (
-                    <span className="shrink-0 font-mono text-[10px] text-muted-foreground">
-                      {filteredModels.length}
-                    </span>
+                    <span className="shrink-0 font-mono text-xs text-muted-foreground">{filteredModels.length}</span>
                   )}
                 </div>
 
@@ -667,7 +665,7 @@ export function ModelPicker({
                           onMouseDown={event => event.preventDefault()}
                           onClick={() => setFilterChip(chip.id)}
                           className={cn(
-                            "rounded px-1.5 py-0.5 text-[10px] font-medium transition-colors",
+                            "rounded px-1.5 py-0.5 text-xs font-medium transition-colors",
                             active
                               ? "bg-accent-warm-soft text-accent-warm"
                               : "text-muted-foreground hover:bg-surface-hover hover:text-foreground"
@@ -682,7 +680,7 @@ export function ModelPicker({
 
                 {/* Grouped Model List */}
                 <Command.List className="max-h-[min(20rem,calc(100vh-12rem))] overflow-y-auto p-1.5">
-                  <Command.Empty className="py-8 text-center text-xs text-foreground-subtle/65">
+                  <Command.Empty className="py-8 text-center text-sm text-foreground-subtle/65">
                     No matching models.
                   </Command.Empty>
 
@@ -694,9 +692,7 @@ export function ModelPicker({
                             <Star className="size-2.5 fill-current" />
                             <span>Pinned</span>
                           </span>
-                          <span className="font-mono text-[9px] text-muted-foreground">
-                            {pinnedModelOptions.length}
-                          </span>
+                          <span className="font-mono text-xs text-muted-foreground">{pinnedModelOptions.length}</span>
                         </span>
                       }
                       className={GROUP_CLASS}
@@ -729,9 +725,7 @@ export function ModelPicker({
                             <Clock className="size-2.5" />
                             <span>Recent</span>
                           </span>
-                          <span className="font-mono text-[9px] text-muted-foreground">
-                            {recentModelOptions.length}
-                          </span>
+                          <span className="font-mono text-xs text-muted-foreground">{recentModelOptions.length}</span>
                         </span>
                       }
                       className={GROUP_CLASS}
@@ -764,7 +758,7 @@ export function ModelPicker({
                             <Sparkles className="size-2.5 text-accent-warm" />
                             <span>Recommended</span>
                           </span>
-                          <span className="font-mono text-[9px] text-muted-foreground">
+                          <span className="font-mono text-xs text-muted-foreground">
                             {recommendedModelOptions.length}
                           </span>
                         </span>
@@ -799,7 +793,7 @@ export function ModelPicker({
                         heading={
                           <span className="flex items-center justify-between gap-2">
                             <span className="truncate">{group.label}</span>
-                            <span className="shrink-0 font-mono text-[9px] font-normal normal-case text-muted-foreground">
+                            <span className="shrink-0 font-mono text-xs font-normal normal-case text-muted-foreground">
                               {group.items.length}
                               {freeCount > 0 ? ` · ${freeCount} free` : ""}
                             </span>
@@ -837,13 +831,13 @@ export function ModelPicker({
                       handleOpenChange(false)
                       onOpenAiSettings()
                     }}
-                    className="flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-xs text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                    className="flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-sm text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
                   >
                     <span className="flex items-center gap-2">
                       <Settings2 className="size-3.5 text-accent-warm" />
                       <span>Configure AI &amp; Providers…</span>
                     </span>
-                    <kbd className="rounded border border-border bg-muted px-1 py-0.5 font-mono text-[9px] text-muted-foreground">
+                    <kbd className="rounded border border-border bg-muted px-1 py-0.5 font-mono text-xs text-muted-foreground">
                       ⌘,
                     </kbd>
                   </button>

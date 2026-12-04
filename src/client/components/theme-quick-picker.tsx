@@ -131,7 +131,7 @@ export function ThemeQuickPicker({
                 onKeyDown={handleKeyDown}
                 placeholder="Search themes..."
                 aria-label="Filter themes"
-                className="h-6 w-full bg-transparent text-xs text-foreground placeholder:text-foreground-subtle/50 focus:outline-none"
+                className="h-6 w-full bg-transparent text-sm text-foreground placeholder:text-foreground-subtle/50 focus:outline-none"
               />
               {query ? (
                 <button
@@ -148,12 +148,12 @@ export function ThemeQuickPicker({
             {/* Scrollable Dark / Light Grouped List */}
             <div className="max-h-72 overflow-y-auto p-1">
               {totalMatches === 0 ? (
-                <div className="py-6 text-center text-xs text-foreground-subtle/65">No matching themes.</div>
+                <div className="py-6 text-center text-sm text-foreground-subtle/65">No matching themes.</div>
               ) : (
                 <>
                   {filteredDark.length > 0 ? (
                     <div role="group" aria-label="Dark Themes">
-                      <div className="px-2 py-1 text-[10px] font-semibold tracking-[0.08em] text-muted-foreground uppercase">
+                      <div className="px-2 py-1 text-xs font-semibold tracking-[0.08em] text-muted-foreground uppercase">
                         Dark Themes ({filteredDark.length})
                       </div>
                       {filteredDark.map(theme => {
@@ -164,7 +164,7 @@ export function ThemeQuickPicker({
                             type="button"
                             onClick={() => handleSelect(theme.id)}
                             className={cn(
-                              "flex w-full cursor-pointer items-center justify-between gap-2 rounded-sm px-2 py-1.5 text-left text-xs text-foreground transition-colors outline-none hover:bg-surface-hover focus-visible:bg-surface-hover",
+                              "flex w-full cursor-pointer items-center justify-between gap-2 rounded-sm px-2 py-1.5 text-left text-sm text-foreground transition-colors outline-none hover:bg-surface-hover focus-visible:bg-surface-hover",
                               isSelected && "bg-accent-warm-soft/75 font-medium"
                             )}
                           >
@@ -185,7 +185,7 @@ export function ThemeQuickPicker({
 
                   {filteredLight.length > 0 ? (
                     <div role="group" aria-label="Light Themes">
-                      <div className="px-2 py-1 text-[10px] font-semibold tracking-[0.08em] text-muted-foreground uppercase">
+                      <div className="px-2 py-1 text-xs font-semibold tracking-[0.08em] text-muted-foreground uppercase">
                         Light Themes ({filteredLight.length})
                       </div>
                       {filteredLight.map(theme => {
@@ -196,7 +196,7 @@ export function ThemeQuickPicker({
                             type="button"
                             onClick={() => handleSelect(theme.id)}
                             className={cn(
-                              "flex w-full cursor-pointer items-center justify-between gap-2 rounded-sm px-2 py-1.5 text-left text-xs text-foreground transition-colors outline-none hover:bg-surface-hover focus-visible:bg-surface-hover",
+                              "flex w-full cursor-pointer items-center justify-between gap-2 rounded-sm px-2 py-1.5 text-left text-sm text-foreground transition-colors outline-none hover:bg-surface-hover focus-visible:bg-surface-hover",
                               isSelected && "bg-accent-warm-soft/75 font-medium"
                             )}
                           >
@@ -219,13 +219,13 @@ export function ThemeQuickPicker({
               <button
                 type="button"
                 onClick={handleOpenStudio}
-                className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-sm px-2 py-1.5 text-xs text-muted-foreground transition-colors outline-none hover:bg-surface-hover hover:text-foreground focus-visible:bg-surface-hover"
+                className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-sm px-2 py-1.5 text-sm text-muted-foreground transition-colors outline-none hover:bg-surface-hover hover:text-foreground focus-visible:bg-surface-hover"
               >
                 <span className="flex items-center gap-2">
                   <Palette className="size-3.5 text-accent-warm" />
                   <span>Open Theme Studio...</span>
                 </span>
-                <kbd className="rounded border border-border bg-muted px-1 py-0.5 font-mono text-[9px] text-muted-foreground">
+                <kbd className="rounded border border-border bg-muted px-1 py-0.5 font-mono text-xs text-muted-foreground">
                   ⌘,
                 </kbd>
               </button>
