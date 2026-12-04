@@ -172,14 +172,14 @@ export function ProposalDiffReview({
             <ChevronUp className="size-3.5 shrink-0 text-accent-warm" />
           )}
           <FileDiff className="size-3.5 shrink-0 text-accent-warm" />
-          <span className="shrink-0 whitespace-nowrap text-xs font-semibold text-foreground">Pending Diff Review</span>
-          <Badge variant="warm" className="shrink-0 whitespace-nowrap font-mono text-[10px]">
+          <span className="shrink-0 whitespace-nowrap text-sm font-semibold text-foreground">Pending Diff Review</span>
+          <Badge variant="warm" className="shrink-0 whitespace-nowrap font-mono text-xs">
             {pendingProposals.length} pending
           </Badge>
-          <span className="hidden min-w-0 truncate font-mono text-[11px] text-muted-foreground sm:inline">
+          <span className="hidden min-w-0 truncate font-mono text-xs text-muted-foreground sm:inline">
             {targetLabel}
           </span>
-          <span className="hidden shrink-0 whitespace-nowrap items-center gap-1 font-mono text-[10px] md:inline-flex">
+          <span className="hidden shrink-0 whitespace-nowrap items-center gap-1 font-mono text-xs md:inline-flex">
             <span className="text-status-ok">+{diffData.additions}</span>
             <span className="text-status-error">-{diffData.deletions}</span>
           </span>
@@ -222,7 +222,7 @@ export function ProposalDiffReview({
                   onClick={() => setViewMode("unified")}
                   aria-pressed={viewMode === "unified"}
                   className={cn(
-                    "inline-flex items-center gap-1 rounded-sm px-1.5 py-0.5 text-[10px] font-medium transition-colors",
+                    "inline-flex items-center gap-1 rounded-sm px-1.5 py-0.5 text-xs font-medium transition-colors",
                     viewMode === "unified"
                       ? "bg-surface text-foreground shadow-2xs"
                       : "text-muted-foreground hover:text-foreground"
@@ -238,7 +238,7 @@ export function ProposalDiffReview({
                   onClick={() => setViewMode("split")}
                   aria-pressed={viewMode === "split"}
                   className={cn(
-                    "inline-flex items-center gap-1 rounded-sm px-1.5 py-0.5 text-[10px] font-medium transition-colors",
+                    "inline-flex items-center gap-1 rounded-sm px-1.5 py-0.5 text-xs font-medium transition-colors",
                     viewMode === "split"
                       ? "bg-surface text-foreground shadow-2xs"
                       : "text-muted-foreground hover:text-foreground"
@@ -257,7 +257,7 @@ export function ProposalDiffReview({
       {error ? (
         <div
           role="alert"
-          className="flex shrink-0 items-center justify-between gap-2 border-t border-status-error/30 bg-status-error/10 px-3 py-1.5 text-[11px] text-status-error"
+          className="flex shrink-0 items-center justify-between gap-2 border-t border-status-error/30 bg-status-error/10 px-3 py-1.5 text-xs text-status-error"
         >
           <div className="flex min-w-0 items-center gap-1.5">
             <AlertCircle className="size-3.5 shrink-0" />
@@ -288,13 +288,13 @@ export function ProposalDiffReview({
                     type="button"
                     onClick={() => onSelectProposal(item.id)}
                     className={cn(
-                      "flex max-w-60 shrink-0 items-center gap-1.5 rounded border px-2 py-0.5 text-[11px] transition-colors",
+                      "flex max-w-60 shrink-0 items-center gap-1.5 rounded border px-2 py-0.5 text-xs transition-colors",
                       isSelected
                         ? "border-accent-warm/50 bg-accent-warm-soft font-medium text-foreground"
                         : "border-border bg-surface text-muted-foreground hover:border-border-strong hover:text-foreground"
                     )}
                   >
-                    <span className="font-mono text-[9px] text-accent-warm">#{idx + 1}</span>
+                    <span className="font-mono text-xs text-accent-warm">#{idx + 1}</span>
                     <span className="truncate">{label}</span>
                   </button>
                 )
@@ -303,16 +303,16 @@ export function ProposalDiffReview({
           ) : null}
 
           {/* Metadata & Full-Width Rationale Sub-Header */}
-          <div className="shrink-0 border-t border-border/70 bg-panel/35 text-xs">
+          <div className="shrink-0 border-t border-border/70 bg-panel/35 text-sm">
             <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5">
               <div className="flex min-w-0 items-center gap-2">
                 <span className="truncate font-medium text-foreground">{targetLabel}</span>
                 {isNewSection ? (
-                  <Badge variant="warm" className="shrink-0 font-mono text-[10px]">
+                  <Badge variant="warm" className="shrink-0 font-mono text-xs">
                     New section
                   </Badge>
                 ) : activeProposal.kind === "selection" ? (
-                  <Badge variant="outline" className="shrink-0 font-mono text-[10px] text-foreground-subtle">
+                  <Badge variant="outline" className="shrink-0 font-mono text-xs text-foreground-subtle">
                     Selection
                   </Badge>
                 ) : null}
@@ -360,14 +360,14 @@ export function ProposalDiffReview({
             </div>
 
             {activeProposal.rationale ? (
-              <div className="mx-4 mb-3 rounded-md border border-border/50 bg-panel/60 px-3.5 py-2.5 text-xs leading-relaxed text-foreground-muted">
+              <div className="mx-4 mb-3 rounded-md border border-border/50 bg-panel/60 px-3.5 py-2.5 text-sm leading-relaxed text-foreground-muted">
                 {activeProposal.rationale}
               </div>
             ) : null}
           </div>
 
           {/* Diff Code / Prose Canvas */}
-          <div className="min-h-0 flex-1 overflow-y-auto border-t border-border bg-background/85 font-mono text-[11px] leading-relaxed">
+          <div className="min-h-0 flex-1 overflow-y-auto border-t border-border bg-background/85 loreloom-content-mono leading-relaxed">
             {viewMode === "unified" ? (
               <div className="divide-y divide-border/25">
                 {diffData.unified.map(row => (
@@ -379,10 +379,10 @@ export function ProposalDiffReview({
                       row.kind === "remove" && "loreloom-diff-remove"
                     )}
                   >
-                    <span className="w-8 shrink-0 select-none border-r border-border/50 px-1.5 py-0.5 text-right text-[10px] text-muted-foreground/70">
+                    <span className="w-8 shrink-0 select-none border-r border-border/50 px-1.5 py-0.5 text-right text-xs text-muted-foreground/70">
                       {row.oldLine ?? ""}
                     </span>
-                    <span className="w-8 shrink-0 select-none border-r border-border/50 px-1.5 py-0.5 text-right text-[10px] text-muted-foreground/70">
+                    <span className="w-8 shrink-0 select-none border-r border-border/50 px-1.5 py-0.5 text-right text-xs text-muted-foreground/70">
                       {row.newLine ?? ""}
                     </span>
                     <span
@@ -407,10 +407,10 @@ export function ProposalDiffReview({
               </div>
             ) : (
               <div className="grid grid-cols-2 divide-x divide-border">
-                <div className="border-b border-border bg-panel/50 px-2.5 py-1 text-[10px] font-semibold text-foreground-subtle uppercase">
+                <div className="border-b border-border bg-panel/50 px-2.5 py-1 text-xs font-semibold text-foreground-subtle uppercase">
                   Current
                 </div>
-                <div className="border-b border-border bg-panel/50 px-2.5 py-1 text-[10px] font-semibold text-foreground-subtle uppercase">
+                <div className="border-b border-border bg-panel/50 px-2.5 py-1 text-xs font-semibold text-foreground-subtle uppercase">
                   Proposed
                 </div>
                 {diffData.split.map(row => (
@@ -425,7 +425,7 @@ export function ProposalDiffReview({
                         row.left.kind === "empty" && "bg-muted/35"
                       )}
                     >
-                      <span className="w-8 shrink-0 select-none border-r border-border/50 px-1.5 py-0.5 text-right text-[10px] text-muted-foreground/70">
+                      <span className="w-8 shrink-0 select-none border-r border-border/50 px-1.5 py-0.5 text-right text-xs text-muted-foreground/70">
                         {row.left.line ?? ""}
                       </span>
                       <div className="min-w-0 flex-1 whitespace-pre-wrap break-words px-2 py-0.5 text-foreground">
@@ -441,7 +441,7 @@ export function ProposalDiffReview({
                         row.right.kind === "empty" && "bg-muted/35"
                       )}
                     >
-                      <span className="w-8 shrink-0 select-none border-r border-border/50 px-1.5 py-0.5 text-right text-[10px] text-muted-foreground/70">
+                      <span className="w-8 shrink-0 select-none border-r border-border/50 px-1.5 py-0.5 text-right text-xs text-muted-foreground/70">
                         {row.right.line ?? ""}
                       </span>
                       <div className="min-w-0 flex-1 whitespace-pre-wrap break-words px-2 py-0.5 text-foreground">

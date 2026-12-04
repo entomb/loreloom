@@ -11,9 +11,11 @@ import {
   History,
   Maximize2,
   Minimize2,
+  Minus,
   Moon,
   PanelLeft,
   PanelRight,
+  Plus,
   RefreshCw,
   Settings,
   Sun,
@@ -22,6 +24,7 @@ import {
 } from "lucide-react"
 import { Group, Panel, Separator, useGroupRef, usePanelRef } from "react-resizable-panels"
 import type { ThemeId } from "@shared/domain-types"
+import { DEFAULT_UI_SCALE, MAX_UI_SCALE, MIN_UI_SCALE } from "@shared/settings-schema"
 import { ActivityRail } from "@/components/activity-rail"
 import type { SidebarView } from "@/components/activity-rail"
 import { BackendSwitcher } from "@/components/backend-switcher"
@@ -128,7 +131,7 @@ function StudioToastBanner({ isZenMode }: { isZenMode: boolean }) {
       role="status"
       aria-live="polite"
       className={cn(
-        "fixed left-1/2 z-50 flex -translate-x-1/2 items-center gap-2 rounded-full border border-border-strong bg-surface/95 px-3.5 py-1.5 text-xs font-medium text-foreground shadow-lg backdrop-blur-md",
+        "fixed left-1/2 z-50 flex -translate-x-1/2 items-center gap-2 rounded-full border border-border-strong bg-surface/95 px-3.5 py-1.5 text-sm font-medium text-foreground shadow-lg backdrop-blur-md",
         isZenMode ? "bottom-5" : "bottom-9"
       )}
     >
@@ -168,6 +171,9 @@ export function IdeShell() {
     settings,
     setTheme: setStudioTheme,
     toggleThemeMode,
+    zoomIn: zoomInStudio,
+    zoomOut: zoomOutStudio,
+    resetZoom: resetStudioZoom,
     updateSettings: handleUpdateSettings,
     resetSettings: resetStudioSettings,
     clearError: handleClearSettingsError,
@@ -356,6 +362,18 @@ export function IdeShell() {
   const handleToggleThemeMode = useCallback((): void => {
     void toggleThemeMode()
   }, [toggleThemeMode])
+
+  const handleZoomIn = useCallback((): void => {
+    void zoomInStudio()
+  }, [zoomInStudio])
+
+  const handleZoomOut = useCallback((): void => {
+    void zoomOutStudio()
+  }, [zoomOutStudio])
+
+  const handleResetZoom = useCallback((): void => {
+    void resetStudioZoom()
+  }, [resetStudioZoom])
 
   const handleResetSettings = useCallback(() => resetStudioSettings("all"), [resetStudioSettings])
 
@@ -579,6 +597,9 @@ export function IdeShell() {
     onToggleExplorer: toggleExplorer,
     onToggleChat: toggleChat,
     onToggleHistory: toggleHistory,
+    onZoomIn: handleZoomIn,
+    onZoomOut: handleZoomOut,
+    onResetZoom: handleResetZoom,
   })
 
   const connectionDotClass = desktopBackend.isCrashed
@@ -637,14 +658,14 @@ export function IdeShell() {
 
   return (
     <TooltipProvider delay={300}>
-      <div className="relative flex h-screen w-screen flex-col overflow-hidden bg-background text-foreground">
+      <div className="relative flex h-full w-full flex-col overflow-hidden bg-background text-foreground">
         {/* Top IDE Titlebar (hidden in Zen Focus Mode for distraction-free drafting) */}
         {!isZenMode ? (
           <header className="flex h-10 shrink-0 items-center justify-between border-b border-border/60 bg-chrome-titlebar px-3 select-none">
             <div className="flex min-w-0 items-center gap-2">
               <div className="flex items-center gap-2">
                 <img src="/logo.png" alt="" aria-hidden="true" className="size-5 shrink-0 rounded-full" />
-                <span className="text-[13px] font-semibold tracking-tight text-foreground">Loreloom</span>
+                <span className="text-base font-semibold tracking-tight text-foreground">Loreloom</span>
               </div>
               <span className="text-border-strong/70">/</span>
 
@@ -654,7 +675,7 @@ export function IdeShell() {
                 <button
                   type="button"
                   onClick={handleOpenWorkspacePicker}
-                  className="flex max-w-52 items-center gap-1.5 rounded-md border border-transparent px-1.5 py-1 font-mono text-[11px] text-muted-foreground/85 transition-colors hover:border-border/60 hover:bg-surface-hover/70 hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                  className="flex max-w-52 items-center gap-1.5 rounded-md border border-transparent px-1.5 py-1 font-mono text-xs text-muted-foreground/85 transition-colors hover:border-border/60 hover:bg-surface-hover/70 hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
                 >
                   <FolderOpen className="size-3 shrink-0 text-accent-warm" />
                   <span className="truncate">{workspace ? workspace.name : "Open workspace..."}</span>
@@ -666,15 +687,15 @@ export function IdeShell() {
             <button
               type="button"
               onClick={() => openCommandPalette("files")}
-              className="hidden h-7 w-72 items-center justify-between rounded-md border border-border/60 bg-background/55 px-2.5 text-xs text-foreground-subtle/70 transition-colors hover:border-border-strong hover:bg-background/80 hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring md:flex"
+              className="hidden h-7 w-72 items-center justify-between rounded-md border border-border/60 bg-background/55 px-2.5 text-sm text-foreground-subtle/70 transition-colors hover:border-border-strong hover:bg-background/80 hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring md:flex"
             >
               <span className="flex items-center gap-1.5">
                 <CommandIcon className="size-3" />
                 <span>Search files or commands...</span>
               </span>
               <span className="flex items-center gap-1">
-                <kbd className="rounded border border-border/60 bg-muted/80 px-1 py-0.5 font-mono text-[10px]">⌘P</kbd>
-                <kbd className="rounded border border-border/60 bg-muted/80 px-1 py-0.5 font-mono text-[10px]">⌘K</kbd>
+                <kbd className="rounded border border-border/60 bg-muted/80 px-1 py-0.5 font-mono text-xs">⌘P</kbd>
+                <kbd className="rounded border border-border/60 bg-muted/80 px-1 py-0.5 font-mono text-xs">⌘K</kbd>
               </span>
             </button>
 
@@ -747,7 +768,7 @@ export function IdeShell() {
         {desktopBackend.isElectron && desktopBackend.isCrashed && desktopBackend.backendState ? (
           <div
             role="alert"
-            className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-destructive/35 bg-destructive/10 px-3 py-2 text-xs text-foreground"
+            className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-destructive/35 bg-destructive/10 px-3 py-2 text-sm text-foreground"
           >
             <div className="flex min-w-0 items-center gap-2">
               <AlertTriangle className="size-3.5 shrink-0 text-destructive" />
@@ -886,12 +907,12 @@ export function IdeShell() {
           <button
             type="button"
             onClick={handleToggleZenMode}
-            className="fixed right-4 bottom-4 z-40 inline-flex items-center gap-2 rounded-full border border-border-strong bg-surface/92 px-3 py-1.5 text-xs font-medium text-muted-foreground shadow-lg backdrop-blur-md transition-colors hover:border-accent-warm/50 hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+            className="fixed right-4 bottom-4 z-40 inline-flex items-center gap-2 rounded-full border border-border-strong bg-surface/92 px-3 py-1.5 text-sm font-medium text-muted-foreground shadow-lg backdrop-blur-md transition-colors hover:border-accent-warm/50 hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
           >
             <Minimize2 className="size-3.5 text-accent-warm" />
             <span>Exit Focus</span>
             <span className="text-border-strong">·</span>
-            <kbd className="font-mono text-[10px] text-muted-foreground">{ZEN_MODE_SHORTCUT_LABEL}</kbd>
+            <kbd className="font-mono text-xs text-muted-foreground">{ZEN_MODE_SHORTCUT_LABEL}</kbd>
           </button>
         ) : null}
 
@@ -902,7 +923,7 @@ export function IdeShell() {
         {desktopBackend.switchError && !pickerOpen ? (
           <div
             role="alert"
-            className="fixed right-4 bottom-9 z-50 flex max-w-md items-start gap-2 rounded-md border border-destructive/40 bg-surface/95 px-3 py-2 text-xs text-destructive shadow-lg backdrop-blur-md"
+            className="fixed right-4 bottom-9 z-50 flex max-w-md items-start gap-2 rounded-md border border-destructive/40 bg-surface/95 px-3 py-2 text-sm text-destructive shadow-lg backdrop-blur-md"
           >
             <span className="flex-1 leading-relaxed">{desktopBackend.switchError}</span>
             <button
@@ -918,7 +939,7 @@ export function IdeShell() {
 
         {/* Interactive Bottom Status Bar */}
         {!isZenMode ? (
-          <footer className="flex h-7 shrink-0 items-center justify-between gap-2 border-t border-border/60 bg-chrome-titlebar px-2.5 font-mono text-[10px] text-muted-foreground/85 select-none">
+          <footer className="flex h-7 shrink-0 items-center justify-between gap-2 border-t border-border/60 bg-chrome-titlebar px-2.5 font-mono text-xs text-muted-foreground/85 select-none">
             {/* Left Group: Connection, Host Runtime, Workspace & Git History */}
             <div className="flex min-w-0 items-center gap-2">
               <Tooltip
@@ -1050,6 +1071,59 @@ export function IdeShell() {
 
               <span className="text-border-strong">|</span>
 
+              <div
+                role="group"
+                aria-label="Interface zoom"
+                className="inline-flex shrink-0 items-center gap-0.5 rounded border border-border/50 bg-background/35 px-0.5 py-0.5"
+              >
+                <Tooltip content="Zoom out (⌘-)" side="top">
+                  <button
+                    type="button"
+                    aria-label="Zoom out"
+                    disabled={settings.editor.uiScale <= MIN_UI_SCALE}
+                    onClick={handleZoomOut}
+                    className="inline-flex size-4 items-center justify-center rounded-xs text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-35"
+                  >
+                    <Minus className="size-2.5" />
+                  </button>
+                </Tooltip>
+                <Tooltip
+                  content={
+                    settings.editor.uiScale === DEFAULT_UI_SCALE
+                      ? `Interface zoom: ${settings.editor.uiScale}% (⌘0 to reset)`
+                      : `Interface zoom: ${settings.editor.uiScale}% — click to reset to 100% (⌘0)`
+                  }
+                  side="top"
+                >
+                  <button
+                    type="button"
+                    aria-label={`Reset zoom (${settings.editor.uiScale}%)`}
+                    onClick={handleResetZoom}
+                    className={cn(
+                      "min-w-[3.4ch] rounded-xs px-1 text-center font-mono tabular-nums transition-colors hover:bg-surface-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
+                      settings.editor.uiScale !== DEFAULT_UI_SCALE
+                        ? "font-medium text-accent-warm"
+                        : "text-muted-foreground"
+                    )}
+                  >
+                    {settings.editor.uiScale}%
+                  </button>
+                </Tooltip>
+                <Tooltip content="Zoom in (⌘+)" side="top">
+                  <button
+                    type="button"
+                    aria-label="Zoom in"
+                    disabled={settings.editor.uiScale >= MAX_UI_SCALE}
+                    onClick={handleZoomIn}
+                    className="inline-flex size-4 items-center justify-center rounded-xs text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-35"
+                  >
+                    <Plus className="size-2.5" />
+                  </button>
+                </Tooltip>
+              </div>
+
+              <span className="text-border-strong">|</span>
+
               <Tooltip content="About Loreloom" side="top">
                 <button
                   type="button"
@@ -1079,8 +1153,8 @@ export function IdeShell() {
           }}
         >
           <DialogContent className="max-w-md p-5" aria-label="Unsaved changes confirmation">
-            <DialogTitle className="text-sm font-semibold text-foreground">Save changes before closing?</DialogTitle>
-            <DialogDescription className="mt-1.5 text-xs leading-relaxed text-foreground-subtle/75">
+            <DialogTitle className="text-base font-semibold text-foreground">Save changes before closing?</DialogTitle>
+            <DialogDescription className="mt-1.5 text-sm leading-relaxed text-foreground-subtle/75">
               <span className="font-mono text-foreground">
                 {activeFile ? getBasename(activeFile.path) : "This file"}
               </span>{" "}
@@ -1131,6 +1205,7 @@ export function IdeShell() {
           onOpenChange={setPaletteOpen}
           onModeChange={setPaletteMode}
           activeTheme={settings.theme}
+          uiScale={settings.editor.uiScale}
           isExplorerCollapsed={isExplorerCollapsed}
           isChatCollapsed={isChatCollapsed}
           isHistoryOpen={historyOpen}
@@ -1159,6 +1234,9 @@ export function IdeShell() {
           onOpenSettings={handleOpenSettings}
           onCheckForUpdates={handleCheckForUpdates}
           onResetLayout={resetLayout}
+          onZoomIn={handleZoomIn}
+          onZoomOut={handleZoomOut}
+          onResetZoom={handleResetZoom}
           onSelectTheme={handleSelectTheme}
           onToggleThemeMode={handleToggleThemeMode}
           onOpenWorkspacePicker={handleOpenWorkspacePicker}

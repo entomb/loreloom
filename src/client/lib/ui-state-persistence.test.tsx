@@ -265,6 +265,7 @@ describe("Server-persisted UI state hydration across Electron port restarts (H7)
       getBackendState: async () => initialState,
       listWslDistros: async () => ({ supported: true, distros: ["Ubuntu"], error: null }),
       switchBackend: switchBackendMock,
+      setZoomFactor: async () => undefined,
       onBackendStateChanged: listener => {
         listeners.add(listener)
         return () => {

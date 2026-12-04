@@ -18,18 +18,27 @@ import {
   LayoutGrid,
   Maximize2,
   Minimize2,
+  Minus,
   Moon,
   Palette,
   PanelLeft,
   PanelRight,
+  Plus,
+  RotateCcw,
   Search,
   Settings,
   Sparkles,
   Sun,
   X,
 } from "lucide-react"
-import type { RecentWorkspace, ThemeId, WorkspaceTreeNode } from "@shared/domain-types"
-import { DEFAULT_LIGHT_THEME_ID, DEFAULT_THEME_ID } from "@shared/settings-schema"
+import type { RecentWorkspace, ThemeId, UiScale, WorkspaceTreeNode } from "@shared/domain-types"
+import {
+  DEFAULT_LIGHT_THEME_ID,
+  DEFAULT_THEME_ID,
+  DEFAULT_UI_SCALE,
+  MAX_UI_SCALE,
+  MIN_UI_SCALE,
+} from "@shared/settings-schema"
 import type { SettingsSection } from "@/components/settings-modal"
 import type { WorkspaceTab } from "@/components/workspace-pane"
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog"
@@ -46,6 +55,7 @@ export interface CommandPaletteProps {
   onOpenChange: (open: boolean) => void
   onModeChange: (mode: PaletteMode) => void
   activeTheme: ThemeId
+  uiScale?: UiScale
   isExplorerCollapsed: boolean
   isChatCollapsed: boolean
   isHistoryOpen: boolean
@@ -70,6 +80,9 @@ export interface CommandPaletteProps {
   onOpenSettings: (section?: SettingsSection) => void
   onCheckForUpdates: () => void
   onResetLayout: () => void
+  onZoomIn?: () => void
+  onZoomOut?: () => void
+  onResetZoom?: () => void
   onSelectTheme: (themeId: ThemeId) => void
   onToggleThemeMode: () => void
   onOpenWorkspacePicker: () => void
@@ -78,10 +91,10 @@ export interface CommandPaletteProps {
 }
 
 const ITEM_CLASS =
-  "flex cursor-pointer items-center justify-between gap-2 rounded-md px-2.5 py-2 text-xs text-foreground outline-none transition-colors data-[selected=true]:bg-surface-hover data-[disabled=true]:pointer-events-none data-[disabled=true]:opacity-45"
+  "flex cursor-pointer items-center justify-between gap-2 rounded-md px-2.5 py-2 text-sm text-foreground outline-none transition-colors data-[selected=true]:bg-surface-hover data-[disabled=true]:pointer-events-none data-[disabled=true]:opacity-45"
 
 const GROUP_CLASS =
-  "mt-1 [&_[cmdk-group-heading]]:px-2.5 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-[10px] [&_[cmdk-group-heading]]:font-semibold [&_[cmdk-group-heading]]:tracking-[0.08em] [&_[cmdk-group-heading]]:text-muted-foreground [&_[cmdk-group-heading]]:uppercase"
+  "mt-1 [&_[cmdk-group-heading]]:px-2.5 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-xs [&_[cmdk-group-heading]]:font-semibold [&_[cmdk-group-heading]]:tracking-[0.08em] [&_[cmdk-group-heading]]:text-muted-foreground [&_[cmdk-group-heading]]:uppercase"
 
 function flattenMarkdownFiles(nodes: WorkspaceTreeNode[]): WorkspaceTreeNode[] {
   const files: WorkspaceTreeNode[] = []
@@ -104,6 +117,7 @@ function CommandPaletteBody({
   onOpenChange,
   onModeChange,
   activeTheme,
+  uiScale = DEFAULT_UI_SCALE,
   isExplorerCollapsed,
   isChatCollapsed,
   isHistoryOpen,
@@ -128,6 +142,9 @@ function CommandPaletteBody({
   onOpenSettings,
   onCheckForUpdates,
   onResetLayout,
+  onZoomIn,
+  onZoomOut,
+  onResetZoom,
   onSelectTheme,
   onToggleThemeMode,
   onOpenWorkspacePicker,
@@ -182,14 +199,14 @@ function CommandPaletteBody({
           placeholder={
             mode === "files" ? "Open a file..." : mode === "themes" ? "Search themes..." : "Type a command..."
           }
-          className="h-10 w-full bg-transparent text-xs text-foreground placeholder:text-foreground-subtle/50 focus:outline-none"
+          className="h-10 w-full bg-transparent text-sm text-foreground placeholder:text-foreground-subtle/50 focus:outline-none"
         />
 
         {/* Quick Mode Switcher Pill */}
         <div
           role="tablist"
           aria-label="Palette mode"
-          className="flex shrink-0 items-center gap-0.5 rounded border border-border bg-panel p-0.5 font-mono text-[10px]"
+          className="flex shrink-0 items-center gap-0.5 rounded border border-border bg-panel p-0.5 font-mono text-xs"
         >
           <button
             type="button"
@@ -229,13 +246,13 @@ function CommandPaletteBody({
           </button>
         </div>
 
-        <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+        <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-xs text-muted-foreground">
           ESC
         </kbd>
       </div>
 
       <Command.List className="max-h-80 overflow-y-auto p-1.5">
-        <Command.Empty className="py-8 text-center text-xs text-foreground-subtle/65">
+        <Command.Empty className="py-8 text-center text-sm text-foreground-subtle/65">
           {mode === "files"
             ? "No matching files."
             : mode === "themes"
@@ -264,10 +281,10 @@ function CommandPaletteBody({
                         />
                         <span className={cn("truncate", isActive && "font-medium")}>{getBasename(file.path)}</span>
                         {parentDir ? (
-                          <span className="truncate font-mono text-[10px] text-muted-foreground">{parentDir}</span>
+                          <span className="truncate font-mono text-xs text-muted-foreground">{parentDir}</span>
                         ) : null}
                       </span>
-                      <span className="shrink-0 font-mono text-[10px] text-muted-foreground">
+                      <span className="shrink-0 font-mono text-xs text-muted-foreground">
                         {isActive ? <span className="text-accent-warm">Active</span> : isOpen ? "Open" : "Recent"}
                       </span>
                     </Command.Item>
@@ -294,7 +311,7 @@ function CommandPaletteBody({
                         <FileText className="size-3.5 shrink-0 text-muted-foreground" />
                         <span className="truncate">{file.name}</span>
                       </span>
-                      <span className="max-w-52 truncate font-mono text-[10px] text-muted-foreground">
+                      <span className="max-w-52 truncate font-mono text-xs text-muted-foreground">
                         {parentDir || file.path}
                       </span>
                     </Command.Item>
@@ -328,12 +345,12 @@ function CommandPaletteBody({
                         <span className="h-full flex-1" style={{ backgroundColor: themeDef.swatches.text }} />
                       </span>
                       <span className={cn("truncate", isSelected && "font-medium")}>{themeDef.name}</span>
-                      <span className="hidden truncate text-[11px] text-muted-foreground sm:inline">
+                      <span className="hidden truncate text-xs text-muted-foreground sm:inline">
                         {themeDef.description}
                       </span>
                     </span>
                     <span className="flex shrink-0 items-center gap-1.5">
-                      <span className="font-mono text-[9px] text-muted-foreground/80">
+                      <span className="font-mono text-xs text-muted-foreground/80">
                         {themeDef.source === "editorial" ? "Editorial" : "VS Code"}
                       </span>
                       {isSelected ? <Check className="size-3.5 shrink-0 text-accent-warm" /> : null}
@@ -366,12 +383,12 @@ function CommandPaletteBody({
                         <span className="h-full flex-1" style={{ backgroundColor: themeDef.swatches.text }} />
                       </span>
                       <span className={cn("truncate", isSelected && "font-medium")}>{themeDef.name}</span>
-                      <span className="hidden truncate text-[11px] text-muted-foreground sm:inline">
+                      <span className="hidden truncate text-xs text-muted-foreground sm:inline">
                         {themeDef.description}
                       </span>
                     </span>
                     <span className="flex shrink-0 items-center gap-1.5">
-                      <span className="font-mono text-[9px] text-muted-foreground/80">
+                      <span className="font-mono text-xs text-muted-foreground/80">
                         {themeDef.source === "editorial" ? "Editorial" : "VS Code"}
                       </span>
                       {isSelected ? <Check className="size-3.5 shrink-0 text-accent-warm" /> : null}
@@ -385,7 +402,7 @@ function CommandPaletteBody({
           <>
             <Command.Group
               heading="Workspace"
-              className="[&_[cmdk-group-heading]]:px-2.5 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-[10px] [&_[cmdk-group-heading]]:font-semibold [&_[cmdk-group-heading]]:tracking-[0.08em] [&_[cmdk-group-heading]]:text-muted-foreground [&_[cmdk-group-heading]]:uppercase"
+              className="[&_[cmdk-group-heading]]:px-2.5 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-xs [&_[cmdk-group-heading]]:font-semibold [&_[cmdk-group-heading]]:tracking-[0.08em] [&_[cmdk-group-heading]]:text-muted-foreground [&_[cmdk-group-heading]]:uppercase"
             >
               <Command.Item
                 value="quick open file switcher go to file"
@@ -396,7 +413,7 @@ function CommandPaletteBody({
                   <FileSearch className="size-3.5 text-accent-warm" />
                   <span>Quick Open File...</span>
                 </span>
-                <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+                <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-xs text-muted-foreground">
                   ⌘P
                 </kbd>
               </Command.Item>
@@ -410,7 +427,7 @@ function CommandPaletteBody({
                   <Search className="size-3.5 text-accent-warm" />
                   <span>Search in Workspace...</span>
                 </span>
-                <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+                <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-xs text-muted-foreground">
                   ⇧⌘F
                 </kbd>
               </Command.Item>
@@ -424,7 +441,7 @@ function CommandPaletteBody({
                   <FolderOpen className="size-3.5 text-accent-warm" />
                   <span>Open Workspace Folder...</span>
                 </span>
-                <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+                <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-xs text-muted-foreground">
                   ⌘O
                 </kbd>
               </Command.Item>
@@ -440,7 +457,7 @@ function CommandPaletteBody({
                     <Clock className="size-3.5 shrink-0 text-muted-foreground" />
                     <span className="truncate">Switch to {recent.name}</span>
                   </span>
-                  <span className="max-w-44 truncate font-mono text-[10px] text-muted-foreground">{recent.path}</span>
+                  <span className="max-w-44 truncate font-mono text-xs text-muted-foreground">{recent.path}</span>
                 </Command.Item>
               ))}
             </Command.Group>
@@ -458,7 +475,7 @@ function CommandPaletteBody({
                       <FileText className="size-3.5 shrink-0 text-muted-foreground" />
                       <span className="truncate">{file.name}</span>
                     </span>
-                    <span className="max-w-48 truncate font-mono text-[10px] text-muted-foreground">{file.path}</span>
+                    <span className="max-w-48 truncate font-mono text-xs text-muted-foreground">{file.path}</span>
                   </Command.Item>
                 ))}
               </Command.Group>
@@ -514,9 +531,9 @@ function CommandPaletteBody({
                 </span>
                 <span className="flex items-center gap-1.5">
                   {activeTab === "blueprint" ? (
-                    <span className="font-mono text-[10px] text-accent-warm">Active</span>
+                    <span className="font-mono text-xs text-accent-warm">Active</span>
                   ) : null}
-                  <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+                  <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-xs text-muted-foreground">
                     ⌘1
                   </kbd>
                 </span>
@@ -532,10 +549,8 @@ function CommandPaletteBody({
                   <span>Switch to Split View (Blueprint + Draft)</span>
                 </span>
                 <span className="flex items-center gap-1.5">
-                  {activeTab === "split" ? (
-                    <span className="font-mono text-[10px] text-accent-warm">Active</span>
-                  ) : null}
-                  <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+                  {activeTab === "split" ? <span className="font-mono text-xs text-accent-warm">Active</span> : null}
+                  <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-xs text-muted-foreground">
                     ⌘2
                   </kbd>
                 </span>
@@ -551,10 +566,8 @@ function CommandPaletteBody({
                   <span>Switch to Draft View</span>
                 </span>
                 <span className="flex items-center gap-1.5">
-                  {activeTab === "draft" ? (
-                    <span className="font-mono text-[10px] text-accent-warm">Active</span>
-                  ) : null}
-                  <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+                  {activeTab === "draft" ? <span className="font-mono text-xs text-accent-warm">Active</span> : null}
+                  <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-xs text-muted-foreground">
                     ⌘3
                   </kbd>
                 </span>
@@ -570,7 +583,7 @@ function CommandPaletteBody({
                   <History className="size-3.5 text-accent-warm" />
                   <span>{isHistoryOpen ? "Close Article History" : "Toggle Article History"}</span>
                 </span>
-                <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+                <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-xs text-muted-foreground">
                   ⌘H
                 </kbd>
               </Command.Item>
@@ -585,7 +598,7 @@ function CommandPaletteBody({
                   <X className="size-3.5 text-muted-foreground" />
                   <span>Close Active Tab</span>
                 </span>
-                <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+                <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-xs text-muted-foreground">
                   ⌘W
                 </kbd>
               </Command.Item>
@@ -605,7 +618,7 @@ function CommandPaletteBody({
                   )}
                   <span>{isZenMode ? "Exit Zen Focus Mode" : "Enter Zen Focus Mode"}</span>
                 </span>
-                <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+                <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-xs text-muted-foreground">
                   {ZEN_MODE_SHORTCUT_LABEL}
                 </kbd>
               </Command.Item>
@@ -619,7 +632,7 @@ function CommandPaletteBody({
                   <PanelLeft className="size-3.5 text-muted-foreground" />
                   <span>{isExplorerCollapsed ? "Show Left Sidebar" : "Hide Left Sidebar"}</span>
                 </span>
-                <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+                <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-xs text-muted-foreground">
                   ⌘B
                 </kbd>
               </Command.Item>
@@ -633,7 +646,7 @@ function CommandPaletteBody({
                   <PanelRight className="size-3.5 text-muted-foreground" />
                   <span>{isChatCollapsed ? "Show Article Chat" : "Hide Article Chat"}</span>
                 </span>
-                <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+                <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-xs text-muted-foreground">
                   ⌘J
                 </kbd>
               </Command.Item>
@@ -648,6 +661,63 @@ function CommandPaletteBody({
                   <span>Reset 3-Pane Layout</span>
                 </span>
               </Command.Item>
+
+              {onZoomIn ? (
+                <Command.Item
+                  value="zoom in scale larger interface size"
+                  disabled={uiScale >= MAX_UI_SCALE}
+                  onSelect={() => runAndClose(onZoomIn)}
+                  className={ITEM_CLASS}
+                >
+                  <span className="flex items-center gap-2">
+                    <Plus className="size-3.5 text-muted-foreground" />
+                    <span>Zoom In</span>
+                  </span>
+                  <span className="flex items-center gap-1.5">
+                    <span className="font-mono text-xs text-muted-foreground">{uiScale}%</span>
+                    <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-xs text-muted-foreground">
+                      ⌘+
+                    </kbd>
+                  </span>
+                </Command.Item>
+              ) : null}
+
+              {onZoomOut ? (
+                <Command.Item
+                  value="zoom out scale smaller interface size"
+                  disabled={uiScale <= MIN_UI_SCALE}
+                  onSelect={() => runAndClose(onZoomOut)}
+                  className={ITEM_CLASS}
+                >
+                  <span className="flex items-center gap-2">
+                    <Minus className="size-3.5 text-muted-foreground" />
+                    <span>Zoom Out</span>
+                  </span>
+                  <span className="flex items-center gap-1.5">
+                    <span className="font-mono text-xs text-muted-foreground">{uiScale}%</span>
+                    <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-xs text-muted-foreground">
+                      ⌘-
+                    </kbd>
+                  </span>
+                </Command.Item>
+              ) : null}
+
+              {onResetZoom ? (
+                <Command.Item
+                  value="reset zoom scale 100 actual size default"
+                  disabled={uiScale === DEFAULT_UI_SCALE}
+                  onSelect={() => runAndClose(onResetZoom)}
+                  className={ITEM_CLASS}
+                >
+                  <span className="flex items-center gap-2">
+                    <RotateCcw className="size-3.5 text-muted-foreground" />
+                    <span>Reset Zoom (100%)</span>
+                  </span>
+                  <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-xs text-muted-foreground">
+                    ⌘0
+                  </kbd>
+                </Command.Item>
+              ) : null}
             </Command.Group>
 
             <Command.Group heading="Appearance & Settings" className={GROUP_CLASS}>
@@ -660,7 +730,7 @@ function CommandPaletteBody({
                   <Palette className="size-3.5 text-accent-warm" />
                   <span>Switch Theme...</span>
                 </span>
-                <span className="font-mono text-[10px] text-muted-foreground">{activeThemeDef.name}</span>
+                <span className="font-mono text-xs text-muted-foreground">{activeThemeDef.name}</span>
               </Command.Item>
 
               <Command.Item
@@ -680,7 +750,7 @@ function CommandPaletteBody({
                       : `Switch to ${getThemeDefinition(DEFAULT_THEME_ID).name} (Dark)`}
                   </span>
                 </span>
-                <span className="font-mono text-[10px] text-muted-foreground capitalize">{activeThemeDef.mode}</span>
+                <span className="font-mono text-xs text-muted-foreground capitalize">{activeThemeDef.mode}</span>
               </Command.Item>
 
               <Command.Item
@@ -692,7 +762,7 @@ function CommandPaletteBody({
                   <Settings className="size-3.5 text-muted-foreground" />
                   <span>Open Settings</span>
                 </span>
-                <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+                <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-xs text-muted-foreground">
                   ⌘,
                 </kbd>
               </Command.Item>

@@ -747,7 +747,7 @@ export function DraftEditor({
               onClick={() => handleModeSwitch("rich")}
               aria-pressed={mode === "rich"}
               className={cn(
-                "inline-flex items-center gap-1 rounded-sm px-2 py-0.5 text-[11px] font-medium transition-colors",
+                "inline-flex items-center gap-1 rounded-sm px-2 py-0.5 text-xs font-medium transition-colors",
                 mode === "rich" ? "bg-surface text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground"
               )}
             >
@@ -759,7 +759,7 @@ export function DraftEditor({
               onClick={() => handleModeSwitch("source")}
               aria-pressed={mode === "source"}
               className={cn(
-                "inline-flex items-center gap-1 rounded-sm px-2 py-0.5 text-[11px] font-medium transition-colors",
+                "inline-flex items-center gap-1 rounded-sm px-2 py-0.5 text-xs font-medium transition-colors",
                 mode === "source"
                   ? "bg-surface text-foreground shadow-xs"
                   : "text-muted-foreground hover:text-foreground"
@@ -1011,7 +1011,7 @@ export function DraftEditor({
               </Tooltip>
             </>
           ) : (
-            <span className="ml-1 font-mono text-[10px] text-foreground-subtle/60">Markdown source</span>
+            <span className="ml-1 font-mono text-xs text-foreground-subtle/60">Markdown source</span>
           )}
         </div>
 
@@ -1029,7 +1029,7 @@ export function DraftEditor({
               <ListTree className="size-3" />
               <span className="hidden sm:inline">Outline</span>
               {sectionGutter.length > 0 ? (
-                <span className="font-mono text-[10px] text-muted-foreground">{sectionGutter.length}</span>
+                <span className="font-mono text-xs text-muted-foreground">{sectionGutter.length}</span>
               ) : null}
             </Button>
           </Tooltip>
@@ -1037,18 +1037,18 @@ export function DraftEditor({
           <div className="h-3.5 w-px bg-border" />
 
           {conflictFile ? (
-            <span className="inline-flex items-center gap-1 font-mono text-[10px] font-medium text-status-warn">
+            <span className="inline-flex items-center gap-1 font-mono text-xs font-medium text-status-warn">
               <AlertTriangle className="size-3" />
               <span>Conflict</span>
             </span>
           ) : isSaving ? (
-            <span className="inline-flex items-center gap-1 font-mono text-[10px] text-muted-foreground">
+            <span className="inline-flex items-center gap-1 font-mono text-xs text-muted-foreground">
               <Loader2 className="size-3 animate-spin" />
               <span>Saving...</span>
             </span>
           ) : isDirty ? (
             <>
-              <span className="inline-flex items-center gap-1.5 font-mono text-[10px] text-status-warn">
+              <span className="inline-flex items-center gap-1.5 font-mono text-xs text-status-warn">
                 <span className="size-1.5 rounded-full bg-status-warn" />
                 <span>Unsaved</span>
               </span>
@@ -1060,7 +1060,7 @@ export function DraftEditor({
               </Tooltip>
             </>
           ) : (
-            <span className="inline-flex items-center gap-1 font-mono text-[10px] text-status-ok">
+            <span className="inline-flex items-center gap-1 font-mono text-xs text-status-ok">
               <Check className="size-3" />
               <span>Saved</span>
             </span>
@@ -1097,7 +1097,7 @@ export function DraftEditor({
               aria-label="Link URL"
               aria-invalid={Boolean(linkError)}
               className={cn(
-                "h-6 min-w-0 flex-1 rounded border bg-background px-2 font-mono text-xs text-foreground placeholder:text-foreground-subtle/50 outline-none focus:border-ring",
+                "h-6 min-w-0 flex-1 rounded border bg-background px-2 font-mono text-sm text-foreground placeholder:text-foreground-subtle/50 outline-none focus:border-ring",
                 linkError ? "border-destructive" : "border-border"
               )}
             />
@@ -1124,7 +1124,7 @@ export function DraftEditor({
             </Button>
           </div>
           {linkError ? (
-            <p role="alert" className="pl-5 text-[11px] text-destructive">
+            <p role="alert" className="pl-5 text-xs text-destructive">
               {linkError}
             </p>
           ) : null}
@@ -1160,7 +1160,7 @@ export function DraftEditor({
               aria-label="Image URL"
               aria-invalid={Boolean(imageError)}
               className={cn(
-                "h-6 min-w-44 flex-1 rounded border bg-background px-2 font-mono text-xs text-foreground placeholder:text-foreground-subtle/50 outline-none focus:border-ring",
+                "h-6 min-w-44 flex-1 rounded border bg-background px-2 font-mono text-sm text-foreground placeholder:text-foreground-subtle/50 outline-none focus:border-ring",
                 imageError ? "border-destructive" : "border-border"
               )}
             />
@@ -1177,7 +1177,7 @@ export function DraftEditor({
               }}
               placeholder="Alt text (optional)"
               aria-label="Image alt text"
-              className="h-6 w-40 rounded border border-border bg-background px-2 text-xs text-foreground placeholder:text-foreground-subtle/50 outline-none focus:border-ring"
+              className="h-6 w-40 rounded border border-border bg-background px-2 text-sm text-foreground placeholder:text-foreground-subtle/50 outline-none focus:border-ring"
             />
             <Button type="submit" variant="default" size="xs">
               Insert
@@ -1196,7 +1196,7 @@ export function DraftEditor({
             </Button>
           </div>
           {imageError ? (
-            <p role="alert" className="pl-5 text-[11px] text-destructive">
+            <p role="alert" className="pl-5 text-xs text-destructive">
               {imageError}
             </p>
           ) : null}
@@ -1208,9 +1208,9 @@ export function DraftEditor({
         <div
           role="toolbar"
           aria-label="Table controls"
-          className="flex shrink-0 flex-wrap items-center gap-1 border-b border-border/60 bg-panel/30 px-3 py-1 text-[11px]"
+          className="flex shrink-0 flex-wrap items-center gap-1 border-b border-border/60 bg-panel/30 px-3 py-1 text-xs"
         >
-          <span className="mr-1 font-mono text-[10px] text-foreground-subtle/70">Table</span>
+          <span className="mr-1 font-mono text-xs text-foreground-subtle/70">Table</span>
           <Button type="button" variant="ghost" size="xs" onClick={() => editor.chain().focus().addRowAfter().run()}>
             Add row
           </Button>
@@ -1239,7 +1239,7 @@ export function DraftEditor({
       {mode === "source" && pendingRichSwitchReasons !== null ? (
         <div
           role="alert"
-          className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-status-warn/40 bg-accent-warm-soft px-4 py-2 text-xs text-foreground"
+          className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-status-warn/40 bg-accent-warm-soft px-4 py-2 text-sm text-foreground"
         >
           <div className="flex min-w-0 items-center gap-2">
             <AlertTriangle className="size-4 shrink-0 text-status-warn" />
@@ -1263,7 +1263,7 @@ export function DraftEditor({
       {mode === "source" && sourceGuardReasons.length > 0 && pendingRichSwitchReasons === null ? (
         <div
           role="status"
-          className="flex shrink-0 items-center justify-between gap-2 border-b border-border/60 bg-panel/30 px-4 py-1.5 text-[11px] text-foreground-subtle/75"
+          className="flex shrink-0 items-center justify-between gap-2 border-b border-border/60 bg-panel/30 px-4 py-1.5 text-xs text-foreground-subtle/75"
         >
           <span className="leading-snug">
             Opened in Source mode — this file uses Markdown ({formatUnsupportedConstructList(sourceGuardReasons)}) that
@@ -1276,14 +1276,14 @@ export function DraftEditor({
       {conflictFile ? (
         <div
           role="alert"
-          className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-status-warn/40 bg-accent-warm-soft px-4 py-2 text-xs text-foreground"
+          className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-status-warn/40 bg-accent-warm-soft px-4 py-2 text-sm text-foreground"
         >
           <div className="flex min-w-0 items-center gap-2">
             <AlertTriangle className="size-4 shrink-0 text-status-warn" />
             <span className="leading-snug">
               <strong className="font-medium">File changed on disk:</strong>{" "}
-              <code className="rounded bg-background/70 px-1 py-0.5 font-mono text-[11px]">{filePath}</code>. Autosave
-              is paused.
+              <code className="rounded bg-background/70 px-1 py-0.5 font-mono text-xs">{filePath}</code>. Autosave is
+              paused.
             </span>
           </div>
           <div className="flex shrink-0 items-center gap-1.5">
@@ -1303,7 +1303,7 @@ export function DraftEditor({
       {saveError ? (
         <div
           role="alert"
-          className="flex shrink-0 items-center justify-between gap-2 border-b border-destructive/30 bg-destructive/10 px-4 py-1.5 text-xs text-destructive"
+          className="flex shrink-0 items-center justify-between gap-2 border-b border-destructive/30 bg-destructive/10 px-4 py-1.5 text-sm text-destructive"
         >
           <span className="truncate">{saveError}</span>
           <div className="flex shrink-0 items-center gap-1.5">
@@ -1330,15 +1330,15 @@ export function DraftEditor({
             className="hidden w-52 shrink-0 flex-col border-r border-border bg-panel/45 sm:flex"
           >
             <div className="flex h-8 shrink-0 items-center justify-between border-b border-border/70 px-2.5">
-              <span className="font-mono text-[10px] font-semibold uppercase tracking-[0.08em] text-muted-foreground">
+              <span className="font-mono text-xs font-semibold uppercase tracking-[0.08em] text-muted-foreground">
                 Sections
               </span>
-              <span className="font-mono text-[10px] text-muted-foreground">{sectionGutter.length}</span>
+              <span className="font-mono text-xs text-muted-foreground">{sectionGutter.length}</span>
             </div>
 
             <div className="min-h-0 flex-1 overflow-y-auto px-1.5 py-1.5">
               {sectionGutter.length === 0 ? (
-                <p className="px-2 py-4 text-[11px] leading-relaxed text-foreground-subtle/65">No headings yet.</p>
+                <p className="px-2 py-4 text-xs leading-relaxed text-foreground-subtle/65">No headings yet.</p>
               ) : (
                 <ul className="space-y-0.5">
                   {sectionGutter.map(item => {
@@ -1369,7 +1369,7 @@ export function DraftEditor({
                               : `${item.title} (${statusDot.label} · open in Blueprint)`
                           }
                           className={cn(
-                            "flex min-w-0 flex-1 items-center gap-1.5 rounded-sm py-1 pr-1.5 text-left text-[11px] transition-colors",
+                            "flex min-w-0 flex-1 items-center gap-1.5 rounded-sm py-1 pr-1.5 text-left text-xs transition-colors",
                             isActive
                               ? "bg-accent-warm-soft/80 font-medium text-foreground"
                               : "text-foreground/80 hover:bg-surface-hover/75 hover:text-foreground",
@@ -1380,9 +1380,7 @@ export function DraftEditor({
                             aria-label={statusDot.label}
                             className={cn("size-1.5 shrink-0 rounded-full", statusDot.dotClass)}
                           />
-                          <span className="shrink-0 font-mono text-[9px] text-muted-foreground">
-                            H{item.headingLevel}
-                          </span>
+                          <span className="shrink-0 font-mono text-xs text-muted-foreground">H{item.headingLevel}</span>
                           <span className="truncate">{item.title || "Untitled"}</span>
                         </button>
 
@@ -1411,8 +1409,8 @@ export function DraftEditor({
           {mode === "source" ? (
             <div className="mx-auto flex h-full w-full max-w-4xl flex-col gap-2 px-6 py-5">
               {sourceSelection.length > 0 && onTargetSelection ? (
-                <div className="flex shrink-0 items-center justify-between gap-2 rounded-md border border-accent-warm/40 bg-accent-warm-soft/80 px-3 py-1.5 text-xs">
-                  <span className="min-w-0 truncate font-mono text-[11px] text-foreground">
+                <div className="flex shrink-0 items-center justify-between gap-2 rounded-md border border-accent-warm/40 bg-accent-warm-soft/80 px-3 py-1.5 text-sm">
+                  <span className="min-w-0 truncate font-mono text-xs text-foreground">
                     Selected: &ldquo;
                     {sourceSelection.replace(/\s+/g, " ").length > 56
                       ? `${sourceSelection.replace(/\s+/g, " ").slice(0, 55)}…`
@@ -1428,7 +1426,7 @@ export function DraftEditor({
                   >
                     <Sparkles className="size-3" />
                     <span>Ask AI</span>
-                    <kbd className="ml-0.5 rounded border border-accent-warm/30 bg-background/60 px-1 font-mono text-[9px]">
+                    <kbd className="ml-0.5 rounded border border-accent-warm/30 bg-background/60 px-1 font-mono text-xs">
                       ⇧⌘L
                     </kbd>
                   </Button>
@@ -1439,7 +1437,7 @@ export function DraftEditor({
                   <div
                     ref={sourceLineNumbersRef}
                     aria-hidden="true"
-                    className="w-11 shrink-0 select-none overflow-hidden whitespace-pre border-r border-border/70 bg-panel/60 py-4 pr-2.5 text-right font-mono text-[13px] leading-relaxed text-muted-foreground/70"
+                    className="w-11 shrink-0 select-none overflow-hidden whitespace-pre border-r border-border/70 bg-panel/60 py-4 pr-2.5 text-right loreloom-content-mono leading-relaxed text-muted-foreground/70"
                   >
                     {sourceLineNumbersText}
                   </div>
@@ -1463,7 +1461,7 @@ export function DraftEditor({
                   aria-label={`Markdown source for ${filePath}`}
                   placeholder="Start writing..."
                   className={cn(
-                    "min-h-[60vh] w-full flex-1 resize-none bg-transparent p-4 font-mono text-[13px] leading-relaxed text-foreground placeholder:text-foreground-subtle/50 outline-none",
+                    "min-h-[60vh] w-full flex-1 resize-none bg-transparent p-4 loreloom-content-mono leading-relaxed text-foreground placeholder:text-foreground-subtle/50 outline-none",
                     showSourceLineNumbers && "whitespace-pre overflow-x-auto"
                   )}
                 />
@@ -1475,7 +1473,7 @@ export function DraftEditor({
                 <div
                   role="region"
                   aria-label="Preserved YAML front matter"
-                  className="mb-5 rounded-md border border-border/60 bg-panel/35 text-[11px] text-foreground-subtle/75"
+                  className="mb-5 rounded-md border border-border/60 bg-panel/35 text-xs text-foreground-subtle/75"
                 >
                   <div className="flex items-center justify-between gap-2 px-2.5 py-1.5">
                     <button
@@ -1494,13 +1492,13 @@ export function DraftEditor({
                     <button
                       type="button"
                       onClick={() => handleModeSwitch("source")}
-                      className="text-[11px] text-foreground-subtle/75 underline decoration-border-strong underline-offset-2 transition-colors hover:text-foreground-muted"
+                      className="text-xs text-foreground-subtle/75 underline decoration-border-strong underline-offset-2 transition-colors hover:text-foreground-muted"
                     >
                       Edit in Source
                     </button>
                   </div>
                   {frontMatterExpanded ? (
-                    <pre className="overflow-x-auto border-t border-border/50 px-3 py-2 font-mono text-[11px] leading-relaxed text-foreground-subtle/80">
+                    <pre className="overflow-x-auto border-t border-border/50 px-3 py-2 loreloom-content-mono leading-relaxed text-foreground-subtle/80">
                       {richFrontMatter.trimEnd()}
                     </pre>
                   ) : null}
@@ -1526,11 +1524,11 @@ export function DraftEditor({
                       type="button"
                       onMouseDown={event => event.preventDefault()}
                       onClick={handleAskAiAboutRichSelection}
-                      className="inline-flex items-center gap-1.5 rounded-sm bg-accent-warm-soft px-2 py-1 text-[11px] font-medium text-accent-warm transition-colors hover:bg-accent-warm/25"
+                      className="inline-flex items-center gap-1.5 rounded-sm bg-accent-warm-soft px-2 py-1 text-xs font-medium text-accent-warm transition-colors hover:bg-accent-warm/25"
                     >
                       <Sparkles className="size-3" />
                       <span>Ask AI</span>
-                      <kbd className="rounded border border-accent-warm/30 bg-background/70 px-1 font-mono text-[9px] text-accent-warm">
+                      <kbd className="rounded border border-accent-warm/30 bg-background/70 px-1 font-mono text-xs text-accent-warm">
                         ⇧⌘L
                       </kbd>
                     </button>

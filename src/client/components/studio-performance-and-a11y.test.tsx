@@ -606,19 +606,20 @@ describe("Task 22 render isolation, performance, and accessibility", () => {
     expect(container.textContent).not.toContain("Failed message for file A")
   })
 
-  it("debounces Editor Font Size slider updates in AppearanceSettingsSection", () => {
+  it("debounces Interface Scale slider updates and updates monospace font and shared Small/Medium/Large content size", () => {
     vi.useFakeTimers()
     const onUpdateSettings = vi.fn<(patch: StudioSettingsPatch) => Promise<null>>(async () => null)
     const settings = makeTestStudioSettings()
 
-    const { getByLabelText } = render(
+    const { getByLabelText, getByRole } = render(
       <AppearanceSettingsSection settings={settings} onUpdateSettings={onUpdateSettings} />
     )
 
-    const slider = getByLabelText("Editor font size")
-    fireEvent.change(slider, { target: { value: "17" } })
-    fireEvent.change(slider, { target: { value: "18" } })
-    fireEvent.change(slider, { target: { value: "19" } })
+    // Slider indices map to UI_SCALE_STEPS: 5 -> 110%, 6 -> 125%, 7 -> 133%.
+    const slider = getByLabelText("Interface scale")
+    fireEvent.change(slider, { target: { value: "5" } })
+    fireEvent.change(slider, { target: { value: "6" } })
+    fireEvent.change(slider, { target: { value: "7" } })
 
     expect(onUpdateSettings).not.toHaveBeenCalled()
 
@@ -626,7 +627,14 @@ describe("Task 22 render isolation, performance, and accessibility", () => {
       vi.advanceTimersByTime(220)
     })
 
-    expect(onUpdateSettings).toHaveBeenCalledExactlyOnceWith({ editor: { fontSize: 19 } })
+    expect(onUpdateSettings).toHaveBeenCalledExactlyOnceWith({ editor: { uiScale: 133 } })
+
+    // Inner content typography: choose System Mono and Large shared content size.
+    fireEvent.click(getByRole("button", { name: /System Mono/ }))
+    expect(onUpdateSettings).toHaveBeenLastCalledWith({ editor: { monoFontFamily: "system" } })
+
+    fireEvent.click(getByRole("button", { name: /Large/ }))
+    expect(onUpdateSettings).toHaveBeenLastCalledWith({ editor: { fontSize: 18 } })
   })
 
   it("preserves models.dev opt-in toggle in AiSettingsSection and opt-in copy in UpdatesSettingsSection", () => {

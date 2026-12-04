@@ -51,6 +51,9 @@ function makeShortcutOptions(overrides: Partial<UseStudioShortcutsOptions> = {})
     onToggleExplorer: vi.fn<() => void>(),
     onToggleChat: vi.fn<() => void>(),
     onToggleHistory: vi.fn<() => void>(),
+    onZoomIn: vi.fn<() => void>(),
+    onZoomOut: vi.fn<() => void>(),
+    onResetZoom: vi.fn<() => void>(),
     ...overrides,
   }
 }
@@ -159,5 +162,23 @@ describe("useStudioShortcuts keyboard isolation", () => {
     expect(newlineRow?.textContent).toContain("⇧Enter")
     expect(zenRow?.textContent).toContain(ZEN_MODE_SHORTCUT_LABEL)
     expect(redoRow?.textContent).toContain("⇧⌘Z")
+    expect(getByText("Zoom In").parentElement?.parentElement?.textContent).toContain("⌘+")
+    expect(getByText("Zoom Out").parentElement?.parentElement?.textContent).toContain("⌘-")
+    expect(getByText("Reset Zoom").parentElement?.parentElement?.textContent).toContain("⌘0")
+  })
+
+  it("handles Cmd/Ctrl zoom in, zoom out, and reset zoom chords even inside editable inputs", () => {
+    const options = makeShortcutOptions()
+    const { getByLabelText, getByTestId } = render(<ShortcutHarness options={options} />)
+
+    const editor = getByLabelText("Source editor")
+    fireEvent.keyDown(editor, { key: "=", code: "Equal", metaKey: true })
+    fireEvent.keyDown(editor, { key: "+", code: "Equal", ctrlKey: true, shiftKey: true })
+    fireEvent.keyDown(getByTestId("rich-editor"), { key: "-", code: "Minus", metaKey: true })
+    fireEvent.keyDown(editor, { key: "0", code: "Digit0", metaKey: true })
+
+    expect(options.onZoomIn).toHaveBeenCalledTimes(2)
+    expect(options.onZoomOut).toHaveBeenCalledExactlyOnceWith()
+    expect(options.onResetZoom).toHaveBeenCalledExactlyOnceWith()
   })
 })

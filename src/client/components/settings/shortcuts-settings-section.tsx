@@ -89,6 +89,24 @@ export const KEYBOARD_SHORTCUTS: readonly ShortcutItem[] = [
     keys: [ZEN_MODE_SHORTCUT_LABEL],
   },
   {
+    category: "Views & Layout",
+    action: "Zoom In",
+    description: "Increase whole-app interface scale",
+    keys: ["⌘+"],
+  },
+  {
+    category: "Views & Layout",
+    action: "Zoom Out",
+    description: "Decrease whole-app interface scale",
+    keys: ["⌘-"],
+  },
+  {
+    category: "Views & Layout",
+    action: "Reset Zoom",
+    description: "Reset interface scale to 100%",
+    keys: ["⌘0"],
+  },
+  {
     category: "Writing & AI",
     action: "Save Draft",
     description: "Save the current file to disk",
@@ -158,19 +176,19 @@ export function ShortcutsSettingsSection() {
           onChange={event => setShortcutSearch(event.target.value)}
           placeholder="Filter shortcuts..."
           aria-label="Filter keyboard shortcuts"
-          className="h-8 w-full rounded-md border border-border bg-background pr-3 pl-8 text-xs text-foreground placeholder:text-foreground-subtle/50 outline-none focus:border-ring"
+          className="h-8 w-full rounded-md border border-border bg-background pr-3 pl-8 text-sm text-foreground placeholder:text-foreground-subtle/50 outline-none focus:border-ring"
         />
       </div>
 
       {shortcutsByCategory.length === 0 ? (
-        <div className="py-10 text-center text-xs text-foreground-subtle/70">
+        <div className="py-10 text-center text-sm text-foreground-subtle/70">
           No shortcuts match &ldquo;{shortcutSearch}&rdquo;.
         </div>
       ) : (
         <div className="space-y-4">
           {shortcutsByCategory.map(([category, items]) => (
             <section key={category} className="space-y-1.5">
-              <h3 className="font-mono text-[10px] font-semibold uppercase tracking-[0.08em] text-muted-foreground">
+              <h3 className="font-mono text-xs font-semibold uppercase tracking-[0.08em] text-muted-foreground">
                 {category}
               </h3>
               <div className="divide-y divide-border/60 rounded-md border border-border bg-panel/45">
@@ -180,14 +198,14 @@ export function ShortcutsSettingsSection() {
                     className="flex items-center justify-between gap-3 px-3.5 py-2"
                   >
                     <div className="min-w-0">
-                      <div className="text-xs font-medium text-foreground">{item.action}</div>
-                      <div className="text-[11px] text-foreground-subtle/75">{item.description}</div>
+                      <div className="text-sm font-medium text-foreground">{item.action}</div>
+                      <div className="text-xs text-foreground-subtle/75">{item.description}</div>
                     </div>
                     <div className="flex shrink-0 items-center gap-1">
                       {item.keys.map(key => (
                         <kbd
                           key={key}
-                          className="rounded border border-border-strong bg-surface px-1.5 py-0.5 font-mono text-[10px] font-medium text-foreground shadow-2xs"
+                          className="rounded border border-border-strong bg-surface px-1.5 py-0.5 font-mono text-xs font-medium text-foreground shadow-2xs"
                         >
                           {key}
                         </kbd>
@@ -201,10 +219,10 @@ export function ShortcutsSettingsSection() {
         </div>
       )}
 
-      <p className="text-[11px] text-foreground-subtle/70">
+      <p className="text-xs text-foreground-subtle/70">
         On Windows and Linux, use{" "}
-        <kbd className="rounded border border-border bg-muted px-1 font-mono text-[10px]">Ctrl</kbd> in place of{" "}
-        <kbd className="rounded border border-border bg-muted px-1 font-mono text-[10px]">⌘</kbd>.
+        <kbd className="rounded border border-border bg-muted px-1 font-mono text-xs">Ctrl</kbd> in place of{" "}
+        <kbd className="rounded border border-border bg-muted px-1 font-mono text-xs">⌘</kbd>.
       </p>
     </div>
   )

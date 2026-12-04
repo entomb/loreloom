@@ -17,15 +17,36 @@
           VALID_THEMES[BOOT.validThemes[vi]] = true
         }
         var FONT_MAP = BOOT.fontMap
+        var MONO_FONT_MAP = BOOT.monoFontMap
         var WIDTH_MAP = BOOT.widthMap
+        var SCALE_STEPS = BOOT.uiScaleSteps
         var DEFAULT_THEME = BOOT.defaultTheme
         var DEFAULT_MODE = LIGHT_THEMES[DEFAULT_THEME] ? "light" : "dark"
+
+        function snapUiScale(raw) {
+          if (typeof raw !== "number" || !isFinite(raw) || !SCALE_STEPS || SCALE_STEPS.length === 0) {
+            return BOOT.defaults.uiScale
+          }
+          var closest = SCALE_STEPS[0]
+          var smallestDelta = Math.abs(raw - closest)
+          for (var si = 1; si < SCALE_STEPS.length; si += 1) {
+            var candidate = SCALE_STEPS[si]
+            var delta = Math.abs(raw - candidate)
+            if (delta < smallestDelta) {
+              closest = candidate
+              smallestDelta = delta
+            }
+          }
+          return closest
+        }
 
         try {
           var root = document.documentElement
           var theme = DEFAULT_THEME
           var density = BOOT.defaults.density
+          var uiScale = BOOT.defaults.uiScale
           var fontFamily = BOOT.defaults.fontFamily
+          var monoFontFamily = BOOT.defaults.monoFontFamily
           var fontSize = BOOT.defaults.fontSize
           var proseWidth = BOOT.defaults.proseWidth
 
@@ -39,8 +60,14 @@
               if (cached.editor.uiDensity === "compact" || cached.editor.uiDensity === "comfortable") {
                 density = cached.editor.uiDensity
               }
+              if (typeof cached.editor.uiScale === "number" && isFinite(cached.editor.uiScale)) {
+                uiScale = snapUiScale(cached.editor.uiScale)
+              }
               if (FONT_MAP[cached.editor.fontFamily]) {
                 fontFamily = cached.editor.fontFamily
+              }
+              if (MONO_FONT_MAP && MONO_FONT_MAP[cached.editor.monoFontFamily]) {
+                monoFontFamily = cached.editor.monoFontFamily
               }
               if (typeof cached.editor.fontSize === "number" && isFinite(cached.editor.fontSize)) {
                 fontSize = Math.max(
@@ -84,9 +111,24 @@
             }
           }
 
+          var monoFontSize = Math.max(12, fontSize - 2)
           root.style.setProperty("--editor-font-family", FONT_MAP[fontFamily])
-          root.style.setProperty("--editor-font-size", fontSize + "px")
+          if (MONO_FONT_MAP && MONO_FONT_MAP[monoFontFamily]) {
+            root.style.setProperty("--editor-mono-font-family", MONO_FONT_MAP[monoFontFamily])
+          }
+          root.style.setProperty("--editor-font-size", fontSize / 16 + "rem")
+          root.style.setProperty("--editor-mono-font-size", monoFontSize / 16 + "rem")
           root.style.setProperty("--editor-prose-max-width", WIDTH_MAP[proseWidth])
+
+          var desktopBridge = window.loreloomDesktop
+          if (desktopBridge && desktopBridge.isElectron === true) {
+            root.style.setProperty("--ui-scale", "1")
+            if (typeof desktopBridge.setZoomFactor === "function") {
+              Promise.resolve(desktopBridge.setZoomFactor(uiScale / 100)).catch(function () {})
+            }
+          } else {
+            root.style.setProperty("--ui-scale", String(uiScale / 100))
+          }
         } catch (_err) {
           document.documentElement.classList.toggle("dark", DEFAULT_MODE === "dark")
           document.documentElement.dataset.theme = DEFAULT_THEME

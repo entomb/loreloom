@@ -1,10 +1,11 @@
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react"
-import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { SettingsResponse } from "@shared/api-contracts"
 import type { StudioSettings } from "@shared/domain-types"
-import { DEFAULT_STUDIO_SETTINGS, mergeStudioSettings } from "@shared/settings-schema"
+import { DEFAULT_STUDIO_SETTINGS, EDITOR_MONO_FONT_CSS, mergeStudioSettings } from "@shared/settings-schema"
 import { useSettings } from "@/hooks/use-settings"
 import { SseEventBus } from "@/lib/sse-event-bus"
+import { applyStudioSettingsToDocument } from "@/lib/themes"
 import { createClientTestWrapper, createFakeTransport } from "@/test-utils/fake-transport"
 
 const noop = () => {}
@@ -223,5 +224,53 @@ describe("useSettings concurrency and SSE guard hardening", () => {
     await waitFor(() => {
       expect(getCount).toBeGreaterThan(countBeforeReconnect)
     })
+  })
+
+  it("applies --ui-scale in browser mode, delegates native zoomFactor in Electron, and sets shared content font variables", () => {
+    const zoomedSettings = mergeStudioSettings(DEFAULT_STUDIO_SETTINGS, {
+      editor: { uiScale: 125, monoFontFamily: "typewriter", fontSize: 18 },
+    })
+
+    // Browser mode: applies --ui-scale directly on documentElement alongside rem-based content sizes.
+    delete window.loreloomDesktop
+    applyStudioSettingsToDocument(zoomedSettings)
+
+    const rootStyle = document.documentElement.style
+    expect(rootStyle.getPropertyValue("--ui-scale")).toBe("1.25")
+    expect(rootStyle.getPropertyValue("--editor-mono-font-family")).toBe(EDITOR_MONO_FONT_CSS.typewriter)
+    expect(rootStyle.getPropertyValue("--editor-font-size")).toBe("1.125rem")
+    expect(rootStyle.getPropertyValue("--editor-mono-font-size")).toBe("1rem")
+
+    // Electron mode: pins CSS --ui-scale to 1 and forwards native zoom factor over IPC bridge.
+    const setZoomFactor = vi.fn<(factor: number) => Promise<void>>(async () => undefined)
+    window.loreloomDesktop = {
+      isElectron: true,
+      platform: "linux",
+      pickFolder: async () => null,
+      getBackendState: async () => ({
+        target: { kind: "local" },
+        url: "http://127.0.0.1:41001",
+        port: 41001,
+        platform: "linux",
+        wslSupported: false,
+        switching: false,
+        status: "running",
+        crashError: null,
+      }),
+      listWslDistros: async () => ({ supported: false, distros: [], error: null }),
+      switchBackend: async () => {
+        throw new Error("not implemented")
+      },
+      setZoomFactor,
+      onBackendStateChanged: () => noop,
+    }
+
+    try {
+      applyStudioSettingsToDocument(zoomedSettings)
+      expect(rootStyle.getPropertyValue("--ui-scale")).toBe("1")
+      expect(setZoomFactor).toHaveBeenCalledExactlyOnceWith(1.25)
+    } finally {
+      delete window.loreloomDesktop
+    }
   })
 })

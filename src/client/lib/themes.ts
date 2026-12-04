@@ -3,10 +3,13 @@ import {
   clampEditorFontSize,
   DEFAULT_THEME_ID,
   EDITOR_FONT_CSS,
+  EDITOR_MONO_FONT_CSS,
   isValidThemeId,
+  normalizeUiScale,
   PROSE_WIDTH_CSS,
   THEME_VARS_CACHE_STORAGE_KEY,
 } from "@shared/settings-schema"
+import { getDesktopBridge } from "@/lib/desktop-bridge"
 import type { ShikiThemeId } from "@/lib/shiki-palettes"
 import { SHIKI_WORKBENCH_PALETTES } from "@/lib/shiki-palettes"
 import type { ResolvedThemeTokens, ShikiThemeMapOptions } from "@/lib/shiki-theme-mapper"
@@ -41,6 +44,7 @@ export {
   DEFAULT_STUDIO_SETTINGS,
   DEFAULT_THEME_ID,
   EDITOR_FONT_CSS,
+  EDITOR_MONO_FONT_CSS,
   LEGACY_THEME_STORAGE_KEY,
   PROSE_WIDTH_CSS,
   SETTINGS_CACHE_STORAGE_KEY,
@@ -418,18 +422,34 @@ export function applyStudioTheme(themeId: ThemeId, root: HTMLElement = document.
   return definition
 }
 
-/** Applies active theme, appearance mode, UI density, and editor CSS variables to `document.documentElement`. */
+/** Applies active theme, appearance mode, UI density, whole-app zoom/scale, and editor CSS variables to `document.documentElement`. */
 export function applyStudioSettingsToDocument(settings: StudioSettings): void {
   const root = document.documentElement
   const clampedFontSize = clampEditorFontSize(settings.editor.fontSize)
+  const monoFontSizePx = Math.max(12, clampedFontSize - 2)
+  const uiScale = normalizeUiScale(settings.editor.uiScale)
 
   applyStudioTheme(settings.theme, root)
   root.dataset.density = settings.editor.uiDensity
 
   root.style.setProperty("--editor-font-family", EDITOR_FONT_CSS[settings.editor.fontFamily] ?? EDITOR_FONT_CSS.serif)
-  root.style.setProperty("--editor-font-size", `${clampedFontSize}px`)
+  root.style.setProperty(
+    "--editor-mono-font-family",
+    EDITOR_MONO_FONT_CSS[settings.editor.monoFontFamily] ?? EDITOR_MONO_FONT_CSS.jetbrains
+  )
+  root.style.setProperty("--editor-font-size", `${clampedFontSize / 16}rem`)
+  root.style.setProperty("--editor-mono-font-size", `${monoFontSizePx / 16}rem`)
   root.style.setProperty(
     "--editor-prose-max-width",
     PROSE_WIDTH_CSS[settings.editor.proseWidth] ?? PROSE_WIDTH_CSS.comfortable
   )
+
+  const desktopBridge = getDesktopBridge()
+  if (desktopBridge) {
+    // Electron handles zoom natively via Chromium webContents so root CSS scale stays at 1.
+    root.style.setProperty("--ui-scale", "1")
+    void desktopBridge.setZoomFactor(uiScale / 100).catch(() => {})
+  } else {
+    root.style.setProperty("--ui-scale", String(uiScale / 100))
+  }
 }

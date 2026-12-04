@@ -6,16 +6,19 @@ import type {
   SettingsScope,
   SseSettingsUpdatedPayload,
 } from "@shared/api-contracts"
-import type { StudioSettings, StudioSettingsPatch, ThemeId } from "@shared/domain-types"
+import type { StudioSettings, StudioSettingsPatch, ThemeId, UiScale } from "@shared/domain-types"
 import {
   DEFAULT_LIGHT_THEME_ID,
   DEFAULT_STUDIO_SETTINGS,
   DEFAULT_THEME_ID,
+  DEFAULT_UI_SCALE,
   LEGACY_THEME_STORAGE_KEY,
   mergeStudioSettings,
+  normalizeUiScale,
   parseSettingsPatch,
   resolveLegacyThemeId,
   SETTINGS_CACHE_STORAGE_KEY,
+  stepUiScale,
 } from "@shared/settings-schema"
 import type { LoreloomTransport } from "@/lib/api"
 import { useLoreloomApi, useSseReconnect } from "@/lib/api-context"
@@ -142,6 +145,10 @@ export interface SettingsController {
   refreshSettings: () => Promise<void>
   setTheme: (themeId: ThemeId) => Promise<void>
   toggleThemeMode: () => Promise<void>
+  setUiScale: (scale: UiScale) => Promise<void>
+  zoomIn: () => Promise<void>
+  zoomOut: () => Promise<void>
+  resetZoom: () => Promise<void>
   clearError: () => void
   handleSettingsUpdated: (payload: SseSettingsUpdatedPayload) => void
 }
@@ -463,6 +470,40 @@ export function useSettings(options: UseSettingsOptions = {}): SettingsControlle
     await updateSettings({ theme: nextTheme })
   }, [updateSettings])
 
+  const setUiScale = useCallback(
+    async (scale: UiScale): Promise<void> => {
+      const normalized = normalizeUiScale(scale)
+      if (normalized === settingsRef.current.editor.uiScale) {
+        return
+      }
+      await updateSettings({ editor: { uiScale: normalized } })
+    },
+    [updateSettings]
+  )
+
+  const zoomIn = useCallback(async (): Promise<void> => {
+    const next = stepUiScale(settingsRef.current.editor.uiScale, 1)
+    if (next === settingsRef.current.editor.uiScale) {
+      return
+    }
+    await updateSettings({ editor: { uiScale: next } })
+  }, [updateSettings])
+
+  const zoomOut = useCallback(async (): Promise<void> => {
+    const next = stepUiScale(settingsRef.current.editor.uiScale, -1)
+    if (next === settingsRef.current.editor.uiScale) {
+      return
+    }
+    await updateSettings({ editor: { uiScale: next } })
+  }, [updateSettings])
+
+  const resetZoom = useCallback(async (): Promise<void> => {
+    if (settingsRef.current.editor.uiScale === DEFAULT_UI_SCALE) {
+      return
+    }
+    await updateSettings({ editor: { uiScale: DEFAULT_UI_SCALE } })
+  }, [updateSettings])
+
   const clearError = useCallback((): void => {
     setError(null)
   }, [])
@@ -495,6 +536,10 @@ export function useSettings(options: UseSettingsOptions = {}): SettingsControlle
     refreshSettings,
     setTheme,
     toggleThemeMode,
+    setUiScale,
+    zoomIn,
+    zoomOut,
+    resetZoom,
     clearError,
     handleSettingsUpdated,
   }

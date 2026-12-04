@@ -23,6 +23,9 @@ export interface UseStudioShortcutsOptions {
   onToggleExplorer: () => void
   onToggleChat: () => void
   onToggleHistory: () => void
+  onZoomIn?: () => void
+  onZoomOut?: () => void
+  onResetZoom?: () => void
 }
 
 /** Returns true when `target` is a text input, textarea, select, or contenteditable surface. */
@@ -47,6 +50,18 @@ function isZenModeChord(event: KeyboardEvent): boolean {
   }
   // US keyboards emit `|` when Shift+\ is pressed, while synthetic tests may emit `\` or code `Backslash`.
   return event.code === "Backslash" || event.key === "\\" || event.key === "|"
+}
+
+function isZoomInChord(event: KeyboardEvent): boolean {
+  return event.key === "+" || event.key === "=" || event.code === "Equal" || event.code === "NumpadAdd"
+}
+
+function isZoomOutChord(event: KeyboardEvent): boolean {
+  return event.key === "-" || event.key === "_" || event.code === "Minus" || event.code === "NumpadSubtract"
+}
+
+function isResetZoomChord(event: KeyboardEvent): boolean {
+  return !event.shiftKey && (event.key === "0" || event.code === "Digit0" || event.code === "Numpad0")
 }
 
 function isDomDialogOpen(): boolean {
@@ -82,6 +97,24 @@ export function useStudioShortcuts(options: UseStudioShortcutsOptions): void {
 
       const opts = optionsRef.current
       const key = event.key.toLowerCase()
+
+      // Zoom chords work globally (including inside editors and dialogs) so browser/Electron zoom stays in sync.
+      if (isZoomInChord(event) && opts.onZoomIn) {
+        event.preventDefault()
+        opts.onZoomIn()
+        return
+      }
+      if (isZoomOutChord(event) && opts.onZoomOut) {
+        event.preventDefault()
+        opts.onZoomOut()
+        return
+      }
+      if (isResetZoomChord(event) && opts.onResetZoom) {
+        event.preventDefault()
+        opts.onResetZoom()
+        return
+      }
+
       const hasOpenDialog = opts.isAnyModalOpen || isDomDialogOpen()
       const hasOtherModalBesidesPalette = hasOpenDialog && !opts.paletteOpen
       const hasOtherModalBesidesSettings = hasOpenDialog && !opts.settingsOpen

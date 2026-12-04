@@ -176,14 +176,14 @@ function HistoryDrawerBody({
         <div className="min-w-0">
           <div className="flex items-center gap-2">
             <History className="size-4 shrink-0 text-accent-warm" />
-            <BaseDialog.Title className="text-sm font-semibold tracking-tight text-foreground">
+            <BaseDialog.Title className="text-base font-semibold tracking-tight text-foreground">
               Article History
             </BaseDialog.Title>
-            <Badge variant="muted" className="font-mono text-[10px]">
+            <Badge variant="muted" className="font-mono text-xs">
               .loreloom/history.git
             </Badge>
           </div>
-          <BaseDialog.Description className="mt-0.5 truncate font-mono text-[11px] text-foreground-subtle/70">
+          <BaseDialog.Description className="mt-0.5 truncate font-mono text-xs text-foreground-subtle/70">
             {activeFilePath ?? "Open a file to view history."}
           </BaseDialog.Description>
         </div>
@@ -198,10 +198,10 @@ function HistoryDrawerBody({
       </div>
 
       {!activeFilePath ? (
-        <div className="flex flex-1 flex-col items-center justify-center gap-2 px-6 text-center text-xs text-foreground-subtle/65">
+        <div className="flex flex-1 flex-col items-center justify-center gap-2 px-6 text-center text-sm text-foreground-subtle/65">
           <History className="size-6 opacity-40" />
           <p className="font-medium text-foreground-muted">No file open</p>
-          <p className="max-w-sm text-[11px]">Open a file to save checkpoints and compare versions.</p>
+          <p className="max-w-sm text-xs">Open a file to save checkpoints and compare versions.</p>
         </div>
       ) : (
         <>
@@ -219,7 +219,7 @@ function HistoryDrawerBody({
                 onChange={event => setCheckpointMessage(event.target.value)}
                 placeholder="Checkpoint note (optional)..."
                 disabled={isCreatingCheckpoint}
-                className="h-8 min-w-0 flex-1 rounded-md border border-border bg-background px-2.5 text-xs text-foreground placeholder:text-foreground-subtle/50 focus:border-accent-warm focus:outline-none"
+                className="h-8 min-w-0 flex-1 rounded-md border border-border bg-background px-2.5 text-sm text-foreground placeholder:text-foreground-subtle/50 focus:border-accent-warm focus:outline-none"
               />
               <Button
                 type="submit"
@@ -233,10 +233,10 @@ function HistoryDrawerBody({
               </Button>
             </div>
 
-            {isDraftDirty ? <p className="text-[11px] text-accent-warm">Unsaved changes will be saved first.</p> : null}
+            {isDraftDirty ? <p className="text-xs text-accent-warm">Unsaved changes will be saved first.</p> : null}
 
             {error ? (
-              <div className="flex items-center justify-between gap-2 rounded-md border border-destructive/40 bg-destructive/10 px-2.5 py-1.5 text-xs text-destructive">
+              <div className="flex items-center justify-between gap-2 rounded-md border border-destructive/40 bg-destructive/10 px-2.5 py-1.5 text-sm text-destructive">
                 <span className="flex items-center gap-1.5">
                   <AlertTriangle className="size-3.5 shrink-0" />
                   <span>{error}</span>
@@ -253,7 +253,7 @@ function HistoryDrawerBody({
             ) : null}
 
             {statusMessage ? (
-              <div className="flex items-center justify-between gap-2 rounded-md border border-status-ok/35 bg-status-ok/10 px-2.5 py-1.5 text-xs text-status-ok">
+              <div className="flex items-center justify-between gap-2 rounded-md border border-status-ok/35 bg-status-ok/10 px-2.5 py-1.5 text-sm text-status-ok">
                 <span className="flex items-center gap-1.5">
                   <Check className="size-3.5 shrink-0" />
                   <span>{statusMessage}</span>
@@ -274,7 +274,7 @@ function HistoryDrawerBody({
             {/* Left: Chronological Versions */}
             <div className="flex min-h-0 flex-col bg-panel/35">
               <div className="flex h-8 shrink-0 items-center justify-between border-b border-border px-3">
-                <span className="text-[10px] font-semibold tracking-[0.08em] text-muted-foreground uppercase">
+                <span className="text-xs font-semibold tracking-[0.08em] text-muted-foreground uppercase">
                   Versions ({entries.length})
                 </span>
                 {isLoadingList ? <Loader2 className="size-3 animate-spin text-muted-foreground" /> : null}
@@ -282,10 +282,10 @@ function HistoryDrawerBody({
 
               <div className="min-h-0 flex-1 overflow-y-auto p-1.5">
                 {entries.length === 0 && !isLoadingList ? (
-                  <div className="flex flex-col items-center justify-center gap-1.5 px-3 py-10 text-center text-xs text-foreground-subtle/65">
+                  <div className="flex flex-col items-center justify-center gap-1.5 px-3 py-10 text-center text-sm text-foreground-subtle/65">
                     <GitCommitHorizontal className="size-5 opacity-45" />
                     <p className="font-medium text-foreground-muted">No checkpoints yet</p>
-                    <p className="text-[11px] leading-relaxed">Save a checkpoint above to record a version.</p>
+                    <p className="text-xs leading-relaxed">Save a checkpoint above to record a version.</p>
                   </div>
                 ) : (
                   <ul className="space-y-1">
@@ -307,15 +307,13 @@ function HistoryDrawerBody({
                             )}
                           >
                             <div className="flex items-center justify-between gap-2">
-                              <span className="font-mono text-[10px] font-semibold text-accent-warm">
-                                {entry.shortSha}
-                              </span>
+                              <span className="font-mono text-xs font-semibold text-accent-warm">{entry.shortSha}</span>
                               <span
                                 title={formatFullTimestamp(entry.timestamp)}
-                                className="flex items-center gap-1 font-mono text-[10px] text-muted-foreground"
+                                className="flex items-center gap-1 font-mono text-xs text-muted-foreground"
                               >
                                 {index === 0 ? (
-                                  <span className="rounded bg-muted px-1 py-0.2 text-[9px] text-foreground/80">
+                                  <span className="rounded bg-muted px-1 py-0.2 text-xs text-foreground/80">
                                     Latest
                                   </span>
                                 ) : null}
@@ -323,7 +321,7 @@ function HistoryDrawerBody({
                                 <span>{formatRelativeTime(entry.timestamp)}</span>
                               </span>
                             </div>
-                            <p className="line-clamp-2 text-xs leading-snug text-foreground">
+                            <p className="line-clamp-2 text-sm leading-snug text-foreground">
                               {entry.message || "Checkpoint"}
                             </p>
                           </button>
@@ -348,7 +346,7 @@ function HistoryDrawerBody({
                     aria-pressed={against === "parent"}
                     onClick={() => onChangeAgainst("parent")}
                     className={cn(
-                      "rounded px-2 py-1 text-[11px] font-medium transition-colors",
+                      "rounded px-2 py-1 text-xs font-medium transition-colors",
                       against === "parent"
                         ? "bg-surface-hover text-foreground shadow-xs"
                         : "text-muted-foreground hover:text-foreground"
@@ -361,7 +359,7 @@ function HistoryDrawerBody({
                     aria-pressed={against === "current"}
                     onClick={() => onChangeAgainst("current")}
                     className={cn(
-                      "rounded px-2 py-1 text-[11px] font-medium transition-colors",
+                      "rounded px-2 py-1 text-xs font-medium transition-colors",
                       against === "current"
                         ? "bg-surface-hover text-foreground shadow-xs"
                         : "text-muted-foreground hover:text-foreground"
@@ -374,7 +372,7 @@ function HistoryDrawerBody({
                 {selectedEntry ? (
                   <div className="flex items-center gap-2">
                     {diff && (diffStats.additions > 0 || diffStats.deletions > 0) ? (
-                      <span className="flex items-center gap-1.5 font-mono text-[10px]">
+                      <span className="flex items-center gap-1.5 font-mono text-xs">
                         <span className="text-status-ok">+{diffStats.additions}</span>
                         <span className="text-status-error">-{diffStats.deletions}</span>
                       </span>
@@ -385,7 +383,7 @@ function HistoryDrawerBody({
                       size="sm"
                       disabled={isRestoring}
                       onClick={() => setConfirmRestoreSha(selectedEntry.sha)}
-                      className="h-7 gap-1.5 text-[11px]"
+                      className="h-7 gap-1.5 text-xs"
                     >
                       <RotateCcw className="size-3" />
                       <span>Restore this version</span>
@@ -395,13 +393,13 @@ function HistoryDrawerBody({
               </div>
 
               {confirmRestoreSha && selectedEntry && confirmRestoreSha === selectedEntry.sha ? (
-                <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-accent-warm/40 bg-accent-warm-soft px-3 py-2 text-xs">
+                <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-accent-warm/40 bg-accent-warm-soft px-3 py-2 text-sm">
                   <div className="min-w-0">
                     <p className="font-medium text-foreground">
                       Restore <code className="font-mono">{activeFilePath}</code> to{" "}
                       <code className="font-mono text-accent-warm">{selectedEntry.shortSha}</code>?
                     </p>
-                    <p className="text-[11px] text-foreground-subtle/75">
+                    <p className="text-xs text-foreground-subtle/75">
                       Creates a new restore commit so history is kept.
                       {isDraftDirty ? " Unsaved edits will be replaced." : ""}
                     </p>
@@ -412,7 +410,7 @@ function HistoryDrawerBody({
                       size="sm"
                       disabled={isRestoring}
                       onClick={() => setConfirmRestoreSha(null)}
-                      className="h-7 text-[11px]"
+                      className="h-7 text-xs"
                     >
                       Cancel
                     </Button>
@@ -423,7 +421,7 @@ function HistoryDrawerBody({
                       onClick={() => {
                         void handleConfirmRestore()
                       }}
-                      className="h-7 gap-1.5 text-[11px]"
+                      className="h-7 gap-1.5 text-xs"
                     >
                       {isRestoring ? <Loader2 className="size-3 animate-spin" /> : <RotateCcw className="size-3" />}
                       <span>Confirm restore</span>
@@ -434,33 +432,33 @@ function HistoryDrawerBody({
 
               <div className="min-h-0 flex-1 overflow-auto">
                 {!selectedEntry ? (
-                  <div className="flex h-full items-center justify-center p-6 text-xs text-foreground-subtle/65">
+                  <div className="flex h-full items-center justify-center p-6 text-sm text-foreground-subtle/65">
                     Select a version to view changes.
                   </div>
                 ) : isLoadingDiff ? (
-                  <div className="flex h-full items-center justify-center gap-2 p-6 text-xs text-foreground-subtle/65">
+                  <div className="flex h-full items-center justify-center gap-2 p-6 text-sm text-foreground-subtle/65">
                     <Loader2 className="size-4 animate-spin" />
                     <span>Loading diff...</span>
                   </div>
                 ) : diffLines.length === 0 ? (
-                  <div className="flex h-full flex-col items-center justify-center gap-1.5 p-6 text-center text-xs text-foreground-subtle/65">
+                  <div className="flex h-full flex-col items-center justify-center gap-1.5 p-6 text-center text-sm text-foreground-subtle/65">
                     <Check className="size-5 text-status-ok" />
                     <p className="font-medium text-foreground-muted">No changes</p>
-                    <p className="text-[11px]">
+                    <p className="text-xs">
                       {against === "current"
                         ? `Matches current file (${selectedEntry.shortSha}).`
                         : "Matches previous version."}
                     </p>
                   </div>
                 ) : (
-                  <div className="font-mono text-[11.5px] leading-5">
+                  <div className="loreloom-content-mono leading-5">
                     {diffLines.map((line, index) => (
                       <div
                         key={`${index}-${line.kind}`}
                         className={cn(
                           "flex whitespace-pre-wrap break-words px-3 py-0.5",
                           line.kind === "hunk" &&
-                            "border-y border-border bg-panel/70 py-1 text-[11px] text-muted-foreground",
+                            "border-y border-border bg-panel/70 py-1 text-xs text-muted-foreground",
                           line.kind === "add" && "loreloom-diff-add text-foreground",
                           line.kind === "remove" && "loreloom-diff-remove text-foreground",
                           line.kind === "context" && "text-muted-foreground"

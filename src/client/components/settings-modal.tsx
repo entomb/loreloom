@@ -66,7 +66,7 @@ const NAV_ITEMS: ReadonlyArray<{
   {
     id: "appearance",
     label: "Appearance",
-    subtitle: `${THEME_DEFINITIONS.length} themes, fonts, and width`,
+    subtitle: `${THEME_DEFINITIONS.length} themes, scale, and fonts`,
     icon: Palette,
   },
   {
@@ -185,8 +185,8 @@ function SettingsModalBody({
           <div className="mb-3 flex items-center gap-2 px-2 py-1">
             <img src="/logo.png" alt="" aria-hidden="true" className="size-5 shrink-0 rounded-full" />
             <div className="min-w-0">
-              <div className="text-xs font-semibold text-foreground">Studio Settings</div>
-              <div className="font-mono text-[10px] text-foreground-subtle/70">⌘, to toggle</div>
+              <div className="text-sm font-semibold text-foreground">Studio Settings</div>
+              <div className="font-mono text-xs text-foreground-subtle/70">⌘, to toggle</div>
             </div>
           </div>
 
@@ -201,7 +201,7 @@ function SettingsModalBody({
                   onClick={() => setSection(item.id)}
                   aria-current={isActive ? "page" : undefined}
                   className={cn(
-                    "relative flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-xs transition-colors outline-none focus-visible:ring-1 focus-visible:ring-ring",
+                    "relative flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-sm transition-colors outline-none focus-visible:ring-1 focus-visible:ring-ring",
                     isActive
                       ? "bg-surface font-medium text-foreground shadow-2xs"
                       : "text-muted-foreground hover:bg-surface-hover/70 hover:text-foreground"
@@ -216,7 +216,7 @@ function SettingsModalBody({
                   <Icon className={cn("size-3.5 shrink-0", isActive && "text-accent-warm")} />
                   <span className="min-w-0 flex-1 truncate">{item.label}</span>
                   {item.id === "skills" && settings.agent.enabledSkillIds.length > 0 ? (
-                    <span className="shrink-0 font-mono text-[10px] text-muted-foreground">
+                    <span className="shrink-0 font-mono text-xs text-muted-foreground">
                       {settings.agent.enabledSkillIds.length}
                     </span>
                   ) : null}
@@ -230,21 +230,21 @@ function SettingsModalBody({
         </div>
 
         <div className="space-y-1.5 border-t border-border/80 pt-3 px-1.5">
-          <div className="flex items-center justify-between gap-1 text-[10px] text-muted-foreground">
+          <div className="flex items-center justify-between gap-1 text-xs text-muted-foreground">
             <span className="font-mono uppercase tracking-[0.06em]">Storage</span>
             {hasWorkspaceOverrides ? (
-              <Badge variant="warm" className="px-1.5 py-0 font-mono text-[9px]">
+              <Badge variant="warm" className="px-1.5 py-0 font-mono text-xs">
                 Workspace override
               </Badge>
             ) : null}
           </div>
           {globalSettingsPath ? (
-            <p title={globalSettingsPath} className="truncate font-mono text-[10px] text-muted-foreground/85">
+            <p title={globalSettingsPath} className="truncate font-mono text-xs text-muted-foreground/85">
               {globalSettingsPath}
             </p>
           ) : null}
           {workspaceSettingsPath && hasWorkspaceOverrides ? (
-            <p title={workspaceSettingsPath} className="truncate font-mono text-[10px] text-accent-warm/90">
+            <p title={workspaceSettingsPath} className="truncate font-mono text-xs text-accent-warm/90">
               {workspaceSettingsPath}
             </p>
           ) : null}
@@ -255,17 +255,17 @@ function SettingsModalBody({
       <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-surface">
         <header className="flex shrink-0 items-center justify-between gap-3 border-b border-border px-5 py-3.5">
           <div className="min-w-0">
-            <h2 className="text-sm font-semibold text-foreground">{activeNavMeta?.label}</h2>
-            <p className="text-[11px] text-foreground-subtle/75">{activeNavMeta?.subtitle}</p>
+            <h2 className="text-base font-semibold text-foreground">{activeNavMeta?.label}</h2>
+            <p className="text-xs text-foreground-subtle/75">{activeNavMeta?.subtitle}</p>
           </div>
           <div className="flex shrink-0 items-center gap-2">
             {isSaving ? (
-              <span className="inline-flex items-center gap-1 font-mono text-[10px] text-muted-foreground">
+              <span className="inline-flex items-center gap-1 font-mono text-xs text-muted-foreground">
                 <Loader2 className="size-3 animate-spin" />
                 <span>Saving...</span>
               </span>
             ) : (
-              <span className="inline-flex items-center gap-1 font-mono text-[10px] text-status-ok">
+              <span className="inline-flex items-center gap-1 font-mono text-xs text-status-ok">
                 <Check className="size-3" />
                 <span>Synced</span>
               </span>
@@ -279,7 +279,7 @@ function SettingsModalBody({
         {error ? (
           <div
             role="alert"
-            className="flex shrink-0 items-center justify-between gap-2 border-b border-status-error/30 bg-status-error/10 px-5 py-2 text-xs text-status-error"
+            className="flex shrink-0 items-center justify-between gap-2 border-b border-status-error/30 bg-status-error/10 px-5 py-2 text-sm text-status-error"
           >
             <div className="flex min-w-0 items-center gap-2">
               <AlertCircle className="size-3.5 shrink-0" />
@@ -354,7 +354,7 @@ function SettingsModalBody({
           <div className="flex items-center gap-2">
             {confirmReset ? (
               <>
-                <span className="text-[11px] text-status-warn">Reset all settings to defaults?</span>
+                <span className="text-xs text-status-warn">Reset all settings to defaults?</span>
                 <Button variant="destructive" size="xs" disabled={isSaving} onClick={() => void handleResetConfirmed()}>
                   Confirm Reset
                 </Button>
