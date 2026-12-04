@@ -4,7 +4,8 @@ import { fileURLToPath } from "node:url"
 import { app, BrowserWindow, dialog, ipcMain, session, shell } from "electron"
 import { DESKTOP_IPC_CHANNELS } from "../shared/desktop-types.js"
 import { BackendManager } from "./backend-manager.js"
-import { DesktopShellController, extractMarkdownFileArg, FileDesktopStateStore } from "./desktop-shell-controller.js"
+import { CliPathInstaller } from "./cli-path-installer.js"
+import { DesktopShellController, extractCliLaunchArg, FileDesktopStateStore } from "./desktop-shell-controller.js"
 
 const DESKTOP_STATE_FILENAME = "desktop-state.json"
 const WINDOW_BACKGROUND_COLOR = "#141210"
@@ -38,9 +39,14 @@ if (!singleInstanceLock) {
   let cleanupCompleted = false
 
   const stateStore = new FileDesktopStateStore(path.join(app.getPath("userData"), DESKTOP_STATE_FILENAME))
+  const cliPathInstaller = new CliPathInstaller({
+    isPackaged: app.isPackaged,
+    resourcesPath: process.resourcesPath,
+  })
   const controller = new DesktopShellController({
     backendManager,
     stateStore,
+    cliPathInstaller,
     windowHost: {
       loadURL: url => {
         if (mainWindow && !mainWindow.isDestroyed()) {
@@ -179,6 +185,12 @@ if (!singleInstanceLock) {
     ipcMain.handle(DESKTOP_IPC_CHANNELS.consumePendingOpenFile, event =>
       controller.handleConsumePendingOpenFile(event.senderFrame?.url)
     )
+    ipcMain.handle(DESKTOP_IPC_CHANNELS.getCliPathStatus, event =>
+      controller.handleGetCliPathStatus(event.senderFrame?.url)
+    )
+    ipcMain.handle(DESKTOP_IPC_CHANNELS.installCliInPath, event =>
+      controller.handleInstallCliInPath(event.senderFrame?.url)
+    )
   }
 
   // Register macOS Finder "Open With" handler before `whenReady` so cold-start file opens are captured.
@@ -194,12 +206,16 @@ if (!singleInstanceLock) {
       }
       mainWindow.focus()
     }
-    const fileArg = extractMarkdownFileArg(commandLine, {
+    const launchArg = extractCliLaunchArg(commandLine, {
       isPackaged: app.isPackaged,
       workingDirectory,
     })
-    if (fileArg) {
-      void controller.queueOpenFileFromPath(fileArg, workingDirectory)
+    if (launchArg) {
+      void controller
+        .queueOpenFileFromPath(launchArg.rawPath, workingDirectory, { wslDistro: launchArg.wslDistro })
+        .catch(error => {
+          console.warn("Failed to open CLI path in second-instance:", error)
+        })
     }
   })
 
@@ -241,9 +257,11 @@ if (!singleInstanceLock) {
   process.on("SIGINT", handleProcessSignal)
   process.on("SIGTERM", handleProcessSignal)
 
-  const startupFileArg = extractMarkdownFileArg(process.argv, { isPackaged: app.isPackaged })
-  if (startupFileArg) {
-    void controller.queueOpenFileFromPath(startupFileArg)
+  const startupLaunchArg = extractCliLaunchArg(process.argv, { isPackaged: app.isPackaged })
+  if (startupLaunchArg) {
+    void controller.queueOpenFileFromPath(startupLaunchArg.rawPath, undefined, {
+      wslDistro: startupLaunchArg.wslDistro,
+    })
   }
 
   void app

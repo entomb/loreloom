@@ -30,6 +30,9 @@ files:
   - "!**/node_modules/.bin"
 win:
   icon: src/electron/assets/icon.png
+  extraFiles:
+    - from: src/electron/assets/cli/win
+      to: bin
   target:
     - target: nsis
       arch:
@@ -39,6 +42,7 @@ win:
         - x64
 nsis:
   artifactName: Loreloom-v${version}-win-${arch}-setup.${ext}
+  include: src/electron/assets/nsis/installer.nsh
   differentialPackage: false
   oneClick: false
   allowToChangeInstallationDirectory: true
@@ -50,6 +54,9 @@ portable:
 mac:
   icon: src/electron/assets/icon.png
   category: public.app-category.productivity
+  extraResources:
+    - from: src/electron/assets/cli/mac
+      to: bin
   target:
     - target: dmg
       arch:

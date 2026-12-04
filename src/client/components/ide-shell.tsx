@@ -564,12 +564,18 @@ export function IdeShell() {
     async (target: DesktopOpenFileTarget): Promise<void> => {
       const resolved = resolveBestWorkspaceForOpenFile(target, workspace?.path ?? null, recents)
       try {
+        if (resolved.filePath === null) {
+          if (resolved.needsWorkspaceSwitch) {
+            await openWorkspace(resolved.workspacePath)
+          }
+          return
+        }
         await (resolved.needsWorkspaceSwitch
           ? openWorkspace(resolved.workspacePath, { initialFilePath: resolved.filePath })
           : selectFile(resolved.filePath))
         setActiveTab("draft")
       } catch (openError) {
-        showToast(openError instanceof Error ? openError.message : "Could not open Markdown file")
+        showToast(openError instanceof Error ? openError.message : "Could not open path in Loreloom")
       }
     },
     [openWorkspace, recents, selectFile, setActiveTab, showToast, workspace?.path]

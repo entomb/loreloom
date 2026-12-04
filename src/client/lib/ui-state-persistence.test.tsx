@@ -347,5 +347,37 @@ describe("Server-persisted UI state hydration across Electron port restarts (H7)
       filePath: "note.md",
       needsWorkspaceSwitch: true,
     })
+
+    // Folder CLI targets (`relativeFilePath: null`) switch directly to the folder workspace.
+    expect(
+      resolveBestWorkspaceForOpenFile(
+        {
+          absoluteFilePath: "/home/jt/writing/blog",
+          workspacePath: "/home/jt/writing/blog",
+          relativeFilePath: null,
+        },
+        "/home/jt/other",
+        recents
+      )
+    ).toEqual({
+      workspacePath: "/home/jt/writing/blog",
+      filePath: null,
+      needsWorkspaceSwitch: true,
+    })
+    expect(
+      resolveBestWorkspaceForOpenFile(
+        {
+          absoluteFilePath: "/home/jt/writing/blog",
+          workspacePath: "/home/jt/writing/blog",
+          relativeFilePath: null,
+        },
+        "/home/jt/writing/blog",
+        recents
+      )
+    ).toEqual({
+      workspacePath: "/home/jt/writing/blog",
+      filePath: null,
+      needsWorkspaceSwitch: false,
+    })
   })
 })

@@ -23,14 +23,26 @@ export interface WslDistroListResult {
   error: string | null
 }
 
-/** Resolved Markdown file target passed from the OS shell ("Open With" or CLI argument). */
+/** Resolved Markdown file or workspace folder target passed from the OS shell ("Open With" or CLI argument). */
 export interface DesktopOpenFileTarget {
-  /** Absolute file path in the active backend's filesystem (POSIX path when WSL backend is active). */
+  /** Absolute file or folder path in the active backend's filesystem (POSIX path when WSL backend is active). */
   absoluteFilePath: string
-  /** Suggested workspace folder (nearest ancestor containing `.loreloom/workspace.json`, or parent folder). */
+  /** Suggested workspace folder (nearest ancestor containing `.loreloom/workspace.json`, parent folder, or target folder). */
   workspacePath: string
-  /** Workspace-relative POSIX path to the Markdown file inside `workspacePath`. */
-  relativeFilePath: string
+  /** Workspace-relative POSIX path to the Markdown file inside `workspacePath`, or `null` when opening a folder. */
+  relativeFilePath: string | null
+}
+
+/** Status of the optional in-app `loreloom` shell command installation (macOS `.dmg` and Linux `.AppImage`). */
+export interface CliPathStatus {
+  /** True only on packaged desktop builds without an OS installer PATH hook (macOS, Linux AppImage). */
+  supported: boolean
+  /** True when a `loreloom` executable is resolvable on `PATH` or installed at the managed symlink path. */
+  installed: boolean
+  /** Existing or target symlink path (for example `/usr/local/bin/loreloom` or `~/.local/bin/loreloom`). */
+  commandPath: string | null
+  /** True when installed into a user bin directory (such as `~/.local/bin`) that is not yet in `PATH`. */
+  needsPathExport: boolean
 }
 
 /** Canonical IPC channel names shared between Electron main and preload. */
@@ -43,6 +55,8 @@ export const DESKTOP_IPC_CHANNELS = {
   setZoomFactor: "loreloom:set-zoom-factor",
   consumePendingOpenFile: "loreloom:consume-pending-open-file",
   openFile: "loreloom:open-file",
+  getCliPathStatus: "loreloom:get-cli-path-status",
+  installCliInPath: "loreloom:install-cli-in-path",
 } as const
 
 export type DesktopIpcChannelMap = typeof DESKTOP_IPC_CHANNELS
@@ -59,4 +73,6 @@ export interface DesktopBridge {
   consumePendingOpenFile: () => Promise<DesktopOpenFileTarget | null>
   onOpenFile: (listener: (target: DesktopOpenFileTarget) => void) => () => void
   onBackendStateChanged: (listener: (state: BackendState) => void) => () => void
+  getCliPathStatus?: () => Promise<CliPathStatus>
+  installCliInPath?: () => Promise<CliPathStatus>
 }

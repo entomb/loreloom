@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process"
 import fsp from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
@@ -5,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import type {
   BackendState,
   BackendTarget,
+  CliPathStatus,
   DesktopOpenFileTarget,
   WslDistroListResult,
 } from "../shared/desktop-types.js"
@@ -12,6 +14,7 @@ import type { BackendLifecycleEvent } from "./backend-manager.js"
 import type { DesktopBackendSupervisor, DesktopStateStore, DesktopWindowHost } from "./desktop-shell-controller.js"
 import {
   DesktopShellController,
+  extractCliLaunchArg,
   extractMarkdownFileArg,
   FileDesktopStateStore,
   resolveOpenFileTarget,
@@ -458,4 +461,148 @@ describe("DesktopShellController & FileDesktopStateStore", () => {
 
     await controller.close()
   })
+
+  it("opens folder CLI targets, auto-switches to matching WSL distros on UNC/--wsl args, and guards CLI PATH IPC", async () => {
+    const tmpDir = await fsp.mkdtemp(path.join(os.tmpdir(), "loreloom-cli-folder-"))
+    tempDirs.push(tmpDir)
+
+    const docsDir = path.join(tmpDir, "docs")
+    await fsp.mkdir(docsDir, { recursive: true })
+    const txtFile = path.join(docsDir, "notes.txt")
+    await fsp.writeFile(txtFile, "plain text", "utf8")
+
+    // CLI arg extraction handles folders (relative + absolute), `--wsl` flags, and UNC distro detection.
+    expect(extractCliLaunchArg(["Loreloom", "./docs"], { isPackaged: true, workingDirectory: tmpDir })).toEqual({
+      rawPath: docsDir,
+      wslDistro: null,
+    })
+    expect(extractCliLaunchArg(["Loreloom", "--wsl", "Ubuntu-24.04", "/home/jt/docs"], { isPackaged: true })).toEqual({
+      rawPath: "/home/jt/docs",
+      wslDistro: "Ubuntu-24.04",
+    })
+    expect(
+      extractCliLaunchArg(["Loreloom", String.raw`\\wsl.localhost\Ubuntu-24.04\home\jt\docs`], { isPackaged: true })
+    ).toEqual({
+      rawPath: String.raw`\\wsl.localhost\Ubuntu-24.04\home\jt\docs`,
+      wslDistro: "Ubuntu-24.04",
+    })
+
+    // Local folder opens with `relativeFilePath: null`; non-Markdown files are rejected.
+    expect(await resolveOpenFileTarget(docsDir, { kind: "local" })).toEqual({
+      absoluteFilePath: docsDir,
+      workspacePath: docsDir,
+      relativeFilePath: null,
+    })
+    expect(await resolveOpenFileTarget(txtFile, { kind: "local" })).toBeNull()
+
+    // WSL folder opens with `relativeFilePath: null`; non-Markdown WSL files are rejected.
+    expect(
+      await resolveOpenFileTarget(String.raw`\\wsl.localhost\Ubuntu-24.04\home\jt\docs`, {
+        kind: "wsl",
+        distro: "Ubuntu-24.04",
+      })
+    ).toEqual({
+      absoluteFilePath: "/home/jt/docs",
+      workspacePath: "/home/jt/docs",
+      relativeFilePath: null,
+    })
+    expect(
+      await resolveOpenFileTarget(String.raw`\\wsl.localhost\Ubuntu-24.04\home\jt\notes.txt`, {
+        kind: "wsl",
+        distro: "Ubuntu-24.04",
+      })
+    ).toBeNull()
+
+    // Live CLI WSL path while Local mode is active switches backend to that WSL distro and queues pending folder target.
+    const backend = createFakeBackendSupervisor()
+    const savedTargets: BackendTarget[] = []
+    const stateStore: DesktopStateStore = {
+      readTarget: async () => ({ kind: "local" }),
+      saveTarget: async target => {
+        savedTargets.push(target)
+      },
+    }
+    const windowHost = createFakeWindowHost()
+    const getStatusSpy = vi.fn<() => Promise<CliPathStatus>>(async () => ({
+      supported: true,
+      installed: false,
+      commandPath: "/usr/local/bin/loreloom",
+      needsPathExport: false,
+    }))
+    const installSpy = vi.fn<() => Promise<CliPathStatus>>(async () => ({
+      supported: true,
+      installed: true,
+      commandPath: "/usr/local/bin/loreloom",
+      needsPathExport: false,
+    }))
+    const controller = new DesktopShellController({
+      backendManager: backend.supervisor,
+      stateStore,
+      windowHost: windowHost.host,
+      cliPathInstaller: { getStatus: getStatusSpy, install: installSpy },
+      scheduleNavigation: fn => fn(),
+    })
+
+    await controller.start()
+    const localOrigin = "http://127.0.0.1:41001/"
+    expect(controller.handleConsumePendingOpenFile(localOrigin)).toBeNull()
+
+    await expect(controller.handleGetCliPathStatus("https://evil.example/")).rejects.toThrow(/Unauthorized/i)
+    await expect(controller.handleInstallCliInPath("https://evil.example/")).rejects.toThrow(/Unauthorized/i)
+    expect(await controller.handleGetCliPathStatus(localOrigin)).toMatchObject({ supported: true, installed: false })
+    expect(await controller.handleInstallCliInPath(localOrigin)).toMatchObject({ supported: true, installed: true })
+
+    await controller.queueOpenFileFromPath(String.raw`\\wsl.localhost\Ubuntu-24.04\home\jt\docs`)
+    expect(savedTargets).toContainEqual({ kind: "wsl", distro: "Ubuntu-24.04" })
+    expect(windowHost.loadedUrls).toContain("http://127.0.0.1:42002")
+    expect(controller.handleConsumePendingOpenFile("http://127.0.0.1:42002/")).toEqual({
+      absoluteFilePath: "/home/jt/docs",
+      workspacePath: "/home/jt/docs",
+      relativeFilePath: null,
+    })
+
+    await controller.close()
+  })
+
+  it.skipIf(process.platform === "win32")(
+    "translates relative WSL folder paths in the Windows/WSL bin/loreloom POSIX shim",
+    async () => {
+      const tmpDir = await fsp.mkdtemp(path.join(os.tmpdir(), "loreloom-wsl-shim-"))
+      tempDirs.push(tmpDir)
+
+      const binDir = path.join(tmpDir, "bin")
+      const workDir = path.join(tmpDir, "work")
+      const docsDir = path.join(workDir, "docs")
+      const logFile = path.join(tmpDir, "args.log")
+      await fsp.mkdir(binDir, { recursive: true })
+      await fsp.mkdir(docsDir, { recursive: true })
+
+      const shimSrc = path.resolve(process.cwd(), "src/electron/assets/cli/win/loreloom")
+      const shimCopy = path.join(binDir, "loreloom")
+      await fsp.copyFile(shimSrc, shimCopy)
+      await fsp.chmod(shimCopy, 0o755)
+
+      const fakeExe = path.join(tmpDir, "Loreloom.exe")
+      await fsp.writeFile(fakeExe, `#!/bin/sh\nprintf '%s\\n' "$@" > "${logFile}"\n`, { mode: 0o755 })
+
+      const run = spawnSync(shimCopy, ["./docs"], {
+        cwd: workDir,
+        encoding: "utf8",
+        env: {
+          PATH: "/usr/bin:/bin",
+          WSL_DISTRO_NAME: "Ubuntu-24.04",
+        },
+      })
+      expect(run.status).toBe(0)
+
+      await vi.waitFor(async () => {
+        const content = await fsp.readFile(logFile, "utf8")
+        expect(content.trim().split("\n")).toEqual([
+          "--wsl",
+          "Ubuntu-24.04",
+          `\\\\wsl.localhost\\Ubuntu-24.04${docsDir.replaceAll("/", "\\")}`,
+        ])
+      })
+    }
+  )
 })

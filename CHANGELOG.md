@@ -6,6 +6,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- CLI folder and Markdown launching (`loreloom <file.md>` / `loreloom <folder>`) with automatic WSL backend switching on `--wsl <distro>` or `\\wsl.localhost\...` paths.
+- Windows NSIS installer `PATH` registration for `bin/loreloom.cmd` and the POSIX `bin/loreloom` WSL shim (portable `.exe` leaves `PATH` untouched), plus an optional **Shell command** PATH installer in Settings → About for packaged macOS (`.dmg`) and Linux `.AppImage` builds.
+
+### Fixed
+
+- Launched WSL backends via `wsl.exe --exec` with a quote-free base64 bootstrap wrapper so `wsl.exe` no longer routes through the distro's default shell and mangles Node.js version checks.
+
 ## [0.4.6] - 2026-12-04
 
 ### Added

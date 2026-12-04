@@ -1,6 +1,9 @@
-import { Bug, Code2, Download, ExternalLink, Scale, Tag } from "lucide-react"
+import { useEffect, useState } from "react"
+import { Bug, Check, Code2, Download, ExternalLink, Scale, Tag, Terminal } from "lucide-react"
+import type { CliPathStatus } from "@shared/desktop-types"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import { getDesktopBridge } from "@/lib/desktop-bridge"
 
 const ABOUT_LINKS = [
   {
@@ -47,6 +50,48 @@ export function AboutSettingsSection({
   runtimeHostLabel,
   onOpenUpdates,
 }: AboutSettingsSectionProps) {
+  const [cliStatus, setCliStatus] = useState<CliPathStatus | null>(null)
+  const [isInstallingCli, setIsInstallingCli] = useState(false)
+  const [cliError, setCliError] = useState<string | null>(null)
+
+  useEffect(() => {
+    const bridge = getDesktopBridge()
+    if (!bridge || typeof bridge.getCliPathStatus !== "function") {
+      return
+    }
+    let cancelled = false
+    void bridge
+      .getCliPathStatus()
+      .then(status => {
+        if (!cancelled) {
+          setCliStatus(status)
+        }
+      })
+      .catch(() => {
+        // Ignore unavailable CLI status on unsupported builds.
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  const handleInstallCli = async (): Promise<void> => {
+    const bridge = getDesktopBridge()
+    if (!bridge || typeof bridge.installCliInPath !== "function") {
+      return
+    }
+    setIsInstallingCli(true)
+    setCliError(null)
+    try {
+      const next = await bridge.installCliInPath()
+      setCliStatus(next)
+    } catch (error) {
+      setCliError(error instanceof Error ? error.message : "Could not install loreloom command in PATH.")
+    } finally {
+      setIsInstallingCli(false)
+    }
+  }
+
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-start justify-between gap-4 rounded-lg border border-border bg-panel/45 p-4">
@@ -102,6 +147,44 @@ export function AboutSettingsSection({
             <span className="text-muted-foreground">License</span>
             <span className="font-mono text-foreground">MIT</span>
           </div>
+          {cliStatus?.supported ? (
+            <div className="space-y-1.5 px-3.5 py-2.5">
+              <div className="flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <span className="text-muted-foreground">Shell command</span>
+                  {cliStatus.installed && cliStatus.commandPath ? (
+                    <span className="block truncate font-mono text-xs text-foreground-subtle/65">
+                      {cliStatus.commandPath}
+                    </span>
+                  ) : null}
+                </div>
+                {cliStatus.installed ? (
+                  <span className="inline-flex shrink-0 items-center gap-1 font-mono text-xs text-foreground-subtle/80">
+                    <Check className="size-3 text-status-ok" />
+                    <span>Installed</span>
+                  </span>
+                ) : (
+                  <Button
+                    variant="outline"
+                    size="xs"
+                    disabled={isInstallingCli}
+                    onClick={() => void handleInstallCli()}
+                    className="shrink-0 gap-1.5"
+                  >
+                    <Terminal className="size-3" />
+                    <span>{isInstallingCli ? "Installing..." : "Install 'loreloom' in PATH"}</span>
+                  </Button>
+                )}
+              </div>
+              {cliStatus.installed && cliStatus.needsPathExport && cliStatus.commandPath ? (
+                <p className="text-xs text-foreground-subtle/65">
+                  Add the folder containing <code className="font-mono">loreloom</code> to your shell{" "}
+                  <code className="font-mono">PATH</code> if the command is not found in new terminals.
+                </p>
+              ) : null}
+              {cliError ? <p className="text-xs text-status-error">{cliError}</p> : null}
+            </div>
+          ) : null}
         </div>
       </section>
 

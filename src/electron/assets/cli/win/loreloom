@@ -1,0 +1,35 @@
+#!/bin/sh
+set -eu
+
+SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+EXE="$SCRIPT_DIR/../Loreloom.exe"
+
+if [ -n "${WSL_DISTRO_NAME:-}" ]; then
+  if [ "$#" -gt 0 ]; then
+    TARGET="$1"
+    shift
+    case "$TARGET" in
+      -*)
+        ("$EXE" --wsl "$WSL_DISTRO_NAME" "$TARGET" "$@" </dev/null >/dev/null 2>&1 &)
+        ;;
+      *)
+        if command -v wslpath >/dev/null 2>&1; then
+          WIN_TARGET=$(wslpath -w "$TARGET" 2>/dev/null || printf '%s' "$TARGET")
+        else
+          if [ -d "$TARGET" ]; then
+            ABS_TARGET=$(CDPATH= cd -- "$TARGET" && pwd)
+          else
+            ABS_DIR=$(CDPATH= cd -- "$(dirname -- "$TARGET")" 2>/dev/null && pwd || pwd)
+            ABS_TARGET="$ABS_DIR/$(basename -- "$TARGET")"
+          fi
+          WIN_TARGET="\\\\wsl.localhost\\${WSL_DISTRO_NAME}$(printf '%s' "$ABS_TARGET" | tr '/' '\\')"
+        fi
+        ("$EXE" --wsl "$WSL_DISTRO_NAME" "$WIN_TARGET" "$@" </dev/null >/dev/null 2>&1 &)
+        ;;
+    esac
+  else
+    ("$EXE" --wsl "$WSL_DISTRO_NAME" </dev/null >/dev/null 2>&1 &)
+  fi
+else
+  ("$EXE" "$@" </dev/null >/dev/null 2>&1 &)
+fi

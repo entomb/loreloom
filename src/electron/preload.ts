@@ -3,6 +3,7 @@ import type { IpcRendererEvent } from "electron"
 import type {
   BackendState,
   BackendTarget,
+  CliPathStatus,
   DesktopBridge,
   DesktopIpcChannelMap,
   DesktopOpenFileTarget,
@@ -22,6 +23,8 @@ const CHANNELS: DesktopIpcChannelMap = {
   setZoomFactor: "loreloom:set-zoom-factor",
   consumePendingOpenFile: "loreloom:consume-pending-open-file",
   openFile: "loreloom:open-file",
+  getCliPathStatus: "loreloom:get-cli-path-status",
+  installCliInPath: "loreloom:install-cli-in-path",
 }
 
 const desktopBridge: DesktopBridge = {
@@ -34,6 +37,8 @@ const desktopBridge: DesktopBridge = {
   setZoomFactor: (factor: number) => ipcRenderer.invoke(CHANNELS.setZoomFactor, factor) as Promise<void>,
   consumePendingOpenFile: () =>
     ipcRenderer.invoke(CHANNELS.consumePendingOpenFile) as Promise<DesktopOpenFileTarget | null>,
+  getCliPathStatus: () => ipcRenderer.invoke(CHANNELS.getCliPathStatus) as Promise<CliPathStatus>,
+  installCliInPath: () => ipcRenderer.invoke(CHANNELS.installCliInPath) as Promise<CliPathStatus>,
   onOpenFile: (listener: (target: DesktopOpenFileTarget) => void) => {
     const wrapped = (_event: IpcRendererEvent, target: DesktopOpenFileTarget): void => {
       listener(target)

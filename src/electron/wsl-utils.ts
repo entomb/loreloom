@@ -71,6 +71,17 @@ export function parseWslDistroList(rawBufferOrString: Buffer | string): string[]
   return distros
 }
 
+/** Extracts the WSL distribution name from a `\\wsl.localhost\<distro>\...` or `\\wsl$\<distro>\...` UNC path. */
+export function extractWslDistroFromUncPath(winPath: string): string | null {
+  const trimmed = winPath.trim()
+  if (!trimmed) {
+    return null
+  }
+  const match = WSL_UNC_PATTERN.exec(trimmed)
+  const distro = match?.[1]?.trim()
+  return distro || null
+}
+
 /**
  * Converts a Windows path (`C:\foo\bar`) or WSL UNC path (`\\wsl.localhost\Ubuntu\home\...`
  * or `\\wsl$\Ubuntu\home\...`) into its corresponding POSIX path inside WSL.

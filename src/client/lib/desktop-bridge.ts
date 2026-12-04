@@ -128,14 +128,26 @@ export function resolveRelativePathInWorkspace(workspacePath: string, absoluteFi
 }
 
 /**
- * Chooses the best workspace + relative file path for an OS "Open With" file target:
- * prefers the active workspace, then the deepest matching recent workspace, then Electron's suggested root.
+ * Chooses the best workspace + optional relative file path for an OS "Open With" or CLI target:
+ * opens folders directly (`filePath: null`), and for Markdown files prefers the active workspace,
+ * then the deepest matching recent workspace, then Electron's suggested root.
  */
 export function resolveBestWorkspaceForOpenFile(
   target: DesktopOpenFileTarget,
   currentWorkspacePath: string | null,
   recents: readonly RecentWorkspace[]
-): { workspacePath: string; filePath: string; needsWorkspaceSwitch: boolean } {
+): { workspacePath: string; filePath: string | null; needsWorkspaceSwitch: boolean } {
+  if (target.relativeFilePath === null) {
+    const needsWorkspaceSwitch =
+      !currentWorkspacePath ||
+      normalizeComparablePath(currentWorkspacePath) !== normalizeComparablePath(target.workspacePath)
+    return {
+      workspacePath: target.workspacePath,
+      filePath: null,
+      needsWorkspaceSwitch,
+    }
+  }
+
   if (currentWorkspacePath) {
     const inCurrent = resolveRelativePathInWorkspace(currentWorkspacePath, target.absoluteFilePath)
     if (inCurrent) {
