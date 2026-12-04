@@ -251,8 +251,8 @@ export function buildWslBootstrapScript(wslServerEntry: string): string {
     'if [ "$loreloom_best_maj" -lt 22 ]; then for loreloom_nvm in "$HOME/.nvm/nvm.sh" "${XDG_CONFIG_HOME:-$HOME/.config}/nvm/nvm.sh"; do if [ -s "$loreloom_nvm" ]; then . "$loreloom_nvm" >/dev/null 2>&1 || true; loreloom_check_node "$(command -v node 2>/dev/null || true)"; fi; [ "$loreloom_best_maj" -ge 22 ] && break; done; fi',
     'if [ -z "$loreloom_best_bin" ]; then echo "LORELOOM_WSL_NODE_MISSING: Node.js 22+ is not installed in this WSL distro." >&2; exit 127; fi',
     'if [ "$loreloom_best_maj" -lt 22 ]; then echo "LORELOOM_WSL_NODE_VERSION: Found Node.js $loreloom_best_ver, but Loreloom requires Node.js 22+ inside WSL." >&2; exit 126; fi',
-    'loreloom_node_dir=$(dirname "$loreloom_best_bin")',
-    'case ":$PATH:" in *":$loreloom_node_dir:"*) ;; *) export PATH="$loreloom_node_dir:$PATH" ;; esac',
+    'loreloom_node_dir="${loreloom_best_bin%/*}"',
+    'if [ -n "$loreloom_node_dir" ] && [ "$loreloom_node_dir" != "$loreloom_best_bin" ]; then case ":$PATH:" in *":$loreloom_node_dir:"*) ;; *) export PATH="$loreloom_node_dir:$PATH" ;; esac; fi',
     `exec "$loreloom_best_bin" ${quotedEntry} --port 0 --mode production --exit-on-stdin-eof`,
   ].join("; ")
 }

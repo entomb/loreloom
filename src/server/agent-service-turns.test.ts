@@ -200,7 +200,9 @@ describe("AgentService runtime boundaries, turns, reset, skills, and reliability
     const status = await agentService.getStatus()
     expect(status.state).toBe("unavailable")
     expect(status.reason).toContain("opencode")
-    expect(status.setupInstructions).toContain("opencode.ai/install")
+    const expectedInstallSnippet = process.platform === "win32" ? "npm install -g @opencode/cli" : "opencode.ai/install"
+    expect(status.setupInstructions).toContain(expectedInstallSnippet)
+    expect(status.setupCommands?.[0]).toContain(expectedInstallSnippet)
     expect(status.models).toEqual([])
     expect(status.defaultModel).toBeNull()
 
@@ -268,7 +270,9 @@ describe("AgentService runtime boundaries, turns, reset, skills, and reliability
     const legacyUrlStatus = await legacyUrlAgent.getStatus()
     expect(legacyUrlStatus.state).toBe("unavailable")
     expect(legacyUrlStatus.reason).toMatch(/v2/i)
-    expect(legacyUrlStatus.setupInstructions).toContain("opencode.ai/install")
+    const expectedInstallSnippet = process.platform === "win32" ? "npm install -g @opencode/cli" : "opencode.ai/install"
+    expect(legacyUrlStatus.setupInstructions).toContain(expectedInstallSnippet)
+    expect(legacyUrlStatus.setupCommands?.[0]).toContain(expectedInstallSnippet)
     expect(JSON.stringify(seenHeaders)).not.toContain("never-leak-this-token")
 
     // 3. Local OpenCode v1 binary fails closed as `unavailable`.
