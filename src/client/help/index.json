@@ -1,0 +1,166 @@
+{
+  "sections": [
+    {
+      "id": "getting-started",
+      "title": "Getting started",
+      "articles": [
+        {
+          "id": "welcome",
+          "title": "Welcome to Loreloom",
+          "summary": "What Loreloom is, what stays on your machine, and the Blueprint, Draft, and Polish loop it is built around.",
+          "keywords": "overview intro introduction tour panes window offline local-first"
+        },
+        {
+          "id": "install-and-update",
+          "title": "Install & update",
+          "summary": "Install the desktop app or run from source, add the CLI command to PATH, and check for releases.",
+          "keywords": "download installer dmg exe deb appimage unsigned gatekeeper smartscreen sha256 cli path release update"
+        },
+        {
+          "id": "workspaces-and-files",
+          "title": "Workspaces & files",
+          "summary": "Open and switch folders, manage files and tabs, search your workspace, and understand workspace trash.",
+          "keywords": "folder open recent explorer create rename move drag drop delete trash recover search tabs"
+        },
+        {
+          "id": "keyboard-shortcuts",
+          "title": "Keyboard shortcuts",
+          "summary": "Every keyboard shortcut in Loreloom, grouped by task. Windows and Linux use Ctrl in place of Command.",
+          "keywords": "hotkeys keybindings keys zen focus mode zoom command palette"
+        }
+      ]
+    },
+    {
+      "id": "writing",
+      "title": "Writing",
+      "articles": [
+        {
+          "id": "rich-and-source-mode",
+          "title": "Rich & Source mode",
+          "summary": "Switch between visual Rich editing and plain Source Markdown, and see how the lossless guard protects syntax.",
+          "keywords": "editor wysiwyg tiptap markdown tables footnotes task lists frontmatter front matter html lossless"
+        },
+        {
+          "id": "saving-and-export",
+          "title": "Saving & export",
+          "summary": "How autosave, manual save checkpoints, and Markdown or HTML export work.",
+          "keywords": "autosave save delay checkpoint copy markdown copy html download pdf docx"
+        },
+        {
+          "id": "file-conflicts",
+          "title": "File conflicts",
+          "summary": "What happens when another editor changes a file on disk, and how to resolve a conflict safely.",
+          "keywords": "external edit reload overwrite conflict paused autosave sync watcher"
+        }
+      ]
+    },
+    {
+      "id": "blueprint",
+      "title": "Blueprint",
+      "articles": [
+        {
+          "id": "blueprint-basics",
+          "title": "Blueprint basics",
+          "summary": "Plan articles with a thesis, nested section cards, notes, word counts, and status filters.",
+          "keywords": "outline cards nodes thesis status synced draft empty stale unlinked filter"
+        },
+        {
+          "id": "editing-and-sync",
+          "title": "Editing & syncing the Blueprint",
+          "summary": "Reorder and nest sections, sync heading order to Draft, handle unlinked cards, and draft with AI.",
+          "keywords": "reorder indent outdent drag drop reconcile heading sync generate branch transitions"
+        },
+        {
+          "id": "context-files",
+          "title": "Context files",
+          "summary": "Attach reference Markdown files or folders to ground outlines, drafts, and chat answers.",
+          "keywords": "attach context reference notes research folder missing detach"
+        }
+      ]
+    },
+    {
+      "id": "ai-chat",
+      "title": "AI & chat",
+      "articles": [
+        {
+          "id": "set-up-ai",
+          "title": "Set up AI",
+          "summary": "Install OpenCode, sign in to a provider, and choose the model Loreloom uses for chat.",
+          "keywords": "opencode install auth login provider anthropic openai google api key reconnect binary override"
+        },
+        {
+          "id": "chat-basics",
+          "title": "Chat basics",
+          "summary": "Chat per article, send selections or sections to the assistant, pick models, and stop or reset turns.",
+          "keywords": "ask ai selection section target model picker pin free flash stop cancel reset session"
+        },
+        {
+          "id": "chat-commands",
+          "title": "Chat commands",
+          "summary": "Every slash command in article chat, what it does, and how to aim it at one section or a selection.",
+          "keywords": "slash command de-slop smooth-transitions generate-all analyze outline tighten help"
+        },
+        {
+          "id": "skills",
+          "title": "Skills",
+          "summary": "Discover, install from skills.sh, enable, preview, and invoke SKILL.md instructions with $.",
+          "keywords": "skill.md skills.sh install enable disable preview workspace local dollar"
+        },
+        {
+          "id": "review-proposals",
+          "title": "Review proposals",
+          "summary": "How AI edits arrive as diffs, and how to accept, reject, or send one back for another pass.",
+          "keywords": "diff proposal accept reject revise drawer split unified pending"
+        },
+        {
+          "id": "agent-permissions",
+          "title": "Agent permissions",
+          "summary": "Which tools OpenCode can and cannot run in Loreloom, and why prose edits always go through proposals.",
+          "keywords": "security mcp tools denied bash shell write edit fence allowlist"
+        }
+      ]
+    },
+    {
+      "id": "history",
+      "title": "History",
+      "articles": [
+        {
+          "id": "article-history",
+          "title": "Article history",
+          "summary": "Save checkpoints, inspect diffs, and restore earlier versions using Loreloom's isolated Git timeline.",
+          "keywords": "git history.git snapshot checkpoint diff parent current restore revert rollback undo version"
+        }
+      ]
+    },
+    {
+      "id": "settings-and-data",
+      "title": "Settings & data",
+      "articles": [
+        {
+          "id": "appearance",
+          "title": "Appearance: themes, scale, and fonts",
+          "summary": "Every Appearance option—24 themes, interface zoom, UI/Markdown/monospace fonts, content size, editor width, and Source line numbers.",
+          "keywords": "theme dark light palette nord loreloom obsidian warm paper shiki quick picker font inter newsreader jetbrains serif mono size scale zoom width 72ch line numbers wrap reset"
+        },
+        {
+          "id": "editor-workflow",
+          "title": "Editor, layout, and diff review",
+          "summary": "Autosave, save checkpoints, default center views, Side Drawer/Bottom/Modal diff review modes, Unified/Split diffs, and workspace layout controls.",
+          "keywords": "autosave delay checkpoint default view blueprint split draft diff review display side drawer bottom modal toggle unified split layout zen focus mode reset panes writing instructions"
+        },
+        {
+          "id": "data-and-privacy",
+          "title": "Where data lives & privacy",
+          "summary": "Every folder Loreloom writes to, how settings stay global, and which network calls are opt-in.",
+          "keywords": "storage config xdg loreloom folder telemetry offline network privacy models.dev"
+        },
+        {
+          "id": "windows-and-wsl",
+          "title": "Windows & WSL",
+          "summary": "Switch between native Windows and WSL backends, and understand Node.js, OpenCode, and path behavior in WSL.",
+          "keywords": "wsl ubuntu linux windows backend switcher distro unc node"
+        }
+      ]
+    }
+  ]
+}
