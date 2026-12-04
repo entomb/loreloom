@@ -258,11 +258,30 @@ export function buildWslBootstrapScript(wslServerEntry: string): string {
 }
 /* oxlint-enable no-template-curly-in-string */
 
+/**
+ * Builds the `wsl.exe` argument vector for launching Loreloom inside `distro`.
+ * Uses `--exec` (instead of `--`) so `wsl.exe` execs `bash -lc` directly without routing through
+ * the distro's default shell, and base64-encodes the bootstrap script behind quote-free
+ * `source <(printf %s ... | base64 -d)` so Windows `CreateProcess` never mangles quotes,
+ * backslashes, or `$var` expansions while leaving `stdin` intact for `--exit-on-stdin-eof`.
+ */
+export function buildWslExecArgs(distro: string, wslServerEntry: string): string[] {
+  const bootstrapScript = buildWslBootstrapScript(wslServerEntry)
+  const encodedBootstrap = Buffer.from(bootstrapScript, "utf8").toString("base64")
+  return ["-d", distro, "--exec", "bash", "-lc", `source <(printf %s ${encodedBootstrap} | base64 -d)`]
+}
+
 function formatWslStartupError(distro: string, detail: string, stderrText: string): Error {
   const trimmedStderr = stderrText.trim()
   if (trimmedStderr.includes("LORELOOM_WSL_NODE_MISSING")) {
+    const extraDetails = trimmedStderr
+      .split(/\r?\n/)
+      .map(line => line.trim())
+      .filter(line => line.length > 0 && !line.includes("LORELOOM_WSL_NODE_MISSING"))
+      .join(" | ")
+    const suffix = extraDetails ? ` Details: ${extraDetails.slice(0, 240)}` : ""
     return new Error(
-      `Could not start Loreloom in WSL (${distro}): Node.js 22+ is not installed in that distro. Install Node.js 22+ in ${distro} and try again.`
+      `Could not start Loreloom in WSL (${distro}): Node.js 22+ is not installed in that distro. Install Node.js 22+ in ${distro} and try again.${suffix}`
     )
   }
   if (trimmedStderr.includes("LORELOOM_WSL_NODE_VERSION")) {
@@ -489,9 +508,9 @@ export class BackendManager {
   private async bootWslBackend(distro: string): Promise<ActiveBackendHandle> {
     const unpackedEntry = this.resolveUnpackedServerEntry()
     const wslServerEntry = windowsPathToWslPath(unpackedEntry, { expectedDistro: distro })
-    const bootstrapScript = buildWslBootstrapScript(wslServerEntry)
+    const wslArgs = buildWslExecArgs(distro, wslServerEntry)
 
-    const child = this.spawnProcess("wsl.exe", ["-d", distro, "--", "bash", "-lc", bootstrapScript], {
+    const child = this.spawnProcess("wsl.exe", wslArgs, {
       stdio: ["pipe", "pipe", "pipe"],
       windowsHide: true,
     })

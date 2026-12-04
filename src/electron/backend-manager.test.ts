@@ -210,7 +210,15 @@ describe("Electron BackendManager lifecycle, hardening, timeouts, escalation, an
     expect(localFirst.getCloseCount()).toBe(1)
     const ubuntuCall = spawnCalls.find(call => call.args[1] === "Ubuntu")
     expect(ubuntuCall?.stdio).toEqual(["pipe", "pipe", "pipe"])
-    expect(ubuntuCall?.args[5]).toContain("--exit-on-stdin-eof")
+    expect(ubuntuCall?.args[2]).toBe("--exec")
+    expect(ubuntuCall?.args[3]).toBe("bash")
+    expect(ubuntuCall?.args[4]).toBe("-lc")
+    const wrapper = ubuntuCall?.args[5] ?? ""
+    const encodedMatch = /^source <\(printf %s ([A-Za-z0-9+/=]+) \| base64 -d\)$/.exec(wrapper)
+    expect(encodedMatch).not.toBeNull()
+    const decodedBootstrap = Buffer.from(encodedMatch![1]!, "base64").toString("utf8")
+    expect(decodedBootstrap).toContain("--exit-on-stdin-eof")
+    expect(decodedBootstrap).toContain("/mnt/c/Program Files/Loreloom/resources/app.asar.unpacked/dist/server/index.js")
 
     // Switching back to Local closes WSL child stdin first for clean exit without sending SIGTERM or taskkill (§6-E1).
     const backLocal = await manager.switchBackend({ kind: "local" })
