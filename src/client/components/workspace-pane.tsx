@@ -30,6 +30,7 @@ import { Tooltip } from "@/components/ui/tooltip"
 import { useArticleBlueprint, useArticleHistory, useArticleProposals } from "@/context/article-session-context"
 import { useStudioSettings } from "@/context/studio-settings-context"
 import { useDirtyFilePath, useWorkspaceContext } from "@/context/workspace-context"
+import { useLoreloomApi } from "@/lib/api-context"
 import {
   CENTER_DIFF_REVIEW_PANEL_ID,
   CENTER_EDITOR_PANEL_ID,
@@ -37,11 +38,13 @@ import {
   MAX_DIFF_REVIEW_PERCENT,
   MIN_DIFF_EDITOR_PERCENT,
   MIN_DIFF_REVIEW_PERCENT,
-  clearDiffReviewSplitLayout,
+  clearPersistedDiffReviewSplitLayout,
   loadDiffReviewSplitLayout,
-  saveDiffReviewSplitLayout,
+  loadPersistedDiffReviewSplitLayout,
+  normalizeDiffReviewSplitLayout,
 } from "@/lib/diff-review-layout"
 import type { DiffReviewSplitLayout } from "@/lib/diff-review-layout"
+import { createDebouncedUiStatePatcher } from "@/lib/ui-state-persistence"
 import { copyArticleHtml, copyCleanMarkdown, copyTextToClipboard, downloadMarkdownFile } from "@/lib/export-article"
 import { getBasename } from "@/lib/studio-format"
 import { cn } from "@/lib/utils"
@@ -180,13 +183,32 @@ export function WorkspacePane({
   const { autosaveEnabled, autosaveDelayMs, showSourceLineNumbers, defaultDiffLayout } =
     settingsController.settings.editor
 
+  const api = useLoreloomApi()
   const [localJumpTarget, setLocalJumpTarget] = useState<DraftJumpTarget | null>(null)
   const [focusedNodeId, setFocusedNodeId] = useState<string | null>(null)
   const [diffSplitLayout, setDiffSplitLayout] = useState<DiffReviewSplitLayout>(() => loadDiffReviewSplitLayout())
   const diffSplitGroupRef = useGroupRef()
   const centerSplitGroupRef = useGroupRef()
   const lastResetNonceRef = useRef(resetLayoutNonce)
+  const hasUserResizedDiffSplitRef = useRef(false)
   const jumpNonceRef = useRef(0)
+
+  const diffLayoutPatcher = useMemo(() => createDebouncedUiStatePatcher(api, 250), [api])
+
+  useEffect(() => () => diffLayoutPatcher.cancel(), [diffLayoutPatcher])
+
+  useEffect(() => {
+    const controller = new AbortController()
+    void loadPersistedDiffReviewSplitLayout(api, controller.signal).then(hydrated => {
+      if (controller.signal.aborted || hasUserResizedDiffSplitRef.current) {
+        return
+      }
+      setDiffSplitLayout(hydrated)
+    })
+    return () => {
+      controller.abort()
+    }
+  }, [api])
 
   const workspacePath = workspace?.path ?? null
   const activeFilePath = activeFile?.path ?? null
@@ -200,7 +222,9 @@ export function WorkspacePane({
       return
     }
     lastResetNonceRef.current = resetLayoutNonce
-    clearDiffReviewSplitLayout()
+    hasUserResizedDiffSplitRef.current = true
+    diffLayoutPatcher.cancel()
+    void clearPersistedDiffReviewSplitLayout(api)
     const defaults = { ...DEFAULT_DIFF_REVIEW_SPLIT_LAYOUT }
     setDiffSplitLayout(defaults)
     if (showExpandedDiffPanel) {
@@ -210,7 +234,7 @@ export function WorkspacePane({
         // Ignore transient panel-registration mismatch during layout reset.
       }
     }
-  }, [diffSplitGroupRef, resetLayoutNonce, showExpandedDiffPanel])
+  }, [api, diffLayoutPatcher, diffSplitGroupRef, resetLayoutNonce, showExpandedDiffPanel])
 
   // Sync vertical diff-review split ratios without unmounting the center editor subtree (NEW-2).
   useEffect(() => {
@@ -254,12 +278,14 @@ export function WorkspacePane({
       if (!showExpandedDiffPanel || !meta.isUserInteraction) {
         return
       }
-      const normalized = saveDiffReviewSplitLayout(meta.requestedLayout ?? layout)
+      const normalized = normalizeDiffReviewSplitLayout(meta.requestedLayout ?? layout)
       if (normalized) {
+        hasUserResizedDiffSplitRef.current = true
         setDiffSplitLayout(normalized)
+        diffLayoutPatcher.schedule({ diffReviewSplitLayout: normalized })
       }
     },
-    [showExpandedDiffPanel]
+    [diffLayoutPatcher, showExpandedDiffPanel]
   )
 
   const handleCopyRelativePath = useCallback(

@@ -56,10 +56,12 @@ import type {
   SseSettingsUpdatedPayload,
   SseSkillsUpdatedPayload,
   SseWorkspaceChangedPayload,
+  UiStateResponse,
   UpdateArticleBlueprintRequest,
   UpdateArticleContextRequest,
   UpdateCheckResponse,
   UpdateSettingsRequest,
+  UpdateUiStateRequest,
   WorkspaceFileResponse,
   WorkspaceSearchResponse,
   WorkspaceStateResponse,
@@ -182,6 +184,8 @@ export function parseSsePayload<T>(eventName: string, event: Event): { ok: true;
 /** Public transport contract implemented by `LoreloomApiClient` and in-memory test fakes. */
 export interface LoreloomTransport {
   getHealth: (signal?: AbortSignal) => Promise<HealthResponse>
+  getUiState: (signal?: AbortSignal) => Promise<UiStateResponse>
+  updateUiState: (patch: UpdateUiStateRequest) => Promise<UiStateResponse>
   checkForUpdates: (
     options?: { force?: boolean; includePrereleases?: boolean; platform?: string; arch?: string },
     signal?: AbortSignal
@@ -258,6 +262,19 @@ export class LoreloomApiClient implements LoreloomTransport {
   /** Fetches backend health diagnostics from GET /api/health. */
   async getHealth(signal?: AbortSignal): Promise<HealthResponse> {
     return this.requestJson<HealthResponse>("/api/health", { method: "GET", signal })
+  }
+
+  /** Fetches durable server-persisted UI session state from GET /api/ui-state. */
+  async getUiState(signal?: AbortSignal): Promise<UiStateResponse> {
+    return this.requestJson<UiStateResponse>("/api/ui-state", { method: "GET", signal })
+  }
+
+  /** Atomically merges a partial UI session state patch via PUT /api/ui-state. */
+  async updateUiState(patch: UpdateUiStateRequest): Promise<UiStateResponse> {
+    return this.requestJson<UiStateResponse>("/api/ui-state", {
+      method: "PUT",
+      body: JSON.stringify(patch),
+    })
   }
 
   /** Checks GitHub Releases for a newer version of Loreloom via POST /api/updates/check. */

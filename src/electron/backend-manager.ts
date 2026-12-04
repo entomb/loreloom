@@ -4,7 +4,7 @@ import fs from "node:fs"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 import type { ServerMode } from "../shared/api-contracts.js"
-import type { BackendState, BackendTarget, WslDistroListResult } from "../shared/desktop-types.js"
+import type { BackendState, BackendStatus, BackendTarget, WslDistroListResult } from "../shared/desktop-types.js"
 import type { RunningServer } from "../server/index.js"
 import { startServer } from "../server/index.js"
 import { SerialQueue } from "../server/lib/serial-queue.js"
@@ -18,8 +18,13 @@ import {
 
 const DEFAULT_WSL_STARTUP_TIMEOUT_MS = 20_000
 const WSL_LIST_TIMEOUT_MS = 8_000
-const CHILD_SHUTDOWN_GRACE_MS = 3_000
+export const CHILD_SHUTDOWN_GRACE_MS = 5_000
 const MAX_STDERR_CAPTURE_BYTES = 4_096
+
+/** Lifecycle notification emitted by `BackendManager` on state transitions and unexpected exits. */
+export type BackendLifecycleEvent =
+  | { type: "state-changed"; state: BackendState }
+  | { type: "crashed"; target: BackendTarget; reason: string; state: BackendState }
 
 export interface BackendManagerOptions {
   platform?: NodeJS.Platform
@@ -29,6 +34,8 @@ export interface BackendManagerOptions {
   execWslList?: () => Promise<Buffer | string>
   spawnProcess?: typeof spawn
   startupTimeoutMs?: number
+  shutdownGraceMs?: number
+  onBackendEvent?: (event: BackendLifecycleEvent) => void
 }
 
 interface ActiveBackendHandle {
@@ -80,19 +87,24 @@ function defaultExecWslList(): Promise<Buffer> {
   })
 }
 
-function terminateChildProcess(child: ChildProcess, platform: NodeJS.Platform): Promise<void> {
+function terminateChildProcess(child: ChildProcess, platform: NodeJS.Platform, shutdownGraceMs: number): Promise<void> {
   if (child.exitCode !== null || child.signalCode !== null) {
     return Promise.resolve()
   }
 
   return new Promise(resolve => {
     let settled = false
+    let stdinGraceTimer: ReturnType<typeof setTimeout> | null = null
     let forceKillTimer: ReturnType<typeof setTimeout> | null = null
+
     const finish = (): void => {
       if (settled) {
         return
       }
       settled = true
+      if (stdinGraceTimer !== null) {
+        clearTimeout(stdinGraceTimer)
+      }
       if (forceKillTimer !== null) {
         clearTimeout(forceKillTimer)
       }
@@ -102,35 +114,67 @@ function terminateChildProcess(child: ChildProcess, platform: NodeJS.Platform): 
     child.once("exit", finish)
     child.once("close", finish)
 
-    try {
-      child.kill("SIGTERM")
-    } catch {
-      finish()
-      return
-    }
-
-    if (settled) {
-      return
-    }
-
-    forceKillTimer = setTimeout(() => {
+    const escalateToSigterm = (remainingGraceMs: number): void => {
       if (settled) {
         return
       }
-      if (platform === "win32" && typeof child.pid === "number") {
-        // Ensure wsl.exe and any child tree terminate cleanly on Windows without flashing a console.
-        execFile("taskkill", ["/T", "/F", "/PID", String(child.pid)], { windowsHide: true }, () => {
-          finish()
-        })
+      try {
+        child.kill("SIGTERM")
+      } catch {
+        finish()
         return
       }
-      try {
-        child.kill("SIGKILL")
-      } catch {
-        // Process already exited.
+
+      if (settled) {
+        return
       }
-      finish()
-    }, CHILD_SHUTDOWN_GRACE_MS)
+
+      forceKillTimer = setTimeout(() => {
+        if (settled) {
+          return
+        }
+        if (platform === "win32" && typeof child.pid === "number") {
+          // Ensure wsl.exe and any child tree terminate cleanly on Windows without flashing a console.
+          execFile("taskkill", ["/T", "/F", "/PID", String(child.pid)], { windowsHide: true }, () => {
+            finish()
+          })
+          return
+        }
+        try {
+          child.kill("SIGKILL")
+        } catch {
+          // Process already exited.
+        }
+        finish()
+      }, remainingGraceMs)
+    }
+
+    /*
+     * On Windows, `child.kill("SIGTERM")` invokes TerminateProcess on `wsl.exe`, skipping Linux
+     * server cleanup. Closing stdin first triggers `--exit-on-stdin-eof` so the server can run
+     * `running.close()` (and stop `opencode serve`) cleanly inside the grace window.
+     */
+    const canSignalStdinEof = Boolean(child.stdin && !child.stdin.destroyed && !child.stdin.writableEnded)
+    if (canSignalStdinEof && child.stdin) {
+      const stdinGraceMs = Math.max(100, Math.floor(shutdownGraceMs / 2))
+      const sigtermGraceMs = Math.max(100, shutdownGraceMs - stdinGraceMs)
+      try {
+        child.stdin.end()
+      } catch {
+        // Broken pipe; proceed directly to signal escalation.
+        escalateToSigterm(shutdownGraceMs)
+        return
+      }
+      if (settled) {
+        return
+      }
+      stdinGraceTimer = setTimeout(() => {
+        escalateToSigterm(sigtermGraceMs)
+      }, stdinGraceMs)
+      return
+    }
+
+    escalateToSigterm(shutdownGraceMs)
   })
 }
 
@@ -147,7 +191,7 @@ function buildWslBootstrapScript(wslServerEntry: string): string {
     'if ! command -v node >/dev/null 2>&1; then echo "LORELOOM_WSL_NODE_MISSING: Node.js 22+ is not installed in this WSL distro." >&2; exit 127; fi',
     "NODE_MAJOR=$(node -p \"Number(process.versions.node.split('.')[0])\" 2>/dev/null || echo 0)",
     'if [ "$NODE_MAJOR" -lt 22 ]; then echo "LORELOOM_WSL_NODE_VERSION: Found Node.js $(node -v), but Loreloom requires Node.js 22+ inside WSL." >&2; exit 126; fi',
-    `exec node ${quotedEntry} --port 0 --mode production`,
+    `exec node ${quotedEntry} --port 0 --mode production --exit-on-stdin-eof`,
   ].join("; ")
 }
 
@@ -186,9 +230,14 @@ export class BackendManager {
   private readonly execWslList: () => Promise<Buffer | string>
   private readonly spawnProcess: typeof spawn
   private readonly startupTimeoutMs: number
+  private readonly shutdownGraceMs: number
 
   private activeBackend: ActiveBackendHandle | null = null
+  private lastTarget: BackendTarget = { kind: "local" }
   private switching = false
+  private status: BackendStatus = "running"
+  private crashError: string | null = null
+  private readonly listeners = new Set<(event: BackendLifecycleEvent) => void>()
   private readonly operationQueue = new SerialQueue()
 
   constructor(options: BackendManagerOptions = {}) {
@@ -199,17 +248,41 @@ export class BackendManager {
     this.execWslList = options.execWslList ?? defaultExecWslList
     this.spawnProcess = options.spawnProcess ?? spawn
     this.startupTimeoutMs = options.startupTimeoutMs ?? DEFAULT_WSL_STARTUP_TIMEOUT_MS
+    this.shutdownGraceMs = options.shutdownGraceMs ?? CHILD_SHUTDOWN_GRACE_MS
+    if (options.onBackendEvent) {
+      this.listeners.add(options.onBackendEvent)
+    }
   }
 
-  /** Returns the current active backend target, loopback URL, and host capabilities. */
+  /** Subscribes to backend state transitions and unexpected WSL crash events. */
+  subscribe(listener: (event: BackendLifecycleEvent) => void): () => void {
+    this.listeners.add(listener)
+    return () => {
+      this.listeners.delete(listener)
+    }
+  }
+
+  /** Returns the current active backend target, loopback URL, status, and host capabilities. */
   getState(): BackendState {
     return {
-      target: this.activeBackend?.target ?? { kind: "local" },
+      target: this.activeBackend?.target ?? this.lastTarget,
       url: this.activeBackend?.url ?? "",
       port: this.activeBackend?.port ?? 0,
       platform: this.platform,
       wslSupported: this.platform === "win32",
       switching: this.switching,
+      status: this.status,
+      crashError: this.crashError,
+    }
+  }
+
+  private emitEvent(event: BackendLifecycleEvent): void {
+    for (const listener of this.listeners) {
+      try {
+        listener(event)
+      } catch (error) {
+        console.warn("BackendManager listener failed:", error)
+      }
     }
   }
 
@@ -260,12 +333,18 @@ export class BackendManager {
         return this.getState()
       }
 
+      const previousStatus = this.status
+      const previousCrashError = this.crashError
       this.switching = true
+      this.status = "switching"
       try {
         const nextBackend =
           target.kind === "local" ? await this.bootLocalBackend() : await this.bootWslBackend(target.distro)
         const previousBackend = this.activeBackend
         this.activeBackend = nextBackend
+        this.lastTarget = nextBackend.target
+        this.status = "running"
+        this.crashError = null
 
         if (previousBackend) {
           await previousBackend.close().catch(error => {
@@ -273,9 +352,15 @@ export class BackendManager {
           })
         }
 
-        return this.getState()
-      } finally {
         this.switching = false
+        const nextState = this.getState()
+        this.emitEvent({ type: "state-changed", state: nextState })
+        return nextState
+      } catch (error) {
+        this.switching = false
+        this.status = this.activeBackend ? "running" : previousStatus
+        this.crashError = this.activeBackend ? null : previousCrashError
+        throw error
       }
     })
   }
@@ -285,6 +370,8 @@ export class BackendManager {
     await this.operationQueue.enqueue(async () => {
       const current = this.activeBackend
       this.activeBackend = null
+      this.switching = false
+      this.crashError = null
       if (current) {
         await current.close()
       }
@@ -338,12 +425,16 @@ export class BackendManager {
 
   private async bootWslBackend(distro: string): Promise<ActiveBackendHandle> {
     const unpackedEntry = this.resolveUnpackedServerEntry()
-    const wslServerEntry = windowsPathToWslPath(unpackedEntry)
+    const wslServerEntry = windowsPathToWslPath(unpackedEntry, { expectedDistro: distro })
     const bootstrapScript = buildWslBootstrapScript(wslServerEntry)
 
     const child = this.spawnProcess("wsl.exe", ["-d", distro, "--", "bash", "-lc", bootstrapScript], {
-      stdio: ["ignore", "pipe", "pipe"],
+      stdio: ["pipe", "pipe", "pipe"],
       windowsHide: true,
+    })
+    // Prevent unhandled EPIPE errors if the child exits while stdin is closing.
+    child.stdin?.on("error", () => {
+      // Ignore broken-pipe write errors on shutdown.
     })
 
     const ready = await new Promise<{ url: string; port: number }>((resolve, reject) => {
@@ -356,7 +447,8 @@ export class BackendManager {
           return
         }
         settled = true
-        void terminateChildProcess(child, this.platform)
+        cleanupListeners()
+        void terminateChildProcess(child, this.platform, this.shutdownGraceMs)
         reject(
           formatWslStartupError(
             distro,
@@ -384,8 +476,20 @@ export class BackendManager {
         for (const line of lines) {
           const parsed = parseServerReadyLine(line)
           if (parsed) {
+            if (child.exitCode !== null || child.signalCode !== null) {
+              settled = true
+              cleanupListeners()
+              const exitDetail = child.signalCode
+                ? `terminated by signal ${child.signalCode}`
+                : `exited with code ${child.exitCode ?? "unknown"}`
+              reject(formatWslStartupError(distro, exitDetail, stderrCapture))
+              return
+            }
             settled = true
             cleanupListeners()
+            // Resume streams so post-startup child logs drain without backpressuring the WSL server (L6).
+            child.stdout?.resume()
+            child.stderr?.resume()
             resolve({ url: parsed.url, port: parsed.port })
             return
           }
@@ -414,16 +518,6 @@ export class BackendManager {
         if (settled) {
           return
         }
-        // Check any trailing partial stdout line without a newline before reporting failure.
-        if (stdoutBuffer) {
-          const parsed = parseServerReadyLine(stdoutBuffer)
-          if (parsed) {
-            settled = true
-            cleanupListeners()
-            resolve({ url: parsed.url, port: parsed.port })
-            return
-          }
-        }
         settled = true
         cleanupListeners()
         const exitDetail = signal ? `terminated by signal ${signal}` : `exited with code ${code ?? "unknown"}`
@@ -436,18 +530,47 @@ export class BackendManager {
       child.once("exit", onExit)
     })
 
-    // Clear active handle if the WSL child exits unexpectedly after startup.
-    child.once("exit", () => {
-      if (this.activeBackend?.url === ready.url) {
-        this.activeBackend = null
-      }
-    })
+    // Guard against a child exiting between LORELOOM_READY resolution and microtask continuation (NEW-8).
+    if (child.exitCode !== null || child.signalCode !== null) {
+      const exitDetail = child.signalCode
+        ? `terminated by signal ${child.signalCode}`
+        : `exited with code ${child.exitCode ?? "unknown"}`
+      throw formatWslStartupError(distro, exitDetail, "")
+    }
 
-    return {
+    let intentionalClose = false
+    const handle: ActiveBackendHandle = {
       target: { kind: "wsl", distro },
       url: ready.url,
       port: ready.port,
-      close: () => terminateChildProcess(child, this.platform),
+      close: () => {
+        intentionalClose = true
+        return terminateChildProcess(child, this.platform, this.shutdownGraceMs)
+      },
     }
+
+    // Clear active handle and surface crash state if the WSL child exits unexpectedly after startup (§6-E2).
+    child.once("exit", (code, signal) => {
+      if (intentionalClose) {
+        return
+      }
+      if (this.activeBackend === handle) {
+        this.activeBackend = null
+        this.lastTarget = handle.target
+        this.status = "crashed"
+        const reason = signal
+          ? `WSL backend (${distro}) terminated by signal ${signal}.`
+          : `WSL backend (${distro}) exited unexpectedly (code ${code ?? "unknown"}).`
+        this.crashError = reason
+        this.emitEvent({
+          type: "crashed",
+          target: handle.target,
+          reason,
+          state: this.getState(),
+        })
+      }
+    })
+
+    return handle
   }
 }

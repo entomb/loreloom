@@ -9,16 +9,19 @@ export interface DesktopBackendController {
   wslError: string | null
   isLoadingDistros: boolean
   isSwitching: boolean
+  isCrashed: boolean
+  crashError: string | null
   switchError: string | null
   refreshDistros: () => Promise<void>
   switchBackend: (target: BackendTarget) => Promise<void>
+  restartBackend: () => Promise<void>
   pickFolder: () => Promise<string | null>
   clearSwitchError: () => void
 }
 
 /**
  * Manages Electron desktop IPC state (active Local/WSL backend, WSL distro enumeration,
- * backend switching, and native OS folder picking). Stays a zero-cost no-op in browser mode.
+ * push crash/state updates, backend switching, and native OS folder picking). Stays a zero-cost no-op in browser mode.
  */
 export function useDesktopBackend(): DesktopBackendController {
   const bridge = getDesktopBridge()
@@ -55,6 +58,14 @@ export function useDesktopBackend(): DesktopBackendController {
     }
 
     let cancelled = false
+    const unsubscribe =
+      typeof activeBridge.onBackendStateChanged === "function"
+        ? activeBridge.onBackendStateChanged(nextState => {
+            if (!cancelled) {
+              setBackendState(nextState)
+            }
+          })
+        : null
 
     void activeBridge
       .getBackendState()
@@ -74,6 +85,7 @@ export function useDesktopBackend(): DesktopBackendController {
 
     return () => {
       cancelled = true
+      unsubscribe?.()
     }
   }, [refreshDistros])
 
@@ -83,7 +95,7 @@ export function useDesktopBackend(): DesktopBackendController {
       if (!activeBridge) {
         return
       }
-      if (backendState && isSameBackendTarget(backendState.target, target)) {
+      if (backendState && backendState.status !== "crashed" && isSameBackendTarget(backendState.target, target)) {
         return
       }
       setIsSwitching(true)
@@ -101,6 +113,13 @@ export function useDesktopBackend(): DesktopBackendController {
     [backendState]
   )
 
+  const restartBackend = useCallback(async (): Promise<void> => {
+    if (!backendState) {
+      return
+    }
+    await switchBackend(backendState.target)
+  }, [backendState, switchBackend])
+
   const pickFolder = useCallback(async (): Promise<string | null> => {
     const activeBridge = getDesktopBridge()
     if (!activeBridge) {
@@ -113,6 +132,9 @@ export function useDesktopBackend(): DesktopBackendController {
     setSwitchError(null)
   }, [])
 
+  const isCrashed = backendState?.status === "crashed"
+  const crashError = isCrashed ? (backendState.crashError ?? "Backend process exited unexpectedly.") : null
+
   return {
     isElectron,
     backendState,
@@ -120,9 +142,12 @@ export function useDesktopBackend(): DesktopBackendController {
     wslError,
     isLoadingDistros,
     isSwitching,
+    isCrashed,
+    crashError,
     switchError,
     refreshDistros,
     switchBackend,
+    restartBackend,
     pickFolder,
     clearSwitchError,
   }

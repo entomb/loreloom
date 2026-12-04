@@ -4,6 +4,8 @@ import type {
   WorkspaceChangeItem,
   WorkspaceFileResponse,
   WorkspaceStateResponse,
+  WorkspaceUiState,
+  WorkspaceUiStatePatch,
 } from "@shared/api-contracts"
 import type { RecentWorkspace, WorkspaceInfo, WorkspaceTreeNode } from "@shared/domain-types"
 import type { WriteFileApiOptions } from "@/lib/api"
@@ -11,11 +13,12 @@ import { useLoreloomApi, useSseReconnect } from "@/lib/api-context"
 import { ArticleDocumentSession } from "@/lib/article-document-session"
 import type { DocumentKey } from "@/lib/article-document-session"
 import { getBasename } from "@/lib/studio-format"
+import { fetchUiStateSafe, patchUiStateSafe } from "@/lib/ui-state-persistence"
 
-const LAST_WORKSPACE_STORAGE_KEY = "loreloom:last-workspace"
-const LAST_FILE_KEY_PREFIX = "loreloom:last-file:"
-const OPEN_TABS_KEY_PREFIX = "loreloom:open-tabs:"
-const RECENT_FILES_KEY_PREFIX = "loreloom:recent-files:"
+const LEGACY_LAST_WORKSPACE_STORAGE_KEY = "loreloom:last-workspace"
+const LEGACY_LAST_FILE_KEY_PREFIX = "loreloom:last-file:"
+const LEGACY_OPEN_TABS_KEY_PREFIX = "loreloom:open-tabs:"
+const LEGACY_RECENT_FILES_KEY_PREFIX = "loreloom:recent-files:"
 const MAX_RECENT_FILES = 25
 
 function findNodeInTree(nodes: WorkspaceTreeNode[], targetPath: string): WorkspaceTreeNode | null {
@@ -64,7 +67,7 @@ function dedupePaths(paths: readonly string[]): string[] {
   return result
 }
 
-function readStoredString(key: string): string | null {
+function readLegacyStoredString(key: string): string | null {
   try {
     return window.localStorage.getItem(key)
   } catch {
@@ -72,19 +75,15 @@ function readStoredString(key: string): string | null {
   }
 }
 
-function writeStoredString(key: string, value: string | null): void {
+function clearLegacyStoredString(key: string): void {
   try {
-    if (value === null) {
-      window.localStorage.removeItem(key)
-    } else {
-      window.localStorage.setItem(key, value)
-    }
+    window.localStorage.removeItem(key)
   } catch {
     // Ignore storage quota / privacy-mode failures.
   }
 }
 
-function readStoredStringArray(key: string): string[] {
+function readLegacyStoredStringArray(key: string): string[] {
   try {
     const raw = window.localStorage.getItem(key)
     if (!raw) {
@@ -97,14 +96,6 @@ function readStoredStringArray(key: string): string[] {
     return dedupePaths(parsed.filter((item): item is string => typeof item === "string" && item.length > 0))
   } catch {
     return []
-  }
-}
-
-function writeStoredStringArray(key: string, values: readonly string[]): void {
-  try {
-    window.localStorage.setItem(key, JSON.stringify(values))
-  } catch {
-    // Ignore storage quota / privacy-mode failures.
   }
 }
 
@@ -173,6 +164,7 @@ export function useWorkspace(options: UseWorkspaceOptions = {}): WorkspaceContro
   const treeRef = useRef<WorkspaceTreeNode[]>([])
   const openTabsRef = useRef<string[]>([])
   const recentFilePathsRef = useRef<string[]>([])
+  const uiWorkspacesRef = useRef<Record<string, WorkspaceUiState>>({})
   const activeFilePathRef = useRef<string | null>(null)
   const activeFileHashRef = useRef<string | null>(null)
   const workspaceRequestSeqRef = useRef(0)
@@ -257,40 +249,85 @@ export function useWorkspace(options: UseWorkspaceOptions = {}): WorkspaceContro
     setActiveFile(null)
   }, [documentSession])
 
-  const commitOpenTabs = useCallback((nextTabs: string[], workspacePathOverride?: string | null): void => {
-    const deduped = dedupePaths(nextTabs)
-    openTabsRef.current = deduped
-    setOpenTabs(deduped)
-    const wsPath = workspacePathOverride !== undefined ? workspacePathOverride : workspacePathRef.current
-    if (wsPath) {
-      writeStoredStringArray(`${OPEN_TABS_KEY_PREFIX}${wsPath}`, deduped)
-    }
-  }, [])
+  const persistWorkspaceUiPatch = useCallback(
+    (wsPath: string, patch: WorkspaceUiStatePatch): void => {
+      const existing = uiWorkspacesRef.current[wsPath] ?? {
+        openTabs: [],
+        recentFilePaths: [],
+        lastActiveFilePath: null,
+      }
+      uiWorkspacesRef.current[wsPath] = {
+        openTabs: patch.openTabs !== undefined ? patch.openTabs : existing.openTabs,
+        recentFilePaths: patch.recentFilePaths !== undefined ? patch.recentFilePaths : existing.recentFilePaths,
+        lastActiveFilePath:
+          patch.lastActiveFilePath !== undefined ? patch.lastActiveFilePath : existing.lastActiveFilePath,
+      }
+      void patchUiStateSafe(api, {
+        workspaces: {
+          [wsPath]: patch,
+        },
+      })
+    },
+    [api]
+  )
 
-  const commitRecentFiles = useCallback((nextRecents: string[], workspacePathOverride?: string | null): void => {
-    const deduped = dedupePaths(nextRecents).slice(0, MAX_RECENT_FILES)
-    recentFilePathsRef.current = deduped
-    setRecentFilePaths(deduped)
-    const wsPath = workspacePathOverride !== undefined ? workspacePathOverride : workspacePathRef.current
-    if (wsPath) {
-      writeStoredStringArray(`${RECENT_FILES_KEY_PREFIX}${wsPath}`, deduped)
-    }
-  }, [])
+  const persistLastWorkspacePath = useCallback(
+    (wsPath: string | null): void => {
+      void patchUiStateSafe(api, { lastWorkspacePath: wsPath })
+    },
+    [api]
+  )
+
+  const commitOpenTabs = useCallback(
+    (nextTabs: string[], workspacePathOverride?: string | null, persist = true): void => {
+      const deduped = dedupePaths(nextTabs)
+      openTabsRef.current = deduped
+      setOpenTabs(deduped)
+      const wsPath = workspacePathOverride !== undefined ? workspacePathOverride : workspacePathRef.current
+      if (persist && wsPath) {
+        persistWorkspaceUiPatch(wsPath, { openTabs: deduped })
+      }
+    },
+    [persistWorkspaceUiPatch]
+  )
+
+  const commitRecentFiles = useCallback(
+    (nextRecents: string[], workspacePathOverride?: string | null, persist = true): void => {
+      const deduped = dedupePaths(nextRecents).slice(0, MAX_RECENT_FILES)
+      recentFilePathsRef.current = deduped
+      setRecentFilePaths(deduped)
+      const wsPath = workspacePathOverride !== undefined ? workspacePathOverride : workspacePathRef.current
+      if (persist && wsPath) {
+        persistWorkspaceUiPatch(wsPath, { recentFilePaths: deduped })
+      }
+    },
+    [persistWorkspaceUiPatch]
+  )
 
   const recordFileActivated = useCallback(
     (filePath: string, workspacePathOverride?: string | null): void => {
       const currentTabs = openTabsRef.current
-      if (!currentTabs.includes(filePath)) {
-        commitOpenTabs([...currentTabs, filePath], workspacePathOverride)
-      }
-      const nextRecents = [filePath, ...recentFilePathsRef.current.filter(item => item !== filePath)]
-      commitRecentFiles(nextRecents, workspacePathOverride)
+      const nextTabs = currentTabs.includes(filePath) ? currentTabs : dedupePaths([...currentTabs, filePath])
+      openTabsRef.current = nextTabs
+      setOpenTabs(nextTabs)
+
+      const nextRecents = dedupePaths([
+        filePath,
+        ...recentFilePathsRef.current.filter(item => item !== filePath),
+      ]).slice(0, MAX_RECENT_FILES)
+      recentFilePathsRef.current = nextRecents
+      setRecentFilePaths(nextRecents)
+
       const wsPath = workspacePathOverride !== undefined ? workspacePathOverride : workspacePathRef.current
       if (wsPath) {
-        writeStoredString(`${LAST_FILE_KEY_PREFIX}${wsPath}`, filePath)
+        persistWorkspaceUiPatch(wsPath, {
+          openTabs: nextTabs,
+          recentFilePaths: nextRecents,
+          lastActiveFilePath: filePath,
+        })
       }
     },
-    [commitOpenTabs, commitRecentFiles]
+    [persistWorkspaceUiPatch]
   )
 
   const loadFile = useCallback(
@@ -366,17 +403,20 @@ export function useWorkspace(options: UseWorkspaceOptions = {}): WorkspaceContro
     [api, documentSession, recordFileActivated]
   )
 
-  const applyWorkspaceState = useCallback((state: WorkspaceStateResponse) => {
-    workspacePathRef.current = state.workspace?.path ?? null
-    treeRef.current = state.tree
-    setWorkspace(state.workspace)
-    setTree(state.tree)
-    setRecents(state.recents)
-    setWorkspaceVersion(version => version + 1)
-    if (state.workspace) {
-      writeStoredString(LAST_WORKSPACE_STORAGE_KEY, state.workspace.path)
-    }
-  }, [])
+  const applyWorkspaceState = useCallback(
+    (state: WorkspaceStateResponse, applyOptions: { persistLastWorkspace?: boolean } = {}) => {
+      workspacePathRef.current = state.workspace?.path ?? null
+      treeRef.current = state.tree
+      setWorkspace(state.workspace)
+      setTree(state.tree)
+      setRecents(state.recents)
+      setWorkspaceVersion(version => version + 1)
+      if (state.workspace && applyOptions.persistLastWorkspace !== false) {
+        persistLastWorkspacePath(state.workspace.path)
+      }
+    },
+    [persistLastWorkspacePath]
+  )
 
   const restoreLastFileForWorkspace = useCallback(
     async (state: WorkspaceStateResponse, expectedWorkspaceSeq?: number): Promise<void> => {
@@ -384,28 +424,49 @@ export function useWorkspace(options: UseWorkspaceOptions = {}): WorkspaceContro
         return
       }
       if (!state.workspace) {
-        commitOpenTabs([], null)
-        commitRecentFiles([], null)
+        commitOpenTabs([], null, false)
+        commitRecentFiles([], null, false)
         clearActiveDocument()
         return
       }
 
       const wsPath = state.workspace.path
-      const storedTabs = readStoredStringArray(`${OPEN_TABS_KEY_PREFIX}${wsPath}`).filter(
-        tabPath => findNodeInTree(state.tree, tabPath)?.kind === "file"
-      )
-      const storedRecents = readStoredStringArray(`${RECENT_FILES_KEY_PREFIX}${wsPath}`).filter(
-        recentPath => findNodeInTree(state.tree, recentPath)?.kind === "file"
-      )
+      const serverEntry = uiWorkspacesRef.current[wsPath]
+      // Prefer server-persisted `/api/ui-state`; fall back to legacy localStorage only when no server record exists yet.
+      const rawTabs = serverEntry
+        ? serverEntry.openTabs
+        : readLegacyStoredStringArray(`${LEGACY_OPEN_TABS_KEY_PREFIX}${wsPath}`)
+      const rawRecents = serverEntry
+        ? serverEntry.recentFilePaths
+        : readLegacyStoredStringArray(`${LEGACY_RECENT_FILES_KEY_PREFIX}${wsPath}`)
+      const savedFilePath = serverEntry
+        ? serverEntry.lastActiveFilePath
+        : readLegacyStoredString(`${LEGACY_LAST_FILE_KEY_PREFIX}${wsPath}`)
 
-      const savedFilePath = readStoredString(`${LAST_FILE_KEY_PREFIX}${wsPath}`)
+      const storedTabs = rawTabs.filter(tabPath => findNodeInTree(state.tree, tabPath)?.kind === "file")
+      const storedRecents = rawRecents.filter(recentPath => findNodeInTree(state.tree, recentPath)?.kind === "file")
       const validSavedFile =
         savedFilePath && findNodeInTree(state.tree, savedFilePath)?.kind === "file" ? savedFilePath : null
 
       const initialTabs =
         validSavedFile && !storedTabs.includes(validSavedFile) ? [...storedTabs, validSavedFile] : storedTabs
-      commitOpenTabs(initialTabs, wsPath)
-      commitRecentFiles(storedRecents, wsPath)
+
+      const shouldPersistPruned =
+        serverEntry !== undefined &&
+        (initialTabs.length !== serverEntry.openTabs.length ||
+          storedRecents.length !== serverEntry.recentFilePaths.length ||
+          validSavedFile !== serverEntry.lastActiveFilePath)
+
+      commitOpenTabs(initialTabs, wsPath, false)
+      commitRecentFiles(storedRecents, wsPath, false)
+
+      if (shouldPersistPruned) {
+        persistWorkspaceUiPatch(wsPath, {
+          openTabs: initialTabs,
+          recentFilePaths: storedRecents,
+          lastActiveFilePath: validSavedFile ?? initialTabs[0] ?? null,
+        })
+      }
 
       const targetToOpen = validSavedFile ?? initialTabs[0] ?? null
       if (targetToOpen) {
@@ -415,7 +476,7 @@ export function useWorkspace(options: UseWorkspaceOptions = {}): WorkspaceContro
 
       clearActiveDocument()
     },
-    [clearActiveDocument, commitOpenTabs, commitRecentFiles, loadFile]
+    [clearActiveDocument, commitOpenTabs, commitRecentFiles, loadFile, persistWorkspaceUiPatch]
   )
 
   useEffect(() => {
@@ -424,38 +485,53 @@ export function useWorkspace(options: UseWorkspaceOptions = {}): WorkspaceContro
     const bootstrapWorkspace = async (): Promise<void> => {
       setIsLoadingWorkspace(true)
       try {
-        const initialState = await api.getWorkspace(controller.signal)
+        const [initialState, uiState] = await Promise.all([
+          api.getWorkspace(controller.signal),
+          fetchUiStateSafe(api, controller.signal),
+        ])
         if (!isMountedRef.current || controller.signal.aborted || seq !== workspaceRequestSeqRef.current) {
           return
         }
+        if (uiState) {
+          uiWorkspacesRef.current = { ...uiState.workspaces }
+        }
 
         if (initialState.workspace) {
-          applyWorkspaceState(initialState)
+          applyWorkspaceState(initialState, {
+            persistLastWorkspace: uiState?.lastWorkspacePath !== initialState.workspace.path,
+          })
           await restoreLastFileForWorkspace(initialState, seq)
           return
         }
 
-        // Auto-reopen the last workspace saved in localStorage (or server recents fallback).
-        const savedPath = readStoredString(LAST_WORKSPACE_STORAGE_KEY) ?? initialState.recents[0]?.path ?? null
+        // Auto-reopen the last workspace saved in `/api/ui-state` (with legacy localStorage and server recents fallback).
+        const savedPath =
+          uiState?.lastWorkspacePath ??
+          readLegacyStoredString(LEGACY_LAST_WORKSPACE_STORAGE_KEY) ??
+          initialState.recents[0]?.path ??
+          null
         if (savedPath) {
           try {
             const reopened = await api.openWorkspace(savedPath)
             if (!isMountedRef.current || controller.signal.aborted || seq !== workspaceRequestSeqRef.current) {
               return
             }
-            applyWorkspaceState(reopened)
+            applyWorkspaceState(reopened, {
+              persistLastWorkspace: uiState?.lastWorkspacePath !== reopened.workspace?.path,
+            })
             await restoreLastFileForWorkspace(reopened, seq)
             return
           } catch {
             // Saved folder may have been moved or deleted; fall back gracefully to picker state.
-            writeStoredString(LAST_WORKSPACE_STORAGE_KEY, null)
+            persistLastWorkspacePath(null)
+            clearLegacyStoredString(LEGACY_LAST_WORKSPACE_STORAGE_KEY)
           }
         }
 
         if (!isMountedRef.current || controller.signal.aborted || seq !== workspaceRequestSeqRef.current) {
           return
         }
-        applyWorkspaceState(initialState)
+        applyWorkspaceState(initialState, { persistLastWorkspace: false })
       } catch (bootError) {
         if (isMountedRef.current && !controller.signal.aborted && seq === workspaceRequestSeqRef.current) {
           setError(bootError instanceof Error ? bootError.message : "Failed to initialize workspace")
@@ -471,7 +547,7 @@ export function useWorkspace(options: UseWorkspaceOptions = {}): WorkspaceContro
     return () => {
       controller.abort()
     }
-  }, [api, applyWorkspaceState, beginWorkspaceRequest, restoreLastFileForWorkspace])
+  }, [api, applyWorkspaceState, beginWorkspaceRequest, persistLastWorkspacePath, restoreLastFileForWorkspace])
 
   const openWorkspace = useCallback(
     async (dirPath: string): Promise<void> => {
@@ -581,7 +657,7 @@ export function useWorkspace(options: UseWorkspaceOptions = {}): WorkspaceContro
             } else {
               clearActiveDocument()
               if (workspacePathRef.current) {
-                writeStoredString(`${LAST_FILE_KEY_PREFIX}${workspacePathRef.current}`, null)
+                persistWorkspaceUiPatch(workspacePathRef.current, { lastActiveFilePath: null })
               }
             }
           }
@@ -602,6 +678,7 @@ export function useWorkspace(options: UseWorkspaceOptions = {}): WorkspaceContro
       commitRecentFiles,
       documentSession,
       loadFile,
+      persistWorkspaceUiPatch,
     ]
   )
 
@@ -658,7 +735,10 @@ export function useWorkspace(options: UseWorkspaceOptions = {}): WorkspaceContro
         clearActiveDocument()
         setLastSyncedAt(null)
         if (workspacePathRef.current) {
-          writeStoredString(`${LAST_FILE_KEY_PREFIX}${workspacePathRef.current}`, null)
+          persistWorkspaceUiPatch(workspacePathRef.current, {
+            openTabs: [],
+            lastActiveFilePath: null,
+          })
         }
         return
       }
@@ -668,7 +748,7 @@ export function useWorkspace(options: UseWorkspaceOptions = {}): WorkspaceContro
         await loadFile(nextActive)
       }
     },
-    [clearActiveDocument, commitOpenTabs, loadFile]
+    [clearActiveDocument, commitOpenTabs, loadFile, persistWorkspaceUiPatch]
   )
 
   const closeOtherTabs = useCallback(
@@ -682,13 +762,16 @@ export function useWorkspace(options: UseWorkspaceOptions = {}): WorkspaceContro
   )
 
   const closeAllTabs = useCallback((): void => {
-    commitOpenTabs([])
+    commitOpenTabs([], undefined, false)
     clearActiveDocument()
     setLastSyncedAt(null)
     if (workspacePathRef.current) {
-      writeStoredString(`${LAST_FILE_KEY_PREFIX}${workspacePathRef.current}`, null)
+      persistWorkspaceUiPatch(workspacePathRef.current, {
+        openTabs: [],
+        lastActiveFilePath: null,
+      })
     }
-  }, [clearActiveDocument, commitOpenTabs])
+  }, [clearActiveDocument, commitOpenTabs, persistWorkspaceUiPatch])
 
   const saveFile = useCallback(
     async (filePath: string, content: string, writeOptions?: WriteFileApiOptions): Promise<WorkspaceFileResponse> => {
@@ -823,14 +906,14 @@ export function useWorkspace(options: UseWorkspaceOptions = {}): WorkspaceContro
         setActiveFilePath(remapped)
         setActiveFile(prev => (prev ? { ...prev, path: remapped } : prev))
         if (workspacePathRef.current) {
-          writeStoredString(`${LAST_FILE_KEY_PREFIX}${workspacePathRef.current}`, remapped)
+          persistWorkspaceUiPatch(workspacePathRef.current, { lastActiveFilePath: remapped })
         }
       }
 
       const nextState = await api.getWorkspace()
-      applyWorkspaceState(nextState)
+      applyWorkspaceState(nextState, { persistLastWorkspace: false })
     },
-    [api, applyWorkspaceState, documentSession, remapTabsAfterMove]
+    [api, applyWorkspaceState, documentSession, persistWorkspaceUiPatch, remapTabsAfterMove]
   )
 
   const renameEntry = useCallback(
@@ -906,7 +989,7 @@ export function useWorkspace(options: UseWorkspaceOptions = {}): WorkspaceContro
           } else {
             clearActiveDocument()
             if (workspacePathRef.current) {
-              writeStoredString(`${LAST_FILE_KEY_PREFIX}${workspacePathRef.current}`, null)
+              persistWorkspaceUiPatch(workspacePathRef.current, { lastActiveFilePath: null })
             }
           }
         }
@@ -916,7 +999,15 @@ export function useWorkspace(options: UseWorkspaceOptions = {}): WorkspaceContro
         throw new Error(message, { cause: deleteError })
       }
     },
-    [api, applyWorkspaceState, clearActiveDocument, commitOpenTabs, commitRecentFiles, loadFile]
+    [
+      api,
+      applyWorkspaceState,
+      clearActiveDocument,
+      commitOpenTabs,
+      commitRecentFiles,
+      loadFile,
+      persistWorkspaceUiPatch,
+    ]
   )
 
   const handleWorkspaceChanged = useCallback(

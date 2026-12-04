@@ -1,83 +1,13 @@
 import fs from "node:fs"
-import fsp from "node:fs/promises"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
-import { app, BrowserWindow, dialog, ipcMain, shell } from "electron"
-import type { BackendTarget } from "../shared/desktop-types.js"
+import { app, BrowserWindow, dialog, ipcMain, session, shell } from "electron"
 import { DESKTOP_IPC_CHANNELS } from "../shared/desktop-types.js"
 import { BackendManager } from "./backend-manager.js"
+import { DesktopShellController, FileDesktopStateStore } from "./desktop-shell-controller.js"
 
 const DESKTOP_STATE_FILENAME = "desktop-state.json"
 const WINDOW_BACKGROUND_COLOR = "#141210"
-const LOOPBACK_HOSTNAMES = new Set(["127.0.0.1", "localhost", "::1", "[::1]"])
-
-interface PersistedDesktopState {
-  version: 1
-  target: BackendTarget
-}
-
-function getDesktopStatePath(): string {
-  return path.join(app.getPath("userData"), DESKTOP_STATE_FILENAME)
-}
-
-function isValidBackendTarget(value: unknown): value is BackendTarget {
-  if (typeof value !== "object" || value === null) {
-    return false
-  }
-  const record = value as Record<string, unknown>
-  if (record.kind === "local") {
-    return true
-  }
-  return record.kind === "wsl" && typeof record.distro === "string" && record.distro.trim().length > 0
-}
-
-async function readSavedBackendTarget(): Promise<BackendTarget> {
-  try {
-    const raw = await fsp.readFile(getDesktopStatePath(), "utf8")
-    const parsed = JSON.parse(raw) as Partial<PersistedDesktopState>
-    if (isValidBackendTarget(parsed.target)) {
-      if (parsed.target.kind === "wsl" && process.platform !== "win32") {
-        return { kind: "local" }
-      }
-      return parsed.target
-    }
-  } catch {
-    // Missing or unreadable desktop state falls back to Local mode.
-  }
-  return { kind: "local" }
-}
-
-async function saveBackendTarget(target: BackendTarget): Promise<void> {
-  try {
-    const statePath = getDesktopStatePath()
-    await fsp.mkdir(path.dirname(statePath), { recursive: true })
-    const payload: PersistedDesktopState = { version: 1, target }
-    await fsp.writeFile(statePath, `${JSON.stringify(payload, null, 2)}\n`, "utf8")
-  } catch (error) {
-    console.warn("Unable to persist Electron backend preference:", error)
-  }
-}
-
-function isLoopbackHttpUrl(rawUrl: string): boolean {
-  try {
-    const parsed = new URL(rawUrl)
-    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-      return false
-    }
-    return LOOPBACK_HOSTNAMES.has(parsed.hostname.toLowerCase())
-  } catch {
-    return false
-  }
-}
-
-function isExternalWebUrl(rawUrl: string): boolean {
-  try {
-    const parsed = new URL(rawUrl)
-    return (parsed.protocol === "https:" || parsed.protocol === "http:") && !isLoopbackHttpUrl(rawUrl)
-  } catch {
-    return false
-  }
-}
 
 function resolveWindowIconPath(): string | undefined {
   const currentDir = path.dirname(fileURLToPath(import.meta.url))
@@ -103,6 +33,66 @@ if (!singleInstanceLock) {
   let mainWindow: BrowserWindow | null = null
   let isQuitting = false
   let cleanupCompleted = false
+
+  const stateStore = new FileDesktopStateStore(path.join(app.getPath("userData"), DESKTOP_STATE_FILENAME))
+  const controller = new DesktopShellController({
+    backendManager,
+    stateStore,
+    windowHost: {
+      loadURL: url => {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          return mainWindow.loadURL(url)
+        }
+        return undefined
+      },
+      sendBackendStateChanged: state => {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send(DESKTOP_IPC_CHANNELS.backendStateChanged, state)
+        }
+      },
+      openExternal: url => shell.openExternal(url),
+      showOpenDirectoryDialog: async () => {
+        const options: Electron.OpenDialogOptions = {
+          title: "Open Workspace Folder",
+          properties: ["openDirectory"],
+        }
+        const result = mainWindow
+          ? await dialog.showOpenDialog(mainWindow, options)
+          : await dialog.showOpenDialog(options)
+        if (result.canceled || result.filePaths.length === 0) {
+          return null
+        }
+        return result.filePaths[0] ?? null
+      },
+    },
+  })
+
+  const installSessionSecurity = (): void => {
+    // Deny all browser permission requests (camera, microphone, geolocation, notifications, etc.).
+    session.defaultSession.setPermissionRequestHandler((_webContents, _permission, callback) => {
+      callback(false)
+    })
+
+    // Attach strict Content-Security-Policy headers to responses served by the active loopback backend.
+    session.defaultSession.webRequest.onHeadersReceived((details, callback) => {
+      const csp = controller.buildContentSecurityPolicy()
+      if (!csp || !controller.isAllowedNavigation(details.url)) {
+        callback({ responseHeaders: details.responseHeaders })
+        return
+      }
+
+      const nextHeaders: Record<string, string | string[]> = {}
+      if (details.responseHeaders) {
+        for (const [key, value] of Object.entries(details.responseHeaders)) {
+          if (key.toLowerCase() !== "content-security-policy") {
+            nextHeaders[key] = value
+          }
+        }
+      }
+      nextHeaders["Content-Security-Policy"] = [csp]
+      callback({ responseHeaders: nextHeaders })
+    })
+  }
 
   const createMainWindow = (backendUrl: string): BrowserWindow => {
     const currentDir = path.dirname(fileURLToPath(import.meta.url))
@@ -137,19 +127,15 @@ if (!singleInstanceLock) {
       }
     })
 
-    win.webContents.setWindowOpenHandler(({ url }) => {
-      if (isExternalWebUrl(url)) {
-        void shell.openExternal(url)
-      }
-      return { action: "deny" }
-    })
+    win.webContents.setWindowOpenHandler(({ url }) => controller.handleWindowOpen(url))
 
     win.webContents.on("will-navigate", (event, url) => {
-      if (isLoopbackHttpUrl(url)) {
+      const decision = controller.handleWillNavigate(url)
+      if (decision.allow) {
         return
       }
       event.preventDefault()
-      if (isExternalWebUrl(url)) {
+      if (decision.openExternal) {
         void shell.openExternal(url)
       }
     })
@@ -160,41 +146,16 @@ if (!singleInstanceLock) {
   }
 
   const registerIpcHandlers = (): void => {
-    ipcMain.handle(DESKTOP_IPC_CHANNELS.pickFolder, async (): Promise<string | null> => {
-      const options: Electron.OpenDialogOptions = {
-        title: "Open Workspace Folder",
-        properties: ["openDirectory"],
-      }
-      const result = mainWindow
-        ? await dialog.showOpenDialog(mainWindow, options)
-        : await dialog.showOpenDialog(options)
-      if (result.canceled || result.filePaths.length === 0) {
-        return null
-      }
-      return result.filePaths[0] ?? null
-    })
-
-    ipcMain.handle(DESKTOP_IPC_CHANNELS.getBackendState, () => backendManager.getState())
-
-    ipcMain.handle(DESKTOP_IPC_CHANNELS.listWslDistros, () => backendManager.listWslDistros())
-
-    ipcMain.handle(DESKTOP_IPC_CHANNELS.switchBackend, async (_event, rawTarget: unknown) => {
-      if (!isValidBackendTarget(rawTarget)) {
-        throw new Error("Invalid backend switch target.")
-      }
-      const previousUrl = backendManager.getState().url
-      const nextState = await backendManager.switchBackend(rawTarget)
-      await saveBackendTarget(nextState.target)
-      if (mainWindow && !mainWindow.isDestroyed() && nextState.url && nextState.url !== previousUrl) {
-        // Defer navigation one tick so the IPC response settles cleanly before tearing down the previous renderer.
-        setTimeout(() => {
-          if (mainWindow && !mainWindow.isDestroyed()) {
-            void mainWindow.loadURL(nextState.url)
-          }
-        }, 0)
-      }
-      return nextState
-    })
+    ipcMain.handle(DESKTOP_IPC_CHANNELS.pickFolder, event => controller.handlePickFolder(event.senderFrame?.url))
+    ipcMain.handle(DESKTOP_IPC_CHANNELS.getBackendState, event =>
+      controller.handleGetBackendState(event.senderFrame?.url)
+    )
+    ipcMain.handle(DESKTOP_IPC_CHANNELS.listWslDistros, event =>
+      controller.handleListWslDistros(event.senderFrame?.url)
+    )
+    ipcMain.handle(DESKTOP_IPC_CHANNELS.switchBackend, (event, rawTarget: unknown) =>
+      controller.handleSwitchBackend(event.senderFrame?.url, rawTarget)
+    )
   }
 
   app.on("second-instance", () => {
@@ -216,7 +177,7 @@ if (!singleInstanceLock) {
       return
     }
     isQuitting = true
-    void backendManager
+    void controller
       .close()
       .catch(error => {
         console.error("Failed to close Loreloom backend cleanly:", error)
@@ -248,25 +209,9 @@ if (!singleInstanceLock) {
   void app
     .whenReady()
     .then(async () => {
+      installSessionSecurity()
       registerIpcHandlers()
-
-      const savedTarget = await readSavedBackendTarget()
-      let state = null
-      try {
-        state = await backendManager.start(savedTarget)
-      } catch (error) {
-        if (savedTarget.kind === "wsl") {
-          console.warn(
-            `Saved WSL backend (${savedTarget.distro}) unavailable on startup; falling back to Local mode:`,
-            error
-          )
-          state = await backendManager.start({ kind: "local" })
-          await saveBackendTarget({ kind: "local" })
-        } else {
-          throw error
-        }
-      }
-
+      const state = await controller.start()
       createMainWindow(state.url)
     })
     .catch(error => {

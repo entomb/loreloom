@@ -27,6 +27,7 @@ import { createWorkspaceRoutes } from "./routes/workspace-routes.js"
 import { SettingsService } from "./settings-service.js"
 import { SkillsService } from "./skills-service.js"
 import { SseHub } from "./sse-hub.js"
+import { UiStateService } from "./ui-state-service.js"
 import { readPackageVersion, UpdateService } from "./update-service.js"
 import { WorkspaceService } from "./workspace-service.js"
 
@@ -49,6 +50,7 @@ export interface CreateAppOptions {
   settingsService?: SettingsService
   skillsService?: SkillsService
   updateService?: UpdateService
+  uiStateService?: UiStateService
   modelCatalogService?: ModelCatalogService
   opencodeSupervisor?: OpencodeSupervisor
   mcpServer?: LoreloomMcpServer
@@ -67,6 +69,7 @@ export interface LoreloomAppInstance {
   settingsService: SettingsService
   skillsService: SkillsService
   updateService: UpdateService
+  uiStateService: UiStateService
   modelCatalogService: ModelCatalogService
   mcpServer: LoreloomMcpServer
   agentService: AgentService
@@ -87,6 +90,7 @@ export interface RunningServer {
   settingsService: SettingsService
   skillsService: SkillsService
   updateService: UpdateService
+  uiStateService: UiStateService
   modelCatalogService: ModelCatalogService
   mcpServer: LoreloomMcpServer
   agentService: AgentService
@@ -100,6 +104,7 @@ export interface ServerCliOptions {
   port?: number
   host?: string
   mode?: ServerMode
+  exitOnStdinEof?: boolean
 }
 
 const ALLOWED_BIND_HOSTS = new Set(["127.0.0.1", "localhost", "::1"])
@@ -154,10 +159,40 @@ export function parseServerCliArgs(argv: readonly string[]): ServerCliOptions {
         throw new Error(`Invalid --mode flag: ${value ?? "(missing)"}. Expected "production" or "development".`)
       }
       parsed.mode = value
+      continue
+    }
+
+    if (arg === "--exit-on-stdin-eof" || arg === "--shutdown-on-stdin-eof") {
+      parsed.exitOnStdinEof = true
     }
   }
 
   return parsed
+}
+
+/**
+ * Attaches an EOF listener to `stdin` so parent supervisors (such as Electron on Windows WSL)
+ * can trigger clean server shutdown by closing the child stdin pipe.
+ */
+export function attachStdinEofShutdown(stdin: NodeJS.ReadableStream, onShutdown: () => void): () => void {
+  let triggered = false
+  const trigger = (): void => {
+    if (triggered) {
+      return
+    }
+    triggered = true
+    onShutdown()
+  }
+
+  stdin.once("end", trigger)
+  stdin.once("close", trigger)
+  // Resume paused stdin so Node actually detects EOF when the parent closes the write end.
+  stdin.resume()
+
+  return () => {
+    stdin.off("end", trigger)
+    stdin.off("close", trigger)
+  }
 }
 
 function resolveDefaultClientDistDir(): string {
@@ -237,6 +272,7 @@ export function createApp(options: CreateAppOptions = {}): LoreloomAppInstance {
       sseHub,
     })
   const updateService = options.updateService ?? new UpdateService({ currentVersion: APP_VERSION })
+  const uiStateService = options.uiStateService ?? new UiStateService()
   const modelCatalogService = options.modelCatalogService ?? new ModelCatalogService()
   const mcpServer =
     options.mcpServer ??
@@ -290,6 +326,7 @@ export function createApp(options: CreateAppOptions = {}): LoreloomAppInstance {
       sseHub,
       settingsService,
       updateService,
+      uiStateService,
     })
   )
   app.use(
@@ -395,6 +432,7 @@ export function createApp(options: CreateAppOptions = {}): LoreloomAppInstance {
     settingsService,
     skillsService,
     updateService,
+    uiStateService,
     modelCatalogService,
     mcpServer,
     agentService,
@@ -423,6 +461,7 @@ export async function startServer(
     settingsService,
     skillsService,
     updateService,
+    uiStateService,
     modelCatalogService,
     mcpServer,
     agentService,
@@ -497,6 +536,7 @@ export async function startServer(
     settingsService,
     skillsService,
     updateService,
+    uiStateService,
     modelCatalogService,
     mcpServer,
     agentService,
@@ -575,4 +615,7 @@ if (isExecutedDirectly()) {
 
   process.on("SIGINT", handleShutdown)
   process.on("SIGTERM", handleShutdown)
+  if (cliOptions.exitOnStdinEof) {
+    attachStdinEofShutdown(process.stdin, handleShutdown)
+  }
 }

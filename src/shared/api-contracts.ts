@@ -596,6 +596,47 @@ export interface UpdateCheckResponse {
   error: string | null
 }
 
+/** Persisted vertical split percentages for the center editor and pending diff review panel. */
+export interface DiffReviewSplitLayoutState {
+  "center-editor": number
+  "center-diff-review": number
+}
+
+/** Durable per-workspace UI navigation state persisted across Electron port restarts. */
+export interface WorkspaceUiState {
+  openTabs: string[]
+  recentFilePaths: string[]
+  lastActiveFilePath: string | null
+}
+
+/** Partial per-workspace UI navigation state update payload. */
+export interface WorkspaceUiStatePatch {
+  openTabs?: string[]
+  recentFilePaths?: string[]
+  lastActiveFilePath?: string | null
+}
+
+/** Durable studio UI session state persisted server-side under `~/.config/loreloom/ui-state.json`. */
+export interface UiSessionState {
+  version: 1
+  lastWorkspacePath: string | null
+  workspaces: Record<string, WorkspaceUiState>
+  selectedAgentModel: AgentModelRef | null
+  diffReviewSplitLayout: DiffReviewSplitLayoutState | null
+  updatedAt: string
+}
+
+/** Response returned by GET /api/ui-state and PUT /api/ui-state. */
+export type UiStateResponse = UiSessionState
+
+/** Partial merge patch accepted by PUT /api/ui-state. */
+export interface UpdateUiStateRequest {
+  lastWorkspacePath?: string | null
+  workspaces?: Record<string, WorkspaceUiStatePatch | null>
+  selectedAgentModel?: AgentModelRef | null
+  diffReviewSplitLayout?: DiffReviewSplitLayoutState | null
+}
+
 export type SseEventMap = {
   connected: SseConnectedPayload
   heartbeat: SseHeartbeatPayload

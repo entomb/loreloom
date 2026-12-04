@@ -1,6 +1,9 @@
 /** Selected host environment running Loreloom's local Node.js backend. */
 export type BackendTarget = { kind: "local" } | { kind: "wsl"; distro: string }
 
+/** Lifecycle status of the active Electron-managed Loreloom backend. */
+export type BackendStatus = "running" | "switching" | "crashed"
+
 /** Active backend status exposed by the Electron main process to the renderer. */
 export interface BackendState {
   target: BackendTarget
@@ -9,6 +12,8 @@ export interface BackendState {
   platform: string
   wslSupported: boolean
   switching: boolean
+  status: BackendStatus
+  crashError: string | null
 }
 
 /** Result returned when enumerating installed WSL distributions on Windows. */
@@ -24,6 +29,7 @@ export const DESKTOP_IPC_CHANNELS = {
   getBackendState: "loreloom:backend-state",
   listWslDistros: "loreloom:list-wsl-distros",
   switchBackend: "loreloom:switch-backend",
+  backendStateChanged: "loreloom:backend-state-changed",
 } as const
 
 export type DesktopIpcChannelMap = typeof DESKTOP_IPC_CHANNELS
@@ -36,4 +42,5 @@ export interface DesktopBridge {
   getBackendState: () => Promise<BackendState>
   listWslDistros: () => Promise<WslDistroListResult>
   switchBackend: (target: BackendTarget) => Promise<BackendState>
+  onBackendStateChanged: (listener: (state: BackendState) => void) => () => void
 }

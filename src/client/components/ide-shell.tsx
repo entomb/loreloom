@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
+  AlertTriangle,
   BookOpen,
   Check,
   ChevronDown,
@@ -13,6 +14,7 @@ import {
   Moon,
   PanelLeft,
   PanelRight,
+  RefreshCw,
   Settings,
   Sun,
   Terminal,
@@ -50,8 +52,9 @@ import {
 import { useStudioSettings } from "@/context/studio-settings-context"
 import { useDraftMetrics, useStudioToast, useWorkspaceContext } from "@/context/workspace-context"
 import { ZEN_MODE_SHORTCUT_LABEL, useStudioShortcuts } from "@/hooks/use-studio-shortcuts"
+import { useLoreloomApi } from "@/lib/api-context"
 import { formatBrowserRuntimeHostLabel, formatRuntimeHostLabel } from "@/lib/desktop-bridge"
-import { clearDiffReviewSplitLayout } from "@/lib/diff-review-layout"
+import { clearPersistedDiffReviewSplitLayout } from "@/lib/diff-review-layout"
 import { copyArticleHtml, copyCleanMarkdown, downloadMarkdownFile } from "@/lib/export-article"
 import { formatVersionTag, getBasename } from "@/lib/studio-format"
 import { getThemeDefinition } from "@/lib/themes"
@@ -140,6 +143,7 @@ function StudioToastBanner({ isZenMode }: { isZenMode: boolean }) {
  * Zen Focus Mode, article export actions, interactive status bar, and keyboard shortcuts.
  */
 export function IdeShell() {
+  const api = useLoreloomApi()
   const {
     workspace,
     tree,
@@ -513,10 +517,10 @@ export function IdeShell() {
 
   const resetLayout = useCallback(() => {
     setIsZenMode(false)
-    clearDiffReviewSplitLayout()
+    void clearPersistedDiffReviewSplitLayout(api)
     setLayoutResetNonce(nonce => nonce + 1)
     groupRef.current?.setLayout(DEFAULT_LAYOUT)
-  }, [groupRef])
+  }, [api, groupRef])
 
   const handleSelectFile = useCallback(
     async (filePath: string): Promise<void> => {
@@ -577,11 +581,21 @@ export function IdeShell() {
     onToggleHistory: toggleHistory,
   })
 
-  const connectionDotClass =
-    connection === "connected" ? "bg-status-ok" : connection === "connecting" ? "bg-status-warn" : "bg-status-error"
+  const connectionDotClass = desktopBackend.isCrashed
+    ? "bg-status-error"
+    : connection === "connected"
+      ? "bg-status-ok"
+      : connection === "connecting"
+        ? "bg-status-warn"
+        : "bg-status-error"
 
-  const connectionLabel =
-    connection === "connected" ? "Connected" : connection === "connecting" ? "Connecting..." : "Reconnecting..."
+  const connectionLabel = desktopBackend.isCrashed
+    ? "Backend stopped"
+    : connection === "connected"
+      ? "Connected"
+      : connection === "connecting"
+        ? "Connecting..."
+        : "Reconnecting..."
 
   const disabledProviderSet = useMemo(
     () => new Set(settings.agent.disabledProviders.map(id => id.trim().toLowerCase()).filter(Boolean)),
@@ -727,6 +741,49 @@ export function IdeShell() {
               </Tooltip>
             </div>
           </header>
+        ) : null}
+
+        {/* Non-blocking WSL / Backend Crash Recovery Notice (§6-E2) */}
+        {desktopBackend.isElectron && desktopBackend.isCrashed && desktopBackend.backendState ? (
+          <div
+            role="alert"
+            className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-destructive/35 bg-destructive/10 px-3 py-2 text-xs text-foreground"
+          >
+            <div className="flex min-w-0 items-center gap-2">
+              <AlertTriangle className="size-3.5 shrink-0 text-destructive" />
+              <span className="truncate font-medium">
+                {desktopBackend.backendState.target.kind === "wsl"
+                  ? `WSL backend (${desktopBackend.backendState.target.distro}) stopped unexpectedly.`
+                  : "Local backend stopped unexpectedly."}
+              </span>
+              {desktopBackend.crashError ? (
+                <span className="hidden truncate text-foreground-subtle/75 md:inline">{desktopBackend.crashError}</span>
+              ) : null}
+            </div>
+            <div className="flex shrink-0 items-center gap-1.5">
+              <Button
+                variant="outline"
+                size="xs"
+                disabled={desktopBackend.isSwitching}
+                onClick={() => void desktopBackend.restartBackend()}
+              >
+                <RefreshCw className={cn("size-3", desktopBackend.isSwitching && "animate-spin")} />
+                <span>
+                  {desktopBackend.backendState.target.kind === "wsl" ? "Restart WSL backend" : "Restart backend"}
+                </span>
+              </Button>
+              {desktopBackend.backendState.target.kind === "wsl" ? (
+                <Button
+                  variant="default"
+                  size="xs"
+                  disabled={desktopBackend.isSwitching}
+                  onClick={() => void desktopBackend.switchBackend({ kind: "local" })}
+                >
+                  Switch to Local
+                </Button>
+              ) : null}
+            </div>
+          </div>
         ) : null}
 
         {/* Main IDE Area: Activity Rail + 3-Pane Resizable Workspace */}

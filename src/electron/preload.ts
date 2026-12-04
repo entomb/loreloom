@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer } from "electron"
+import type { IpcRendererEvent } from "electron"
 import type {
   BackendState,
   BackendTarget,
@@ -16,6 +17,7 @@ const CHANNELS: DesktopIpcChannelMap = {
   getBackendState: "loreloom:backend-state",
   listWslDistros: "loreloom:list-wsl-distros",
   switchBackend: "loreloom:switch-backend",
+  backendStateChanged: "loreloom:backend-state-changed",
 }
 
 const desktopBridge: DesktopBridge = {
@@ -25,6 +27,15 @@ const desktopBridge: DesktopBridge = {
   getBackendState: () => ipcRenderer.invoke(CHANNELS.getBackendState) as Promise<BackendState>,
   listWslDistros: () => ipcRenderer.invoke(CHANNELS.listWslDistros) as Promise<WslDistroListResult>,
   switchBackend: (target: BackendTarget) => ipcRenderer.invoke(CHANNELS.switchBackend, target) as Promise<BackendState>,
+  onBackendStateChanged: (listener: (state: BackendState) => void) => {
+    const wrapped = (_event: IpcRendererEvent, state: BackendState): void => {
+      listener(state)
+    }
+    ipcRenderer.on(CHANNELS.backendStateChanged, wrapped)
+    return () => {
+      ipcRenderer.removeListener(CHANNELS.backendStateChanged, wrapped)
+    }
+  },
 }
 
 contextBridge.exposeInMainWorld("loreloomDesktop", desktopBridge)

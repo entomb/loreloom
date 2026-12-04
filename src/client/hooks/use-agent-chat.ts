@@ -22,8 +22,9 @@ import type {
 } from "@shared/domain-types"
 import type { LoreloomTransport } from "@/lib/api"
 import { useLoreloomApi, useSseReconnect } from "@/lib/api-context"
+import { fetchUiStateSafe, patchUiStateSafe } from "@/lib/ui-state-persistence"
 
-const SELECTED_MODEL_STORAGE_KEY = "loreloom:selected-agent-model"
+const LEGACY_SELECTED_MODEL_STORAGE_KEY = "loreloom:selected-agent-model"
 const DEFAULT_TARGET: ChatTarget = { kind: "article" }
 const LORELOOM_MCP_TOOL_COUNT = 6
 const EMPTY_MESSAGES: ChatMessage[] = []
@@ -61,9 +62,9 @@ function buildErrorAgentStatus(reason: string, setupInstructions: string): Agent
   }
 }
 
-function readStoredModel(): AgentModelRef | null {
+function readLegacyStoredModel(): AgentModelRef | null {
   try {
-    const raw = window.localStorage.getItem(SELECTED_MODEL_STORAGE_KEY)
+    const raw = window.localStorage.getItem(LEGACY_SELECTED_MODEL_STORAGE_KEY)
     if (!raw) {
       return null
     }
@@ -74,18 +75,6 @@ function readStoredModel(): AgentModelRef | null {
     return null
   } catch {
     return null
-  }
-}
-
-function writeStoredModel(model: AgentModelRef | null): void {
-  try {
-    if (!model) {
-      window.localStorage.removeItem(SELECTED_MODEL_STORAGE_KEY)
-      return
-    }
-    window.localStorage.setItem(SELECTED_MODEL_STORAGE_KEY, JSON.stringify(model))
-  } catch {
-    // Ignore storage quota / privacy mode failures.
   }
 }
 
@@ -311,7 +300,8 @@ export function useAgentChat(activeFilePath: string | null, options: UseAgentCha
   const [agentStatus, setAgentStatus] = useState<AgentStatusResponse | null>(null)
   const [isLoadingStatus, setIsLoadingStatus] = useState(true)
   const [isReconnecting, setIsReconnecting] = useState(false)
-  const [storedModel, setStoredModel] = useState<AgentModelRef | null>(() => readStoredModel())
+  const [storedModel, setStoredModel] = useState<AgentModelRef | null>(() => readLegacyStoredModel())
+  const hasUserSelectedModelRef = useRef(false)
 
   const [loadedChat, setLoadedChat] = useState<AgentChatResponse | null>(null)
   const [loadedKey, setLoadedKey] = useState<string | null>(null)
@@ -391,6 +381,21 @@ export function useAgentChat(activeFilePath: string | null, options: UseAgentCha
     setLoadedKey(targetKey)
     setErrorState({ key: targetKey, message })
   }, [])
+
+  useEffect(() => {
+    const controller = new AbortController()
+    void fetchUiStateSafe(api, controller.signal).then(uiState => {
+      if (!isMountedRef.current || controller.signal.aborted || hasUserSelectedModelRef.current) {
+        return
+      }
+      if (uiState?.selectedAgentModel) {
+        setStoredModel(uiState.selectedAgentModel)
+      }
+    })
+    return () => {
+      controller.abort()
+    }
+  }, [api])
 
   useEffect(() => {
     const { controller } = executeAgentStatusFetch({
@@ -512,10 +517,14 @@ export function useAgentChat(activeFilePath: string | null, options: UseAgentCha
     return fallback ? { providerID: fallback.providerID, modelID: fallback.modelID } : null
   }, [agentStatus, disabledProviderSet, options.defaultModelOverride, storedModel])
 
-  const setSelectedModel = useCallback((model: AgentModelRef): void => {
-    setStoredModel(model)
-    writeStoredModel(model)
-  }, [])
+  const setSelectedModel = useCallback(
+    (model: AgentModelRef): void => {
+      hasUserSelectedModelRef.current = true
+      setStoredModel(model)
+      void patchUiStateSafe(api, { selectedAgentModel: model })
+    },
+    [api]
+  )
 
   const target: ChatTarget = activeKey && targetState.key === activeKey ? targetState.target : DEFAULT_TARGET
 

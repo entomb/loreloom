@@ -38,13 +38,22 @@ describe("wsl-utils", () => {
     expect(windowsPathToWslPath(String.raw`\\wsl.localhost\Ubuntu-24.04\home\ada\notes`)).toBe("/home/ada/notes")
     expect(windowsPathToWslPath(String.raw`\\wsl$\Debian\srv\loreloom\index.js`)).toBe("/srv/loreloom/index.js")
     expect(windowsPathToWslPath(String.raw`\\wsl.localhost\Ubuntu`)).toBe("/")
+    expect(windowsPathToWslPath(String.raw`\\wsl.localhost\Ubuntu\home\ada\notes`, { expectedDistro: "ubuntu" })).toBe(
+      "/home/ada/notes"
+    )
+    expect(() =>
+      windowsPathToWslPath(String.raw`\\wsl.localhost\OtherDistro\home\ada\notes`, { expectedDistro: "Ubuntu" })
+    ).toThrow(/belongs to distro "OtherDistro", expected "Ubuntu"/)
+    expect(() =>
+      windowsPathToWslPath(String.raw`\\wsl$\Debian\srv\loreloom\index.js`, { expectedDistro: "Ubuntu" })
+    ).toThrow(/belongs to distro "Debian", expected "Ubuntu"/)
 
     expect(windowsPathToWslPath("/home/ada/notes")).toBe("/home/ada/notes")
     expect(() => windowsPathToWslPath("")).toThrow(/cannot be empty/i)
     expect(() => windowsPathToWslPath(String.raw`relative\path`)).toThrow(/Unable to convert/)
   })
 
-  it("parses LORELOOM_READY stdout lines and rejects malformed or unrelated lines", () => {
+  it("parses LORELOOM_READY stdout lines and rejects non-loopback, mismatched-port, or malformed lines", () => {
     expect(
       parseServerReadyLine('LORELOOM_READY {"url":"http://127.0.0.1:41234","port":41234,"mode":"production"}')
     ).toEqual({
@@ -54,17 +63,40 @@ describe("wsl-utils", () => {
     })
 
     expect(
-      parseServerReadyLine('  LORELOOM_READY {"url":"http://127.0.0.1:3141","port":3141,"mode":"development"}  \r')
+      parseServerReadyLine('  LORELOOM_READY {"url":"http://localhost:3141","port":3141,"mode":"development"}  \r')
     ).toEqual({
-      url: "http://127.0.0.1:3141",
+      url: "http://localhost:3141",
       port: 3141,
       mode: "development",
+    })
+
+    expect(
+      parseServerReadyLine('LORELOOM_READY {"url":"http://[::1]:41235","port":41235,"mode":"production"}')
+    ).toEqual({
+      url: "http://[::1]:41235",
+      port: 41235,
+      mode: "production",
     })
 
     expect(parseServerReadyLine("Loreloom (production) listening at http://127.0.0.1:41234")).toBeNull()
     expect(parseServerReadyLine("LORELOOM_READY {bad-json")).toBeNull()
     expect(
       parseServerReadyLine('LORELOOM_READY {"url":"ftp://127.0.0.1:3141","port":3141,"mode":"production"}')
+    ).toBeNull()
+    expect(
+      parseServerReadyLine('LORELOOM_READY {"url":"https://127.0.0.1:3141","port":3141,"mode":"production"}')
+    ).toBeNull()
+    expect(
+      parseServerReadyLine('LORELOOM_READY {"url":"https://evil.example:3141","port":3141,"mode":"production"}')
+    ).toBeNull()
+    expect(
+      parseServerReadyLine('LORELOOM_READY {"url":"http://192.168.1.5:3141","port":3141,"mode":"production"}')
+    ).toBeNull()
+    expect(
+      parseServerReadyLine('LORELOOM_READY {"url":"http://127.0.0.1:3141","port":3142,"mode":"production"}')
+    ).toBeNull()
+    expect(
+      parseServerReadyLine('LORELOOM_READY {"url":"http://127.0.0.1:3141/evil","port":3141,"mode":"production"}')
     ).toBeNull()
     expect(parseServerReadyLine('LORELOOM_READY {"url":"http://127.0.0.1:0","port":0,"mode":"production"}')).toBeNull()
     expect(

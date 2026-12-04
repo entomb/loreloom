@@ -21,25 +21,35 @@ vi.mock(import("node:child_process"), async importOriginal => {
   }
 })
 
-import { BackendManager } from "./backend-manager.js"
+import type { BackendLifecycleEvent } from "./backend-manager.js"
+import { BackendManager, CHILD_SHUTDOWN_GRACE_MS } from "./backend-manager.js"
 
 function encodeUtf16LeWithBom(text: string): Buffer {
   return Buffer.concat([Buffer.from([255, 254]), Buffer.from(text, "utf16le")])
 }
 
 class ControllableFakeChild extends EventEmitter {
+  readonly stdin = new PassThrough()
   readonly stdout = new PassThrough()
   readonly stderr = new PassThrough()
   readonly pid: number
   readonly signalsReceived: Array<NodeJS.Signals | number | undefined> = []
+  stdinEnded = false
   exitCode: number | null = null
   signalCode: NodeJS.Signals | null = null
   private readonly exitOnSigterm: boolean
 
-  constructor(options: { pid?: number; exitOnSigterm?: boolean } = {}) {
+  constructor(options: { pid?: number; exitOnStdinEnd?: boolean; exitOnSigterm?: boolean } = {}) {
     super()
     this.pid = options.pid ?? 42_100
     this.exitOnSigterm = options.exitOnSigterm ?? false
+
+    this.stdin.on("finish", () => {
+      this.stdinEnded = true
+      if (options.exitOnStdinEnd) {
+        queueMicrotask(() => this.emitExit(0, null))
+      }
+    })
   }
 
   kill(signal?: NodeJS.Signals | number): boolean {
@@ -81,13 +91,13 @@ function createFakeRunningServer(port: number): {
   return { server, getCloseCount: () => closeCount }
 }
 
-describe("Electron BackendManager lifecycle, timeouts, escalation, and concurrency", () => {
+describe("Electron BackendManager lifecycle, hardening, timeouts, escalation, and concurrency", () => {
   afterEach(() => {
     vi.useRealTimers()
     execFileMock.mockClear()
   })
 
-  it("boots Local mode, preserves Local when WSL fails (127/126/error), switches cleanly, and handles non-Windows platforms", async () => {
+  it("boots Local mode, preserves Local when WSL fails (127/126/error), switches cleanly via stdin EOF, and handles non-Windows platforms", async () => {
     const localFirst = createFakeRunningServer(41001)
     const localSecond = createFakeRunningServer(41002)
     const startLocalServer = vi
@@ -95,41 +105,46 @@ describe("Electron BackendManager lifecycle, timeouts, escalation, and concurren
       .mockResolvedValueOnce(localFirst.server)
       .mockResolvedValueOnce(localSecond.server)
 
-    const wslGood = new ControllableFakeChild({ pid: 5001, exitOnSigterm: true })
+    const wslGood = new ControllableFakeChild({ pid: 5001, exitOnStdinEnd: true })
     const wslMissingNode = new ControllableFakeChild({ pid: 5002 })
     const wslOldNode = new ControllableFakeChild({ pid: 5003 })
     const wslSpawnError = new ControllableFakeChild({ pid: 5004 })
 
-    const spawnProcess = vi.fn<(_cmd: string, args: readonly string[]) => ChildProcess>((_cmd, args) => {
-      const distro = args[1]
-      if (distro === "Ubuntu") {
+    const spawnCalls: Array<{ cmd: string; args: readonly string[]; stdio: unknown }> = []
+    const spawnProcess = vi.fn<(_cmd: string, args: readonly string[], options?: { stdio?: unknown }) => ChildProcess>(
+      (cmd, args, options) => {
+        spawnCalls.push({ cmd, args, stdio: options?.stdio })
+        const distro = args[1]
+        if (distro === "Ubuntu") {
+          queueMicrotask(() => {
+            wslGood.stdout.write('LORELOOM_READY {"url":"http://127.0.0.1:42001","port":42001,"mode":"production"}\n')
+          })
+          return wslGood.asChildProcess()
+        }
+        if (distro === "OldNode") {
+          queueMicrotask(() => {
+            wslOldNode.stderr.write(
+              "LORELOOM_WSL_NODE_VERSION: Found Node.js v20.11.0, but Loreloom requires Node.js 22+ inside WSL.\n"
+            )
+            wslOldNode.emitExit(126, null)
+          })
+          return wslOldNode.asChildProcess()
+        }
+        if (distro === "BrokenSpawn") {
+          queueMicrotask(() => {
+            wslSpawnError.emit("error", new Error("spawn wsl.exe ENOENT"))
+          })
+          return wslSpawnError.asChildProcess()
+        }
         queueMicrotask(() => {
-          wslGood.stdout.write('LORELOOM_READY {"url":"http://127.0.0.1:42001","port":42001,"mode":"production"}\n')
+          wslMissingNode.stderr.write("LORELOOM_WSL_NODE_MISSING: Node.js 22+ is not installed in this WSL distro.\n")
+          wslMissingNode.emitExit(127, null)
         })
-        return wslGood.asChildProcess()
+        return wslMissingNode.asChildProcess()
       }
-      if (distro === "OldNode") {
-        queueMicrotask(() => {
-          wslOldNode.stderr.write(
-            "LORELOOM_WSL_NODE_VERSION: Found Node.js v20.11.0, but Loreloom requires Node.js 22+ inside WSL.\n"
-          )
-          wslOldNode.emitExit(126, null)
-        })
-        return wslOldNode.asChildProcess()
-      }
-      if (distro === "BrokenSpawn") {
-        queueMicrotask(() => {
-          wslSpawnError.emit("error", new Error("spawn wsl.exe ENOENT"))
-        })
-        return wslSpawnError.asChildProcess()
-      }
-      queueMicrotask(() => {
-        wslMissingNode.stderr.write("LORELOOM_WSL_NODE_MISSING: Node.js 22+ is not installed in this WSL distro.\n")
-        wslMissingNode.emitExit(127, null)
-      })
-      return wslMissingNode.asChildProcess()
-    })
+    )
 
+    const events: BackendLifecycleEvent[] = []
     const manager = new BackendManager({
       platform: "win32",
       serverEntryPath: String.raw`C:\Program Files\Loreloom\resources\app.asar\dist\server\index.js`,
@@ -137,11 +152,13 @@ describe("Electron BackendManager lifecycle, timeouts, escalation, and concurren
       execWslList: async () => encodeUtf16LeWithBom("Ubuntu\r\nDebian\r\ndocker-desktop\r\n"),
       spawnProcess: spawnProcess as unknown as typeof nodeSpawn,
       startupTimeoutMs: 5_000,
+      onBackendEvent: event => events.push(event),
     })
 
     expect(await manager.listWslDistros()).toEqual({ supported: true, distros: ["Ubuntu", "Debian"], error: null })
     const localState = await manager.start({ kind: "local" })
     expect(localState.url).toBe("http://127.0.0.1:41001")
+    expect(localState.status).toBe("running")
 
     // Failed WSL boots (127 missing Node, 126 old Node version, spawn error) preserve active Local backend.
     await expect(manager.switchBackend({ kind: "wsl", distro: "Debian" })).rejects.toThrow(
@@ -151,6 +168,7 @@ describe("Electron BackendManager lifecycle, timeouts, escalation, and concurren
     await expect(manager.switchBackend({ kind: "wsl", distro: "BrokenSpawn" })).rejects.toThrow(/ENOENT/)
     expect(localFirst.getCloseCount()).toBe(0)
     expect(manager.getState().url).toBe("http://127.0.0.1:41001")
+    expect(manager.getState().status).toBe("running")
 
     // Invalid WSL distro names are rejected before spawning.
     for (const badDistro of ["", "   ", "Ubuntu\nmalicious", "Ubuntu\0nul"]) {
@@ -159,15 +177,29 @@ describe("Electron BackendManager lifecycle, timeouts, escalation, and concurren
       )
     }
 
-    // Successful WSL switch starts WSL child with unpacked POSIX path and closes old Local server.
+    // Successful WSL switch spawns with piped stdin + --exit-on-stdin-eof and closes old Local server.
     const wslState = await manager.switchBackend({ kind: "wsl", distro: "Ubuntu" })
-    expect(wslState).toMatchObject({ target: { kind: "wsl", distro: "Ubuntu" }, url: "http://127.0.0.1:42001" })
+    expect(wslState).toMatchObject({
+      target: { kind: "wsl", distro: "Ubuntu" },
+      url: "http://127.0.0.1:42001",
+      status: "running",
+      crashError: null,
+    })
     expect(localFirst.getCloseCount()).toBe(1)
+    const ubuntuCall = spawnCalls.find(call => call.args[1] === "Ubuntu")
+    expect(ubuntuCall?.stdio).toEqual(["pipe", "pipe", "pipe"])
+    expect(ubuntuCall?.args[5]).toContain("--exit-on-stdin-eof")
 
-    // Switching back to Local sends SIGTERM to the WSL child and boots a new Local server.
+    // Switching back to Local closes WSL child stdin first for clean exit without sending SIGTERM or taskkill (§6-E1).
     const backLocal = await manager.switchBackend({ kind: "local" })
     expect(backLocal.url).toBe("http://127.0.0.1:41002")
-    expect(wslGood.signalsReceived).toEqual(["SIGTERM"])
+    expect({ stdinEnded: wslGood.stdinEnded, signalsReceived: wslGood.signalsReceived }).toEqual({
+      stdinEnded: true,
+      signalsReceived: [],
+    })
+    expect(execFileMock).not.toHaveBeenCalled()
+    // Intentional shutdown never emits a crashed event.
+    expect(events.some(event => event.type === "crashed")).toBe(false)
 
     await manager.close()
     expect(localSecond.getCloseCount()).toBe(1)
@@ -180,58 +212,138 @@ describe("Electron BackendManager lifecycle, timeouts, escalation, and concurren
     )
   })
 
-  it("parses LORELOOM_READY split across stdout chunks and trailing non-newline ready lines, and clears activeBackend on post-start crash", async () => {
+  it("rejects dead-handle startup when child emits LORELOOM_READY without newline and exits (NEW-8)", async () => {
+    const deadChild = new ControllableFakeChild({ pid: 6101 })
+    const manager = new BackendManager({
+      platform: "win32",
+      serverEntryPath: String.raw`C:\Loreloom\dist\server\index.js`,
+      spawnProcess: (() => {
+        queueMicrotask(() => {
+          deadChild.stdout.write('LORELOOM_READY {"url":"http://127.0.0.1:43002","port":43002,"mode":"production"}')
+          deadChild.emitExit(1, null)
+        })
+        return deadChild.asChildProcess()
+      }) as unknown as typeof nodeSpawn,
+      startupTimeoutMs: 5_000,
+    })
+
+    await expect(manager.switchBackend({ kind: "wsl", distro: "Ubuntu" })).rejects.toThrow(/exited with code 1/)
+    expect(manager.getState().url).toBe("")
+    expect(manager.getState().port).toBe(0)
+  })
+
+  it("drains stdout and stderr after LORELOOM_READY without accumulating unread chunks (L6)", async () => {
+    const noisyChild = new ControllableFakeChild({ pid: 6201, exitOnStdinEnd: true })
+    const manager = new BackendManager({
+      platform: "win32",
+      serverEntryPath: String.raw`C:\Loreloom\dist\server\index.js`,
+      spawnProcess: (() => {
+        queueMicrotask(() => {
+          noisyChild.stdout.write("Loreloom (production) starting...\n")
+          noisyChild.stdout.write('LORELOOM_READY {"url":"http://127.0.0.1:43010","port":43010,"mode":"production"}\n')
+        })
+        return noisyChild.asChildProcess()
+      }) as unknown as typeof nodeSpawn,
+      startupTimeoutMs: 5_000,
+    })
+
+    const state = await manager.switchBackend({ kind: "wsl", distro: "Ubuntu" })
+    expect(state.url).toBe("http://127.0.0.1:43010")
+
+    // Write > 128 KB of post-startup logs to stdout & stderr; resumed streams must drain continuously.
+    const chunk = Buffer.alloc(16_384, "x")
+    for (let i = 0; i < 10; i += 1) {
+      noisyChild.stdout.write(chunk)
+      noisyChild.stderr.write(chunk)
+    }
+    await new Promise<void>(resolve => setImmediate(resolve))
+
+    expect({
+      stdoutFlowing: noisyChild.stdout.readableFlowing,
+      stderrFlowing: noisyChild.stderr.readableFlowing,
+      stdoutBuffered: noisyChild.stdout.readableLength,
+      stderrBuffered: noisyChild.stderr.readableLength,
+    }).toEqual({
+      stdoutFlowing: true,
+      stderrFlowing: true,
+      stdoutBuffered: 0,
+      stderrBuffered: 0,
+    })
+
+    await manager.close()
+  })
+
+  it("parses split LORELOOM_READY chunks, emits crashed event on unexpected post-start exit, and allows restarting same distro (§6-E2)", async () => {
     const children: ControllableFakeChild[] = []
     let launchCount = 0
 
     const spawnProcess = vi.fn<() => ChildProcess>(() => {
       launchCount += 1
-      const child = new ControllableFakeChild({ pid: 6000 + launchCount, exitOnSigterm: true })
+      const child = new ControllableFakeChild({ pid: 6300 + launchCount, exitOnStdinEnd: true })
       children.push(child)
       if (launchCount === 1) {
-        // Emit LORELOOM_READY split across two separate stdout chunks with non-ready noise before it.
         queueMicrotask(() => {
           child.stdout.write("Loreloom (production) starting...\n")
           child.stdout.write('LORELOOM_READY {"url":"http://127.0.0.1:43')
           child.stdout.write('001","port":43001,"mode":"production"}\n')
         })
       } else {
-        // Emit LORELOOM_READY without a trailing newline right before exit (handled in onExit).
         queueMicrotask(() => {
-          child.stdout.write('LORELOOM_READY {"url":"http://127.0.0.1:43002","port":43002,"mode":"production"}')
-          child.emitExit(0, null)
+          child.stdout.write('LORELOOM_READY {"url":"http://127.0.0.1:43002","port":43002,"mode":"production"}\n')
         })
       }
       return child.asChildProcess()
     })
 
+    const crashedEvents: BackendLifecycleEvent[] = []
     const manager = new BackendManager({
       platform: "win32",
       serverEntryPath: String.raw`C:\Loreloom\dist\server\index.js`,
       spawnProcess: spawnProcess as unknown as typeof nodeSpawn,
       startupTimeoutMs: 5_000,
     })
+    manager.subscribe(event => {
+      if (event.type === "crashed") {
+        crashedEvents.push(event)
+      }
+    })
 
     const firstState = await manager.switchBackend({ kind: "wsl", distro: "Ubuntu" })
     expect(firstState.url).toBe("http://127.0.0.1:43001")
     expect(firstState.port).toBe(43001)
 
-    // Unexpected post-start crash clears activeBackend so getState() reports empty URL and next switch re-boots!
-    children[0]!.emitExit(1, null)
-    expect(manager.getState().url).toBe("")
-    expect(manager.getState().port).toBe(0)
+    // Unexpected post-start crash clears activeBackend, marks status crashed, and notifies subscribers.
+    children[0]!.emitExit(137, null)
+    expect(manager.getState()).toMatchObject({
+      target: { kind: "wsl", distro: "Ubuntu" },
+      url: "",
+      port: 0,
+      status: "crashed",
+    })
+    expect(manager.getState().crashError).toMatch(/exited unexpectedly.*137/)
+    expect(crashedEvents).toHaveLength(1)
+    expect(crashedEvents[0]).toMatchObject({
+      type: "crashed",
+      target: { kind: "wsl", distro: "Ubuntu" },
+    })
 
+    // Restarting the same crashed WSL distro boots a fresh child and clears crash state.
     const rebooted = await manager.switchBackend({ kind: "wsl", distro: "Ubuntu" })
-    expect(rebooted.url).toBe("http://127.0.0.1:43002")
+    expect(rebooted).toMatchObject({
+      target: { kind: "wsl", distro: "Ubuntu" },
+      url: "http://127.0.0.1:43002",
+      status: "running",
+      crashError: null,
+    })
     expect(launchCount).toBe(2)
 
     await manager.close()
   })
 
-  it("kills stalled WSL child on startup timeout and escalates non-responsive children past SIGTERM to taskkill (win32) under fake timers", async () => {
+  it("closes stdin first, escalates stalled WSL child to SIGTERM, then to taskkill (win32) across 5s grace window", async () => {
     vi.useFakeTimers()
 
-    const hungChild = new ControllableFakeChild({ pid: 7777, exitOnSigterm: false })
+    const hungChild = new ControllableFakeChild({ pid: 7777, exitOnStdinEnd: false, exitOnSigterm: false })
     const spawnProcess = vi.fn<() => ChildProcess>(() => hungChild.asChildProcess())
 
     const manager = new BackendManager({
@@ -246,15 +358,23 @@ describe("Electron BackendManager lifecycle, timeouts, escalation, and concurren
       .then(() => null)
       .catch((error: unknown) => error)
 
-    // Advance past startupTimeoutMs -> rejects and sends SIGTERM to hung child.
+    // Advance past startupTimeoutMs -> rejects and closes stdin first before SIGTERM.
     await vi.advanceTimersByTimeAsync(2_000)
     const caughtError = await bootResult
     expect(caughtError).toBeInstanceOf(Error)
     expect((caughtError as Error).message).toMatch(/timed out after 2s/i)
-    expect(hungChild.signalsReceived).toEqual(["SIGTERM"])
+    expect({ stdinEnded: hungChild.stdinEnded, signalsReceived: hungChild.signalsReceived }).toEqual({
+      stdinEnded: true,
+      signalsReceived: [],
+    })
 
-    // Advance past 3s CHILD_SHUTDOWN_GRACE_MS -> escalates to Windows taskkill /T /F /PID 7777.
-    await vi.advanceTimersByTimeAsync(3_000)
+    // Advance past stdin grace (half of 5,000ms = 2,500ms) -> escalates to SIGTERM.
+    await vi.advanceTimersByTimeAsync(CHILD_SHUTDOWN_GRACE_MS / 2)
+    expect(hungChild.signalsReceived).toEqual(["SIGTERM"])
+    expect(execFileMock).not.toHaveBeenCalled()
+
+    // Advance past remaining SIGTERM grace -> escalates to Windows taskkill /T /F /PID 7777.
+    await vi.advanceTimersByTimeAsync(CHILD_SHUTDOWN_GRACE_MS / 2)
     expect(execFileMock).toHaveBeenCalledWith(
       "taskkill",
       ["/T", "/F", "/PID", "7777"],
@@ -263,10 +383,10 @@ describe("Electron BackendManager lifecycle, timeouts, escalation, and concurren
     )
   })
 
-  it("escalates non-responsive WSL child past SIGTERM to SIGKILL on close when platform is POSIX", async () => {
+  it("escalates non-responsive WSL child from stdin EOF -> SIGTERM -> SIGKILL on close when platform is POSIX", async () => {
     vi.useFakeTimers()
 
-    const nonResponsiveChild = new ControllableFakeChild({ pid: 8888, exitOnSigterm: false })
+    const nonResponsiveChild = new ControllableFakeChild({ pid: 8888, exitOnStdinEnd: false, exitOnSigterm: false })
     const manager = new BackendManager({
       platform: "win32",
       serverEntryPath: String.raw`C:\Loreloom\dist\server\index.js`,
@@ -291,10 +411,21 @@ describe("Electron BackendManager lifecycle, timeouts, escalation, and concurren
     })
 
     await vi.advanceTimersByTimeAsync(1_000)
+    expect({
+      stdinEnded: nonResponsiveChild.stdinEnded,
+      signalsReceived: nonResponsiveChild.signalsReceived,
+      closeResolved,
+    }).toEqual({
+      stdinEnded: true,
+      signalsReceived: [],
+      closeResolved: false,
+    })
+
+    await vi.advanceTimersByTimeAsync(1_600)
     expect(nonResponsiveChild.signalsReceived).toEqual(["SIGTERM"])
     expect(closeResolved).toBe(false)
 
-    await vi.advanceTimersByTimeAsync(2_100)
+    await vi.advanceTimersByTimeAsync(2_600)
     await closePromise
     expect({ closeResolved }).toEqual({ closeResolved: true })
     expect(nonResponsiveChild.signalsReceived).toEqual(["SIGTERM", "SIGKILL"])
@@ -327,7 +458,7 @@ describe("Electron BackendManager lifecycle, timeouts, escalation, and concurren
       } as unknown as RunningServer
     }
 
-    const wslChild = new ControllableFakeChild({ pid: 9001, exitOnSigterm: true })
+    const wslChild = new ControllableFakeChild({ pid: 9001, exitOnStdinEnd: true })
     const spawnProcess = (): ChildProcess => {
       wslSpawnCount += 1
       order.push("wsl-spawn")

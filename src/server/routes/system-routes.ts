@@ -1,9 +1,10 @@
 import { Router as createExpressRouter } from "express"
 import type { Request, Response, Router } from "express"
-import type { HealthResponse, ServerMode, UpdateCheckResponse } from "../../shared/api-contracts.js"
-import { asyncRoute, checkUpdatesBodySchema } from "../schemas/api-schemas.js"
+import type { HealthResponse, ServerMode, UiStateResponse, UpdateCheckResponse } from "../../shared/api-contracts.js"
+import { asyncRoute, checkUpdatesBodySchema, updateUiStateBodySchema } from "../schemas/api-schemas.js"
 import type { SettingsService } from "../settings-service.js"
 import type { SseHub } from "../sse-hub.js"
+import type { UiStateService } from "../ui-state-service.js"
 import type { UpdateService } from "../update-service.js"
 
 export interface SystemRoutesDeps {
@@ -12,6 +13,7 @@ export interface SystemRoutesDeps {
   sseHub: SseHub
   settingsService: SettingsService
   updateService: UpdateService
+  uiStateService: UiStateService
 }
 
 function resolveRuntimeInfo(env: NodeJS.ProcessEnv = process.env): {
@@ -65,6 +67,23 @@ export function createSystemRoutes(deps: SystemRoutesDeps): Router {
         ...(body.arch ? { arch: body.arch } : {}),
       })
       res.status(200).json(response)
+    })
+  )
+
+  router.get(
+    "/api/ui-state",
+    asyncRoute<UiStateResponse>(async (_req, res) => {
+      const state = await deps.uiStateService.getState()
+      res.status(200).json(state)
+    })
+  )
+
+  router.put(
+    "/api/ui-state",
+    asyncRoute<UiStateResponse>(async (req, res) => {
+      const patch = updateUiStateBodySchema.parse(req.body ?? {})
+      const updated = await deps.uiStateService.updateState(patch)
+      res.status(200).json(updated)
     })
   )
 

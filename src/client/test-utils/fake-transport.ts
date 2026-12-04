@@ -116,6 +116,8 @@ export function createFakeTransport(overrides: Partial<LoreloomTransport> = {}):
 
   return {
     getHealth: unmockedMethod("getHealth"),
+    getUiState: unmockedMethod("getUiState"),
+    updateUiState: unmockedMethod("updateUiState"),
     checkForUpdates: unmockedMethod("checkForUpdates"),
     browseDirectory: unmockedMethod("browseDirectory"),
     getWorkspace: unmockedMethod("getWorkspace"),

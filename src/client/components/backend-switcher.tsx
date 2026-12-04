@@ -45,9 +45,12 @@ export function BackendSwitcher({
   variant,
 }: BackendSwitcherProps) {
   const isWslActive = backendState.target.kind === "wsl"
+  const isCrashed = backendState.status === "crashed"
   const activeLabel = formatBackendTargetLabel(backendState.target, backendState.platform)
   const localLabel = `Local (${formatPlatformName(backendState.platform)})`
-  const tooltip = formatBackendStateTooltip(backendState)
+  const tooltip = isCrashed
+    ? (backendState.crashError ?? `${activeLabel} stopped unexpectedly.`)
+    : formatBackendStateTooltip(backendState)
   const HostIcon = isWslActive ? Terminal : Monitor
 
   const canSwitchWsl = backendState.wslSupported && (wslDistros.length > 0 || isWslActive || isLoadingDistros)
@@ -92,9 +95,16 @@ export function BackendSwitcher({
           {isSwitching ? (
             <Loader2 className="size-2.5 shrink-0 animate-spin text-accent-warm" />
           ) : (
-            <HostIcon className={cn("size-2.5 shrink-0", isWslActive ? "text-accent-warm" : "text-muted-foreground")} />
+            <HostIcon
+              className={cn(
+                "size-2.5 shrink-0",
+                isCrashed ? "text-destructive" : isWslActive ? "text-accent-warm" : "text-muted-foreground"
+              )}
+            />
           )}
-          <span className="max-w-36 truncate">{isSwitching ? "Switching..." : activeLabel}</span>
+          <span className={cn("max-w-36 truncate", isCrashed && "text-destructive")}>
+            {isSwitching ? "Switching..." : isCrashed ? `${activeLabel} (stopped)` : activeLabel}
+          </span>
           <ChevronDown className="size-2.5 shrink-0 opacity-70" />
         </MenuTrigger>
       </Tooltip>

@@ -318,3 +318,26 @@ export const checkUpdatesBodySchema = z
     arch: z.string().trim().min(1).max(64).optional(),
   })
   .default({ force: false })
+
+const workspaceUiStatePatchSchema = z.object({
+  openTabs: z.array(nonEmptyTrimmedString).max(100).optional(),
+  recentFilePaths: z.array(nonEmptyTrimmedString).max(100).optional(),
+  lastActiveFilePath: nonEmptyTrimmedString.nullable().optional(),
+})
+
+const diffReviewSplitLayoutSchema = z
+  .object({
+    "center-editor": z.number().finite().min(0).max(100),
+    "center-diff-review": z.number().finite().min(0).max(100),
+  })
+  .refine(value => value["center-editor"] + value["center-diff-review"] > 0, {
+    message: "Diff review split layout panel sizes must sum to a positive number.",
+  })
+
+/** Body validator for `PUT /api/ui-state`. */
+export const updateUiStateBodySchema = z.object({
+  lastWorkspacePath: nonEmptyTrimmedString.nullable().optional(),
+  workspaces: z.record(nonEmptyTrimmedString, workspaceUiStatePatchSchema.nullable()).optional(),
+  selectedAgentModel: agentModelRefSchema.nullable().optional(),
+  diffReviewSplitLayout: diffReviewSplitLayoutSchema.nullable().optional(),
+})

@@ -3,7 +3,14 @@ import type { ServerMode } from "../shared/api-contracts.js"
 const READY_PREFIX = "LORELOOM_READY "
 const IGNORED_WSL_DISTROS = new Set(["docker-desktop", "docker-desktop-data"])
 const WIN_DRIVE_PATTERN = /^(?:\\\\\?\\)?([a-zA-Z]):(?:[\\/](.*))?$/
-const WSL_UNC_PATTERN = /^(?:\\\\|\/\/)(?:wsl\.localhost|wsl\$)[\\/][^\\/]+(?:[\\/](.*))?$/i
+const WSL_UNC_PATTERN = /^(?:\\\\|\/\/)(?:wsl\.localhost|wsl\$)[\\/]([^\\/]+)(?:[\\/](.*))?$/i
+const LOOPBACK_READY_HOSTNAMES = new Set(["127.0.0.1", "localhost", "::1", "[::1]"])
+
+/** Options for validating Windows-to-WSL path conversion. */
+export interface WindowsPathToWslOptions {
+  /** When provided, rejects WSL UNC paths targeting a different distribution name. */
+  expectedDistro?: string
+}
 
 /** Machine-parseable startup payload emitted on stdout by the Loreloom server CLI. */
 export interface ServerReadyPayload {
@@ -67,8 +74,9 @@ export function parseWslDistroList(rawBufferOrString: Buffer | string): string[]
 /**
  * Converts a Windows path (`C:\foo\bar`) or WSL UNC path (`\\wsl.localhost\Ubuntu\home\...`
  * or `\\wsl$\Ubuntu\home\...`) into its corresponding POSIX path inside WSL.
+ * When `options.expectedDistro` is provided, cross-distro UNC paths are rejected.
  */
-export function windowsPathToWslPath(winPath: string): string {
+export function windowsPathToWslPath(winPath: string, options: WindowsPathToWslOptions = {}): string {
   const trimmed = winPath.trim()
   if (!trimmed) {
     throw new Error("Windows path cannot be empty")
@@ -76,7 +84,12 @@ export function windowsPathToWslPath(winPath: string): string {
 
   const uncMatch = WSL_UNC_PATTERN.exec(trimmed)
   if (uncMatch) {
-    const rest = (uncMatch[1] ?? "")
+    const uncDistro = uncMatch[1] ?? ""
+    const expectedDistro = options.expectedDistro?.trim()
+    if (expectedDistro && uncDistro.toLowerCase() !== expectedDistro.toLowerCase()) {
+      throw new Error(`WSL UNC path belongs to distro "${uncDistro}", expected "${expectedDistro}".`)
+    }
+    const rest = (uncMatch[2] ?? "")
       .replace(/\\/g, "/")
       .replace(/^\/+/, "")
       .replace(/\/{2,}/g, "/")
@@ -102,7 +115,8 @@ export function windowsPathToWslPath(winPath: string): string {
 
 /**
  * Extracts `{ url, port, mode }` from a single `LORELOOM_READY {...}` stdout line.
- * Returns `null` for unrelated or malformed log lines.
+ * Requires strictly loopback `http://` URLs whose explicit port matches `port`.
+ * Returns `null` for unrelated, non-loopback, or malformed log lines.
  */
 export function parseServerReadyLine(line: string): ServerReadyPayload | null {
   const trimmed = line.trim()
@@ -118,7 +132,7 @@ export function parseServerReadyLine(line: string): ServerReadyPayload | null {
 
   try {
     const parsed = JSON.parse(jsonText) as Partial<ServerReadyPayload>
-    if (typeof parsed.url !== "string" || (!parsed.url.startsWith("http://") && !parsed.url.startsWith("https://"))) {
+    if (typeof parsed.url !== "string") {
       return null
     }
     if (typeof parsed.port !== "number" || !Number.isInteger(parsed.port) || parsed.port <= 0 || parsed.port > 65535) {
@@ -127,8 +141,29 @@ export function parseServerReadyLine(line: string): ServerReadyPayload | null {
     if (parsed.mode !== "production" && parsed.mode !== "development") {
       return null
     }
+
+    const parsedUrl = new URL(parsed.url)
+    if (parsedUrl.protocol !== "http:") {
+      return null
+    }
+    if (!LOOPBACK_READY_HOSTNAMES.has(parsedUrl.hostname.toLowerCase())) {
+      return null
+    }
+    if (
+      parsedUrl.username !== "" ||
+      parsedUrl.password !== "" ||
+      parsedUrl.pathname !== "/" ||
+      parsedUrl.search !== "" ||
+      parsedUrl.hash !== ""
+    ) {
+      return null
+    }
+    if (!parsedUrl.port || Number(parsedUrl.port) !== parsed.port) {
+      return null
+    }
+
     return {
-      url: parsed.url,
+      url: parsedUrl.origin,
       port: parsed.port,
       mode: parsed.mode,
     }

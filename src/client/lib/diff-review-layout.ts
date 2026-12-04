@@ -1,3 +1,6 @@
+import type { LoreloomTransport } from "@/lib/api"
+import { fetchUiStateSafe, patchUiStateSafe } from "@/lib/ui-state-persistence"
+
 export const DIFF_REVIEW_SPLIT_STORAGE_KEY = "loreloom:diff-review-split-v1"
 export const CENTER_EDITOR_PANEL_ID = "center-editor"
 export const CENTER_DIFF_REVIEW_PANEL_ID = "center-diff-review"
@@ -123,4 +126,43 @@ export function clearDiffReviewSplitLayout(storage: DiffReviewLayoutStorage | nu
   } catch {
     // Ignore storage restrictions.
   }
+}
+
+/**
+ * Hydrates the pending diff split layout from server-persisted `/api/ui-state`,
+ * falling back cleanly to legacy `localStorage` or factory defaults when unavailable.
+ */
+export async function loadPersistedDiffReviewSplitLayout(
+  api: LoreloomTransport,
+  signal?: AbortSignal,
+  storage: DiffReviewLayoutStorage | null = getBrowserLocalStorage()
+): Promise<DiffReviewSplitLayout> {
+  const uiState = await fetchUiStateSafe(api, signal)
+  const fromServer = normalizeDiffReviewSplitLayout(uiState?.diffReviewSplitLayout)
+  if (fromServer) {
+    return fromServer
+  }
+  return loadDiffReviewSplitLayout(storage)
+}
+
+/** Validates, clamps, and persists the pending diff split layout via `PUT /api/ui-state`. */
+export async function persistDiffReviewSplitLayout(
+  api: LoreloomTransport,
+  layout: unknown
+): Promise<DiffReviewSplitLayout | null> {
+  const normalized = normalizeDiffReviewSplitLayout(layout)
+  if (!normalized) {
+    return null
+  }
+  await patchUiStateSafe(api, { diffReviewSplitLayout: normalized })
+  return normalized
+}
+
+/** Clears persisted diff split height in `/api/ui-state` and any legacy `localStorage` entry. */
+export async function clearPersistedDiffReviewSplitLayout(
+  api: LoreloomTransport,
+  storage: DiffReviewLayoutStorage | null = getBrowserLocalStorage()
+): Promise<void> {
+  clearDiffReviewSplitLayout(storage)
+  await patchUiStateSafe(api, { diffReviewSplitLayout: null })
 }
