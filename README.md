@@ -1,14 +1,14 @@
 # Loreloom
 
-Local-first AI writing studio built around a **Blueprint -> Draft -> Polish** loop on plain Markdown folders.
+The AI Markdown editor for developers who write — the local-first plan-and-diff workflow you use for code, tuned for blog posts, technical docs, and long-form Markdown.
 
-![Loreloom writing studio showing Explorer, Blueprint Tree, Split Draft Editor, and Article Chat](docs/assets/loreloom-studio.png)
+![Loreloom writing studio showing Explorer, Blueprint Tree, Split Draft Editor, and Article Chat](site/assets/loreloom-studio.png)
 
 ## Highlights
 
 - **Plain Markdown workspaces**: Open any local folder. Your `.md` files stay clean and free of mandatory frontmatter while blueprints, context links, and metadata live in `<workspace>/.loreloom/`.
-- **Two-way Blueprint sync**: Organize sections in a nested outline mapped 1:1 to Markdown headings, with deterministic reordering and automatic recovery when headings change externally.
-- **Diff-reviewed AI edits**: Connects to your local OpenCode binary and registers 6 Loreloom MCP (Model Context Protocol) tools while denying direct file and shell mutation tools, so every prose rewrite opens as an explicit accept/reject diff.
+- **Two-way Blueprint sync**: Plan articles and technical docs as a nested outline mapped 1:1 to Markdown headings, with per-section prompts, deterministic reordering, and automatic recovery when headings change externally.
+- **Inline comments & diff-reviewed AI edits**: Highlight any passage to leave an inline rewrite comment, or target a section in chat. Connects to your local OpenCode binary with 6 Loreloom MCP (Model Context Protocol) tools while denying direct file and shell mutation tools, so every prose change opens as an explicit accept/reject diff.
 - **Isolated Git history**: Stores per-article snapshots in `.loreloom/history.git` with diff preview and one-click restore, without colliding with a workspace's `.git` repository.
 - **24 themes & Agent Skills**: Includes 24 built-in light and dark themes (3 editorial themes and 21 workbench palettes; 16 dark / 8 light), built-in writing commands (`/de-slop`, `/smooth-transitions`, `/tighten`, and more), local `SKILL.md` discovery, and `skills.sh` installs.
 - **Desktop app with Windows Local / WSL switching**: Packages via Electron for macOS, Linux, and Windows, and lets Windows users switch between a native local backend and any installed WSL distribution.
@@ -128,6 +128,5 @@ npm run release:dry    # Preview a minor release without committing or pushing
 - [CONTRIBUTING.md](CONTRIBUTING.md) — development setup, testing, and pull request guidelines
 - [SECURITY.md](SECURITY.md) — threat model and private vulnerability reporting
 - [CHANGELOG.md](CHANGELOG.md) — release history
-- [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) — community guidelines
 - [PRD.md](PRD.md) — historical v0.1 product design record
 - [LICENSE](LICENSE) — MIT License

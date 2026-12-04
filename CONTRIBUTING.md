@@ -73,6 +73,6 @@ npm run lint:fix
 - Ensure `npm run format:check`, `npm run lint`, `npm test`, and `npm run build` pass cleanly.
 - Describe what changed, why it changed, and how you verified it in the pull request description.
 
-## Code of Conduct
+## Security
 
-Participation in this project is governed by the [Code of Conduct](CODE_OF_CONDUCT.md). For security issues, follow [SECURITY.md](SECURITY.md) instead of opening a public issue.
+For security issues, follow [SECURITY.md](SECURITY.md) instead of opening a public issue.

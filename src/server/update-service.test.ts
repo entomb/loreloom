@@ -524,7 +524,7 @@ describe("zero-telemetry static asset hygiene & landing page release URL pinning
     const appFontUrls = [...appCss.matchAll(/url\(["'](\/fonts\/[^"']+\.woff2)["']\)/g)].map(match => match[1]!)
     expect(appFontUrls.length).toBeGreaterThanOrEqual(4)
     for (const urlPath of appFontUrls) {
-      const diskPath = path.join(repoRoot, "public", urlPath.replace(/^\/+/, ""))
+      const diskPath = path.join(repoRoot, "src", "client", "public", urlPath.replace(/^\/+/, ""))
       const stat = await fs.stat(diskPath)
       expect(stat.size).toBeGreaterThan(0)
     }

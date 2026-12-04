@@ -21,7 +21,7 @@ const rootDir = import.meta.dirname
 
 export default defineConfig({
   root: path.resolve(rootDir, "src/client"),
-  publicDir: path.resolve(rootDir, "public"),
+  publicDir: path.resolve(rootDir, "src/client/public"),
   plugins: [react(), tailwindcss(), loreloomBootThemePlugin()],
   resolve: {
     alias: {

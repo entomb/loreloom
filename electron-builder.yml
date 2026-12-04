@@ -2,7 +2,7 @@ appId: com.loreloom.studio
 productName: Loreloom
 publish: null
 directories:
-  buildResources: build
+  buildResources: src/electron/assets
   output: release
 asar: true
 asarUnpack:
@@ -20,7 +20,7 @@ files:
   - "!**/*.map"
   - "!**/node_modules/.bin"
 win:
-  icon: build/icon.png
+  icon: src/electron/assets/icon.png
   target:
     - target: nsis
       arch:
@@ -39,7 +39,7 @@ nsis:
 portable:
   artifactName: Loreloom-v${version}-win-${arch}-portable.${ext}
 mac:
-  icon: build/icon.png
+  icon: src/electron/assets/icon.png
   category: public.app-category.productivity
   target:
     - target: dmg
@@ -49,7 +49,7 @@ dmg:
   artifactName: Loreloom-v${version}-mac-${arch}.${ext}
   writeUpdateInfo: false
 linux:
-  icon: build/icon.png
+  icon: src/electron/assets/icon.png
   category: Office
   maintainer: Loreloom <57768+entomb@users.noreply.github.com>
   target:

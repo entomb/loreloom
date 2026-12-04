@@ -11,7 +11,10 @@ const WINDOW_BACKGROUND_COLOR = "#141210"
 
 function resolveWindowIconPath(): string | undefined {
   const currentDir = path.dirname(fileURLToPath(import.meta.url))
-  const candidates = [path.resolve(currentDir, "../../build/icon.png"), path.resolve(process.resourcesPath, "icon.png")]
+  const candidates = [
+    path.resolve(currentDir, "../../src/electron/assets/icon.png"),
+    path.resolve(process.resourcesPath, "icon.png"),
+  ]
   for (const candidate of candidates) {
     if (fs.existsSync(candidate)) {
       return candidate
