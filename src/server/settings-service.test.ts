@@ -11,13 +11,20 @@ import type {
   SseEventMap,
   SseEventName,
 } from "../shared/api-contracts.js"
-import type { OpencodeClientLike, OpencodeRuntimeFactory, OpencodeRuntimeFactoryParams } from "./agent-service.js"
-import { AgentService, buildAgentTurnPrompts } from "./agent-service.js"
+import { buildAgentTurnPrompts } from "./agent-prompt-builder.js"
+import type {
+  AgentRuntime,
+  AgentRuntimeEvent,
+  AgentRuntimeFactory,
+  AgentRuntimeStartParams,
+  RawRuntimeModel,
+  RawRuntimeProvider,
+} from "./agent-runtime.js"
+import { AgentService } from "./agent-service.js"
 import { ArticleStore } from "./article-store.js"
 import { HistoryService } from "./history-service.js"
 import { createApp } from "./index.js"
 import { LORELOOM_MCP_TOOL_COUNT } from "./loreloom-mcp-server.js"
-import type { Event, Provider } from "./opencode-types.js"
 import { ProposalStore } from "./proposal-store.js"
 import { createDefaultStudioSettings, SettingsService } from "./settings-service.js"
 import { SseHub } from "./sse-hub.js"
@@ -103,140 +110,84 @@ async function createSettingsFixture(options: { openWorkspace?: boolean } = {}):
   }
 }
 
-function createMockProviders(): Provider[] {
-  const capabilities = {
-    temperature: true,
-    reasoning: false,
-    attachment: false,
-    toolcall: true,
-    input: { text: true, audio: false, image: false, video: false, pdf: false },
-    output: { text: true, audio: false, image: false, video: false, pdf: false },
+function createMockCatalog(): { providers: RawRuntimeProvider[]; models: RawRuntimeModel[] } {
+  return {
+    providers: [
+      { id: "opencode", name: "OpenCode" },
+      { id: "anthropic", name: "Anthropic" },
+    ],
+    models: [
+      {
+        id: "glm-5.3-flash",
+        providerID: "opencode",
+        name: "GLM 5.3 Flash",
+        inputCost: 0,
+        outputCost: 0,
+        contextLimit: 128000,
+        status: "active",
+      },
+      {
+        id: "pro-writer",
+        providerID: "opencode",
+        name: "Pro Writer",
+        inputCost: 2,
+        outputCost: 6,
+        contextLimit: 128000,
+        status: "active",
+      },
+      {
+        id: "claude-sonnet",
+        providerID: "anthropic",
+        name: "Claude Sonnet",
+        inputCost: 3,
+        outputCost: 15,
+        contextLimit: 200000,
+        status: "active",
+      },
+    ],
   }
-
-  return [
-    {
-      id: "opencode",
-      name: "OpenCode",
-      source: "api",
-      env: ["OPENCODE_API_KEY"],
-      options: { apiKey: "secret-should-never-leak" },
-      models: {
-        "glm-5.3-flash": {
-          id: "glm-5.3-flash",
-          providerID: "opencode",
-          api: { id: "glm-5.3-flash", url: "https://opencode.ai", npm: "@ai-sdk/openai-compatible" },
-          name: "GLM 5.3 Flash",
-          capabilities,
-          cost: { input: 0, output: 0, cache: { read: 0, write: 0 } },
-          limit: { context: 128000, output: 8192 },
-          status: "active",
-          options: {},
-          headers: { Authorization: "Bearer secret-header" },
-        },
-        "pro-writer": {
-          id: "pro-writer",
-          providerID: "opencode",
-          api: { id: "pro-writer", url: "https://opencode.ai", npm: "@ai-sdk/openai-compatible" },
-          name: "Pro Writer",
-          capabilities,
-          cost: { input: 2, output: 6, cache: { read: 0, write: 0 } },
-          limit: { context: 128000, output: 8192 },
-          status: "active",
-          options: {},
-          headers: {},
-        },
-      },
-    },
-    {
-      id: "anthropic",
-      name: "Anthropic",
-      source: "api",
-      env: ["ANTHROPIC_API_KEY"],
-      options: { apiKey: "sk-ant-secret" },
-      models: {
-        "claude-sonnet": {
-          id: "claude-sonnet",
-          providerID: "anthropic",
-          api: { id: "claude-sonnet", url: "https://api.anthropic.com", npm: "@ai-sdk/anthropic" },
-          name: "Claude Sonnet",
-          capabilities,
-          cost: { input: 3, output: 15, cache: { read: 0, write: 0 } },
-          limit: { context: 200000, output: 8192 },
-          status: "active",
-          options: {},
-          headers: {},
-        },
-      },
-    },
-  ]
 }
 
-function createStubClient(options: { onPrompt?: (system: string | undefined) => void } = {}): OpencodeClientLike {
-  const providers = createMockProviders()
+function createStubRuntime(
+  options: {
+    serverUrl?: string
+    runtimeVersion?: string | null
+    onPrompt?: (system: string | undefined) => void
+    onClose?: () => void
+  } = {}
+): AgentRuntime {
+  const catalog = createMockCatalog()
   return {
-    config: {
-      providers: async () => ({
-        data: { providers, default: { opencode: "glm-5.3-flash" } },
-      }),
+    serverUrl: options.serverUrl ?? "http://127.0.0.1:4199",
+    runtimeVersion: options.runtimeVersion ?? "v2.4.2",
+    isMcpRegistered: () => false,
+    listProvidersAndModels: async () => ({
+      providers: catalog.providers,
+      models: catalog.models,
+      defaults: { opencode: "glm-5.3-flash" },
+    }),
+    createSession: async () => ({ sessionId: "ses_settings_test" }),
+    listMessages: async () => [],
+    sendPrompt: async req => {
+      options.onPrompt?.(req.system)
     },
-    session: {
-      create: async () => ({ data: { id: "ses_settings_test" } }),
-      messages: async () => ({ data: [] }),
-      prompt: async req => {
-        options.onPrompt?.(req.body?.system)
-        return {
-          data: {
-            info: {
-              id: "msg_a_1",
-              sessionID: req.path.id,
-              role: "assistant",
-              time: { created: Date.now(), completed: Date.now() },
-              parentID: "",
-              modelID: req.body?.model?.modelID ?? "glm-5.3-flash",
-              providerID: req.body?.model?.providerID ?? "opencode",
-              mode: "build",
-              path: { cwd: "", root: "" },
-              cost: 0,
-              tokens: { input: 10, output: 10, reasoning: 0, cache: { read: 0, write: 0 } },
-            },
-            parts: [
-              {
-                id: "prt_1",
-                sessionID: req.path.id,
-                messageID: "msg_a_1",
-                type: "text",
-                text: "Noted.",
-              },
-            ],
-          },
-        }
-      },
-      abort: async () => ({ data: true }),
-    },
-    event: {
-      subscribe: async ({ signal } = {}) => ({
-        stream: {
-          [Symbol.asyncIterator]() {
-            return this
-          },
-          async next(): Promise<IteratorResult<Event, unknown>> {
-            await new Promise<void>(resolve => {
-              if (signal?.aborted) {
-                resolve()
-                return
-              }
-              signal?.addEventListener("abort", () => resolve(), { once: true })
-            })
-            return { value: undefined, done: true }
-          },
-          async return(): Promise<IteratorResult<Event, unknown>> {
-            return { value: undefined, done: true }
-          },
-          async throw(err: unknown): Promise<IteratorResult<Event, unknown>> {
-            throw err
-          },
-        } as unknown as AsyncGenerator<Event, unknown, unknown>,
+    abortSession: async () => true,
+    subscribeEvents: (signal: AbortSignal): AsyncIterable<AgentRuntimeEvent> => ({
+      [Symbol.asyncIterator]: () => ({
+        async next(): Promise<IteratorResult<AgentRuntimeEvent, undefined>> {
+          await new Promise<void>(resolve => {
+            if (signal.aborted) {
+              resolve()
+              return
+            }
+            signal.addEventListener("abort", () => resolve(), { once: true })
+          })
+          return { value: undefined, done: true }
+        },
       }),
+    }),
+    close: async () => {
+      options.onClose?.()
     },
   }
 }
@@ -835,24 +786,22 @@ describe("SettingsService & Slice 10 Settings/Agent integration", () => {
       },
     })
 
-    const factoryCalls: OpencodeRuntimeFactoryParams[] = []
+    const factoryCalls: AgentRuntimeStartParams[] = []
     const capturedSystems: Array<string | undefined> = []
     let closeCount = 0
 
-    const factory: OpencodeRuntimeFactory = async params => {
+    const factory: AgentRuntimeFactory = async params => {
       factoryCalls.push(params)
-      return {
-        client: createStubClient({
-          onPrompt: system => {
-            capturedSystems.push(system)
-          },
-        }),
+      return createStubRuntime({
         serverUrl: params.opencodeUrl ?? "http://127.0.0.1:4199",
         runtimeVersion: "v2.4.2",
-        close: () => {
+        onPrompt: system => {
+          capturedSystems.push(system)
+        },
+        onClose: () => {
           closeCount += 1
         },
-      }
+      })
     }
 
     const agentService = new AgentService({
@@ -862,7 +811,7 @@ describe("SettingsService & Slice 10 Settings/Agent integration", () => {
       settingsService: fixture.settingsService,
       sseHub: fixture.sseHub,
       getMcpEndpoint: () => ({ url: "http://127.0.0.1:3141/api/mcp", token: "ephemeral-token" }),
-      opencodeFactory: factory,
+      runtimeFactory: factory,
       binaryResolver: async () => "/usr/local/bin/opencode",
     })
     cleanups.push(() => agentService.close())
@@ -922,7 +871,7 @@ describe("SettingsService & Slice 10 Settings/Agent integration", () => {
     const fixture = await createSettingsFixture({ openWorkspace: true })
     cleanups.push(fixture.cleanup)
 
-    const factoryCalls: OpencodeRuntimeFactoryParams[] = []
+    const factoryCalls: AgentRuntimeStartParams[] = []
     const agentService = new AgentService({
       workspaceService: fixture.workspaceService,
       articleStore: fixture.articleStore,
@@ -930,14 +879,12 @@ describe("SettingsService & Slice 10 Settings/Agent integration", () => {
       settingsService: fixture.settingsService,
       sseHub: fixture.sseHub,
       getMcpEndpoint: () => ({ url: "http://127.0.0.1:3141/api/mcp", token: "ephemeral-token" }),
-      opencodeFactory: async params => {
+      runtimeFactory: async params => {
         factoryCalls.push(params)
-        return {
-          client: createStubClient(),
+        return createStubRuntime({
           serverUrl: params.opencodeUrl ?? "http://127.0.0.1:4300",
           runtimeVersion: "v2.4.2",
-          close: () => undefined,
-        }
+        })
       },
       binaryResolver: async () => "/usr/local/bin/opencode",
     })

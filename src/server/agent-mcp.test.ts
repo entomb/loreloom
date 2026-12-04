@@ -13,19 +13,23 @@ import type {
   SseEventMap,
   SseEventName,
 } from "../shared/api-contracts.js"
-import type { OpencodeClientLike, OpencodeRuntimeFactory } from "./agent-service.js"
-import {
-  AgentService,
-  buildAgentTurnPrompts,
-  formatAgentErrorMessage,
-  resolveOpencodeBinary,
-  selectDefaultModel,
-} from "./agent-service.js"
+import type { ChatMessage } from "../shared/domain-types.js"
+import { buildAgentTurnPrompts, extractUserPromptAndAction } from "./agent-prompt-builder.js"
+import type {
+  AgentRuntime,
+  AgentRuntimeEvent,
+  AgentRuntimeFactory,
+  RawRuntimeModel,
+  RawRuntimeProvider,
+} from "./agent-runtime.js"
+import { formatAgentErrorMessage } from "./agent-runtime.js"
+import { AgentService } from "./agent-service.js"
 import { ArticleStore } from "./article-store.js"
 import { createApp } from "./index.js"
 import { LORELOOM_MCP_WORKSPACE_HEADER, LoreloomMcpServer } from "./loreloom-mcp-server.js"
-import type { Event, Message, Part, Provider } from "./opencode-types.js"
-import { OpencodeV2Client, STATIC_DENIED_ACTIONS } from "./opencode-v2-client.js"
+import { selectDefaultModel } from "./model-catalog-service.js"
+import { resolveOpencodeBinary } from "./opencode-supervisor.js"
+import { OpencodeV2Adapter, STATIC_DENIED_ACTIONS } from "./opencode-v2-adapter.js"
 import { ProposalStore } from "./proposal-store.js"
 import { SettingsService } from "./settings-service.js"
 import { SkillsService } from "./skills-service.js"
@@ -178,71 +182,42 @@ async function createWorkspaceFixture(): Promise<WorkspaceFixture> {
   }
 }
 
-function createMockProviders(): Provider[] {
-  const baseCapabilities = {
-    temperature: true,
-    reasoning: false,
-    attachment: false,
-    toolcall: true,
-    input: { text: true, audio: false, image: false, video: false, pdf: false },
-    output: { text: true, audio: false, image: false, video: false, pdf: false },
+function createMockCatalog(): { providers: RawRuntimeProvider[]; models: RawRuntimeModel[] } {
+  return {
+    providers: [
+      { id: "openai", name: "OpenAI" },
+      { id: "opencode-go", name: "OpenCode Go" },
+    ],
+    models: [
+      {
+        id: "gpt-6-luna",
+        providerID: "openai",
+        name: "GPT-6 Luna",
+        inputCost: 5,
+        outputCost: 15,
+        contextLimit: 128000,
+        status: "active",
+      },
+      {
+        id: "glm-5.3-flash",
+        providerID: "opencode-go",
+        name: "GLM 5.3 Flash",
+        inputCost: 0,
+        outputCost: 0,
+        contextLimit: 128000,
+        status: "active",
+      },
+      {
+        id: "deepseek-v4.1-flash",
+        providerID: "opencode-go",
+        name: "DeepSeek v4.1 Flash",
+        inputCost: 0,
+        outputCost: 0,
+        contextLimit: 128000,
+        status: "active",
+      },
+    ],
   }
-  return [
-    {
-      id: "openai",
-      name: "OpenAI",
-      source: "api",
-      env: ["OPENAI_API_KEY"],
-      options: {},
-      models: {
-        "gpt-6-luna": {
-          id: "gpt-6-luna",
-          providerID: "openai",
-          api: { id: "gpt-6-luna", url: "https://api.openai.com", npm: "@ai-sdk/openai" },
-          name: "GPT-6 Luna",
-          capabilities: baseCapabilities,
-          cost: { input: 5, output: 15, cache: { read: 1, write: 1 } },
-          limit: { context: 128000, output: 8192 },
-          status: "active",
-          options: {},
-          headers: {},
-        },
-      },
-    },
-    {
-      id: "opencode-go",
-      name: "OpenCode Go",
-      source: "api",
-      env: [],
-      options: {},
-      models: {
-        "glm-5.3-flash": {
-          id: "glm-5.3-flash",
-          providerID: "opencode-go",
-          api: { id: "glm-5.3-flash", url: "https://opencode.ai", npm: "@ai-sdk/openai-compatible" },
-          name: "GLM 5.3 Flash",
-          capabilities: baseCapabilities,
-          cost: { input: 0, output: 0, cache: { read: 0, write: 0 } },
-          limit: { context: 128000, output: 8192 },
-          status: "active",
-          options: {},
-          headers: {},
-        },
-        "deepseek-v4.1-flash": {
-          id: "deepseek-v4.1-flash",
-          providerID: "opencode-go",
-          api: { id: "deepseek-v4.1-flash", url: "https://opencode.ai", npm: "@ai-sdk/openai-compatible" },
-          name: "DeepSeek v4.1 Flash",
-          capabilities: baseCapabilities,
-          cost: { input: 0, output: 0, cache: { read: 0, write: 0 } },
-          limit: { context: 128000, output: 8192 },
-          status: "active",
-          options: {},
-          headers: {},
-        },
-      },
-    },
-  ]
 }
 
 async function waitForCondition(predicate: () => boolean, timeoutMs = 2000): Promise<void> {
@@ -841,55 +816,42 @@ describe("AgentService session lifecycle, prompt assembly, and streaming", () =>
     cleanups.push(fixture.cleanup)
 
     await fixture.articleStore.updateContext("posts/launch.md", ["context"], "Local-first writing wins.")
-    const eventQueue = new MockEventQueue<Event>()
+    const eventQueue = new MockEventQueue<AgentRuntimeEvent>()
     const capturedPrompts: Array<{ sessionId: string; system?: string; text: string; model?: unknown }> = []
     const abortCalls: string[] = []
     let sessionCounter = 0
 
-    const mockClient: OpencodeClientLike = {
-      config: {
-        providers: vi.fn<OpencodeClientLike["config"]["providers"]>(async () => ({
-          data: {
-            providers: createMockProviders(),
-            default: { openai: "gpt-6-luna" },
-          },
-        })),
-      },
-      session: {
-        create: vi.fn<OpencodeClientLike["session"]["create"]>(async () => ({
-          data: { id: `ses_test_${++sessionCounter}` },
-        })),
-        messages: vi.fn<OpencodeClientLike["session"]["messages"]>(async () => ({
-          data: [],
-        })),
-        promptAsync: vi.fn<NonNullable<OpencodeClientLike["session"]["promptAsync"]>>(async options => {
-          capturedPrompts.push({
-            sessionId: options.path.id,
-            system: options.body?.system,
-            text: options.body?.parts[0]?.text ?? "",
-            model: options.body?.model,
-          })
-          return { data: undefined }
-        }),
-        abort: vi.fn<OpencodeClientLike["session"]["abort"]>(async options => {
-          abortCalls.push(options.path.id)
-          return { data: true }
-        }),
-      },
-      event: {
-        subscribe: vi.fn<OpencodeClientLike["event"]["subscribe"]>(async options => ({
-          stream: eventQueue.stream(options?.signal),
-        })),
+    const mockRuntime: AgentRuntime = {
+      serverUrl: "http://127.0.0.1:49999",
+      runtimeVersion: "2.4.2",
+      isMcpRegistered: () => false,
+      listProvidersAndModels: vi.fn<AgentRuntime["listProvidersAndModels"]>(async () => ({
+        ...createMockCatalog(),
+        defaults: { openai: "gpt-6-luna" },
+      })),
+      createSession: vi.fn<AgentRuntime["createSession"]>(async () => ({
+        sessionId: `ses_test_${++sessionCounter}`,
+      })),
+      listMessages: vi.fn<AgentRuntime["listMessages"]>(async () => []),
+      sendPrompt: vi.fn<AgentRuntime["sendPrompt"]>(async options => {
+        capturedPrompts.push({
+          sessionId: options.sessionId,
+          system: options.system,
+          text: options.prompt,
+          model: options.model,
+        })
+      }),
+      abortSession: vi.fn<AgentRuntime["abortSession"]>(async sessionId => {
+        abortCalls.push(sessionId)
+        return true
+      }),
+      subscribeEvents: signal => eventQueue.stream(signal),
+      close: async () => {
+        eventQueue.close()
       },
     }
 
-    const factory: OpencodeRuntimeFactory = vi.fn<OpencodeRuntimeFactory>(async () => ({
-      client: mockClient,
-      serverUrl: "http://127.0.0.1:49999",
-      close: () => {
-        eventQueue.close()
-      },
-    }))
+    const factory: AgentRuntimeFactory = vi.fn<AgentRuntimeFactory>(async () => mockRuntime)
 
     const agentService = new AgentService({
       workspaceService: fixture.workspaceService,
@@ -899,7 +861,7 @@ describe("AgentService session lifecycle, prompt assembly, and streaming", () =>
       getMcpEndpoint: () => ({ url: "http://127.0.0.1:3141/api/mcp", token: "tok" }),
       binaryResolver: async () => "/usr/local/bin/opencode",
       opencodeUrl: null,
-      opencodeFactory: factory,
+      runtimeFactory: factory,
     })
     cleanups.push(() => agentService.close())
 
@@ -943,93 +905,60 @@ describe("AgentService session lifecycle, prompt assembly, and streaming", () =>
     ).rejects.toMatchObject({ statusCode: 409 })
 
     // Emit streaming events: text -> tool running -> tool completed -> second text part -> session idle
+    const nowIso = new Date().toISOString()
     eventQueue.push({
-      type: "message.updated",
-      properties: {
-        info: {
-          id: "oc_msg_1",
-          sessionID: "ses_test_1",
-          role: "assistant",
-          time: { created: Date.now() },
-          parentID: "oc_u_1",
-          modelID: "glm-5.3-flash",
-          providerID: "opencode-go",
-          mode: "build",
-          path: { cwd: fixture.rootDir, root: fixture.rootDir },
-          cost: 0,
-          tokens: { input: 10, output: 20, reasoning: 0, cache: { read: 0, write: 0 } },
-        },
+      type: "message.started",
+      sessionId: "ses_test_1",
+      messageId: "oc_msg_1",
+      role: "assistant",
+    })
+    eventQueue.push({
+      type: "text.delta",
+      sessionId: "ses_test_1",
+      messageId: "oc_msg_1",
+      partId: "prt_text_1",
+      text: "Checking voice guidelines.",
+      delta: "Checking voice guidelines.",
+    })
+    eventQueue.push({
+      type: "tool.updated",
+      sessionId: "ses_test_1",
+      messageId: "oc_msg_1",
+      activity: {
+        callId: "call_1",
+        tool: "loreloom_propose_section_edit",
+        title: "Propose section edit",
+        status: "running",
+        inputSummary: JSON.stringify({ articlePath: "posts/launch.md", nodeId: targetNode.id }),
+        startedAt: nowIso,
       },
     })
     eventQueue.push({
-      type: "message.part.updated",
-      properties: {
-        part: {
-          id: "prt_text_1",
-          sessionID: "ses_test_1",
-          messageID: "oc_msg_1",
-          type: "text",
-          text: "Checking voice guidelines.",
-        },
-        delta: "Checking voice guidelines.",
+      type: "tool.updated",
+      sessionId: "ses_test_1",
+      messageId: "oc_msg_1",
+      activity: {
+        callId: "call_1",
+        tool: "loreloom_propose_section_edit",
+        title: "Propose section edit",
+        status: "completed",
+        inputSummary: JSON.stringify({ articlePath: "posts/launch.md", nodeId: targetNode.id }),
+        outputSummary: '{"proposalId":"prop_123"}',
+        startedAt: nowIso,
+        completedAt: nowIso,
       },
     })
     eventQueue.push({
-      type: "message.part.updated",
-      properties: {
-        part: {
-          id: "prt_tool_1",
-          sessionID: "ses_test_1",
-          messageID: "oc_msg_1",
-          type: "tool",
-          callID: "call_1",
-          tool: "loreloom_propose_section_edit",
-          state: {
-            status: "running",
-            input: { articlePath: "posts/launch.md", nodeId: targetNode.id },
-            title: "Propose section edit",
-            time: { start: Date.now() },
-          },
-        },
-      },
-    })
-    eventQueue.push({
-      type: "message.part.updated",
-      properties: {
-        part: {
-          id: "prt_tool_1",
-          sessionID: "ses_test_1",
-          messageID: "oc_msg_1",
-          type: "tool",
-          callID: "call_1",
-          tool: "loreloom_propose_section_edit",
-          state: {
-            status: "completed",
-            input: { articlePath: "posts/launch.md", nodeId: targetNode.id },
-            output: '{"proposalId":"prop_123"}',
-            title: "Propose section edit",
-            metadata: {},
-            time: { start: Date.now() - 50, end: Date.now() },
-          },
-        },
-      },
-    })
-    eventQueue.push({
-      type: "message.part.updated",
-      properties: {
-        part: {
-          id: "prt_text_2",
-          sessionID: "ses_test_1",
-          messageID: "oc_msg_1",
-          type: "text",
-          text: "I proposed a tighter opening section for review.",
-        },
-        delta: "I proposed a tighter opening section for review.",
-      },
+      type: "text.delta",
+      sessionId: "ses_test_1",
+      messageId: "oc_msg_1",
+      partId: "prt_text_2",
+      text: "I proposed a tighter opening section for review.",
+      delta: "I proposed a tighter opening section for review.",
     })
     eventQueue.push({
       type: "session.idle",
-      properties: { sessionID: "ses_test_1" },
+      sessionId: "ses_test_1",
     })
 
     await waitForCondition(() =>
@@ -1073,34 +1002,26 @@ describe("AgentService session lifecycle, prompt assembly, and streaming", () =>
     const fixture = await createWorkspaceFixture()
     cleanups.push(fixture.cleanup)
 
-    const eventQueue = new MockEventQueue<Event>()
+    const eventQueue = new MockEventQueue<AgentRuntimeEvent>()
     let sessionCounter = 0
 
-    const mockClient: OpencodeClientLike = {
-      config: {
-        providers: vi.fn<OpencodeClientLike["config"]["providers"]>(async () => ({
-          data: {
-            providers: createMockProviders(),
-            default: { openai: "gpt-6-luna" },
-          },
-        })),
-      },
-      session: {
-        create: vi.fn<OpencodeClientLike["session"]["create"]>(async () => ({
-          data: { id: `ses_reset_${++sessionCounter}` },
-        })),
-        messages: vi.fn<OpencodeClientLike["session"]["messages"]>(async () => ({
-          data: [],
-        })),
-        promptAsync: vi.fn<NonNullable<OpencodeClientLike["session"]["promptAsync"]>>(async () => ({
-          data: undefined,
-        })),
-        abort: vi.fn<OpencodeClientLike["session"]["abort"]>(async () => ({ data: true })),
-      },
-      event: {
-        subscribe: vi.fn<OpencodeClientLike["event"]["subscribe"]>(async options => ({
-          stream: eventQueue.stream(options?.signal),
-        })),
+    const mockRuntime: AgentRuntime = {
+      serverUrl: "http://127.0.0.1:49998",
+      runtimeVersion: "2.4.2",
+      isMcpRegistered: () => false,
+      listProvidersAndModels: vi.fn<AgentRuntime["listProvidersAndModels"]>(async () => ({
+        ...createMockCatalog(),
+        defaults: { openai: "gpt-6-luna" },
+      })),
+      createSession: vi.fn<AgentRuntime["createSession"]>(async () => ({
+        sessionId: `ses_reset_${++sessionCounter}`,
+      })),
+      listMessages: vi.fn<AgentRuntime["listMessages"]>(async () => []),
+      sendPrompt: vi.fn<AgentRuntime["sendPrompt"]>(async () => undefined),
+      abortSession: vi.fn<AgentRuntime["abortSession"]>(async () => true),
+      subscribeEvents: signal => eventQueue.stream(signal),
+      close: async () => {
+        eventQueue.close()
       },
     }
 
@@ -1112,13 +1033,7 @@ describe("AgentService session lifecycle, prompt assembly, and streaming", () =>
       getMcpEndpoint: () => ({ url: "http://127.0.0.1:3141/api/mcp", token: "tok" }),
       binaryResolver: async () => "/usr/local/bin/opencode",
       opencodeUrl: null,
-      opencodeFactory: async () => ({
-        client: mockClient,
-        serverUrl: "http://127.0.0.1:49998",
-        close: () => {
-          eventQueue.close()
-        },
-      }),
+      runtimeFactory: async () => mockRuntime,
     })
     cleanups.push(() => agentService.close())
 
@@ -1142,7 +1057,7 @@ describe("AgentService session lifecycle, prompt assembly, and streaming", () =>
     // Complete turn 1 so the article becomes idle.
     eventQueue.push({
       type: "session.idle",
-      properties: { sessionID: "ses_reset_1" },
+      sessionId: "ses_reset_1",
     })
     await waitForCondition(() =>
       fixture.events.some(
@@ -1196,34 +1111,26 @@ describe("AgentService session lifecycle, prompt assembly, and streaming", () =>
     const fixture = await createWorkspaceFixture()
     cleanups.push(fixture.cleanup)
 
-    const eventQueue = new MockEventQueue<Event>()
+    const eventQueue = new MockEventQueue<AgentRuntimeEvent>()
     let sessionCounter = 0
 
-    const mockClient: OpencodeClientLike = {
-      config: {
-        providers: vi.fn<OpencodeClientLike["config"]["providers"]>(async () => ({
-          data: {
-            providers: createMockProviders(),
-            default: { openai: "gpt-6-luna" },
-          },
-        })),
-      },
-      session: {
-        create: vi.fn<OpencodeClientLike["session"]["create"]>(async () => ({
-          data: { id: `ses_http_${++sessionCounter}` },
-        })),
-        messages: vi.fn<OpencodeClientLike["session"]["messages"]>(async () => ({
-          data: [],
-        })),
-        promptAsync: vi.fn<NonNullable<OpencodeClientLike["session"]["promptAsync"]>>(async () => ({
-          data: undefined,
-        })),
-        abort: vi.fn<OpencodeClientLike["session"]["abort"]>(async () => ({ data: true })),
-      },
-      event: {
-        subscribe: vi.fn<OpencodeClientLike["event"]["subscribe"]>(async options => ({
-          stream: eventQueue.stream(options?.signal),
-        })),
+    const mockRuntime: AgentRuntime = {
+      serverUrl: "http://127.0.0.1:49997",
+      runtimeVersion: "2.4.2",
+      isMcpRegistered: () => false,
+      listProvidersAndModels: vi.fn<AgentRuntime["listProvidersAndModels"]>(async () => ({
+        ...createMockCatalog(),
+        defaults: { openai: "gpt-6-luna" },
+      })),
+      createSession: vi.fn<AgentRuntime["createSession"]>(async () => ({
+        sessionId: `ses_http_${++sessionCounter}`,
+      })),
+      listMessages: vi.fn<AgentRuntime["listMessages"]>(async () => []),
+      sendPrompt: vi.fn<AgentRuntime["sendPrompt"]>(async () => undefined),
+      abortSession: vi.fn<AgentRuntime["abortSession"]>(async () => true),
+      subscribeEvents: signal => eventQueue.stream(signal),
+      close: async () => {
+        eventQueue.close()
       },
     }
 
@@ -1235,13 +1142,7 @@ describe("AgentService session lifecycle, prompt assembly, and streaming", () =>
       getMcpEndpoint: () => ({ url: "http://127.0.0.1:3141/api/mcp", token: "tok" }),
       binaryResolver: async () => "/usr/local/bin/opencode",
       opencodeUrl: null,
-      opencodeFactory: async () => ({
-        client: mockClient,
-        serverUrl: "http://127.0.0.1:49997",
-        close: () => {
-          eventQueue.close()
-        },
-      }),
+      runtimeFactory: async () => mockRuntime,
     })
 
     const instance = createApp({
@@ -1292,7 +1193,7 @@ describe("AgentService session lifecycle, prompt assembly, and streaming", () =>
     expect(conflictRes.status).toBe(409)
 
     // Finish turn via session.idle, then reset succeeds with 200.
-    eventQueue.push({ type: "session.idle", properties: { sessionID: "ses_http_1" } })
+    eventQueue.push({ type: "session.idle", sessionId: "ses_http_1" })
     await waitForCondition(() =>
       fixture.events.some(
         item => item.event === "agent:status" && item.data.path === "posts/launch.md" && !item.data.isBusy
@@ -1325,76 +1226,48 @@ describe("AgentService session lifecycle, prompt assembly, and streaming", () =>
     const fixture = await createWorkspaceFixture()
     cleanups.push(fixture.cleanup)
 
-    const eventQueue = new MockEventQueue<Event>()
+    const eventQueue = new MockEventQueue<AgentRuntimeEvent>()
     const recordedPrompts: Array<{ sessionId: string; system?: string; text: string }> = []
-    const storedSessionMessages: Array<{
-      info: {
-        id: string
-        sessionID: string
-        role: "user" | "assistant"
-        time: { created: number; completed?: number }
-        agent?: string
-        model?: { providerID: string; modelID: string }
-        providerID?: string
-        modelID?: string
-      }
-      parts: Array<{ id: string; sessionID: string; messageID: string; type: "text"; text: string }>
-    }> = []
+    const storedSessionMessages: ChatMessage[] = []
 
-    const createMockClient = (): OpencodeClientLike => ({
-      config: {
-        providers: vi.fn<OpencodeClientLike["config"]["providers"]>(async () => ({
-          data: {
-            providers: createMockProviders(),
-            default: { openai: "gpt-6-luna" },
-          },
-        })),
-      },
-      session: {
-        create: vi.fn<OpencodeClientLike["session"]["create"]>(async () => ({
-          data: { id: "ses_action_1" },
-        })),
-        messages: vi.fn<OpencodeClientLike["session"]["messages"]>(async () => ({
-          data: storedSessionMessages as unknown as Array<{
-            info: Message
-            parts: Array<Part>
-          }>,
-        })),
-        promptAsync: vi.fn<NonNullable<OpencodeClientLike["session"]["promptAsync"]>>(async options => {
-          const promptText = options.body?.parts[0]?.text ?? ""
-          recordedPrompts.push({
-            sessionId: options.path.id,
-            system: options.body?.system,
-            text: promptText,
-          })
-          const msgIndex = storedSessionMessages.length + 1
-          storedSessionMessages.push({
-            info: {
-              id: `oc_u_${msgIndex}`,
-              sessionID: options.path.id,
-              role: "user",
-              time: { created: Date.now() },
-              agent: "build",
-              model: { providerID: "opencode-go", modelID: "glm-5.3-flash" },
-            },
-            parts: [
-              {
-                id: `oc_p_${msgIndex}`,
-                sessionID: options.path.id,
-                messageID: `oc_u_${msgIndex}`,
-                type: "text",
-                text: promptText,
-              },
-            ],
-          })
-          return { data: undefined }
-        }),
-        abort: vi.fn<OpencodeClientLike["session"]["abort"]>(async () => ({ data: true })),
-      },
-      event: {
-        subscribe: vi.fn<OpencodeClientLike["event"]["subscribe"]>(async options => ({
-          stream: eventQueue.stream(options?.signal),
-        })),
+    const createMockRuntime = (serverUrl: string, queue: MockEventQueue<AgentRuntimeEvent>): AgentRuntime => ({
+      serverUrl,
+      runtimeVersion: "2.4.2",
+      isMcpRegistered: () => false,
+      listProvidersAndModels: vi.fn<AgentRuntime["listProvidersAndModels"]>(async () => ({
+        ...createMockCatalog(),
+        defaults: { openai: "gpt-6-luna" },
+      })),
+      createSession: vi.fn<AgentRuntime["createSession"]>(async () => ({
+        sessionId: "ses_action_1",
+      })),
+      listMessages: vi.fn<AgentRuntime["listMessages"]>(async () => storedSessionMessages),
+      sendPrompt: vi.fn<AgentRuntime["sendPrompt"]>(async options => {
+        const promptText = options.prompt
+        recordedPrompts.push({
+          sessionId: options.sessionId,
+          system: options.system,
+          text: promptText,
+        })
+        const msgIndex = storedSessionMessages.length + 1
+        const parsed = extractUserPromptAndAction(promptText)
+        const createdIso = new Date().toISOString()
+        storedSessionMessages.push({
+          id: `oc_u_${msgIndex}`,
+          role: "user",
+          text: parsed.text,
+          createdAt: createdIso,
+          completedAt: createdIso,
+          status: "completed",
+          model: { providerID: "opencode-go", modelID: "glm-5.3-flash" },
+          ...(parsed.action ? { action: parsed.action } : {}),
+          tools: [],
+        })
+      }),
+      abortSession: vi.fn<AgentRuntime["abortSession"]>(async () => true),
+      subscribeEvents: signal => queue.stream(signal),
+      close: async () => {
+        queue.close()
       },
     })
 
@@ -1406,13 +1279,7 @@ describe("AgentService session lifecycle, prompt assembly, and streaming", () =>
       getMcpEndpoint: () => ({ url: "http://127.0.0.1:3141/api/mcp", token: "tok" }),
       binaryResolver: async () => "/usr/local/bin/opencode",
       opencodeUrl: null,
-      opencodeFactory: async () => ({
-        client: createMockClient(),
-        serverUrl: "http://127.0.0.1:49996",
-        close: () => {
-          eventQueue.close()
-        },
-      }),
+      runtimeFactory: async () => createMockRuntime("http://127.0.0.1:49996", eventQueue),
     })
 
     const instance = createApp({
@@ -1480,7 +1347,7 @@ describe("AgentService session lifecycle, prompt assembly, and streaming", () =>
     await waitForCondition(() => recordedPrompts.length === 1)
     expect(recordedPrompts[0]?.system).toContain("Call `get_blueprint` once")
 
-    eventQueue.push({ type: "session.idle", properties: { sessionID: "ses_action_1" } })
+    eventQueue.push({ type: "session.idle", sessionId: "ses_action_1" })
     await waitForCondition(() =>
       fixture.events.some(
         item => item.event === "agent:status" && item.data.path === "posts/launch.md" && !item.data.isBusy
@@ -1496,7 +1363,7 @@ describe("AgentService session lifecycle, prompt assembly, and streaming", () =>
     })
     expect(plainRes.userMessage.action).toBeUndefined()
     await waitForCondition(() => recordedPrompts.length === 2)
-    eventQueue.push({ type: "session.idle", properties: { sessionID: "ses_action_1" } })
+    eventQueue.push({ type: "session.idle", sessionId: "ses_action_1" })
     await waitForCondition(() =>
       fixture.events.some(
         item => item.event === "agent:status" && item.data.path === "posts/launch.md" && !item.data.isBusy
@@ -1504,7 +1371,7 @@ describe("AgentService session lifecycle, prompt assembly, and streaming", () =>
     )
 
     // Reload chat history on a fresh AgentService instance (simulating full page/server reload).
-    const reloadQueue = new MockEventQueue<Event>()
+    const reloadQueue = new MockEventQueue<AgentRuntimeEvent>()
     const reloadedAgentService = new AgentService({
       workspaceService: fixture.workspaceService,
       articleStore: fixture.articleStore,
@@ -1513,13 +1380,7 @@ describe("AgentService session lifecycle, prompt assembly, and streaming", () =>
       getMcpEndpoint: () => ({ url: "http://127.0.0.1:3141/api/mcp", token: "tok" }),
       binaryResolver: async () => "/usr/local/bin/opencode",
       opencodeUrl: null,
-      opencodeFactory: async () => ({
-        client: createMockClient(),
-        serverUrl: "http://127.0.0.1:49995",
-        close: () => {
-          reloadQueue.close()
-        },
-      }),
+      runtimeFactory: async () => createMockRuntime("http://127.0.0.1:49995", reloadQueue),
     })
     cleanups.push(() => reloadedAgentService.close())
 
@@ -1538,7 +1399,7 @@ describe("AgentService session lifecycle, prompt assembly, and streaming", () =>
   })
 })
 
-describe("formatAgentErrorMessage, resolveOpencodeBinary, and OpencodeV2Client", () => {
+describe("formatAgentErrorMessage, resolveOpencodeBinary, and OpencodeV2Adapter", () => {
   const cleanups: Array<() => Promise<void>> = []
 
   afterEach(async () => {
@@ -2054,7 +1915,7 @@ describe("formatAgentErrorMessage, resolveOpencodeBinary, and OpencodeV2Client",
       await new Promise<void>((resolve, reject) => mockV2Server.close(err => (err ? reject(err) : resolve())))
     })
 
-    const v2Client = new OpencodeV2Client({
+    const v2Adapter = new OpencodeV2Adapter({
       baseUrl: `http://127.0.0.1:${port}`,
       password: "test-v2-pass",
       mcpEndpoint: { url: "http://127.0.0.1:4999/api/mcp", token: "ephemeral-mcp-token" },
@@ -2070,11 +1931,7 @@ describe("formatAgentErrorMessage, resolveOpencodeBinary, and OpencodeV2Client",
       getMcpEndpoint: () => ({ url: "http://127.0.0.1:4999/api/mcp", token: "ephemeral-mcp-token" }),
       binaryResolver: async () => "/mock/bin/opencode",
       opencodeUrl: null,
-      opencodeFactory: async () => ({
-        client: v2Client,
-        serverUrl: `http://127.0.0.1:${port}`,
-        close: () => undefined,
-      }),
+      runtimeFactory: async () => v2Adapter,
     })
     cleanups.push(() => agentService.close())
 
@@ -2169,12 +2026,13 @@ describe("formatAgentErrorMessage, resolveOpencodeBinary, and OpencodeV2Client",
     })
 
     // 3. Direct hydration and interrupt checks.
-    const hydrated = await v2Client.session.messages({ path: { id: "ses_v2_abc123" } })
-    expect(hydrated.data).toHaveLength(2)
-    expect(hydrated.data?.[1]?.parts).toHaveLength(2)
+    const hydrated = await v2Adapter.listMessages("ses_v2_abc123")
+    expect(hydrated).toHaveLength(2)
+    expect(hydrated[1]?.text).toBe("Proposed section edit.")
+    expect(hydrated[1]?.tools).toHaveLength(1)
 
-    const aborted = await v2Client.session.abort({ path: { id: "ses_v2_abc123" } })
-    expect(aborted).toEqual({ data: true })
+    const aborted = await v2Adapter.abortSession("ses_v2_abc123")
+    expect({ aborted }).toEqual({ aborted: true })
     expect(interruptedSessions).toEqual(["ses_v2_abc123"])
   })
 
@@ -2194,25 +2052,22 @@ describe("formatAgentErrorMessage, resolveOpencodeBinary, and OpencodeV2Client",
       agent: { disabledProviders: ["OpenCode-Go"] },
     })
 
-    const eventQueue = new MockEventQueue<Event>()
-    const mockClient: OpencodeClientLike = {
-      config: {
-        providers: async () => ({
-          data: {
-            providers: createMockProviders(),
-            default: { openai: "gpt-6-luna" },
-          },
-        }),
-      },
-      session: {
-        create: async () => ({ data: { id: "ses_disabled_provider_test" } }),
-        messages: async () => ({ data: [] }),
-        abort: async () => ({ data: true }),
-      },
-      event: {
-        subscribe: async options => ({
-          stream: eventQueue.stream(options?.signal),
-        }),
+    const eventQueue = new MockEventQueue<AgentRuntimeEvent>()
+    const mockRuntime: AgentRuntime = {
+      serverUrl: "http://127.0.0.1:49998",
+      runtimeVersion: "2.4.2",
+      isMcpRegistered: () => false,
+      listProvidersAndModels: async () => ({
+        ...createMockCatalog(),
+        defaults: { openai: "gpt-6-luna" },
+      }),
+      createSession: async () => ({ sessionId: "ses_disabled_provider_test" }),
+      listMessages: async () => [],
+      sendPrompt: async () => undefined,
+      abortSession: async () => true,
+      subscribeEvents: signal => eventQueue.stream(signal),
+      close: async () => {
+        eventQueue.close()
       },
     }
 
@@ -2225,13 +2080,7 @@ describe("formatAgentErrorMessage, resolveOpencodeBinary, and OpencodeV2Client",
       getMcpEndpoint: () => ({ url: "http://127.0.0.1:3141/api/mcp", token: "tok" }),
       binaryResolver: async () => "/usr/local/bin/opencode",
       opencodeUrl: null,
-      opencodeFactory: async () => ({
-        client: mockClient,
-        serverUrl: "http://127.0.0.1:49998",
-        close: () => {
-          eventQueue.close()
-        },
-      }),
+      runtimeFactory: async () => mockRuntime,
     })
     cleanups.push(() => agentService.close())
 
@@ -2340,51 +2189,34 @@ describe("formatAgentErrorMessage, resolveOpencodeBinary, and OpencodeV2Client",
 
     // 2. Verify AgentService injects ZERO skill text when 0 skills are enabled.
     const capturedSystems: Array<string | undefined> = []
-    const eventQueue = new MockEventQueue<Event>()
-    const mockClient: OpencodeClientLike = {
-      config: {
-        providers: async () => ({
-          data: { providers: createMockProviders(), default: { "opencode-go": "glm-5.3-flash" } },
-        }),
+    const eventQueue = new MockEventQueue<AgentRuntimeEvent>()
+    const mockRuntime: AgentRuntime = {
+      serverUrl: "http://127.0.0.1:49997",
+      runtimeVersion: "2.4.2",
+      isMcpRegistered: () => false,
+      listProvidersAndModels: async () => ({
+        ...createMockCatalog(),
+        defaults: { "opencode-go": "glm-5.3-flash" },
+      }),
+      createSession: async () => ({ sessionId: "ses_skills_test" }),
+      listMessages: async () => [],
+      sendPrompt: async req => {
+        capturedSystems.push(req.system)
+        const idx = capturedSystems.length
+        eventQueue.push({
+          type: "text.delta",
+          sessionId: req.sessionId,
+          messageId: `msg_a_${idx}`,
+          partId: `prt_${idx}`,
+          delta: "Done.",
+          text: "Done.",
+        })
+        eventQueue.push({ type: "session.idle", sessionId: req.sessionId })
       },
-      session: {
-        create: async () => ({ data: { id: "ses_skills_test" } }),
-        messages: async () => ({ data: [] }),
-        prompt: async req => {
-          capturedSystems.push(req.body?.system)
-          return {
-            data: {
-              info: {
-                id: `msg_a_${capturedSystems.length}`,
-                sessionID: req.path.id,
-                role: "assistant",
-                time: { created: Date.now(), completed: Date.now() },
-                parentID: "",
-                modelID: "glm-5.3-flash",
-                providerID: "opencode-go",
-                mode: "build",
-                path: { cwd: "", root: "" },
-                cost: 0,
-                tokens: { input: 10, output: 10, reasoning: 0, cache: { read: 0, write: 0 } },
-              },
-              parts: [
-                {
-                  id: `prt_${capturedSystems.length}`,
-                  sessionID: req.path.id,
-                  messageID: `msg_a_${capturedSystems.length}`,
-                  type: "text",
-                  text: "Done.",
-                },
-              ],
-            },
-          }
-        },
-        abort: async () => ({ data: true }),
-      },
-      event: {
-        subscribe: async options => ({
-          stream: eventQueue.stream(options?.signal),
-        }),
+      abortSession: async () => true,
+      subscribeEvents: signal => eventQueue.stream(signal),
+      close: async () => {
+        eventQueue.close()
       },
     }
 
@@ -2398,13 +2230,7 @@ describe("formatAgentErrorMessage, resolveOpencodeBinary, and OpencodeV2Client",
       getMcpEndpoint: () => ({ url: "http://127.0.0.1:3141/api/mcp", token: "tok" }),
       binaryResolver: async () => "/usr/local/bin/opencode",
       opencodeUrl: null,
-      opencodeFactory: async () => ({
-        client: mockClient,
-        serverUrl: "http://127.0.0.1:49997",
-        close: () => {
-          eventQueue.close()
-        },
-      }),
+      runtimeFactory: async () => mockRuntime,
     })
     cleanups.push(() => agentService.close())
 
@@ -2413,6 +2239,11 @@ describe("formatAgentErrorMessage, resolveOpencodeBinary, and OpencodeV2Client",
       message: "Tighten the opening.",
     })
     await waitForCondition(() => capturedSystems.length === 1)
+    await waitForCondition(() =>
+      fixture.events.some(
+        item => item.event === "agent:status" && item.data.path === "posts/launch.md" && !item.data.isBusy
+      )
+    )
     expect(capturedSystems[0]).not.toContain("<loreloom_active_skills>")
     expect(capturedSystems[0]).not.toContain("Anti-AI Prose")
     expect(capturedSystems[0]).not.toContain("SECRET_LOCAL_SKILL_INSTRUCTION_SHOULD_NOT_APPEAR")
@@ -2441,23 +2272,35 @@ describe("formatAgentErrorMessage, resolveOpencodeBinary, and OpencodeV2Client",
     })
     expect(stillDisabledRead).toMatchObject({ isError: true })
 
+    fixture.events.length = 0
     await agentService.sendMessage({
       path: "posts/launch.md",
       message: "Polish the second section.",
     })
     await waitForCondition(() => capturedSystems.length === 2)
+    await waitForCondition(() =>
+      fixture.events.some(
+        item => item.event === "agent:status" && item.data.path === "posts/launch.md" && !item.data.isBusy
+      )
+    )
     expect(capturedSystems[1]).toContain("<loreloom_active_skills>")
     expect(capturedSystems[1]).toContain('id="loreloom:anti-ai"')
     expect(capturedSystems[1]).toContain("Never use 'delve'")
     expect(capturedSystems[1]).not.toContain("SECRET_LOCAL_SKILL_INSTRUCTION_SHOULD_NOT_APPEAR")
 
     // 3b. Turn `skillIds` never leaks disabled skills into agent context and deduplicates enabled skills.
+    fixture.events.length = 0
     await agentService.sendMessage({
       path: "posts/launch.md",
       message: "Apply $disabled-local here.",
       skillIds: ["local:disabled-local", "loreloom:anti-ai", "local:disabled-local"],
     })
     await waitForCondition(() => capturedSystems.length === 3)
+    await waitForCondition(() =>
+      fixture.events.some(
+        item => item.event === "agent:status" && item.data.path === "posts/launch.md" && !item.data.isBusy
+      )
+    )
     expect(capturedSystems[2]).toContain("<loreloom_active_skills>")
     expect(capturedSystems[2]).toContain('id="loreloom:anti-ai"')
     expect(capturedSystems[2]).not.toContain('id="local:disabled-local"')
@@ -2465,11 +2308,17 @@ describe("formatAgentErrorMessage, resolveOpencodeBinary, and OpencodeV2Client",
     expect(capturedSystems[2]!.match(/id="loreloom:anti-ai"/g)).toHaveLength(1)
 
     // Subsequent turn without `skillIds` keeps global disabled isolation intact.
+    fixture.events.length = 0
     await agentService.sendMessage({
       path: "posts/launch.md",
       message: "Normal follow-up turn.",
     })
     await waitForCondition(() => capturedSystems.length === 4)
+    await waitForCondition(() =>
+      fixture.events.some(
+        item => item.event === "agent:status" && item.data.path === "posts/launch.md" && !item.data.isBusy
+      )
+    )
     expect(capturedSystems[3]).toContain('id="loreloom:anti-ai"')
     expect(capturedSystems[3]).not.toContain('id="local:disabled-local"')
     expect(capturedSystems[3]).not.toContain("SECRET_LOCAL_SKILL_INSTRUCTION_SHOULD_NOT_APPEAR")
@@ -2641,7 +2490,7 @@ describe("Agent permissions, OpenCode v1 retirement, MCP workspace fence, and tu
       await new Promise<void>((resolve, reject) => mockV2Server.close(err => (err ? reject(err) : resolve())))
     })
 
-    const v2Client = new OpencodeV2Client({
+    const v2Adapter = new OpencodeV2Adapter({
       baseUrl: `http://127.0.0.1:${port}`,
       mcpEndpoint: { url: "http://127.0.0.1:4999/api/mcp", token: "tok" },
       modelPollAttempts: 1,
@@ -2655,11 +2504,7 @@ describe("Agent permissions, OpenCode v1 retirement, MCP workspace fence, and tu
       getMcpEndpoint: () => ({ url: "http://127.0.0.1:4999/api/mcp", token: "tok" }),
       binaryResolver: async () => "/mock/bin/opencode",
       opencodeUrl: null,
-      opencodeFactory: async () => ({
-        client: v2Client,
-        serverUrl: `http://127.0.0.1:${port}`,
-        close: () => undefined,
-      }),
+      runtimeFactory: async () => v2Adapter,
     })
     cleanups.push(() => agentService.close())
 
@@ -2710,17 +2555,17 @@ describe("Agent permissions, OpenCode v1 retirement, MCP workspace fence, and tu
     const fixture = await createWorkspaceFixture()
     cleanups.push(fixture.cleanup)
 
-    // 1. OpencodeV2Client constructor rejects non-loopback URLs directly.
+    // 1. OpencodeV2Adapter constructor rejects non-loopback URLs directly.
     expect(
       () =>
-        new OpencodeV2Client({
+        new OpencodeV2Adapter({
           baseUrl: "https://evil.example",
           mcpEndpoint: { url: "http://127.0.0.1:3141/api/mcp", token: "secret-mcp-token" },
         })
     ).toThrow(/non-loopback/i)
 
     // 2. AgentService fails closed on non-loopback OPENCODE_URL before invoking runtime factory or sending MCP token.
-    const factorySpy = vi.fn<OpencodeRuntimeFactory>()
+    const factorySpy = vi.fn<AgentRuntimeFactory>()
     const nonLoopbackAgent = new AgentService({
       workspaceService: fixture.workspaceService,
       articleStore: fixture.articleStore,
@@ -2728,7 +2573,7 @@ describe("Agent permissions, OpenCode v1 retirement, MCP workspace fence, and tu
       sseHub: fixture.sseHub,
       getMcpEndpoint: () => ({ url: "http://127.0.0.1:3141/api/mcp", token: "secret-mcp-token" }),
       opencodeUrl: "https://evil.example",
-      opencodeFactory: factorySpy,
+      runtimeFactory: factorySpy,
     })
     cleanups.push(() => nonLoopbackAgent.close())
 
@@ -2809,23 +2654,23 @@ describe("Agent permissions, OpenCode v1 retirement, MCP workspace fence, and tu
     const workspaceARealRoot = await fs.realpath(fixture.rootDir)
     const workspaceBRealRoot = await fs.realpath(workspaceBRoot)
 
-    const eventQueue = new MockEventQueue<Event>()
+    const eventQueue = new MockEventQueue<AgentRuntimeEvent>()
     const abortedSessions: string[] = []
-    const mockClient: OpencodeClientLike = {
-      config: {
-        providers: async () => ({ data: { providers: createMockProviders(), default: {} } }),
+    const mockRuntime: AgentRuntime = {
+      serverUrl: "http://127.0.0.1:49991",
+      runtimeVersion: "2.4.2",
+      isMcpRegistered: () => false,
+      listProvidersAndModels: async () => ({ ...createMockCatalog(), defaults: {} }),
+      createSession: async () => ({ sessionId: "ses_ws_a_1" }),
+      listMessages: async () => [],
+      sendPrompt: async () => undefined,
+      abortSession: async sessionId => {
+        abortedSessions.push(sessionId)
+        return true
       },
-      session: {
-        create: async () => ({ data: { id: "ses_ws_a_1" } }),
-        messages: async () => ({ data: [] }),
-        promptAsync: async () => ({ data: undefined }),
-        abort: async opts => {
-          abortedSessions.push(opts.path.id)
-          return { data: true }
-        },
-      },
-      event: {
-        subscribe: async opts => ({ stream: eventQueue.stream(opts?.signal) }),
+      subscribeEvents: signal => eventQueue.stream(signal),
+      close: async () => {
+        eventQueue.close()
       },
     }
 
@@ -2837,11 +2682,7 @@ describe("Agent permissions, OpenCode v1 retirement, MCP workspace fence, and tu
       getMcpEndpoint: () => ({ url: "http://127.0.0.1:3141/api/mcp", token: fixture.mcpServer.getAuthToken() }),
       binaryResolver: async () => "/mock/bin/opencode",
       opencodeUrl: null,
-      opencodeFactory: async () => ({
-        client: mockClient,
-        serverUrl: "http://127.0.0.1:49991",
-        close: () => eventQueue.close(),
-      }),
+      runtimeFactory: async () => mockRuntime,
     })
 
     const instance = createApp({
@@ -2995,24 +2836,24 @@ describe("Agent permissions, OpenCode v1 retirement, MCP workspace fence, and tu
     const fixture = await createWorkspaceFixture()
     cleanups.push(fixture.cleanup)
 
-    const eventQueue = new MockEventQueue<Event>()
+    const eventQueue = new MockEventQueue<AgentRuntimeEvent>()
     let createCalls = 0
-    const mockClient: OpencodeClientLike = {
-      config: {
-        providers: async () => ({ data: { providers: createMockProviders(), default: {} } }),
+    const mockRuntime: AgentRuntime = {
+      serverUrl: "http://127.0.0.1:49992",
+      runtimeVersion: "2.4.2",
+      isMcpRegistered: () => false,
+      listProvidersAndModels: async () => ({ ...createMockCatalog(), defaults: {} }),
+      createSession: async () => {
+        createCalls += 1
+        await new Promise(resolve => setTimeout(resolve, 40))
+        return { sessionId: `ses_race_${createCalls}` }
       },
-      session: {
-        create: async () => {
-          createCalls += 1
-          await new Promise(resolve => setTimeout(resolve, 40))
-          return { data: { id: `ses_race_${createCalls}` } }
-        },
-        messages: async () => ({ data: [] }),
-        promptAsync: async () => ({ data: undefined }),
-        abort: async () => ({ data: true }),
-      },
-      event: {
-        subscribe: async opts => ({ stream: eventQueue.stream(opts?.signal) }),
+      listMessages: async () => [],
+      sendPrompt: async () => undefined,
+      abortSession: async () => true,
+      subscribeEvents: signal => eventQueue.stream(signal),
+      close: async () => {
+        eventQueue.close()
       },
     }
 
@@ -3024,13 +2865,9 @@ describe("Agent permissions, OpenCode v1 retirement, MCP workspace fence, and tu
       getMcpEndpoint: () => ({ url: "http://127.0.0.1:3141/api/mcp", token: "tok" }),
       binaryResolver: async () => "/mock/bin/opencode",
       opencodeUrl: null,
-      opencodeFactory: async () => {
+      runtimeFactory: async () => {
         await new Promise(resolve => setTimeout(resolve, 30))
-        return {
-          client: mockClient,
-          serverUrl: "http://127.0.0.1:49992",
-          close: () => eventQueue.close(),
-        }
+        return mockRuntime
       },
     })
 
@@ -3083,32 +2920,33 @@ describe("Agent permissions, OpenCode v1 retirement, MCP workspace fence, and tu
     const fixture = await createWorkspaceFixture()
     cleanups.push(fixture.cleanup)
 
-    const queues: Array<MockEventQueue<Event>> = []
+    const queues: Array<MockEventQueue<AgentRuntimeEvent>> = []
     const abortedSessions: string[] = []
     let promptCount = 0
 
-    const mockClient: OpencodeClientLike = {
-      config: {
-        providers: async () => ({ data: { providers: createMockProviders(), default: {} } }),
+    const mockRuntime: AgentRuntime = {
+      serverUrl: "http://127.0.0.1:49993",
+      runtimeVersion: "2.4.2",
+      isMcpRegistered: () => false,
+      listProvidersAndModels: async () => ({ ...createMockCatalog(), defaults: {} }),
+      createSession: async () => ({ sessionId: "ses_sse_recovery_1" }),
+      listMessages: async () => [],
+      sendPrompt: async () => {
+        promptCount += 1
       },
-      session: {
-        create: async () => ({ data: { id: "ses_sse_recovery_1" } }),
-        messages: async () => ({ data: [] }),
-        promptAsync: async () => {
-          promptCount += 1
-          return { data: undefined }
-        },
-        abort: async opts => {
-          abortedSessions.push(opts.path.id)
-          return { data: true }
-        },
+      abortSession: async sessionId => {
+        abortedSessions.push(sessionId)
+        return true
       },
-      event: {
-        subscribe: async opts => {
-          const queue = new MockEventQueue<Event>()
-          queues.push(queue)
-          return { stream: queue.stream(opts?.signal) }
-        },
+      subscribeEvents: signal => {
+        const queue = new MockEventQueue<AgentRuntimeEvent>()
+        queues.push(queue)
+        return queue.stream(signal)
+      },
+      close: async () => {
+        for (const queue of queues) {
+          queue.close()
+        }
       },
     }
 
@@ -3122,15 +2960,7 @@ describe("Agent permissions, OpenCode v1 retirement, MCP workspace fence, and tu
       opencodeUrl: null,
       turnInactivityTimeoutMs: 120,
       eventStreamReconnectDelaysMs: [15, 30, 60],
-      opencodeFactory: async () => ({
-        client: mockClient,
-        serverUrl: "http://127.0.0.1:49993",
-        close: () => {
-          for (const queue of queues) {
-            queue.close()
-          }
-        },
-      }),
+      runtimeFactory: async () => mockRuntime,
     })
     cleanups.push(() => agentService.close())
 
@@ -3171,21 +3001,16 @@ describe("Agent permissions, OpenCode v1 retirement, MCP workspace fence, and tu
     await waitForCondition(() => promptCount === 2)
 
     queues[1]?.push({
-      type: "message.part.updated",
-      properties: {
-        part: {
-          id: "prt_after_reconnect",
-          sessionID: "ses_sse_recovery_1",
-          messageID: "oc_msg_after_reconnect",
-          type: "text",
-          text: "Recovered stream response.",
-        },
-        delta: "Recovered stream response.",
-      },
+      type: "text.delta",
+      sessionId: "ses_sse_recovery_1",
+      messageId: "oc_msg_after_reconnect",
+      partId: "prt_after_reconnect",
+      text: "Recovered stream response.",
+      delta: "Recovered stream response.",
     })
     queues[1]?.push({
       type: "session.idle",
-      properties: { sessionID: "ses_sse_recovery_1" },
+      sessionId: "ses_sse_recovery_1",
     })
 
     await waitForCondition(() =>
@@ -3224,5 +3049,245 @@ describe("Agent permissions, OpenCode v1 retirement, MCP workspace fence, and tu
     expect(chatAfterWatchdog.messages[chatAfterWatchdog.messages.length - 1]?.status).toBe("error")
     expect(chatAfterWatchdog.messages[chatAfterWatchdog.messages.length - 1]?.error).toMatch(/timed out/i)
     expect(abortedSessions).toContain("ses_sse_recovery_1")
+  })
+
+  it("aborts OpencodeV2Adapter requestJson calls with a clear timeout error when OpenCode stalls", async () => {
+    const stalledServer = http.createServer((_req, _res) => {
+      // Intentionally never respond so AbortSignal.timeout fires.
+    })
+    await new Promise<void>((resolve, reject) => {
+      stalledServer.once("error", reject)
+      stalledServer.listen(0, "127.0.0.1", () => {
+        stalledServer.off("error", reject)
+        resolve()
+      })
+    })
+    const { port } = stalledServer.address() as AddressInfo
+    cleanups.push(
+      () =>
+        new Promise<void>((resolve, reject) => {
+          stalledServer.closeIdleConnections()
+          stalledServer.closeAllConnections()
+          stalledServer.close(err => (err ? reject(err) : resolve()))
+        })
+    )
+
+    const adapter = new OpencodeV2Adapter({
+      baseUrl: `http://127.0.0.1:${port}`,
+      requestTimeoutMs: 60,
+      modelPollAttempts: 1,
+    })
+
+    await expect(adapter.listProvidersAndModels()).rejects.toThrow(/timed out after 60ms/i)
+  })
+
+  it("streams native AgentRuntimeEvents from OpencodeV2Adapter and prunes toolCalls immediately on tool success/failure", async () => {
+    let sseRes: http.ServerResponse | null = null
+    const server = http.createServer((req, res) => {
+      const url = new URL(req.url ?? "/", "http://127.0.0.1")
+      if (req.method === "GET" && url.pathname === "/api/event") {
+        res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache" })
+        sseRes = res
+        return
+      }
+      res.statusCode = 404
+      res.end()
+    })
+    await new Promise<void>((resolve, reject) => {
+      server.once("error", reject)
+      server.listen(0, "127.0.0.1", () => {
+        server.off("error", reject)
+        resolve()
+      })
+    })
+    const { port } = server.address() as AddressInfo
+    cleanups.push(
+      () =>
+        new Promise<void>((resolve, reject) => {
+          sseRes?.end()
+          server.close(err => (err ? reject(err) : resolve()))
+        })
+    )
+
+    const adapter = new OpencodeV2Adapter({ baseUrl: `http://127.0.0.1:${port}` })
+    const abortController = new AbortController()
+    const received: AgentRuntimeEvent[] = []
+    const readerDone = (async () => {
+      for await (const event of adapter.subscribeEvents(abortController.signal)) {
+        received.push(event)
+      }
+    })()
+
+    await waitForCondition(() => sseRes !== null)
+    const emit = (payload: Record<string, unknown>): void => {
+      sseRes?.write(`data: ${JSON.stringify(payload)}\n\n`)
+    }
+
+    emit({ type: "session.step.started", data: { sessionID: "ses_1", assistantMessageID: "msg_1" } })
+    emit({
+      type: "session.tool.input.started",
+      data: { sessionID: "ses_1", assistantMessageID: "msg_1", id: "call_ok", name: "loreloom_get_blueprint" },
+    })
+    emit({
+      type: "session.tool.called",
+      data: { sessionID: "ses_1", assistantMessageID: "msg_1", id: "call_ok", input: { articlePath: "a.md" } },
+    })
+    emit({
+      type: "session.tool.success",
+      data: {
+        sessionID: "ses_1",
+        assistantMessageID: "msg_1",
+        id: "call_ok",
+        content: [{ type: "text", text: '{"ok":true}' }],
+      },
+    })
+    // Reusing the completed callId in a later event must not inherit stale name/input since toolCalls was pruned.
+    emit({
+      type: "session.tool.failed",
+      data: {
+        sessionID: "ses_1",
+        assistantMessageID: "msg_1",
+        id: "call_ok",
+        error: { message: "Late duplicate failure" },
+      },
+    })
+    emit({
+      type: "session.text.delta",
+      data: { sessionID: "ses_1", assistantMessageID: "msg_1", ordinal: 0, delta: "Hi" },
+    })
+    emit({
+      type: "session.text.ended",
+      data: { sessionID: "ses_1", assistantMessageID: "msg_1", ordinal: 0, text: "Hi" },
+    })
+    emit({ type: "session.execution.succeeded", data: { sessionID: "ses_1" } })
+    const activeSse = sseRes as http.ServerResponse | null
+    activeSse?.end()
+
+    await readerDone
+
+    expect(received.map(e => e.type)).toEqual([
+      "message.started",
+      "tool.updated",
+      "tool.updated",
+      "tool.updated",
+      "tool.updated",
+      "text.delta",
+      "text.completed",
+      "session.idle",
+    ])
+
+    const completedTool = received[3]
+    expect(completedTool).toMatchObject({
+      type: "tool.updated",
+      activity: { callId: "call_ok", tool: "loreloom_get_blueprint", status: "completed" },
+    })
+    const prunedFollowUp = received[4]
+    expect(prunedFollowUp).toMatchObject({
+      type: "tool.updated",
+      activity: {
+        callId: "call_ok",
+        tool: "tool",
+        status: "error",
+        error: "Late duplicate failure",
+      },
+    })
+  })
+
+  it("remaps in-memory threads and active turns on article rename/folder move, clears on delete, and evicts messageRoles across turns", async () => {
+    const fixture = await createWorkspaceFixture()
+    cleanups.push(fixture.cleanup)
+
+    const eventQueue = new MockEventQueue<AgentRuntimeEvent>()
+    const abortedSessions: string[] = []
+    let sessionSeq = 0
+    const mockRuntime: AgentRuntime = {
+      serverUrl: "http://127.0.0.1:49994",
+      runtimeVersion: "2.4.2",
+      isMcpRegistered: () => false,
+      listProvidersAndModels: async () => ({ ...createMockCatalog(), defaults: {} }),
+      createSession: async () => ({ sessionId: `ses_lifecycle_${++sessionSeq}` }),
+      listMessages: async () => [],
+      sendPrompt: async () => undefined,
+      abortSession: async sessionId => {
+        abortedSessions.push(sessionId)
+        return true
+      },
+      subscribeEvents: signal => eventQueue.stream(signal),
+      close: async () => {
+        eventQueue.close()
+      },
+    }
+
+    const agentService = new AgentService({
+      workspaceService: fixture.workspaceService,
+      articleStore: fixture.articleStore,
+      proposalStore: fixture.proposalStore,
+      sseHub: fixture.sseHub,
+      getMcpEndpoint: () => ({ url: "http://127.0.0.1:3141/api/mcp", token: "tok" }),
+      binaryResolver: async () => "/mock/bin/opencode",
+      opencodeUrl: null,
+      runtimeFactory: async () => mockRuntime,
+    })
+    cleanups.push(() => agentService.close())
+
+    await agentService.getStatus()
+
+    // 1. Start a turn on posts/launch.md and emit message.started + text.delta.
+    await agentService.sendMessage({ path: "posts/launch.md", message: "Start draft." })
+    eventQueue.push({ type: "message.started", sessionId: "ses_lifecycle_1", messageId: "oc_m1", role: "assistant" })
+    eventQueue.push({
+      type: "text.delta",
+      sessionId: "ses_lifecycle_1",
+      messageId: "oc_m1",
+      partId: "p1",
+      delta: "Initial text.",
+      text: "Initial text.",
+    })
+    await waitForCondition(() => fixture.events.some(item => item.event === "agent:delta"))
+    expect(agentService.getTrackedMessageRoleCount()).toBe(1)
+
+    // 2. Rename the article while the turn is active -> active turn, thread, and sessionToArticlePath remap cleanly.
+    await fixture.workspaceService.moveEntry("posts/launch.md", "posts/renamed.md")
+
+    eventQueue.push({
+      type: "text.delta",
+      sessionId: "ses_lifecycle_1",
+      messageId: "oc_m1",
+      partId: "p2",
+      delta: "After rename.",
+      text: "After rename.",
+    })
+    eventQueue.push({ type: "session.idle", sessionId: "ses_lifecycle_1" })
+
+    await waitForCondition(() =>
+      fixture.events.some(
+        item => item.event === "agent:status" && item.data.path === "posts/renamed.md" && !item.data.isBusy
+      )
+    )
+
+    // Tracked messageRoles must be evicted as soon as the turn finalizes.
+    expect(agentService.getTrackedMessageRoleCount()).toBe(0)
+
+    const renamedChat = await agentService.getChatState("posts/renamed.md")
+    expect(renamedChat.sessionId).toBe("ses_lifecycle_1")
+    expect(renamedChat.messages).toHaveLength(2)
+    expect(renamedChat.messages[1]?.text).toBe("Initial text.\n\nAfter rename.")
+
+    // 3. Move parent folder `posts` -> `articles` remaps nested article threads cleanly.
+    await fixture.workspaceService.moveEntry("posts", "articles")
+    const movedFolderChat = await agentService.getChatState("articles/renamed.md")
+    expect(movedFolderChat.sessionId).toBe("ses_lifecycle_1")
+    expect(movedFolderChat.messages).toHaveLength(2)
+
+    // 4. Start a turn and delete the article -> active turn is cancelled/aborted and thread state is cleared.
+    await agentService.sendMessage({ path: "articles/renamed.md", message: "Turn before delete." })
+    eventQueue.push({ type: "message.started", sessionId: "ses_lifecycle_1", messageId: "oc_m2", role: "assistant" })
+    await waitForCondition(() => agentService.getTrackedMessageRoleCount() === 1)
+
+    await fixture.workspaceService.deleteEntry("articles/renamed.md")
+    await waitForCondition(() => abortedSessions.includes("ses_lifecycle_1"))
+    expect(agentService.getTrackedMessageRoleCount()).toBe(0)
+    const statusAfterDelete = await agentService.getStatus()
+    expect(statusAfterDelete.activeTurnPaths).toEqual([])
   })
 })

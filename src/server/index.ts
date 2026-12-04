@@ -6,7 +6,7 @@ import express from "express"
 import type { Express, NextFunction, Request, Response } from "express"
 import { ZodError } from "zod"
 import type { ApiErrorResponse, FileConflictResponse, ServerMode } from "../shared/api-contracts.js"
-import type { McpEndpointInfo } from "./agent-service.js"
+import type { McpEndpointInfo } from "./agent-runtime.js"
 import { AgentService } from "./agent-service.js"
 import { ArticleDocumentService } from "./article-document-service.js"
 import { ArticleStore } from "./article-store.js"
@@ -17,6 +17,7 @@ import type { Logger } from "./lib/logger.js"
 import { defaultLogger } from "./lib/logger.js"
 import { LoreloomMcpServer } from "./loreloom-mcp-server.js"
 import { ModelCatalogService } from "./model-catalog-service.js"
+import { OpencodeSupervisor } from "./opencode-supervisor.js"
 import { ProposalStore } from "./proposal-store.js"
 import { createAgentRoutes } from "./routes/agent-routes.js"
 import { createArticleRoutes } from "./routes/article-routes.js"
@@ -49,6 +50,7 @@ export interface CreateAppOptions {
   skillsService?: SkillsService
   updateService?: UpdateService
   modelCatalogService?: ModelCatalogService
+  opencodeSupervisor?: OpencodeSupervisor
   mcpServer?: LoreloomMcpServer
   agentService?: AgentService
   getMcpEndpoint?: () => McpEndpointInfo | null
@@ -257,6 +259,8 @@ export function createApp(options: CreateAppOptions = {}): LoreloomAppInstance {
       }
     })
 
+  const opencodeSupervisor = options.opencodeSupervisor ?? new OpencodeSupervisor()
+
   const agentService =
     options.agentService ??
     new AgentService({
@@ -266,6 +270,7 @@ export function createApp(options: CreateAppOptions = {}): LoreloomAppInstance {
       settingsService,
       skillsService,
       modelCatalogService,
+      supervisor: opencodeSupervisor,
       sseHub,
       getMcpEndpoint: resolveMcpEndpoint,
     })

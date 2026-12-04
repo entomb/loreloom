@@ -1,5 +1,6 @@
 import { promises as fs } from "node:fs"
-import type { AgentModelOption, AgentModelStatus } from "../shared/domain-types.js"
+import type { AgentModelOption, AgentModelRef, AgentModelStatus, AgentProviderSummary } from "../shared/domain-types.js"
+import type { RawRuntimeModel, RawRuntimeProvider } from "./agent-runtime.js"
 import { atomicWriteJsonFile, resolveUserConfigPath } from "./lib/atomic-fs.js"
 
 const MODELS_DEV_API_URL = "https://models.dev/api.json"
@@ -570,6 +571,271 @@ export function compareModelsNewestFirst(a: AgentModelOption, b: AgentModelOptio
   }
 
   return a.providerName.localeCompare(b.providerName, undefined, { sensitivity: "base" })
+}
+
+const PREFERRED_FLASH_MODELS = [
+  "glm-5.3-flash",
+  "deepseek-v4.1-flash",
+  "deepseek-4.1-flash",
+  "hy4-flash",
+  "mimo-v2.6-flash",
+]
+
+/**
+ * Returns true when a model ID carries an explicit free tier tag or explicitly reports
+ * zero input and zero output token cost. Unknown (`undefined`/`null`) costs return false.
+ */
+export function isFreeModel(modelId: string, cost?: { input?: number | null; output?: number | null }): boolean {
+  const lower = modelId.toLowerCase()
+  if (lower.includes(":free") || lower.endsWith("-free") || lower.includes("/free")) {
+    return true
+  }
+  return Boolean(cost && cost.input === 0 && cost.output === 0)
+}
+
+function chooseDefaultModelFromPool(
+  models: readonly AgentModelOption[],
+  providerDefaults: Record<string, string>
+): AgentModelRef | null {
+  if (models.length === 0) {
+    return null
+  }
+
+  // Prefer built-in free OpenCode flash models first so first-run works without extra provider billing.
+  for (const preferred of PREFERRED_FLASH_MODELS) {
+    const builtInFreeMatch = models.find(
+      item => item.free && item.providerID === "opencode" && item.modelID.toLowerCase().includes(preferred)
+    )
+    if (builtInFreeMatch) {
+      return { providerID: builtInFreeMatch.providerID, modelID: builtInFreeMatch.modelID }
+    }
+  }
+
+  for (const preferred of PREFERRED_FLASH_MODELS) {
+    const freeMatch = models.find(item => item.free && item.modelID.toLowerCase().includes(preferred))
+    if (freeMatch) {
+      return { providerID: freeMatch.providerID, modelID: freeMatch.modelID }
+    }
+  }
+
+  for (const preferred of PREFERRED_FLASH_MODELS) {
+    const match = models.find(item => item.modelID.toLowerCase().includes(preferred))
+    if (match) {
+      return { providerID: match.providerID, modelID: match.modelID }
+    }
+  }
+
+  const freeFlash = models.find(item => item.free && item.modelID.toLowerCase().includes("flash"))
+  if (freeFlash) {
+    return { providerID: freeFlash.providerID, modelID: freeFlash.modelID }
+  }
+
+  const anyFree = models.find(item => item.free)
+  if (anyFree) {
+    return { providerID: anyFree.providerID, modelID: anyFree.modelID }
+  }
+
+  const anyFlash = models.find(item => {
+    const lower = item.modelID.toLowerCase()
+    return lower.includes("flash") || lower.includes("mini") || lower.includes("haiku")
+  })
+  if (anyFlash) {
+    return { providerID: anyFlash.providerID, modelID: anyFlash.modelID }
+  }
+
+  for (const [providerID, modelID] of Object.entries(providerDefaults)) {
+    const match = models.find(item => item.providerID === providerID && item.modelID === modelID)
+    if (match) {
+      return { providerID: match.providerID, modelID: match.modelID }
+    }
+  }
+
+  const first = models[0]
+  return first ? { providerID: first.providerID, modelID: first.modelID } : null
+}
+
+/**
+ * Selects a cheap/free flash default model when available, skipping models belonging to
+ * `disabledProviders` unless every discovered provider is disabled.
+ */
+export function selectDefaultModel(
+  models: readonly AgentModelOption[],
+  providerDefaults: Record<string, string> = {},
+  disabledProviders: readonly string[] = []
+): AgentModelRef | null {
+  if (models.length === 0) {
+    return null
+  }
+
+  const disabledSet = new Set(disabledProviders.map(id => id.trim().toLowerCase()).filter(Boolean))
+  if (disabledSet.size > 0) {
+    const enabledModels = models.filter(item => !disabledSet.has(item.providerID.trim().toLowerCase()))
+    if (enabledModels.length > 0) {
+      return chooseDefaultModelFromPool(enabledModels, providerDefaults)
+    }
+  }
+
+  // Fall back to the full pool only when every provider is disabled.
+  return chooseDefaultModelFromPool(models, providerDefaults)
+}
+
+/** Marks the recommended default model across `models` and returns the selected default reference. */
+export function applyRecommendedModelFlag(
+  models: readonly AgentModelOption[],
+  providerDefaults: Record<string, string> = {},
+  disabledProviders: readonly string[] = []
+): { defaultModel: AgentModelRef | null; models: AgentModelOption[] } {
+  const defaultModel = selectDefaultModel(models, providerDefaults, disabledProviders)
+  return {
+    defaultModel,
+    models: models.map(item => ({
+      ...item,
+      recommended: Boolean(
+        defaultModel && item.providerID === defaultModel.providerID && item.modelID === defaultModel.modelID
+      ),
+    })),
+  }
+}
+
+/** Resolves the effective model for a chat turn: explicit request > enabled configured default > auto default. */
+export function resolveTurnModel(input: {
+  requestedModel?: AgentModelRef
+  configuredDefault?: AgentModelRef | null
+  models: readonly AgentModelOption[]
+  providerDefaults: Record<string, string>
+  fallbackDefault: AgentModelRef | null
+  disabledProviders: readonly string[]
+}): AgentModelRef | undefined {
+  if (input.requestedModel) {
+    return input.requestedModel
+  }
+  const disabledSet = new Set(input.disabledProviders.map(id => id.trim().toLowerCase()).filter(Boolean))
+  const configured = input.configuredDefault ?? null
+  const enabledConfigured =
+    configured && !disabledSet.has(configured.providerID.trim().toLowerCase()) ? configured : null
+  const autoDefault =
+    input.models.length > 0
+      ? selectDefaultModel(input.models, input.providerDefaults, input.disabledProviders)
+      : input.fallbackDefault
+  return enabledConfigured ?? autoDefault ?? undefined
+}
+
+/** Input to `buildModelOptions` merging raw runtime discovery with optional `models.dev` enrichment. */
+export interface BuildModelOptionsInput {
+  providers: readonly RawRuntimeProvider[]
+  models: readonly RawRuntimeModel[]
+  catalog?: ModelCatalogLookup | null
+}
+
+/**
+ * Fuses raw runtime providers and models with optional `models.dev` catalog metadata into sorted
+ * `AgentProviderSummary[]` and `AgentModelOption[]`. Preserves explicit optional runtime fields so
+ * unknown values (such as omitted cost or status) are cleanly enriched without synthetic flags.
+ */
+export function buildModelOptions(input: BuildModelOptionsInput): {
+  providers: AgentProviderSummary[]
+  models: AgentModelOption[]
+} {
+  const providerCounts = new Map<string, { id: string; name: string; modelCount: number; freeModelCount: number }>()
+  for (const provider of input.providers) {
+    if (!provider.id) {
+      continue
+    }
+    providerCounts.set(provider.id, {
+      id: provider.id,
+      name: provider.name || provider.id,
+      modelCount: 0,
+      freeModelCount: 0,
+    })
+  }
+
+  const options: AgentModelOption[] = []
+  for (const model of input.models) {
+    if (!model.id || !model.providerID) {
+      continue
+    }
+    let providerEntry = providerCounts.get(model.providerID)
+    if (!providerEntry) {
+      providerEntry = {
+        id: model.providerID,
+        name: model.providerID,
+        modelCount: 0,
+        freeModelCount: 0,
+      }
+      providerCounts.set(model.providerID, providerEntry)
+    }
+
+    const runtimeInputCost =
+      typeof model.inputCost === "number" && Number.isFinite(model.inputCost) && model.inputCost >= 0
+        ? model.inputCost
+        : null
+    const runtimeOutputCost =
+      typeof model.outputCost === "number" && Number.isFinite(model.outputCost) && model.outputCost >= 0
+        ? model.outputCost
+        : null
+    const isFree = isFreeModel(model.id, { input: runtimeInputCost, output: runtimeOutputCost })
+    providerEntry.modelCount += 1
+    if (isFree) {
+      providerEntry.freeModelCount += 1
+    }
+
+    const catalogMeta = input.catalog?.lookup(model.providerID, model.id) ?? null
+
+    const runtimeReleaseDate = normalizeReleaseDate(model.releaseDate)
+    const releaseDate = runtimeReleaseDate ?? catalogMeta?.releaseDate ?? null
+
+    const runtimeRawFamily = normalizeRawFamily(model.family)
+    const rawFamily = runtimeRawFamily ?? catalogMeta?.rawFamily ?? null
+    const displayName = model.name || model.id
+    const family = inferModelFamilyGroup({
+      modelID: model.id,
+      name: displayName,
+      rawFamily,
+      providerID: model.providerID,
+    })
+
+    // Preserve explicit non-active runtime status; otherwise let models.dev refine defaulted "active" or omitted status.
+    const runtimeStatus = normalizeStatus(model.status)
+    const status: AgentModelStatus =
+      runtimeStatus && runtimeStatus !== "active" ? runtimeStatus : (catalogMeta?.status ?? runtimeStatus ?? "active")
+
+    const reasoning = typeof model.reasoning === "boolean" ? model.reasoning : (catalogMeta?.reasoning ?? false)
+    const supportsTools =
+      typeof model.supportsTools === "boolean" ? model.supportsTools : (catalogMeta?.supportsTools ?? true)
+
+    const runtimeContextLimit =
+      typeof model.contextLimit === "number" && Number.isFinite(model.contextLimit) && model.contextLimit > 0
+        ? model.contextLimit
+        : null
+    const contextLimit = runtimeContextLimit ?? catalogMeta?.contextLimit ?? null
+
+    const inputCost = runtimeInputCost ?? catalogMeta?.inputCost ?? null
+    const outputCost = runtimeOutputCost ?? catalogMeta?.outputCost ?? null
+
+    options.push({
+      providerID: model.providerID,
+      modelID: model.id,
+      providerName: providerEntry.name,
+      name: displayName,
+      free: isFree,
+      releaseDate,
+      family,
+      rawFamily,
+      status,
+      reasoning,
+      supportsTools,
+      contextLimit,
+      inputCost,
+      outputCost,
+    })
+  }
+
+  const providers = [...providerCounts.values()].toSorted((a, b) =>
+    a.name.localeCompare(b.name, undefined, { sensitivity: "base" })
+  )
+  options.sort(compareModelsNewestFirst)
+
+  return { providers, models: options }
 }
 
 /**

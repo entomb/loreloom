@@ -3,11 +3,17 @@ import os from "node:os"
 import path from "node:path"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import type { AgentModelOption } from "../shared/domain-types.js"
-import type { OpencodeClientLike } from "./agent-service.js"
+import type { AgentRuntime, AgentRuntimeEvent, RawRuntimeModel, RawRuntimeProvider } from "./agent-runtime.js"
 import { AgentService } from "./agent-service.js"
 import { ArticleStore } from "./article-store.js"
-import { compareModelsNewestFirst, inferModelFamilyGroup, ModelCatalogService } from "./model-catalog-service.js"
-import type { Event, Provider } from "./opencode-types.js"
+import {
+  buildModelOptions,
+  compareModelsNewestFirst,
+  inferModelFamilyGroup,
+  isFreeModel,
+  ModelCatalogService,
+  selectDefaultModel,
+} from "./model-catalog-service.js"
 import { ProposalStore } from "./proposal-store.js"
 import { SettingsService } from "./settings-service.js"
 import { SseHub } from "./sse-hub.js"
@@ -375,90 +381,56 @@ describe("ModelCatalogService, inferModelFamilyGroup, and compareModelsNewestFir
       fetchImpl: fetchSpy,
     })
 
-    const providers: Provider[] = [
+    const providers: RawRuntimeProvider[] = [{ id: "openrouter", name: "OpenRouter" }]
+    const rawModels: RawRuntimeModel[] = [
       {
-        id: "openrouter",
-        name: "OpenRouter",
-        source: "api",
-        env: [],
-        options: {},
-        models: {
-          "deepseek/deepseek-r1:free": {
-            id: "deepseek/deepseek-r1:free",
-            providerID: "openrouter",
-            api: { id: "deepseek/deepseek-r1:free", url: "", npm: "" },
-            name: "DeepSeek R1",
-            capabilities: {
-              temperature: true,
-              reasoning: true,
-              attachment: false,
-              toolcall: false,
-              input: { text: true, audio: false, image: false, video: false, pdf: false },
-              output: { text: true, audio: false, image: false, video: false, pdf: false },
-            },
-            cost: { input: 0, output: 0, cache: { read: 0, write: 0 } },
-            limit: { context: 128_000, output: 8_192 },
-            status: "active",
-            options: {},
-            headers: {},
-          },
-          "anthropic/claude-sonnet-4.5": {
-            id: "anthropic/claude-sonnet-4.5",
-            providerID: "openrouter",
-            api: { id: "anthropic/claude-sonnet-4.5", url: "", npm: "" },
-            name: "Claude Sonnet 4.5",
-            capabilities: {
-              temperature: true,
-              reasoning: true,
-              attachment: true,
-              toolcall: true,
-              input: { text: true, audio: false, image: true, video: false, pdf: false },
-              output: { text: true, audio: false, image: false, video: false, pdf: false },
-            },
-            cost: { input: 3, output: 15, cache: { read: 0, write: 0 } },
-            limit: { context: 200_000, output: 8_192 },
-            status: "active",
-            options: {},
-            headers: {},
-          },
-        },
+        id: "deepseek/deepseek-r1:free",
+        providerID: "openrouter",
+        name: "DeepSeek R1",
+        reasoning: true,
+        supportsTools: false,
+        inputCost: 0,
+        outputCost: 0,
+        contextLimit: 128_000,
+        status: "active",
+      },
+      {
+        id: "anthropic/claude-sonnet-4.5",
+        providerID: "openrouter",
+        name: "Claude Sonnet 4.5",
+        reasoning: true,
+        supportsTools: true,
+        inputCost: 3,
+        outputCost: 15,
+        contextLimit: 200_000,
+        status: "active",
       },
     ]
 
-    const stubClient: OpencodeClientLike = {
-      config: {
-        providers: async () => ({ data: { providers, default: {} } }),
-      },
-      session: {
-        create: async () => ({ data: { id: "ses_1" } }),
-        messages: async () => ({ data: [] }),
-        abort: async () => ({ data: true }),
-      },
-      event: {
-        subscribe: async ({ signal } = {}) => ({
-          stream: {
-            [Symbol.asyncIterator]() {
-              return this
-            },
-            async next(): Promise<IteratorResult<Event, unknown>> {
-              await new Promise<void>(resolve => {
-                if (signal?.aborted) {
-                  resolve()
-                  return
-                }
-                signal?.addEventListener("abort", () => resolve(), { once: true })
-              })
-              return { value: undefined, done: true }
-            },
-            async return(): Promise<IteratorResult<Event, unknown>> {
-              return { value: undefined, done: true }
-            },
-            async throw(err: unknown): Promise<IteratorResult<Event, unknown>> {
-              throw err
-            },
-          } as unknown as AsyncGenerator<Event, unknown, unknown>,
+    const stubRuntime: AgentRuntime = {
+      serverUrl: "http://127.0.0.1:4100",
+      runtimeVersion: "2.4.2",
+      isMcpRegistered: () => false,
+      listProvidersAndModels: async () => ({ providers, models: rawModels, defaults: {} }),
+      createSession: async () => ({ sessionId: "ses_1" }),
+      listMessages: async () => [],
+      sendPrompt: async () => undefined,
+      abortSession: async () => true,
+      subscribeEvents: (signal: AbortSignal): AsyncIterable<AgentRuntimeEvent> => ({
+        [Symbol.asyncIterator]: () => ({
+          async next(): Promise<IteratorResult<AgentRuntimeEvent, undefined>> {
+            await new Promise<void>(resolve => {
+              if (signal.aborted) {
+                resolve()
+                return
+              }
+              signal.addEventListener("abort", () => resolve(), { once: true })
+            })
+            return { value: undefined, done: true }
+          },
         }),
-      },
+      }),
+      close: async () => undefined,
     }
 
     const agentService = new AgentService({
@@ -470,11 +442,7 @@ describe("ModelCatalogService, inferModelFamilyGroup, and compareModelsNewestFir
       sseHub,
       getMcpEndpoint: () => null,
       binaryResolver: async () => "/usr/local/bin/opencode",
-      opencodeFactory: async () => ({
-        client: stubClient,
-        serverUrl: "http://127.0.0.1:4100",
-        close: () => undefined,
-      }),
+      runtimeFactory: async () => stubRuntime,
     })
 
     cleanups.push(async () => {
@@ -516,6 +484,96 @@ describe("ModelCatalogService, inferModelFamilyGroup, and compareModelsNewestFir
       free: true,
       reasoning: true,
       supportsTools: false,
+    })
+  })
+
+  it("merges RawRuntimeModel optional metadata with catalog entries and distinguishes unknown cost from zero cost", async () => {
+    const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "loreloom-fusion-"))
+    cleanups.push(() => fs.rm(tempDir, { recursive: true, force: true }))
+    const cachePath = path.join(tempDir, "cache.json")
+    await fs.writeFile(cachePath, JSON.stringify(SAMPLE_MODELS_DEV_PAYLOAD), "utf8")
+
+    const catalogService = new ModelCatalogService({ cachePath })
+    const catalog = await catalogService.getCatalog({ allowRemoteFetch: false })
+
+    // Unknown cost (`undefined`) must NOT be marked free, while explicit zero cost IS free.
+    expect([
+      isFreeModel("custom-model", { input: undefined, output: undefined }),
+      isFreeModel("custom-model", { input: null, output: null }),
+      isFreeModel("custom-model", { input: 0, output: 0 }),
+      isFreeModel("openrouter/model:free", { input: undefined, output: undefined }),
+    ]).toEqual([false, false, true, true])
+
+    const fused = buildModelOptions({
+      providers: [
+        { id: "anthropic", name: "Anthropic" },
+        { id: "google", name: "Google" },
+        { id: "opencode", name: "OpenCode" },
+      ],
+      models: [
+        {
+          // Omitted cost, status, reasoning, tools, contextLimit -> enriched cleanly from models.dev.
+          id: "gemini-2.5-pro",
+          providerID: "google",
+          name: "Gemini 2.5 Pro",
+        },
+        {
+          // Explicit zero cost -> marked free without synthetic flags.
+          id: "glm-5.3-flash",
+          providerID: "opencode",
+          name: "GLM 5.3 Flash",
+          inputCost: 0,
+          outputCost: 0,
+        },
+        {
+          // Explicit runtime deprecated status is preserved even if catalog says active.
+          id: "claude-sonnet-4-5-20250929",
+          providerID: "anthropic",
+          name: "Claude Sonnet 4.5",
+          status: "deprecated",
+        },
+        {
+          // Unknown model with omitted cost remains non-free with null costs.
+          id: "mystery-model",
+          providerID: "opencode",
+          name: "Mystery Model",
+        },
+      ],
+      catalog,
+    })
+
+    expect(fused.providers).toEqual([
+      { id: "anthropic", name: "Anthropic", modelCount: 1, freeModelCount: 0 },
+      { id: "google", name: "Google", modelCount: 1, freeModelCount: 0 },
+      { id: "opencode", name: "OpenCode", modelCount: 2, freeModelCount: 1 },
+    ])
+
+    const gemini = fused.models.find(m => m.modelID === "gemini-2.5-pro")
+    expect(gemini).toMatchObject({
+      free: false,
+      status: "beta",
+      reasoning: true,
+      supportsTools: true,
+      contextLimit: 1_048_576,
+      inputCost: 1.25,
+      outputCost: 10,
+      releaseDate: "2025-03-25",
+    })
+
+    const glm = fused.models.find(m => m.modelID === "glm-5.3-flash")
+    expect(glm).toMatchObject({ free: true, inputCost: 0, outputCost: 0 })
+
+    const mystery = fused.models.find(m => m.modelID === "mystery-model")
+    expect(mystery).toMatchObject({ free: false, inputCost: null, outputCost: null, contextLimit: null })
+
+    const claude = fused.models.find(m => m.modelID === "claude-sonnet-4-5-20250929")
+    expect(claude?.status).toBe("deprecated")
+
+    // Default selection prefers free opencode flash model and skips disabled providers.
+    expect(selectDefaultModel(fused.models)).toEqual({ providerID: "opencode", modelID: "glm-5.3-flash" })
+    expect(selectDefaultModel(fused.models, {}, ["opencode"])).toEqual({
+      providerID: "google",
+      modelID: "gemini-2.5-pro",
     })
   })
 })
