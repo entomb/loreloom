@@ -6,6 +6,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.4.6] - 2026-12-04
+
+### Added
+
+- Registered Loreloom as a `.md` / `.markdown` file opener across macOS (`CFBundleDocumentTypes`), Windows (NSIS file associations), and Linux (`.desktop` `MimeType`), with cold-start `argv` / `open-file`, running-app `second-instance`, WSL UNC path translation, and smart workspace/tab routing straight into Draft view.
+- Added `.markdown` file recognition alongside `.md` in `WorkspaceService`.
+
+### Fixed
+
+- Removed the verbose `Enter to send · Shift+Enter for newline` text in the chat composer footer so the model picker has full width.
+- Made Source mode flush edge-to-edge inside the editor pane without outer card borders or extra margins.
+
 ## [0.4.5] - 2026-12-04
 
 ### Added
@@ -107,7 +119,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - OpenCode runtime integration with custom Loreloom MCP tools, Agent Skills (`SKILL.md` / `skills.sh`), 24 themes, workspace search, Zen Focus mode, and isolated `.loreloom/history.git` revision timeline.
 - MIT License, CI workflow, and release workflow.
 
-[Unreleased]: https://github.com/entomb/loreloom/compare/v0.4.5...HEAD
+[Unreleased]: https://github.com/entomb/loreloom/compare/v0.4.6...HEAD
+[0.4.6]: https://github.com/entomb/loreloom/compare/v0.4.5...v0.4.6
 [0.4.5]: https://github.com/entomb/loreloom/compare/v0.4.4...v0.4.5
 [0.4.4]: https://github.com/entomb/loreloom/compare/v0.4.3...v0.4.4
 [0.4.3]: https://github.com/entomb/loreloom/compare/v0.4.2...v0.4.3
