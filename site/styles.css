@@ -278,13 +278,6 @@ summary:focus-visible {
   max-width: 780px;
   text-align: center;
   padding: 6px 16px 12px;
-  border-radius: 20px;
-  background: radial-gradient(
-    ellipse 78% 72% at 50% 48%,
-    rgba(20, 21, 25, 0.78) 0%,
-    rgba(20, 21, 25, 0.35) 64%,
-    transparent 100%
-  );
 }
 
 .hero-emblem {
@@ -313,14 +306,18 @@ summary:focus-visible {
   line-height: 1.08;
   letter-spacing: -0.025em;
   color: var(--text);
+  text-wrap: balance;
+  text-shadow: 0 2px 24px rgba(15, 16, 20, 0.85);
 }
 
 .hero-sub {
   margin: 12px auto 0;
-  max-width: 540px;
+  max-width: 600px;
   font-size: 1rem;
   line-height: 1.45;
   color: var(--text-muted);
+  text-wrap: balance;
+  text-shadow: 0 1px 18px rgba(15, 16, 20, 0.85);
 }
 
 .hero-actions {
@@ -735,7 +732,7 @@ summary:focus-visible {
   color: var(--text-subtle) !important;
 }
 
-.theme-thumbs {
+.theme-palettes {
   margin-top: auto;
   padding-top: 14px;
   display: grid;
@@ -743,13 +740,32 @@ summary:focus-visible {
   gap: 8px;
 }
 
-.theme-thumbs img {
+.palette-card {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.palette-bars {
+  display: flex;
   width: 100%;
-  height: auto;
-  aspect-ratio: 16 / 10;
-  object-fit: cover;
-  border-radius: 5px;
+  height: 44px;
+  border-radius: 6px;
+  overflow: hidden;
   border: 1px solid var(--border);
+}
+
+.palette-bars > div {
+  flex: 1 1 0;
+  height: 100%;
+}
+
+.palette-card figcaption {
+  font-size: 0.72rem;
+  line-height: 1.2;
+  color: var(--text-subtle);
+  text-align: center;
 }
 
 .download-note {

@@ -3,10 +3,10 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Loreloom — Local-first Markdown writing studio</title>
+    <title>Loreloom — The AI Markdown Editor for developers who write</title>
     <meta
       name="description"
-      content="Local-first AI writing studio built around a Blueprint, Draft, and Diff workflow on plain Markdown folders."
+      content="The local-first plan-and-diff workflow you use for code, tuned for long-form writing with section blueprints, inline AI rewrites, and change history."
     />
     <link rel="icon" type="image/png" href="assets/favicon.png" />
     <link rel="stylesheet" href="styles.css" />
@@ -123,8 +123,11 @@
           <div class="hero-emblem" aria-hidden="true">
             <img src="assets/logo.png" alt="" width="72" height="72" decoding="sync" />
           </div>
-          <h1 id="hero-title">Plain Markdown. Structured&nbsp;by&nbsp;you.</h1>
-          <p class="hero-sub">Local writing studio with two-way Blueprints and diff-reviewed AI edits.</p>
+          <h1 id="hero-title">The AI Markdown Editor for developers who&nbsp;write</h1>
+          <p class="hero-sub">
+            The local-first plan-and-diff workflow you use for code, tuned for long-form writing with section
+            blueprints, inline AI rewrites, and change history.
+          </p>
           <div class="hero-actions">
             <a id="hero-download-btn" class="btn-primary" href="#download">Download</a>
             <a class="link-quiet" href="https://github.com/entomb/loreloom" target="_blank" rel="noopener noreferrer">
@@ -159,8 +162,8 @@
           <div class="section-head">
             <h2 id="views-heading">Inside the studio</h2>
             <p class="section-sub">
-              Switch between outline structure, diff review, side-by-side drafting, isolated history, and
-              distraction-free focus.
+              Plan your structure first, highlight passages for inline rewrites, review AI edits as diffs, and roll back
+              through isolated history.
             </p>
           </div>
 
@@ -253,7 +256,8 @@
                 <span class="view-caption-accent accent-dot-sage" id="view-caption-dot" aria-hidden="true"></span>
                 <strong id="view-title">Blueprint.</strong>
                 <span id="view-desc"
-                  >Nested section cards with writing prompts, word counts, and live heading sync.</span
+                  >Spec out your post as nested section cards with per-section prompts, word counts, and live heading
+                  sync.</span
                 >
               </figcaption>
             </figure>
@@ -264,7 +268,7 @@
       <section id="features" class="section" aria-labelledby="features-heading">
         <div class="container narrow">
           <div class="section-head">
-            <h2 id="features-heading">Built for plain Markdown folders</h2>
+            <h2 id="features-heading">Your code workflow, tuned for Markdown</h2>
           </div>
 
           <dl class="feature-ledger">
@@ -315,7 +319,10 @@
                 </svg>
                 <span>Two-way sync</span>
               </dt>
-              <dd>Reorder headings in the outline or edit Markdown directly with deterministic section recovery.</dd>
+              <dd>
+                Plan sections like a schematic first, drag to reorder headings deterministically, or edit Markdown
+                directly with automatic recovery.
+              </dd>
             </div>
             <div class="feature-row">
               <dt>
@@ -336,11 +343,11 @@
                   <path d="M13 6h3a2 2 0 0 1 2 2v7" />
                   <path d="M11 18H8a2 2 0 0 1-2-2V9" />
                 </svg>
-                <span>Diff-reviewed AI edits</span>
+                <span>Inline comments &amp; diff review</span>
               </dt>
               <dd>
-                A custom writing agent built on OpenCode with dedicated Loreloom tools surfaces every rewrite as an
-                explicit accept/reject diff.
+                Highlight any passage to comment and rewrite, or target a section—a custom OpenCode agent surfaces every
+                edit as an explicit accept/reject diff.
               </dd>
             </div>
             <div class="feature-row">
@@ -363,8 +370,8 @@
                 <span>Writing commands &amp; skills</span>
               </dt>
               <dd>
-                Use built-in writing helpers like <code>/de-slop</code> and <code>/tighten</code>, plus standard
-                AI-installed skills from <code>SKILL.md</code> files and <code>skills.sh</code>.
+                Fine-tune technical drafts with built-in helpers like <code>/de-slop</code> and <code>/tighten</code>,
+                attached reference docs, and standard <code>SKILL.md</code> or <code>skills.sh</code> skills.
               </dd>
             </div>
             <div class="feature-row">
@@ -389,7 +396,7 @@
               </dt>
               <dd>
                 Per-article version history stays completely separate from your repository's <code>.git</code> folder.
-                Runs locally with zero analytics or crash tracking.
+                Runs locally with no tracking.
               </dd>
             </div>
             <div class="feature-row">
@@ -425,7 +432,8 @@
           <div class="section-head">
             <h2 id="ai-heading">AI craft under your control</h2>
             <p class="section-sub">
-              Use your local OpenCode providers, load only the writing skills you enable, and approve every prose diff.
+              Bring your local OpenCode setup and providers,
+              <b>Loreloom never stores or manages your accounts or API keys.</b>
             </p>
           </div>
 
@@ -433,17 +441,17 @@
             <figure class="craft-plate">
               <div class="craft-media">
                 <img
-                  src="assets/screenshots/dark-search-models.webp"
-                  alt="Loreloom search pane beside the local OpenCode model picker"
-                  width="1600"
-                  height="1000"
+                  src="assets/screenshots/dark-chat-studio.webp"
+                  alt="Loreloom dark mode studio showing Split Blueprint and Draft beside the OpenCode Article Chat sidebar with tool calls and a pending edit proposal"
+                  width="2000"
+                  height="1250"
                   loading="lazy"
                   decoding="async"
                 />
               </div>
               <figcaption>
                 <strong>Your local OpenCode providers.</strong> Loreloom connects to your local OpenCode binary and
-                supports any provider you already configured—Loreloom never stores or manages your accounts or API keys.
+                supports any provider you already configured.
               </figcaption>
             </figure>
 
@@ -459,8 +467,8 @@
                 />
               </div>
               <figcaption>
-                <strong>Section-isolated diffs.</strong> Direct file and shell tools are denied; every AI proposal opens
-                as a diff with a rationale and Accept / Reject actions.
+                <strong>Section-isolated diffs &amp; inline comments.</strong> Highlight a passage or target a section
+                and review every rewrite with a rationale and Accept / Reject.
               </figcaption>
             </figure>
           </div>
@@ -469,11 +477,7 @@
             <article class="craft-pillar">
               <div class="pillar-rule pillar-sage" aria-hidden="true"></div>
               <h3>Agent Skills</h3>
-              <p>
-                Auto-discover <code>SKILL.md</code> files locally or install from <code>skills.sh</code>. Only enabled
-                skills appear in the <code>$skill</code> chat menu or enter agent context.
-              </p>
-              <p class="pillar-meta"><code>SKILL.md</code> · <code>skills.sh</code> · <code>$skill</code></p>
+              <p>Auto-discover <code>SKILL.md</code> files locally or install new ones from <code>skills.sh</code>.</p>
             </article>
 
             <article class="craft-pillar">
@@ -483,43 +487,48 @@
                 Switch between 24 light and dark themes, including Catppuccin, Solarized, Nord, Tokyo Night, and Warm
                 Paper.
               </p>
-              <div class="theme-thumbs" aria-label="Theme previews">
-                <img
-                  src="assets/screenshots/theme-catppuccin.webp"
-                  alt="Catppuccin theme preview"
-                  width="1600"
-                  height="1000"
-                  loading="lazy"
-                  decoding="async"
-                />
-                <img
-                  src="assets/screenshots/theme-tokyo-night.webp"
-                  alt="Tokyo Night theme preview"
-                  width="1600"
-                  height="1000"
-                  loading="lazy"
-                  decoding="async"
-                />
-                <img
-                  src="assets/screenshots/theme-warm-paper.webp"
-                  alt="Warm Paper theme preview"
-                  width="1600"
-                  height="1000"
-                  loading="lazy"
-                  decoding="async"
-                />
+              <div class="theme-palettes" aria-label="Sample theme color palettes">
+                <figure class="palette-card">
+                  <div class="palette-bars" role="img" aria-label="Catppuccin 5-color palette">
+                    <div style="background: #11111b"></div>
+                    <div style="background: #1e1e2e"></div>
+                    <div style="background: #353648"></div>
+                    <div style="background: #cdd6f4"></div>
+                    <div style="background: #cba6f7"></div>
+                  </div>
+                  <figcaption>Catppuccin</figcaption>
+                </figure>
+                <figure class="palette-card">
+                  <div class="palette-bars" role="img" aria-label="Nord 5-color palette">
+                    <div style="background: #232931"></div>
+                    <div style="background: #2e3440"></div>
+                    <div style="background: #3b4252"></div>
+                    <div style="background: #d8dee9"></div>
+                    <div style="background: #88c0d0"></div>
+                  </div>
+                  <figcaption>Nord</figcaption>
+                </figure>
+                <figure class="palette-card">
+                  <div class="palette-bars" role="img" aria-label="Warm Paper 5-color palette">
+                    <div style="background: #e7e4dc"></div>
+                    <div style="background: #faf9f6"></div>
+                    <div style="background: #e2dfd7"></div>
+                    <div style="background: #18181b"></div>
+                    <div style="background: #a86c1c"></div>
+                  </div>
+                  <figcaption>Warm Paper</figcaption>
+                </figure>
               </div>
             </article>
 
             <article class="craft-pillar">
               <div class="pillar-rule pillar-terracotta" aria-hidden="true"></div>
-              <h3>Built-in Chat Commands</h3>
+              <h3>Chat Commands</h3>
               <p>
-                Target the full article or a single <code>#section</code>. Run <code>/de-slop</code> to cut generic
-                filler, <code>/smooth-transitions</code> to reconnect reordered sections, <code>/tighten</code> to trim
-                wordiness, and more.
+                Target the full doc, a highlighted passage, or a single <code>#section</code>. Run
+                <code>/de-slop</code> to cut generic filler, <code>/smooth-transitions</code> to reconnect reordered
+                sections, <code>/tighten</code> to trim wordiness, and more.
               </p>
-              <p class="pillar-meta">All command edits open as pending diffs.</p>
             </article>
           </div>
         </div>
@@ -594,7 +603,7 @@
               class="download-row"
               data-platform="mac"
               data-asset-key="mac-dmg"
-              href="https://github.com/entomb/loreloom/releases/latest"
+              href="https://github.com/entomb/loreloom/releases/download/v0.3.0/Loreloom-v0.3.0-mac-arm64.dmg"
               target="_blank"
               rel="noopener noreferrer"
             >
@@ -632,7 +641,7 @@
               class="download-row"
               data-platform="win"
               data-asset-key="win-setup"
-              href="https://github.com/entomb/loreloom/releases/latest"
+              href="https://github.com/entomb/loreloom/releases/download/v0.3.0/Loreloom-v0.3.0-win-x64-setup.exe"
               target="_blank"
               rel="noopener noreferrer"
             >
@@ -670,7 +679,7 @@
               class="download-row"
               data-platform="win-portable"
               data-asset-key="win-portable"
-              href="https://github.com/entomb/loreloom/releases/latest"
+              href="https://github.com/entomb/loreloom/releases/download/v0.3.0/Loreloom-v0.3.0-win-x64-portable.exe"
               target="_blank"
               rel="noopener noreferrer"
             >
@@ -708,7 +717,7 @@
               class="download-row"
               data-platform="linux"
               data-asset-key="linux-deb-amd64"
-              href="https://github.com/entomb/loreloom/releases/latest"
+              href="https://github.com/entomb/loreloom/releases/download/v0.3.0/Loreloom-v0.3.0-linux-amd64.deb"
               target="_blank"
               rel="noopener noreferrer"
             >
@@ -762,7 +771,7 @@
               class="download-row"
               data-platform="linux-arm64"
               data-asset-key="linux-deb-arm64"
-              href="https://github.com/entomb/loreloom/releases/latest"
+              href="https://github.com/entomb/loreloom/releases/download/v0.3.0/Loreloom-v0.3.0-linux-arm64.deb"
               target="_blank"
               rel="noopener noreferrer"
             >
@@ -816,7 +825,7 @@
               class="download-row"
               data-platform="linux-appimage"
               data-asset-key="linux-appimage"
-              href="https://github.com/entomb/loreloom/releases/latest"
+              href="https://github.com/entomb/loreloom/releases/download/v0.3.0/Loreloom-v0.3.0-linux-x86_64.AppImage"
               target="_blank"
               rel="noopener noreferrer"
             >
@@ -890,7 +899,7 @@ npm run dev</code></pre>
       <section id="notes" class="section section-notes" aria-labelledby="notes-heading">
         <div class="container narrow">
           <div class="section-head">
-            <h2 id="notes-heading">Technical FAQ</h2>
+            <h2 id="notes-heading">FAQ</h2>
           </div>
 
           <div class="faq-accordion">
@@ -915,7 +924,8 @@ npm run dev</code></pre>
               <div class="faq-panel">
                 <p>
                   No. Loreloom currently supports only the OpenCode backend, and there are no plans to support other
-                  agent runtimes such as Claude Code, Codex, or Antigravity.
+                  agent runtimes such as Claude Code, Codex, or Antigravity. You can still use models from Anthropic,
+                  OpenAI, and other providers by configuring them as providers in OpenCode.
                 </p>
               </div>
             </details>
@@ -942,7 +952,7 @@ npm run dev</code></pre>
                 <p>
                   You need a locally configured OpenCode agent to use AI chat, slash commands, and diff proposals. You
                   can still use Loreloom manually without AI if you do not have or want OpenCode—editing, Blueprints,
-                  isolated revision history, search, and all 24 themes work offline.
+                  isolated revision history, search, and work offline.
                 </p>
               </div>
             </details>
@@ -995,40 +1005,11 @@ npm run dev</code></pre>
               <div class="faq-panel">
                 <p>
                   Loreloom exposes dedicated MCP tools to the agent for reading and updating the blueprint, reading
-                  sections, proposing section or selection edits, and reading enabled skills. Standard code-editor and
-                  shell tools (<code>edit</code>, <code>write</code>, <code>apply_patch</code>, <code>patch</code>,
-                  <code>bash</code>, <code>shell</code>) are stripped, so the agent must work through Loreloom's rules
-                  and internal APIs. Every prose edit opens as a pending diff you explicitly accept or reject, and files
-                  with Markdown constructs outside the rich editor open in lossless Source mode by default.
-                </p>
-              </div>
-            </details>
-
-            <details class="faq-item">
-              <summary class="faq-trigger">
-                <span>How do Agent Skills and <code>/de-slop</code> work?</span>
-                <svg
-                  class="faq-chevron"
-                  width="16"
-                  height="16"
-                  viewBox="0 0 16 16"
-                  fill="none"
-                  stroke="currentColor"
-                  stroke-width="1.5"
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                  aria-hidden="true"
-                >
-                  <path d="m4 6 4 4 4-4" />
-                </svg>
-              </summary>
-              <div class="faq-panel">
-                <p>
-                  Loreloom discovers local <code>SKILL.md</code> files and installs writing skills from
-                  <code>skills.sh</code>. Workspace skills default to off until enabled, and only enabled skills appear
-                  in the <code>$skill</code> chat menu or enter agent context. Built-in writing commands like
-                  <code>/de-slop</code> and <code>/tighten</code> target the article or a <code>#section</code> chip and
-                  propose pending diffs.
+                  sections, proposing section or selection edits, and using skills. Standard code-editor and shell tools
+                  (<code>edit</code>, <code>write</code>, <code>patch</code>, <code>bash</code>) are stripped, so the
+                  agent must work through Loreloom's rules and internal APIs. Every prose edit opens as a pending diff
+                  you explicitly accept or reject, and files with Markdown constructs outside the rich editor open in
+                  lossless Source mode by default.
                 </p>
               </div>
             </details>
@@ -1081,10 +1062,8 @@ npm run dev</code></pre>
               <div class="faq-panel">
                 <p>
                   No. Loreloom does not track installs, usage, or anything inside the app, and makes zero outbound
-                  network requests on launch. AI chat communicates only with the providers you configure in OpenCode,
-                  and Loreloom is not responsible for OpenCode's own behavior or tracking. The only other outbound calls
-                  are optional and user-triggered: GitHub Releases (update checks), <code>models.dev</code> (optional
-                  model catalog metadata), and <code>skills.sh</code> (skill search and install).
+                  network requests on launch. AI chat communicates only with the providers you configure in OpenCode. We
+                  do not track your usage in any way, shape, or form.
                 </p>
               </div>
             </details>

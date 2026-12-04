@@ -37,6 +37,24 @@ const ASSET_PATTERNS = {
   "linux-appimage": /-linux-x86_64\.AppImage$/i,
 }
 
+const ASSET_SUFFIXES = {
+  "mac-dmg": "mac-arm64.dmg",
+  "win-setup": "win-x64-setup.exe",
+  "win-portable": "win-x64-portable.exe",
+  "linux-deb-amd64": "linux-amd64.deb",
+  "linux-deb-arm64": "linux-arm64.deb",
+  "linux-appimage": "linux-x86_64.AppImage",
+}
+
+function buildDirectAssetUrl(tag, assetKey) {
+  const suffix = ASSET_SUFFIXES[assetKey]
+  if (!suffix || typeof tag !== "string" || !/^v?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(tag.trim())) {
+    return null
+  }
+  const normalizedTag = tag.trim().startsWith("v") ? tag.trim() : `v${tag.trim()}`
+  return `https://github.com/entomb/loreloom/releases/download/${normalizedTag}/Loreloom-${normalizedTag}-${suffix}`
+}
+
 const OS_META = {
   mac: {
     label: "macOS",
@@ -62,7 +80,7 @@ const STUDIO_VIEWS = {
     width: 2000,
     height: 1250,
     title: "Blueprint.",
-    desc: "Nested section cards with writing prompts, word counts, and live heading sync.",
+    desc: "Spec out your post as nested section cards with per-section prompts, word counts, and live heading sync.",
     accent: "sage",
   },
   diff: {
@@ -71,7 +89,7 @@ const STUDIO_VIEWS = {
     width: 2600,
     height: 1625,
     title: "Diff Review.",
-    desc: "Every AI rewrite opens as an inline diff with a rationale and Accept or Reject controls.",
+    desc: "Highlight a passage or target a section—every AI rewrite opens as an inline diff with rationale and Accept or Reject.",
     accent: "terracotta",
   },
   split: {
@@ -211,6 +229,9 @@ function applyDetectedOsUi(osKey) {
   const row = doc.querySelector(`#release-rows .download-row[data-platform="${meta.rowPlatform}"]`)
   if (row) {
     row.classList.add("is-recommended")
+    if (heroBtn && isAllowedGitHubReleaseUrl(row.getAttribute("href"), true)) {
+      heroBtn.href = row.href
+    }
     const platformSlot = row.querySelector(".download-platform")
     if (platformSlot && !platformSlot.querySelector(".os-tag")) {
       const tag = doc.createElement("span")
@@ -254,10 +275,15 @@ async function resolveLatestRelease(osKey) {
       const asset = assets.find(item => typeof item.name === "string" && pattern.test(item.name))
       const rawAssetUrl =
         asset && typeof asset.browser_download_url === "string" ? asset.browser_download_url.trim() : ""
+      const inferredUrl = buildDirectAssetUrl(tag, key)
       if (asset && isAllowedGitHubReleaseUrl(rawAssetUrl, true)) {
         row.href = rawAssetUrl
         row.title = asset.name
         matchedUrls[key] = rawAssetUrl
+      } else if (!asset && inferredUrl && isAllowedGitHubReleaseUrl(inferredUrl, true)) {
+        row.href = inferredUrl
+        row.title = `Loreloom-${tag.startsWith("v") ? tag : `v${tag}`}-${ASSET_SUFFIXES[key]}`
+        matchedUrls[key] = inferredUrl
       } else {
         row.href = releaseUrl
       }
