@@ -1,6 +1,51 @@
+import { Schema } from "@tiptap/pm/model"
+import type { Node as ProseMirrorNode } from "@tiptap/pm/model"
 import { describe, expect, it } from "vitest"
-import type { DiscoveredSkill } from "@shared/domain-types"
+import type { ChatTarget, DiscoveredSkill } from "@shared/domain-types"
+import {
+  collapseInlineWhitespace,
+  docHasSubmittableContent,
+  extractComposerSubmission,
+} from "@/lib/chat-composer-submission"
 import { filterSkillsForQuery, getSuggestionEmptyMessage } from "./chat-composer"
+
+const composerSchema = new Schema({
+  nodes: {
+    doc: { content: "paragraph+" },
+    paragraph: { content: "inline*" },
+    text: { group: "inline" },
+    hardBreak: { inline: true, group: "inline", selectable: false },
+    mention: {
+      inline: true,
+      group: "inline",
+      atom: true,
+      attrs: {
+        id: { default: "" },
+        label: { default: "" },
+        mentionSuggestionChar: { default: "@" },
+      },
+    },
+  },
+})
+
+function textNode(value: string): ProseMirrorNode {
+  return composerSchema.text(value)
+}
+
+function chipNode(char: "/" | "$" | "#", id: string, label = id): ProseMirrorNode {
+  return composerSchema.nodes.mention!.create({ id, label, mentionSuggestionChar: char })
+}
+
+function hardBreakNode(): ProseMirrorNode {
+  return composerSchema.nodes.hardBreak!.create()
+}
+
+function makeDoc(paragraphs: ProseMirrorNode[][]): ProseMirrorNode {
+  return composerSchema.nodes.doc!.create(
+    null,
+    paragraphs.map(children => composerSchema.nodes.paragraph!.create(null, children))
+  )
+}
 
 function makeSkill(
   overrides: Partial<DiscoveredSkill> & Pick<DiscoveredSkill, "id" | "name" | "enabled">
@@ -68,5 +113,141 @@ describe("chat-composer skill filtering", () => {
     expect(getSuggestionEmptyMessage("skill", { hasEnabledSkills: true })).toBe("No matching enabled skills.")
     expect(getSuggestionEmptyMessage("command")).toBe("No matching commands.")
     expect(getSuggestionEmptyMessage("section")).toBe("No matching sections.")
+  })
+})
+
+describe("chat-composer submission serialization", () => {
+  const articleTarget: ChatTarget = { kind: "article" }
+  const selectionTarget: ChatTarget = {
+    kind: "selection",
+    text: "Selected sentence.",
+    preview: "Selected sentence.",
+  }
+
+  it("detects submittable content and returns null for whitespace-only documents", () => {
+    expect(collapseInlineWhitespace("  hello   world \n\t second   line  ")).toBe("hello world\nsecond line")
+
+    const emptyDoc = makeDoc([[]])
+    const whitespaceDoc = makeDoc([[textNode("   \t  ")], [textNode("  ")]])
+    const mentionOnlyDoc = makeDoc([[chipNode("/", "de-slop", "de-slop")]])
+
+    expect([
+      docHasSubmittableContent(emptyDoc),
+      docHasSubmittableContent(whitespaceDoc),
+      docHasSubmittableContent(mentionOnlyDoc),
+    ]).toEqual([false, false, true])
+
+    expect(extractComposerSubmission(emptyDoc, articleTarget)).toBeNull()
+    expect(extractComposerSubmission(whitespaceDoc, articleTarget)).toBeNull()
+  })
+
+  it("expands a /command chip with writer note and deduplicates $skill chips", () => {
+    const doc = makeDoc([
+      [
+        chipNode("/", "de-slop", "de-slop"),
+        textNode(" "),
+        chipNode("$", "loreloom:anti-ai", "anti-ai"),
+        textNode(" "),
+        chipNode("$", "loreloom:anti-ai", "anti-ai"),
+        textNode(" "),
+        chipNode("$", "workspace:voice", "voice"),
+        textNode(" keep technical jargon intact"),
+      ],
+    ])
+
+    const result = extractComposerSubmission(doc, articleTarget)
+    expect(result).not.toBeNull()
+    expect(result?.action).toMatchObject({
+      kind: "de-slop",
+      label: "/de-slop",
+    })
+    expect(result?.skillIds).toEqual(["loreloom:anti-ai", "workspace:voice"])
+    expect(result?.message).toContain("Run a native `/de-slop` pass")
+    expect(result?.message).toContain("Writer note:\n$anti-ai $anti-ai $voice keep technical jargon intact")
+  })
+
+  it("resolves a plain-text leading /command and omits writer note when only chips follow", () => {
+    const withNote = makeDoc([[textNode("/tighten preserve benchmarks")]])
+    const noteResult = extractComposerSubmission(withNote, articleTarget)
+    expect(noteResult?.action).toMatchObject({
+      kind: "tighten",
+      label: "/tighten",
+      subject: "Full article · preserve benchmarks",
+    })
+    expect(noteResult?.message).toContain("Writer note:\npreserve benchmarks")
+
+    const chipsOnlyAfterSlash = makeDoc([
+      [
+        textNode("/tighten "),
+        chipNode("$", "loreloom:anti-ai", "anti-ai"),
+        textNode(" "),
+        chipNode("#", "node-1", "Intro"),
+      ],
+    ])
+    const cleanResult = extractComposerSubmission(chipsOnlyAfterSlash, articleTarget)
+    expect(cleanResult?.action).toMatchObject({
+      kind: "tighten",
+      label: "/tighten",
+      subject: "Intro",
+    })
+    expect(cleanResult?.targetOverride).toEqual({
+      kind: "node",
+      nodeId: "node-1",
+      title: "Intro",
+    })
+    expect(cleanResult?.skillIds).toEqual(["loreloom:anti-ai"])
+    expect(cleanResult?.message).not.toContain("Writer note:")
+  })
+
+  it("sets targetOverride for a single #section chip unless selection target is active", () => {
+    const doc = makeDoc([
+      [textNode("Rewrite "), chipNode("#", "sec-1", "Architecture"), textNode(" with clearer steps")],
+    ])
+
+    const articleResult = extractComposerSubmission(doc, articleTarget)
+    expect(articleResult).toEqual({
+      message: "Rewrite #Architecture with clearer steps",
+      targetOverride: {
+        kind: "node",
+        nodeId: "sec-1",
+        title: "Architecture",
+      },
+    })
+
+    const selectionResult = extractComposerSubmission(doc, selectionTarget)
+    expect(selectionResult?.targetOverride).toBeUndefined()
+    expect(selectionResult?.message).toBe(
+      [
+        "Rewrite #Architecture with clearer steps",
+        "[Referenced Blueprint Sections]",
+        '- "Architecture" (nodeId: sec-1)',
+      ].join("\n\n")
+    )
+  })
+
+  it("appends deduplicated [Referenced Blueprint Sections] for multiple #section chips and preserves hardBreaks", () => {
+    const doc = makeDoc([
+      [
+        textNode("Compare "),
+        chipNode("#", "sec-1", "Intro"),
+        textNode(" and "),
+        chipNode("#", "sec-2", "Benchmarks"),
+        textNode(" "),
+        chipNode("#", "sec-1", "Intro"),
+        hardBreakNode(),
+        textNode("Align terminology."),
+      ],
+    ])
+
+    const result = extractComposerSubmission(doc, articleTarget)
+    expect(result?.targetOverride).toBeUndefined()
+    expect(result?.message).toBe(
+      [
+        "Compare #Intro and #Benchmarks #Intro\nAlign terminology.",
+        "[Referenced Blueprint Sections]",
+        '- "Intro" (nodeId: sec-1)',
+        '- "Benchmarks" (nodeId: sec-2)',
+      ].join("\n\n")
+    )
   })
 })

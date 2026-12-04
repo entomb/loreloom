@@ -1,6 +1,8 @@
 import path from "node:path"
 import { defineConfig } from "vitest/config"
 
+const SHARED_EXCLUDE = ["node_modules", "dist", "out", "poc", ".poc", ".local"]
+
 export default defineConfig({
   resolve: {
     alias: {
@@ -9,8 +11,26 @@ export default defineConfig({
     },
   },
   test: {
-    environment: "node",
-    include: ["src/**/*.test.{ts,tsx}"],
-    exclude: ["node_modules", "dist", "out", "poc", ".poc", ".local"],
+    exclude: SHARED_EXCLUDE,
+    projects: [
+      {
+        extends: true,
+        test: {
+          name: "server-electron",
+          environment: "node",
+          include: ["src/server/**/*.test.ts", "src/electron/**/*.test.ts", "src/shared/**/*.test.ts"],
+          exclude: SHARED_EXCLUDE,
+        },
+      },
+      {
+        extends: true,
+        test: {
+          name: "client",
+          environment: "happy-dom",
+          include: ["src/client/**/*.test.{ts,tsx}"],
+          exclude: SHARED_EXCLUDE,
+        },
+      },
+    ],
   },
 })
