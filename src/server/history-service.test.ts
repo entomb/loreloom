@@ -13,9 +13,11 @@ import type {
   HistoryRestoreResponse,
   ReorderDraftResponse,
 } from "../shared/api-contracts.js"
+import { ArticleDocumentService } from "./article-document-service.js"
 import { ArticleStore } from "./article-store.js"
 import { HistoryService } from "./history-service.js"
 import { createApp } from "./index.js"
+import { ProposalStore } from "./proposal-store.js"
 import { WorkspaceError, WorkspaceService } from "./workspace-service.js"
 
 const execFileAsync = promisify(execFile)
@@ -83,6 +85,7 @@ describe("HistoryService & History HTTP routes", () => {
     workspaceService: WorkspaceService
     articleStore: ArticleStore
     historyService: HistoryService
+    articleDocumentService: ArticleDocumentService
   }> {
     const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), "loreloom-history-test-"))
     tempDirs.push(tempRoot)
@@ -104,17 +107,36 @@ describe("HistoryService & History HTTP routes", () => {
 
     const historyService = new HistoryService({
       workspaceService,
-      articleStore,
       historyOwnersPath,
       ...historyOptions,
     })
+    const proposalStore = new ProposalStore({ workspaceService })
+    const articleDocumentService = new ArticleDocumentService({
+      workspaceService,
+      articleStore,
+      proposalStore,
+      historyService,
+    })
+    closeCallbacks.push(async () => {
+      proposalStore.dispose()
+      historyService.dispose()
+    })
     await workspaceService.openWorkspace(workspaceDir)
 
-    return { tempRoot, workspaceDir, historyOwnersPath, workspaceService, articleStore, historyService }
+    return {
+      tempRoot,
+      workspaceDir,
+      historyOwnersPath,
+      workspaceService,
+      articleStore,
+      historyService,
+      articleDocumentService,
+    }
   }
 
   it("tracks per-file commits, diffs, and non-destructive restores with zero collision on an existing .git repo", async () => {
-    const { workspaceDir, workspaceService, articleStore, historyService } = await createTempWorkspace()
+    const { workspaceDir, workspaceService, articleStore, historyService, articleDocumentService } =
+      await createTempWorkspace()
 
     // Initialize an independent user Git repo inside the same workspace directory.
     await runUserGit(workspaceDir, ["init"])
@@ -202,7 +224,7 @@ describe("HistoryService & History HTTP routes", () => {
     await articleStore.updateBlueprint("posts/launch.md", initialArticle.sidecar.nodes)
 
     // Restore posts/launch.md back to v1 (non-destructive forward commit).
-    const restored = await historyService.restoreRevision("posts/launch.md", c1.sha!)
+    const restored = await articleDocumentService.restoreRevision({ path: "posts/launch.md", sha: c1.sha! })
     expect(restored.file.content).toBe(launchV1)
     expect(restored.restoredFromSha).toBe(c1.sha)
     expect(restored.entry?.message).toBe(`Restore posts/launch.md to ${c1.entry!.shortSha}`)
@@ -389,7 +411,7 @@ describe("HistoryService & History HTTP routes", () => {
   })
 
   it("refuses to execute untrusted pre-seeded history.git hooks/fsmonitor on reads and quarantines it on writes", async () => {
-    const { tempRoot, workspaceDir, historyOwnersPath, workspaceService, articleStore, historyService } =
+    const { tempRoot, workspaceDir, historyOwnersPath, workspaceService, historyService, articleDocumentService } =
       await createTempWorkspace()
 
     await workspaceService.createFile("post.md", "# Untrusted Workspace\n\nInitial content.\n")
@@ -459,7 +481,9 @@ describe("HistoryService & History HTTP routes", () => {
     const listed = await historyService.listHistory("post.md")
     expect(listed.entries).toEqual([])
     await expect(historyService.getRevisionDiff("post.md", seededSha)).rejects.toMatchObject({ statusCode: 404 })
-    await expect(historyService.restoreRevision("post.md", seededSha)).rejects.toMatchObject({ statusCode: 404 })
+    await expect(articleDocumentService.restoreRevision({ path: "post.md", sha: seededSha })).rejects.toMatchObject({
+      statusCode: 404,
+    })
 
     const sentinelAfterReads = await fs
       .access(sentinelPath)
@@ -484,7 +508,10 @@ describe("HistoryService & History HTTP routes", () => {
     expect(quarantinedEntry).toBeDefined()
 
     // Verify ownership persisted in user-global `history-owners.json` and works across a fresh HistoryService instance.
-    const reloadedHistory = new HistoryService({ workspaceService, articleStore, historyOwnersPath })
+    const reloadedHistory = new HistoryService({ workspaceService, historyOwnersPath })
+    closeCallbacks.push(async () => {
+      reloadedHistory.dispose()
+    })
     const afterCommitLog = await reloadedHistory.listHistory("post.md")
     expect(afterCommitLog.entries).toHaveLength(1)
     expect(afterCommitLog.entries[0]?.sha).toBe(committed.sha)
@@ -492,8 +519,10 @@ describe("HistoryService & History HTTP routes", () => {
     // A different user-global registry (simulating another user opening the folder) must treat it as untrusted.
     const foreignHistory = new HistoryService({
       workspaceService,
-      articleStore,
       historyOwnersPath: path.join(tempRoot, "other-user-owners.json"),
+    })
+    closeCallbacks.push(async () => {
+      foreignHistory.dispose()
     })
     const foreignLog = await foreignHistory.listHistory("post.md")
     expect(foreignLog.entries).toEqual([])
@@ -570,5 +599,41 @@ describe("HistoryService & History HTTP routes", () => {
     const recovered = await historyService.commitFile("draft.md", "Recovered commit")
     expect(recovered).toMatchObject({ committed: true })
     expect(recovered.entry?.message).toBe("Recovered commit")
+  })
+
+  it("tracks article renames in history.git and resolves pre-rename diffs and restores (§6-S1)", async () => {
+    const { workspaceService, historyService, articleDocumentService } = await createTempWorkspace()
+
+    const v1 = "# Original Title\n\n## Intro\n\nVersion one prose.\n"
+    const v2 = "# Original Title\n\n## Intro\n\nVersion two prose.\n"
+    await workspaceService.createFile("posts/old-name.md", v1)
+    const c1 = await historyService.commitFile("posts/old-name.md", "First commit before rename")
+    await workspaceService.writeFile("posts/old-name.md", v2)
+    const c2 = await historyService.commitFile("posts/old-name.md", "Second commit before rename")
+
+    // Renaming via WorkspaceService automatically commits the rename in `.loreloom/history.git`.
+    await workspaceService.moveEntry("posts/old-name.md", "posts/new-name.md")
+
+    const history = await historyService.listHistory("posts/new-name.md")
+    expect(history.entries.length).toBeGreaterThanOrEqual(3)
+    expect(history.entries[0]?.message).toContain("Rename posts/old-name.md to posts/new-name.md")
+    expect(history.entries.map(entry => entry.sha)).toContain(c1.sha)
+    expect(history.entries.map(entry => entry.sha)).toContain(c2.sha)
+
+    // Pre-rename diffs against both `parent` and `current` resolve the historical path cleanly.
+    const diffParent = await historyService.getRevisionDiff("posts/new-name.md", c2.sha!, "parent")
+    expect(diffParent.revisionContent).toBe(v2)
+    expect(diffParent.compareContent).toBe(v1)
+    expect(diffParent.unifiedDiff).toContain("-Version one prose.")
+    expect(diffParent.unifiedDiff).toContain("+Version two prose.")
+
+    const diffCurrent = await historyService.getRevisionDiff("posts/new-name.md", c1.sha!, "current")
+    expect(diffCurrent.revisionContent).toBe(v1)
+    expect(diffCurrent.compareContent).toBe(v2)
+
+    // Restoring a pre-rename commit writes the historical blob to the new path.
+    const restored = await articleDocumentService.restoreRevision({ path: "posts/new-name.md", sha: c1.sha! })
+    expect(restored.file.path).toBe("posts/new-name.md")
+    expect(restored.file.content).toBe(v1)
   })
 })

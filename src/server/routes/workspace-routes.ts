@@ -10,7 +10,7 @@ import type {
   WorkspaceStateResponse,
 } from "../../shared/api-contracts.js"
 import type { AgentService } from "../agent-service.js"
-import type { HistoryService } from "../history-service.js"
+import type { ArticleDocumentService } from "../article-document-service.js"
 import {
   asyncRoute,
   browseDirectoryQuerySchema,
@@ -22,13 +22,11 @@ import {
   workspaceSearchQuerySchema,
   writeFileBodySchema,
 } from "../schemas/api-schemas.js"
-import type { SettingsService } from "../settings-service.js"
 import type { WorkspaceService } from "../workspace-service.js"
 
 export interface WorkspaceRoutesDeps {
   workspaceService: WorkspaceService
-  settingsService: SettingsService
-  historyService: HistoryService
+  articleDocumentService: ArticleDocumentService
   agentService: AgentService
 }
 
@@ -92,17 +90,13 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): Router {
     "/api/workspace/file",
     asyncRoute<WorkspaceFileResponse>(async (req, res) => {
       const body = writeFileBodySchema.parse(req.body ?? {})
-      const file = await deps.workspaceService.writeFile(
-        body.path,
-        body.content,
-        body.expectedHash !== undefined ? { expectedHash: body.expectedHash } : undefined
-      )
-      if (body.saveSource !== "autosave") {
-        const currentSettings = await deps.settingsService.getSettings().catch(() => null)
-        if (currentSettings?.settings.editor.autoCheckpointOnSave) {
-          await deps.historyService.commitFile(file.path, `Auto-checkpoint on save: ${file.path}`)
-        }
-      }
+      const file = await deps.articleDocumentService.saveDraft({
+        path: body.path,
+        content: body.content,
+        expectedHash: body.expectedHash,
+        saveSource: body.saveSource,
+        workspacePath: body.workspacePath,
+      })
       res.status(200).json(file)
     })
   )

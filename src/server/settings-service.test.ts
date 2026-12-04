@@ -73,11 +73,10 @@ async function createSettingsFixture(options: { openWorkspace?: boolean } = {}):
   const articleStore = new ArticleStore({ workspaceService, sseHub })
   const historyService = new HistoryService({
     workspaceService,
-    articleStore,
     sseHub,
     historyOwnersPath: path.join(tempRoot, "config", "history-owners.json"),
   })
-  const proposalStore = new ProposalStore({ workspaceService, articleStore, historyService, sseHub })
+  const proposalStore = new ProposalStore({ workspaceService, sseHub })
   const settingsService = new SettingsService({
     workspaceService,
     sseHub,
@@ -1008,7 +1007,7 @@ describe("SettingsService & Slice 10 Settings/Agent integration", () => {
       },
     })
 
-    // Autosave should NOT create an isolated git checkpoint
+    // Autosave captures a pre-overwrite safety snapshot of prior disk content, but should NOT create an Auto-checkpoint commit
     const autosaveRes = await fetch(`${baseUrl}/api/workspace/file`, {
       method: "PUT",
       headers: jsonHeaders,
@@ -1024,9 +1023,11 @@ describe("SettingsService & Slice 10 Settings/Agent integration", () => {
       headers: clientHeaders,
     })
     const historyAfterAutosave = (await historyAfterAutosaveRes.json()) as HistoryListResponse
-    expect(historyAfterAutosave.entries).toHaveLength(0)
+    expect(historyAfterAutosave.entries).toHaveLength(1)
+    expect(historyAfterAutosave.entries[0]?.message).toContain("Snapshot before save")
+    expect(historyAfterAutosave.entries.some(entry => entry.message.includes("Auto-checkpoint on save"))).toBe(false)
 
-    // Manual save SHOULD auto-checkpoint into .loreloom/history.git
+    // Manual save SHOULD record an Auto-checkpoint commit into .loreloom/history.git
     const manualSaveRes = await fetch(`${baseUrl}/api/workspace/file`, {
       method: "PUT",
       headers: jsonHeaders,
@@ -1043,7 +1044,6 @@ describe("SettingsService & Slice 10 Settings/Agent integration", () => {
       { headers: clientHeaders }
     )
     const historyAfterManualSave = (await historyAfterManualSaveRes.json()) as HistoryListResponse
-    expect(historyAfterManualSave.entries).toHaveLength(1)
     expect(historyAfterManualSave.entries[0]?.message).toContain("Auto-checkpoint on save")
 
     // POST /api/agent/reconnect

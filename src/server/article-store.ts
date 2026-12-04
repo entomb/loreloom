@@ -2,21 +2,26 @@ import crypto from "node:crypto"
 import type {
   ArticleSidecarResponse,
   ContextPathResolution,
-  ReorderDraftResponse,
   SseWorkspaceChangedPayload,
 } from "../shared/api-contracts.js"
 import type { ArticleSidecar, BlueprintNode, NodeStatus, SectionAnchor } from "../shared/domain-types.js"
 import { SerialQueue } from "./lib/serial-queue.js"
-import type { ReconcileResult } from "./section-reconciler.js"
-import { hashSectionBody, orderBlueprintNodesPreOrder, SectionReconciler } from "./section-reconciler.js"
+import type { BlueprintOperation, ReconcileResult } from "./section-reconciler.js"
+import {
+  applyBlueprintOperations,
+  hashSectionBody,
+  orderBlueprintNodesPreOrder,
+  SectionReconciler,
+} from "./section-reconciler.js"
 import type { SseHub } from "./sse-hub.js"
 import type {
   WorkspaceEntryDeleteEvent,
   WorkspaceEntryMoveEvent,
   WorkspaceFileWriteEvent,
+  WorkspaceLifecycleEvent,
   WorkspaceService,
 } from "./workspace-service.js"
-import { assertValidArticleId, FileConflictError, isValidArticleId, WorkspaceError } from "./workspace-service.js"
+import { assertValidArticleId, isValidArticleId, WorkspaceError } from "./workspace-service.js"
 
 const ARTICLES_DIR_REL = ".loreloom/articles"
 const VALID_NODE_STATUSES = new Set<NodeStatus>(["empty", "draft", "synced", "stale", "unlinked"])
@@ -35,12 +40,34 @@ export interface ArticleSidecarPatch {
   nodes?: BlueprintNode[]
 }
 
-export interface ReorderDraftOptions {
-  expectedHash?: string
+export interface UpdateBlueprintOptions {
+  /** Optional updated article thesis or angle. */
+  thesis?: string
+  /** Optional optimistic-concurrency revision token expected before saving blueprint edits. */
+  expectedRevision?: string
 }
 
 export interface ReconcileArticleOptions {
   adoptDraftOrder?: boolean
+}
+
+export interface ReconcileAfterWriteParams {
+  posixPath: string
+  content: string
+  previousContent?: string
+  /** Optional title alignment applied before reconciling when accepting an unanchored section proposal. */
+  alignNodeTitle?: { nodeId: string; title: string }
+  /** Optional node ID whose `stale` flag should clear to `synced` once anchored with prose. */
+  clearStaleNodeId?: string
+  /** When true, creates and persists a sidecar even if none existed previously. */
+  ensurePersisted?: boolean
+  /** When true, broadcasts `article:updated` even if sidecar metadata did not change. */
+  alwaysBroadcast?: boolean
+}
+
+export interface ArticleSidecarWithPreamble {
+  article: ArticleSidecarResponse
+  preamble: string
 }
 
 export interface ResolveContextOptions {
@@ -64,6 +91,32 @@ function generateArticleId(): string {
 function sidecarRelPath(articleId: string): string {
   const safeId = assertValidArticleId(articleId)
   return `${ARTICLES_DIR_REL}/${safeId}.json`
+}
+
+/** Computes a deterministic optimistic-concurrency revision token for an article's blueprint state. */
+export function computeBlueprintRevision(sidecar: ArticleSidecar): string {
+  // Virtual (unpersisted) sidecars get ephemeral random node IDs per reconcile; exclude `id` so tokens stay deterministic.
+  const payload =
+    sidecar.articleId === ""
+      ? JSON.stringify({
+          virtual: true,
+          filePath: sidecar.filePath,
+          thesis: sidecar.thesis,
+          nodes: sidecar.nodes.map(node => ({
+            order: node.order,
+            title: node.title,
+            prompt: node.prompt,
+            status: node.status,
+            anchor: node.anchor,
+          })),
+        })
+      : JSON.stringify({
+          articleId: sidecar.articleId,
+          updatedAt: sidecar.updatedAt,
+          thesis: sidecar.thesis,
+          nodes: sidecar.nodes,
+        })
+  return crypto.createHash("sha256").update(payload, "utf8").digest("hex").slice(0, 16)
 }
 
 function remapPath(candidatePath: string, event: WorkspaceEntryMoveEvent): string {
@@ -208,39 +261,36 @@ function createVirtualSidecar(filePath: string): ArticleSidecar {
   }
 }
 
+function nextMonotonicTimestamp(previousUpdatedAt: string | undefined): string {
+  const nowMs = Date.now()
+  const prevMs = previousUpdatedAt ? Date.parse(previousUpdatedAt) : Number.NaN
+  const nextMs = Number.isFinite(prevMs) && nowMs <= prevMs ? prevMs + 1 : nowMs
+  return new Date(nextMs).toISOString()
+}
+
 /**
- * Manages lazy per-article sidecar metadata (`.loreloom/articles/<article-id>.json`),
- * workspace article path indexing, safe context file resolution, section reconciliation,
- * deterministic draft reordering, and move/delete remapping.
+ * Sole serialized owner of `.loreloom/workspace.json` article indexing and lazy per-article
+ * sidecar metadata (`.loreloom/articles/<article-id>.json`), context resolution, reconciliation,
+ * and move/delete remapping.
  */
 export class ArticleStore {
   private readonly workspaceService: WorkspaceService
   private readonly sseHub: SseHub | null
   private readonly sectionReconciler: SectionReconciler
-  private readonly unsubscribeMoved: () => void
-  private readonly unsubscribeDeleted: () => void
-  private readonly unsubscribeWritten: () => void
-  private readonly unsubscribeChanged: () => void
+  private readonly unsubscribeWorkspace: () => void
   private readonly lastKnownContent = new Map<string, string>()
-  private readonly internalWritePaths = new Set<string>()
   private readonly writeQueue = new SerialQueue()
 
   constructor(options: ArticleStoreOptions) {
     this.workspaceService = options.workspaceService
     this.sseHub = options.sseHub ?? null
     this.sectionReconciler = options.sectionReconciler ?? new SectionReconciler()
-    this.unsubscribeMoved = this.workspaceService.onEntryMoved(event => this.handleEntryMoved(event))
-    this.unsubscribeDeleted = this.workspaceService.onEntryDeleted(event => this.handleEntryDeleted(event))
-    this.unsubscribeWritten = this.workspaceService.onFileWritten(event => this.handleFileWritten(event))
-    this.unsubscribeChanged = this.workspaceService.onFilesChanged(payload => this.handleWorkspaceFilesChanged(payload))
+    this.unsubscribeWorkspace = this.workspaceService.subscribe(event => this.handleWorkspaceEvent(event))
   }
 
-  /** Detaches workspace filesystem event hooks on shutdown. */
+  /** Detaches workspace lifecycle hooks on shutdown. */
   dispose(): void {
-    this.unsubscribeMoved()
-    this.unsubscribeDeleted()
-    this.unsubscribeWritten()
-    this.unsubscribeChanged()
+    this.unsubscribeWorkspace()
   }
 
   /**
@@ -249,6 +299,12 @@ export class ArticleStore {
    * without creating `.loreloom/articles/` or modifying `.loreloom/workspace.json`.
    */
   async getSidecar(filePath: string): Promise<ArticleSidecarResponse> {
+    const { article } = await this.getSidecarWithPreamble(filePath)
+    return article
+  }
+
+  /** Loads and reconciles the article sidecar along with the parsed Markdown preamble in a single file read. */
+  async getSidecarWithPreamble(filePath: string): Promise<ArticleSidecarWithPreamble> {
     const posixPath = await this.requireExistingArticlePath(filePath)
     const file = await this.workspaceService.readFile(posixPath)
     const previousContent = this.lastKnownContent.get(posixPath)
@@ -261,7 +317,10 @@ export class ArticleStore {
         ...createVirtualSidecar(posixPath),
         nodes: reconciled.nodes,
       }
-      return this.buildArticleResponse(virtualSidecar, false, reconciled)
+      return {
+        article: await this.buildArticleResponse(virtualSidecar, false, reconciled),
+        preamble: reconciled.parsed.preamble,
+      }
     }
 
     const reconciled = this.sectionReconciler.reconcile(loaded.nodes, file.content, {
@@ -269,7 +328,10 @@ export class ArticleStore {
     })
 
     if (!reconciled.changed) {
-      return this.buildArticleResponse(loaded, true, reconciled)
+      return {
+        article: await this.buildArticleResponse(loaded, true, reconciled),
+        preamble: reconciled.parsed.preamble,
+      }
     }
 
     // Persist reconciliation updates atomically under the write queue so disk metadata stays aligned.
@@ -283,11 +345,14 @@ export class ArticleStore {
         const virtualReconciled = this.sectionReconciler.reconcile([], latestFile.content, {
           previousMarkdown: previousContent,
         })
-        return this.buildArticleResponse(
-          { ...createVirtualSidecar(posixPath), nodes: virtualReconciled.nodes },
-          false,
-          virtualReconciled
-        )
+        return {
+          article: await this.buildArticleResponse(
+            { ...createVirtualSidecar(posixPath), nodes: virtualReconciled.nodes },
+            false,
+            virtualReconciled
+          ),
+          preamble: virtualReconciled.parsed.preamble,
+        }
       }
 
       const latestReconciled = this.sectionReconciler.reconcile(latestLoaded.nodes, latestFile.content, {
@@ -295,7 +360,10 @@ export class ArticleStore {
       })
 
       if (!latestReconciled.changed) {
-        return this.buildArticleResponse(latestLoaded, true, latestReconciled)
+        return {
+          article: await this.buildArticleResponse(latestLoaded, true, latestReconciled),
+          preamble: latestReconciled.parsed.preamble,
+        }
       }
 
       const persisted = await this.persistSidecar({
@@ -304,7 +372,10 @@ export class ArticleStore {
         existing: latestLoaded,
         patch: { nodes: latestReconciled.nodes },
       })
-      return this.buildArticleResponse(persisted, true, latestReconciled)
+      return {
+        article: await this.buildArticleResponse(persisted, true, latestReconciled),
+        preamble: latestReconciled.parsed.preamble,
+      }
     })
   }
 
@@ -344,10 +415,18 @@ export class ArticleStore {
 
   /**
    * Saves Blueprint Tree edits (and optional thesis) lazily to `.loreloom/articles/<id>.json`.
-   * Marks linked nodes whose `prompt` changed as `stale` whenever they already have prose in `.md`.
+   * Enforces optimistic concurrency via `expectedRevision` when provided and marks linked nodes
+   * whose `prompt` changed as `stale` whenever they already have prose in `.md`.
    */
-  async updateBlueprint(filePath: string, nodes: BlueprintNode[], thesis?: string): Promise<ArticleSidecarResponse> {
+  async updateBlueprint(
+    filePath: string,
+    nodes: BlueprintNode[],
+    thesisOrOptions?: string | UpdateBlueprintOptions
+  ): Promise<ArticleSidecarResponse> {
     const validatedNodes = validateBlueprintNodes(nodes)
+    const options: UpdateBlueprintOptions =
+      typeof thesisOrOptions === "string" ? { thesis: thesisOrOptions } : (thesisOrOptions ?? {})
+    const thesis = options.thesis
     if (thesis !== undefined && typeof thesis !== "string") {
       throw new WorkspaceError("thesis must be a string.", 400)
     }
@@ -359,116 +438,159 @@ export class ArticleStore {
 
       const config = await this.workspaceService.readWorkspaceConfig()
       const existing = await this.loadPersistedSidecarFromConfig(posixPath, config.articles)
-      const existingById = new Map((existing?.nodes ?? []).map(node => [node.id, node]))
 
-      // Pre-reconcile incoming nodes against current Markdown to know which nodes already have prose.
-      const probe = this.sectionReconciler.reconcile(validatedNodes, file.content, { adoptDraftOrder: false })
-
-      const preparedNodes: BlueprintNode[] = validatedNodes.map(incoming => {
-        const previous = existingById.get(incoming.id)
-        const promptChanged = previous !== undefined && previous.prompt !== incoming.prompt
-        const mappedSectionIndex = probe.nodeToSectionIndex[incoming.id]
-        const mappedSection =
-          mappedSectionIndex !== undefined ? (probe.parsed.sections[mappedSectionIndex] ?? null) : null
-        const hasProse =
-          (mappedSection !== null && mappedSection.contentHash !== EMPTY_BODY_HASH) ||
-          (previous?.anchor !== null &&
-            previous?.anchor !== undefined &&
-            previous.anchor.contentHash !== EMPTY_BODY_HASH)
-
-        if (promptChanged && hasProse) {
-          return {
-            ...incoming,
-            status: "stale",
-          }
+      if (options.expectedRevision !== undefined) {
+        const currentRevision = this.computeCurrentRevision(posixPath, existing, file.content)
+        if (options.expectedRevision !== currentRevision) {
+          throw new WorkspaceError(
+            "Blueprint was modified by another edit. Reload the latest outline before saving.",
+            409,
+            "BLUEPRINT_CONFLICT"
+          )
         }
-        return incoming
-      })
+      }
 
-      const reconciled = this.sectionReconciler.reconcile(preparedNodes, file.content, { adoptDraftOrder: false })
-      const persisted = await this.persistSidecar({
+      return this.persistValidatedBlueprintLocked({
         posixPath,
+        fileContent: file.content,
         config,
         existing,
-        patch: {
-          nodes: reconciled.nodes,
-          ...(thesis !== undefined ? { thesis } : {}),
-        },
+        validatedNodes,
+        thesis,
       })
-
-      return this.buildArticleResponse(persisted, true, reconciled)
     })
   }
 
   /**
-   * Deterministically reorders the Markdown file's sections to match the Blueprint Tree
-   * (updating heading levels when nested/unnested), writes atomically with `expectedHash`
-   * protection, reconciles anchors, and returns the updated file and article metadata.
+   * Atomically applies structured Blueprint Tree operations (`add`/`update`/`move`/`remove`)
+   * inside `writeQueue` so concurrent UI and MCP edits serialize without lost updates.
    */
-  async reorderDraft(filePath: string, options: ReorderDraftOptions = {}): Promise<ReorderDraftResponse> {
+  async applyBlueprintOperations(
+    filePath: string,
+    operations: readonly BlueprintOperation[],
+    thesis?: string
+  ): Promise<ArticleSidecarResponse> {
+    if (thesis !== undefined && typeof thesis !== "string") {
+      throw new WorkspaceError("thesis must be a string.", 400)
+    }
+
     return this.writeQueue.enqueue(async () => {
       const posixPath = await this.requireExistingArticlePath(filePath)
-      const currentFile = await this.workspaceService.readFile(posixPath)
+      const file = await this.workspaceService.readFile(posixPath)
+      const previousContent = this.lastKnownContent.get(posixPath)
+      this.lastKnownContent.set(posixPath, file.content)
 
-      if (options.expectedHash !== undefined && currentFile.hash !== options.expectedHash) {
-        throw new FileConflictError("File was modified externally since it was last loaded.", currentFile)
-      }
+      const config = await this.workspaceService.readWorkspaceConfig()
+      const existing = await this.loadPersistedSidecarFromConfig(posixPath, config.articles)
+      const baseReconciled = this.sectionReconciler.reconcile(existing?.nodes ?? [], file.content, {
+        previousMarkdown: previousContent,
+        adoptDraftOrder: false,
+      })
+
+      const nextNodes = applyBlueprintOperations(baseReconciled.nodes, operations)
+      const validatedNodes = validateBlueprintNodes(nextNodes)
+
+      return this.persistValidatedBlueprintLocked({
+        posixPath,
+        fileContent: file.content,
+        config,
+        existing,
+        validatedNodes,
+        thesis,
+      })
+    })
+  }
+
+  /**
+   * Runs a single reconciliation pass after `ArticleDocumentService` writes updated Markdown to disk,
+   * optionally aligning an unanchored node title and clearing a lingering `stale` flag in one atomic update.
+   */
+  async reconcileAfterWrite(params: ReconcileAfterWriteParams): Promise<ArticleSidecarResponse> {
+    return this.writeQueue.enqueue(async () => {
+      const {
+        posixPath,
+        content,
+        previousContent,
+        alignNodeTitle,
+        clearStaleNodeId,
+        ensurePersisted,
+        alwaysBroadcast,
+      } = params
+      const effectivePrevious = previousContent ?? this.lastKnownContent.get(posixPath)
+      this.lastKnownContent.set(posixPath, content)
 
       const config = await this.workspaceService.readWorkspaceConfig()
       const existing = await this.loadPersistedSidecarFromConfig(posixPath, config.articles)
 
-      if (existing === null || existing.nodes.length === 0) {
-        const virtualReconciled = this.sectionReconciler.reconcile([], currentFile.content)
-        const article = await this.buildArticleResponse(
-          existing ?? { ...createVirtualSidecar(posixPath), nodes: virtualReconciled.nodes },
-          existing !== null,
-          virtualReconciled
-        )
-        return { file: currentFile, article, changed: false }
-      }
-
-      const reorderedMarkdown = this.sectionReconciler.reorderMarkdownSections(currentFile.content, existing.nodes)
-      if (reorderedMarkdown === currentFile.content) {
-        const reconciled = this.sectionReconciler.reconcile(existing.nodes, currentFile.content, {
+      if (existing === null && !ensurePersisted) {
+        const virtualReconciled = this.sectionReconciler.reconcile([], content, {
+          previousMarkdown: effectivePrevious,
           adoptDraftOrder: false,
         })
-        const sidecar = reconciled.changed
-          ? await this.persistSidecar({ posixPath, config, existing, patch: { nodes: reconciled.nodes } })
-          : existing
-        const article = await this.buildArticleResponse(sidecar, true, reconciled)
-        return { file: currentFile, article, changed: false }
+        return this.buildArticleResponse(
+          { ...createVirtualSidecar(posixPath), nodes: virtualReconciled.nodes },
+          false,
+          virtualReconciled
+        )
       }
 
-      this.internalWritePaths.add(posixPath)
-      let writtenFile = currentFile
-      try {
-        writtenFile = await this.workspaceService.writeFile(posixPath, reorderedMarkdown, {
-          expectedHash: options.expectedHash ?? currentFile.hash,
+      let baseNodes = existing?.nodes ?? []
+      let titleAligned = false
+      if (alignNodeTitle) {
+        baseNodes = baseNodes.map(node => {
+          if (node.id === alignNodeTitle.nodeId && node.anchor === null && node.title !== alignNodeTitle.title) {
+            titleAligned = true
+            return { ...node, title: alignNodeTitle.title }
+          }
+          return node
         })
-      } finally {
-        this.internalWritePaths.delete(posixPath)
       }
 
-      this.lastKnownContent.set(posixPath, writtenFile.content)
-
-      const reconciled = this.sectionReconciler.reconcile(existing.nodes, writtenFile.content, {
-        previousMarkdown: currentFile.content,
+      const reconciled = this.sectionReconciler.reconcile(baseNodes, content, {
+        previousMarkdown: effectivePrevious,
         adoptDraftOrder: false,
       })
 
-      const persisted = await this.persistSidecar({
-        posixPath,
-        config,
-        existing,
-        patch: { nodes: reconciled.nodes },
-      })
-      const article = await this.buildArticleResponse(persisted, true, reconciled)
-
-      return {
-        file: writtenFile,
-        article,
-        changed: true,
+      let finalNodes = reconciled.nodes
+      let staleCleared = false
+      if (clearStaleNodeId) {
+        finalNodes = reconciled.nodes.map(node => {
+          if (node.id === clearStaleNodeId && node.status === "stale" && node.anchor !== null) {
+            staleCleared = true
+            return { ...node, status: "synced" as const }
+          }
+          return node
+        })
       }
+
+      const finalReconciled: ReconcileResult = staleCleared
+        ? {
+            ...reconciled,
+            nodes: finalNodes,
+            sectionGutter: this.sectionReconciler.buildSectionGutter(
+              finalNodes,
+              reconciled.parsed,
+              reconciled.nodeToSectionIndex
+            ),
+            changed: true,
+          }
+        : reconciled
+
+      const mustPersist = existing === null || titleAligned || staleCleared || reconciled.changed
+      const sidecar = mustPersist
+        ? await this.persistSidecar({
+            posixPath,
+            config,
+            existing,
+            patch: { nodes: finalReconciled.nodes },
+          })
+        : existing
+
+      if (!mustPersist && alwaysBroadcast) {
+        this.broadcastArticleUpdated(sidecar.articleId, sidecar.filePath, sidecar.updatedAt || new Date().toISOString())
+      }
+
+      return this.buildArticleResponse(sidecar, true, finalReconciled)
     })
   }
 
@@ -618,8 +740,8 @@ export class ArticleStore {
     }
 
     await this.writeQueue.enqueue(async () => {
-      const now = new Date().toISOString()
       const config = await this.workspaceService.readWorkspaceConfig()
+      const now = nextMonotonicTimestamp(config.updatedAt)
 
       let indexChanged = false
       const updatedArticles: Record<string, string> = {}
@@ -689,18 +811,14 @@ export class ArticleStore {
           ...parsed,
           filePath: nextFilePath,
           contextPaths: nextContextPaths,
-          updatedAt: now,
+          updatedAt: nextMonotonicTimestamp(parsed.updatedAt),
         }
 
         await this.workspaceService.atomicWrite(relPath, `${JSON.stringify(nextSidecar, null, 2)}\n`, {
           allowInternal: true,
         })
 
-        this.sseHub?.broadcast("article:updated", {
-          articleId: nextSidecar.articleId,
-          filePath: nextSidecar.filePath,
-          updatedAt: nextSidecar.updatedAt,
-        })
+        this.broadcastArticleUpdated(nextSidecar.articleId, nextSidecar.filePath, nextSidecar.updatedAt)
       }
     })
   }
@@ -717,8 +835,8 @@ export class ArticleStore {
     }
 
     await this.writeQueue.enqueue(async () => {
-      const now = new Date().toISOString()
       const config = await this.workspaceService.readWorkspaceConfig()
+      const now = nextMonotonicTimestamp(config.updatedAt)
 
       const removedArticleIds = new Set<string>()
       const remainingArticles: Record<string, string> = {}
@@ -779,24 +897,46 @@ export class ArticleStore {
         const nextSidecar: ArticleSidecar = {
           ...parsed,
           contextPaths: filteredContextPaths,
-          updatedAt: now,
+          updatedAt: nextMonotonicTimestamp(parsed.updatedAt),
         }
         await this.workspaceService.atomicWrite(relPath, `${JSON.stringify(nextSidecar, null, 2)}\n`, {
           allowInternal: true,
         })
 
-        this.sseHub?.broadcast("article:updated", {
-          articleId: nextSidecar.articleId,
-          filePath: nextSidecar.filePath,
-          updatedAt: nextSidecar.updatedAt,
-        })
+        this.broadcastArticleUpdated(nextSidecar.articleId, nextSidecar.filePath, nextSidecar.updatedAt)
       }
     })
   }
 
-  /** Reconciles persisted sidecars automatically after a Markdown file is saved through `WorkspaceService`. */
+  private async handleWorkspaceEvent(event: WorkspaceLifecycleEvent): Promise<void> {
+    if (
+      event.type === "workspace:will-switch" ||
+      event.type === "workspace:opened" ||
+      event.type === "workspace:closed"
+    ) {
+      // Clear cached Markdown snapshots on workspace transitions so Pass 2b never leaks prose across workspaces.
+      this.lastKnownContent.clear()
+      return
+    }
+    if (event.type === "entry:moved") {
+      await this.handleEntryMoved(event)
+      return
+    }
+    if (event.type === "entry:deleted") {
+      await this.handleEntryDeleted(event)
+      return
+    }
+    if (event.type === "file:written") {
+      await this.handleFileWritten(event)
+      return
+    }
+    if (event.type === "files:changed") {
+      await this.handleWorkspaceFilesChanged(event.payload)
+    }
+  }
+
   private async handleFileWritten(event: WorkspaceFileWriteEvent): Promise<void> {
-    if (this.internalWritePaths.has(event.path)) {
+    if (event.managed) {
       return
     }
     const previousContent = event.previousContent ?? this.lastKnownContent.get(event.path)
@@ -804,13 +944,12 @@ export class ArticleStore {
     await this.reconcilePersistedOnDiskChange(event.path, event.file.content, previousContent)
   }
 
-  /** Reconciles persisted sidecars automatically when chokidar reports external Markdown file edits. */
   private async handleWorkspaceFilesChanged(payload: SseWorkspaceChangedPayload): Promise<void> {
     for (const item of payload.events) {
       if (item.type !== "change" && item.type !== "add") {
         continue
       }
-      if (!item.path.toLowerCase().endsWith(".md") || this.internalWritePaths.has(item.path)) {
+      if (!item.path.toLowerCase().endsWith(".md")) {
         continue
       }
 
@@ -861,6 +1000,64 @@ export class ArticleStore {
     })
   }
 
+  private computeCurrentRevision(posixPath: string, existing: ArticleSidecar | null, markdownContent: string): string {
+    if (existing !== null) {
+      return computeBlueprintRevision(existing)
+    }
+    const virtualReconciled = this.sectionReconciler.reconcile([], markdownContent, { adoptDraftOrder: false })
+    return computeBlueprintRevision({
+      ...createVirtualSidecar(posixPath),
+      nodes: virtualReconciled.nodes,
+    })
+  }
+
+  private async persistValidatedBlueprintLocked(params: {
+    posixPath: string
+    fileContent: string
+    config: Awaited<ReturnType<WorkspaceService["readWorkspaceConfig"]>>
+    existing: ArticleSidecar | null
+    validatedNodes: BlueprintNode[]
+    thesis?: string
+  }): Promise<ArticleSidecarResponse> {
+    const { posixPath, fileContent, config, existing, validatedNodes, thesis } = params
+    const existingById = new Map((existing?.nodes ?? []).map(node => [node.id, node]))
+
+    // Pre-reconcile incoming nodes against current Markdown to know which nodes already have prose.
+    const probe = this.sectionReconciler.reconcile(validatedNodes, fileContent, { adoptDraftOrder: false })
+
+    const preparedNodes: BlueprintNode[] = validatedNodes.map(incoming => {
+      const previous = existingById.get(incoming.id)
+      const promptChanged = previous !== undefined && previous.prompt !== incoming.prompt
+      const mappedSectionIndex = probe.nodeToSectionIndex[incoming.id]
+      const mappedSection =
+        mappedSectionIndex !== undefined ? (probe.parsed.sections[mappedSectionIndex] ?? null) : null
+      const hasProse =
+        (mappedSection !== null && mappedSection.contentHash !== EMPTY_BODY_HASH) ||
+        (previous?.anchor !== null && previous?.anchor !== undefined && previous.anchor.contentHash !== EMPTY_BODY_HASH)
+
+      if (promptChanged && hasProse) {
+        return {
+          ...incoming,
+          status: "stale",
+        }
+      }
+      return incoming
+    })
+
+    const reconciled = this.sectionReconciler.reconcile(preparedNodes, fileContent, { adoptDraftOrder: false })
+    const persisted = await this.persistSidecar({
+      posixPath,
+      config,
+      existing,
+      patch: {
+        nodes: reconciled.nodes,
+        ...(thesis !== undefined ? { thesis } : {}),
+      },
+    })
+
+    return this.buildArticleResponse(persisted, true, reconciled)
+  }
+
   private async persistSidecar(params: {
     posixPath: string
     config: Awaited<ReturnType<WorkspaceService["readWorkspaceConfig"]>>
@@ -868,7 +1065,7 @@ export class ArticleStore {
     patch: ArticleSidecarPatch
   }): Promise<ArticleSidecar> {
     const { posixPath, config, existing, patch } = params
-    const now = new Date().toISOString()
+    const now = nextMonotonicTimestamp(existing?.updatedAt)
     const existingId = existing?.articleId || config.articles[posixPath]
     const articleId = isValidArticleId(existingId) ? existingId : generateArticleId()
     const nextSidecar: ArticleSidecar = {
@@ -894,13 +1091,19 @@ export class ArticleStore {
       await this.workspaceService.writeWorkspaceConfig(config)
     }
 
-    this.sseHub?.broadcast("article:updated", {
-      articleId: nextSidecar.articleId,
-      filePath: nextSidecar.filePath,
-      updatedAt: nextSidecar.updatedAt,
-    })
+    this.broadcastArticleUpdated(nextSidecar.articleId, nextSidecar.filePath, nextSidecar.updatedAt)
 
     return nextSidecar
+  }
+
+  private broadcastArticleUpdated(articleId: string, filePath: string, updatedAt: string): void {
+    const workspacePath = this.workspaceService.getCurrentWorkspace()?.path
+    this.sseHub?.broadcast("article:updated", {
+      articleId,
+      filePath,
+      ...(workspacePath ? { workspacePath } : {}),
+      updatedAt,
+    })
   }
 
   private async buildArticleResponse(
@@ -911,6 +1114,7 @@ export class ArticleStore {
     const resolved = await this.resolveContextFiles(sidecar.contextPaths, { excludePath: sidecar.filePath })
     return {
       sidecar,
+      revision: computeBlueprintRevision(sidecar),
       persisted,
       resolvedContextFiles: resolved.files,
       contextResolutions: resolved.resolutions,

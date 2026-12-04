@@ -9,14 +9,12 @@ import type {
   HistoryDiffAgainst,
   HistoryDiffResponse,
   HistoryListResponse,
-  HistoryRestoreResponse,
 } from "../shared/api-contracts.js"
 import type { HistoryEntry } from "../shared/domain-types.js"
-import type { ArticleStore } from "./article-store.js"
 import { atomicWriteJsonFile, atomicWriteTextFile, resolveUserConfigPath } from "./lib/atomic-fs.js"
 import { SerialQueue } from "./lib/serial-queue.js"
 import type { SseHub } from "./sse-hub.js"
-import type { WorkspaceService } from "./workspace-service.js"
+import type { WorkspaceEntryMoveEvent, WorkspaceService } from "./workspace-service.js"
 import { WorkspaceError } from "./workspace-service.js"
 
 const execFileAsync = promisify(execFile)
@@ -54,7 +52,6 @@ const INHERITED_GIT_ENV_KEYS = [
 
 export interface HistoryServiceOptions {
   workspaceService: WorkspaceService
-  articleStore: ArticleStore
   sseHub?: SseHub
   /** Injectable user-global history ownership registry path (defaults to `~/.config/loreloom/history-owners.json`). */
   historyOwnersPath?: string
@@ -62,6 +59,14 @@ export interface HistoryServiceOptions {
   gitTimeoutMs?: number
   /** Injectable git executable path for deterministic tests (defaults to `"git"`). */
   gitBinary?: string
+}
+
+export interface RevisionSnapshot {
+  fullSha: string
+  shortSha: string
+  posixPath: string
+  historicalPath: string
+  content: string
 }
 
 interface ExecGitError extends Error {
@@ -75,6 +80,11 @@ interface ExecGitError extends Error {
 interface HistoryOwnersFile {
   version: 1
   owners: Record<string, string>
+}
+
+interface ResolvedRevisionPaths {
+  pathAtCommit: string
+  pathAtParent: string
 }
 
 type HistoryRepoTrustState = "missing" | "trusted" | "untrusted"
@@ -199,23 +209,79 @@ function validateDiffAgainst(raw: string | undefined): HistoryDiffAgainst {
 }
 
 /**
+ * Parses `git log --follow --name-status --format=%x1e%H` output to find the exact blob path
+ * of a file at `targetSha` and at its parent commit across renames.
+ */
+function resolvePathAcrossRenames(
+  rawFollowLog: string,
+  currentPosixPath: string,
+  targetSha: string
+): ResolvedRevisionPaths {
+  let trackedPath = currentPosixPath
+  const records = rawFollowLog.split("\x1e")
+
+  for (const record of records) {
+    const lines = record
+      .split(/\r?\n/)
+      .map(line => line.trimEnd())
+      .filter(line => line.length > 0)
+    if (lines.length === 0) {
+      continue
+    }
+
+    const commitSha = (lines[0] ?? "").trim()
+    let renamedFrom: string | null = null
+
+    for (let idx = 1; idx < lines.length; idx += 1) {
+      const statusLine = lines[idx] ?? ""
+      const parts = statusLine.split("\t")
+      const statusCode = parts[0] ?? ""
+      if ((statusCode.startsWith("R") || statusCode.startsWith("C")) && parts.length >= 3) {
+        const oldPath = parts[1] ?? ""
+        const newPath = parts[2] ?? ""
+        if (newPath === trackedPath && oldPath.length > 0) {
+          renamedFrom = oldPath
+          break
+        }
+      }
+    }
+
+    if (commitSha === targetSha) {
+      return {
+        pathAtCommit: trackedPath,
+        pathAtParent: renamedFrom ?? trackedPath,
+      }
+    }
+
+    if (renamedFrom !== null) {
+      trackedPath = renamedFrom
+    }
+  }
+
+  return {
+    pathAtCommit: trackedPath,
+    pathAtParent: trackedPath,
+  }
+}
+
+/**
  * Manages per-article version history inside an isolated Git repository at `<workspace>/.loreloom/history.git`
  * (`GIT_DIR=.loreloom/history.git`, `GIT_WORK_TREE=<workspace>`) without ever creating or modifying `<workspace>/.git`.
+ * Maintains zero dependency on `ArticleStore` so history never introduces circular lock inversions.
  */
 export class HistoryService {
   private readonly workspaceService: WorkspaceService
-  private readonly articleStore: ArticleStore
   private readonly sseHub: SseHub | null
   private readonly historyOwnersPath: string
   private readonly hasExplicitOwnersPath: boolean
   private readonly gitTimeoutMs: number
   private readonly gitBinary: string
+  private readonly unsubscribeWorkspace: () => void
   private readonly inMemoryOwners = new Map<string, string>()
   private readonly writeQueue = new SerialQueue()
 
   constructor(options: HistoryServiceOptions) {
     this.workspaceService = options.workspaceService
-    this.articleStore = options.articleStore
     this.sseHub = options.sseHub ?? null
     this.hasExplicitOwnersPath = options.historyOwnersPath !== undefined
     this.historyOwnersPath = options.historyOwnersPath ?? resolveUserConfigPath(HISTORY_OWNERS_FILENAME)
@@ -224,6 +290,16 @@ export class HistoryService {
         ? Math.floor(options.gitTimeoutMs)
         : DEFAULT_GIT_TIMEOUT_MS
     this.gitBinary = options.gitBinary ?? "git"
+    this.unsubscribeWorkspace = this.workspaceService.subscribe(event => {
+      if (event.type === "entry:moved") {
+        return this.handleEntryMoved(event)
+      }
+    })
+  }
+
+  /** Detaches workspace lifecycle hooks on shutdown. */
+  dispose(): void {
+    this.unsubscribeWorkspace()
   }
 
   /** Lazily and idempotently initializes `.loreloom/history.git` with strict exclude rules. */
@@ -231,6 +307,26 @@ export class HistoryService {
     await this.writeQueue.enqueue(async () => {
       await this.ensureInitializedLocked()
     })
+  }
+
+  /**
+   * Captures a pre-overwrite snapshot of the current on-disk Markdown file whenever it differs
+   * from the latest commit in `.loreloom/history.git` (or has never been committed yet).
+   * Returns a no-op response when the file is missing or already matches `HEAD`.
+   */
+  async snapshotIfDirty(relPath: string, message: string): Promise<HistoryCheckpointResponse> {
+    const posixPath = await this.validateArticlePath(relPath)
+    const entry = await this.workspaceService.statEntry(posixPath)
+    if (entry.kind !== "file") {
+      return {
+        path: posixPath,
+        committed: false,
+        sha: null,
+        entry: null,
+      }
+    }
+
+    return this.writeQueue.enqueue(async () => this.commitFileLocked(posixPath, message))
   }
 
   /**
@@ -245,7 +341,17 @@ export class HistoryService {
     return this.writeQueue.enqueue(async () => this.commitFileLocked(posixPath, message))
   }
 
-  /** Lists chronological history entries (newest first) for a single workspace Markdown file. */
+  /**
+   * Records a rename/move of a previously committed Markdown file or folder inside `.loreloom/history.git`
+   * so `git log --follow` and historical diffs remain intact across renames.
+   */
+  async commitMove(fromRelPath: string, toRelPath: string, isDirectory = false): Promise<HistoryCheckpointResponse> {
+    const fromPosix = await this.workspaceService.normalizeRelativePath(fromRelPath)
+    const toPosix = await this.workspaceService.normalizeRelativePath(toRelPath)
+    return this.writeQueue.enqueue(async () => this.commitMoveLocked(fromPosix, toPosix, isDirectory))
+  }
+
+  /** Lists chronological history entries (newest first) for a single workspace Markdown file across renames. */
   async listHistory(relPath: string, limit = DEFAULT_HISTORY_LIMIT): Promise<HistoryListResponse> {
     const posixPath = await this.validateArticlePath(relPath)
     const realRoot = this.requireRealRoot()
@@ -285,7 +391,7 @@ export class HistoryService {
 
   /**
    * Returns a revision's historical Markdown content, comparison content (`parent` or `current`),
-   * and a readable unified diff for the given workspace Markdown file.
+   * and a readable unified diff for the given workspace Markdown file (resolving paths across renames).
    */
   async getRevisionDiff(
     relPath: string,
@@ -302,7 +408,14 @@ export class HistoryService {
     }
 
     const { fullSha, shortSha } = await this.resolveCommitSha(realRoot, cleanSha)
-    const revisionContent = await this.readBlobAtRevision({ realRoot, fullSha, posixPath, shortSha })
+    const resolvedPaths = await this.resolveHistoricalPaths(realRoot, posixPath, fullSha)
+    const revisionContent = await this.readBlobAtRevision({
+      realRoot,
+      fullSha,
+      posixPath: resolvedPaths.pathAtCommit,
+      displayPath: posixPath,
+      shortSha,
+    })
 
     if (compareTarget === "current") {
       const currentFile = await this.workspaceService.readFile(posixPath)
@@ -328,7 +441,7 @@ export class HistoryService {
       }
     }
 
-    const parentContent = await this.readParentBlob(realRoot, fullSha, posixPath)
+    const parentContent = await this.readParentBlob(realRoot, fullSha, resolvedPaths.pathAtParent)
     const unifiedDiff = createTwoFilesPatch(
       `${posixPath} (parent)`,
       `${posixPath} (${shortSha})`,
@@ -351,34 +464,140 @@ export class HistoryService {
   }
 
   /**
-   * Restores a historical revision non-destructively: reads the historical blob from `.loreloom/history.git`,
-   * writes it atomically via `WorkspaceService` (triggering `ArticleStore` reconciliation), and records a
-   * new forward commit (`Restore <relPath> to <shortSha>`) so history is never rewritten.
+   * Reads a historical blob snapshot for `relPath` at `sha` (resolving pre-rename paths)
+   * without mutating disk or invoking other stores.
    */
-  async restoreRevision(relPath: string, sha: string): Promise<HistoryRestoreResponse> {
+  async readRevisionSnapshot(relPath: string, sha: string): Promise<RevisionSnapshot> {
     const posixPath = await this.validateArticlePath(relPath)
     const cleanSha = validateSha(sha)
+    const realRoot = this.requireRealRoot()
 
-    return this.writeQueue.enqueue(async () => {
-      const realRoot = this.requireRealRoot()
-      if ((await this.inspectHistoryRepo(realRoot)) !== "trusted") {
-        throw new WorkspaceError(`Revision not found: ${cleanSha}`, 404)
-      }
+    if ((await this.inspectHistoryRepo(realRoot)) !== "trusted") {
+      throw new WorkspaceError(`Revision not found: ${cleanSha}`, 404)
+    }
 
-      const { fullSha, shortSha } = await this.resolveCommitSha(realRoot, cleanSha)
-      const historicalContent = await this.readBlobAtRevision({ realRoot, fullSha, posixPath, shortSha })
-
-      const writtenFile = await this.workspaceService.writeFile(posixPath, historicalContent)
-      const article = await this.articleStore.getSidecar(posixPath)
-      const commitResult = await this.commitFileLocked(posixPath, `Restore ${posixPath} to ${shortSha}`)
-
-      return {
-        file: writtenFile,
-        article,
-        restoredFromSha: fullSha,
-        entry: commitResult.entry,
-      }
+    const { fullSha, shortSha } = await this.resolveCommitSha(realRoot, cleanSha)
+    const resolvedPaths = await this.resolveHistoricalPaths(realRoot, posixPath, fullSha)
+    const content = await this.readBlobAtRevision({
+      realRoot,
+      fullSha,
+      posixPath: resolvedPaths.pathAtCommit,
+      displayPath: posixPath,
+      shortSha,
     })
+
+    return {
+      fullSha,
+      shortSha,
+      posixPath,
+      historicalPath: resolvedPaths.pathAtCommit,
+      content,
+    }
+  }
+
+  private async handleEntryMoved(event: WorkspaceEntryMoveEvent): Promise<void> {
+    await this.writeQueue.enqueue(async () => {
+      await this.commitMoveLocked(event.from, event.to, event.isDirectory)
+    })
+  }
+
+  private async commitMoveLocked(
+    fromPosix: string,
+    toPosix: string,
+    isDirectory: boolean
+  ): Promise<HistoryCheckpointResponse> {
+    const realRoot = this.workspaceService.getRealRoot()
+    if (!realRoot) {
+      return { path: toPosix, committed: false, sha: null, entry: null }
+    }
+
+    // Preserve lazy initialization: never create `.loreloom/history.git` solely because a file was renamed.
+    if ((await this.inspectHistoryRepo(realRoot)) !== "trusted") {
+      return { path: toPosix, committed: false, sha: null, entry: null }
+    }
+    if (!(await this.hasHeadCommit(realRoot))) {
+      return { path: toPosix, committed: false, sha: null, entry: null }
+    }
+
+    const trackedOutput = await this.execGit(["ls-files", "--cached", "--", fromPosix], realRoot)
+    const trackedPaths = trackedOutput
+      .split(/\r?\n/)
+      .map(line => line.trim())
+      .filter(line => {
+        if (!line) {
+          return false
+        }
+        return line === fromPosix || (isDirectory && line.startsWith(`${fromPosix}/`))
+      })
+
+    if (trackedPaths.length === 0) {
+      return { path: toPosix, committed: false, sha: null, entry: null }
+    }
+
+    const movedPairs: Array<{ oldPath: string; newPath: string }> = []
+    for (const oldPath of trackedPaths) {
+      const newPath = oldPath === fromPosix ? toPosix : `${toPosix}/${oldPath.slice(fromPosix.length + 1)}`
+      if (newPath !== oldPath) {
+        movedPairs.push({ oldPath, newPath })
+      }
+    }
+
+    if (movedPairs.length === 0) {
+      return { path: toPosix, committed: false, sha: null, entry: null }
+    }
+
+    const oldPaths = movedPairs.map(pair => pair.oldPath)
+    const newPaths = movedPairs.map(pair => pair.newPath)
+
+    await this.execGit(["rm", "--cached", "--ignore-unmatch", "--", ...oldPaths], realRoot)
+    const existingNewPaths: string[] = []
+    for (const newPath of newPaths) {
+      const diskPath = path.join(realRoot, ...newPath.split("/"))
+      if (await this.fileExists(diskPath)) {
+        existingNewPaths.push(newPath)
+      }
+    }
+    if (existingNewPaths.length > 0) {
+      await this.execGit(["add", "-f", "--", ...existingNewPaths], realRoot)
+    }
+
+    const affectedPaths = [...oldPaths, ...existingNewPaths]
+    let hasChanges = false
+    try {
+      await this.execGit(
+        ["diff", "--no-textconv", "--no-ext-diff", "--cached", "--quiet", "--", ...affectedPaths],
+        realRoot
+      )
+    } catch (error) {
+      if ((error as ExecGitError).code === 1) {
+        hasChanges = true
+      } else {
+        throw error
+      }
+    }
+
+    if (!hasChanges) {
+      return { path: toPosix, committed: false, sha: null, entry: null }
+    }
+
+    const commitMessage = sanitizeCommitMessage(`Rename ${fromPosix} to ${toPosix}`, toPosix)
+    await this.execGit(["commit", "--no-verify", "-m", commitMessage, "--", ...affectedPaths], realRoot)
+
+    const logOutput = await this.execGit(
+      ["log", "--no-textconv", "--no-ext-diff", "-1", "--format=%H%x1f%h%x1f%s%x1f%aI%x1f%an%x1e", "HEAD"],
+      realRoot
+    )
+    const entry = parseHistoryLog(logOutput)[0] ?? null
+    if (entry) {
+      this.broadcastHistoryUpdated(toPosix, entry)
+    }
+
+    return {
+      path: toPosix,
+      committed: entry !== null,
+      sha: entry?.sha ?? null,
+      entry,
+    }
   }
 
   private async ensureInitializedLocked(): Promise<string> {
@@ -457,12 +676,7 @@ export class HistoryService {
     const entry = parseHistoryLog(logOutput)[0] ?? null
 
     if (entry) {
-      this.sseHub?.broadcast("history:updated", {
-        path: posixPath,
-        sha: entry.sha,
-        message: entry.message,
-        timestamp: entry.timestamp,
-      })
+      this.broadcastHistoryUpdated(posixPath, entry)
     }
 
     return {
@@ -471,6 +685,17 @@ export class HistoryService {
       sha: entry?.sha ?? null,
       entry,
     }
+  }
+
+  private broadcastHistoryUpdated(posixPath: string, entry: HistoryEntry): void {
+    const workspacePath = this.workspaceService.getCurrentWorkspace()?.path
+    this.sseHub?.broadcast("history:updated", {
+      path: posixPath,
+      sha: entry.sha,
+      message: entry.message,
+      ...(workspacePath ? { workspacePath } : {}),
+      timestamp: entry.timestamp,
+    })
   }
 
   private async resolveCommitSha(realRoot: string, sha: string): Promise<{ fullSha: string; shortSha: string }> {
@@ -490,17 +715,46 @@ export class HistoryService {
     }
   }
 
+  private async resolveHistoricalPaths(
+    realRoot: string,
+    currentPosixPath: string,
+    fullSha: string
+  ): Promise<ResolvedRevisionPaths> {
+    try {
+      const followOutput = await this.execGit(
+        [
+          "log",
+          "--no-textconv",
+          "--no-ext-diff",
+          "--follow",
+          "--name-status",
+          "--format=%x1e%H",
+          "--",
+          currentPosixPath,
+        ],
+        realRoot
+      )
+      return resolvePathAcrossRenames(followOutput, currentPosixPath, fullSha)
+    } catch {
+      return {
+        pathAtCommit: currentPosixPath,
+        pathAtParent: currentPosixPath,
+      }
+    }
+  }
+
   private async readBlobAtRevision(params: {
     realRoot: string
     fullSha: string
     posixPath: string
+    displayPath?: string
     shortSha: string
   }): Promise<string> {
-    const { realRoot, fullSha, posixPath, shortSha } = params
+    const { realRoot, fullSha, posixPath, displayPath, shortSha } = params
     try {
       return await this.execGit(["show", `${fullSha}:${posixPath}`], realRoot)
     } catch {
-      throw new WorkspaceError(`File "${posixPath}" not found in revision ${shortSha}.`, 404)
+      throw new WorkspaceError(`File "${displayPath ?? posixPath}" not found in revision ${shortSha}.`, 404)
     }
   }
 

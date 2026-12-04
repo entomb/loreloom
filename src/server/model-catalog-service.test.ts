@@ -363,7 +363,7 @@ describe("ModelCatalogService, inferModelFamilyGroup, and compareModelsNewestFir
       globalSettingsPath: path.join(tempRoot, "settings.json"),
     })
     const articleStore = new ArticleStore({ workspaceService, sseHub })
-    const proposalStore = new ProposalStore({ workspaceService, articleStore, sseHub })
+    const proposalStore = new ProposalStore({ workspaceService, sseHub })
 
     let fetchCalls = 0
     const fetchSpy = vi.fn<typeof fetch>().mockImplementation(async () => {

@@ -86,6 +86,7 @@ export const writeFileBodySchema = z.object({
   content: z.string(),
   expectedHash: z.string().optional(),
   saveSource: z.enum(["manual", "autosave"]).optional(),
+  workspacePath: nonEmptyTrimmedString.optional(),
 })
 
 /** Body validator for `POST /api/workspace/files`. */
@@ -134,12 +135,15 @@ export const updateArticleBlueprintBodySchema = z.object({
   path: nonEmptyTrimmedString,
   nodes: z.array(blueprintNodeSchema),
   thesis: z.string().optional(),
+  expectedRevision: nonEmptyTrimmedString.optional(),
+  workspacePath: nonEmptyTrimmedString.optional(),
 })
 
 /** Body validator for `POST /api/article/reorder-draft`. */
 export const reorderDraftBodySchema = z.object({
   path: nonEmptyTrimmedString,
   expectedHash: z.string().optional(),
+  workspacePath: nonEmptyTrimmedString.optional(),
 })
 
 /** Body validator for `POST /api/article/reconcile`. */
@@ -174,7 +178,16 @@ export const historyDiffQuerySchema = z.object({
 export const historyRestoreBodySchema = z.object({
   path: nonEmptyTrimmedString,
   sha: nonEmptyTrimmedString,
+  expectedHash: z.string().optional(),
+  workspacePath: nonEmptyTrimmedString.optional(),
 })
+
+/** Body validator for `POST /api/proposals/:id/accept`. */
+export const acceptProposalBodySchema = z
+  .object({
+    workspacePath: nonEmptyTrimmedString.optional(),
+  })
+  .default({})
 
 /** Query validator for `GET /api/proposals`. */
 export const listProposalsQuerySchema = z.object({

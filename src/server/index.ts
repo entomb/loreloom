@@ -8,6 +8,7 @@ import { ZodError } from "zod"
 import type { ApiErrorResponse, FileConflictResponse, ServerMode } from "../shared/api-contracts.js"
 import type { McpEndpointInfo } from "./agent-service.js"
 import { AgentService } from "./agent-service.js"
+import { ArticleDocumentService } from "./article-document-service.js"
 import { ArticleStore } from "./article-store.js"
 import { HistoryService } from "./history-service.js"
 import { HostGuard } from "./host-guard.js"
@@ -43,6 +44,7 @@ export interface CreateAppOptions {
   articleStore?: ArticleStore
   historyService?: HistoryService
   proposalStore?: ProposalStore
+  articleDocumentService?: ArticleDocumentService
   settingsService?: SettingsService
   skillsService?: SkillsService
   updateService?: UpdateService
@@ -59,6 +61,7 @@ export interface LoreloomAppInstance {
   articleStore: ArticleStore
   historyService: HistoryService
   proposalStore: ProposalStore
+  articleDocumentService: ArticleDocumentService
   settingsService: SettingsService
   skillsService: SkillsService
   updateService: UpdateService
@@ -78,6 +81,7 @@ export interface RunningServer {
   articleStore: ArticleStore
   historyService: HistoryService
   proposalStore: ProposalStore
+  articleDocumentService: ArticleDocumentService
   settingsService: SettingsService
   skillsService: SkillsService
   updateService: UpdateService
@@ -205,16 +209,24 @@ export function createApp(options: CreateAppOptions = {}): LoreloomAppInstance {
   const sseHub = options.sseHub ?? new SseHub({ heartbeatIntervalMs: options.heartbeatIntervalMs })
   const workspaceService = options.workspaceService ?? new WorkspaceService({ sseHub })
   const articleStore = options.articleStore ?? new ArticleStore({ workspaceService, sseHub })
-  const historyService = options.historyService ?? new HistoryService({ workspaceService, articleStore, sseHub })
+  const historyService = options.historyService ?? new HistoryService({ workspaceService, sseHub })
   const proposalStore =
     options.proposalStore ??
     new ProposalStore({
       workspaceService,
-      articleStore,
-      historyService,
       sseHub,
     })
   const settingsService = options.settingsService ?? new SettingsService({ workspaceService, sseHub })
+  const articleDocumentService =
+    options.articleDocumentService ??
+    new ArticleDocumentService({
+      workspaceService,
+      articleStore,
+      proposalStore,
+      historyService,
+      settingsService,
+      sseHub,
+    })
   const skillsService =
     options.skillsService ??
     new SkillsService({
@@ -228,8 +240,7 @@ export function createApp(options: CreateAppOptions = {}): LoreloomAppInstance {
     options.mcpServer ??
     new LoreloomMcpServer({
       workspaceService,
-      articleStore,
-      proposalStore,
+      articleDocumentService,
       skillsService,
       sseHub,
     })
@@ -279,17 +290,13 @@ export function createApp(options: CreateAppOptions = {}): LoreloomAppInstance {
   app.use(
     createWorkspaceRoutes({
       workspaceService,
-      settingsService,
-      historyService,
+      articleDocumentService,
       agentService,
     })
   )
   app.use(
     createArticleRoutes({
-      workspaceService,
-      articleStore,
-      historyService,
-      proposalStore,
+      articleDocumentService,
     })
   )
   app.use(
@@ -379,6 +386,7 @@ export function createApp(options: CreateAppOptions = {}): LoreloomAppInstance {
     articleStore,
     historyService,
     proposalStore,
+    articleDocumentService,
     settingsService,
     skillsService,
     updateService,
@@ -406,6 +414,7 @@ export async function startServer(
     articleStore,
     historyService,
     proposalStore,
+    articleDocumentService,
     settingsService,
     skillsService,
     updateService,
@@ -449,6 +458,8 @@ export async function startServer(
   const close = async (): Promise<void> => {
     await agentService.close()
     await mcpServer.close()
+    proposalStore.dispose()
+    historyService.dispose()
     articleStore.dispose()
     await workspaceService.close()
     sseHub.closeAll()
@@ -477,6 +488,7 @@ export async function startServer(
     articleStore,
     historyService,
     proposalStore,
+    articleDocumentService,
     settingsService,
     skillsService,
     updateService,

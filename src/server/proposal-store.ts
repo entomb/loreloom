@@ -1,26 +1,23 @@
 import crypto from "node:crypto"
-import type { AcceptProposalResponse, RejectProposalResponse } from "../shared/api-contracts.js"
+import type { RejectProposalResponse } from "../shared/api-contracts.js"
 import type { EditProposal } from "../shared/domain-types.js"
-import type { ArticleStore } from "./article-store.js"
-import type { HistoryService } from "./history-service.js"
 import { SerialQueue } from "./lib/serial-queue.js"
-import { SectionReconciler } from "./section-reconciler.js"
 import type { SseHub } from "./sse-hub.js"
-import type { WorkspaceService } from "./workspace-service.js"
+import type {
+  WorkspaceEntryDeleteEvent,
+  WorkspaceEntryMoveEvent,
+  WorkspaceLifecycleEvent,
+  WorkspaceService,
+} from "./workspace-service.js"
 import { assertValidArticleId, isValidArticleId, WorkspaceError } from "./workspace-service.js"
 
 const PROPOSALS_DIR_REL = ".loreloom/proposals"
 const VALID_PROPOSAL_STATUSES = new Set<EditProposal["status"]>(["pending", "accepted", "rejected"])
-const VALID_PROPOSAL_KINDS = new Set<EditProposal["kind"]>(["section", "selection", "full-reorder"])
-const ATX_HEADING_LINE_RE = /^ {0,3}#{1,6}[ \t]+(.+?)(?:[ \t]+#+[ \t]*)?$/
-const MAX_RATIONALE_SUMMARY_LEN = 80
+const VALID_PROPOSAL_KINDS = new Set<EditProposal["kind"]>(["section", "selection"])
 
 export interface ProposalStoreOptions {
   sseHub?: SseHub
   workspaceService?: WorkspaceService
-  articleStore?: ArticleStore
-  sectionReconciler?: SectionReconciler
-  historyService?: HistoryService
 }
 
 export interface CreateProposalInput {
@@ -31,10 +28,16 @@ export interface CreateProposalInput {
   originalText: string
   proposedText: string
   rationale: string
+  occurrenceIndex?: number
+  surroundingContext?: string
 }
 
 export interface ListProposalsOptions {
   status?: EditProposal["status"]
+}
+
+export interface UpdateProposalStatusOptions {
+  filePath?: string
 }
 
 function generateProposalId(): string {
@@ -46,6 +49,20 @@ function proposalsRelPath(articleId: string): string {
   return `${PROPOSALS_DIR_REL}/${safeId}.json`
 }
 
+function remapPath(candidatePath: string, event: WorkspaceEntryMoveEvent): string {
+  if (candidatePath === event.from) {
+    return event.to
+  }
+  if (event.isDirectory && candidatePath.startsWith(`${event.from}/`)) {
+    return `${event.to}/${candidatePath.slice(event.from.length + 1)}`
+  }
+  return candidatePath
+}
+
+function matchesDeletedPath(candidatePath: string, deletedPath: string, isDirectory: boolean): boolean {
+  return candidatePath === deletedPath || (isDirectory && candidatePath.startsWith(`${deletedPath}/`))
+}
+
 function isValidProposal(value: unknown): value is EditProposal {
   if (typeof value !== "object" || value === null) {
     return false
@@ -54,76 +71,34 @@ function isValidProposal(value: unknown): value is EditProposal {
   return (
     typeof candidate.id === "string" &&
     isValidArticleId(candidate.articleId) &&
-    (candidate.filePath === undefined || typeof candidate.filePath === "string") &&
+    typeof candidate.filePath === "string" &&
+    candidate.filePath.trim().length > 0 &&
     typeof candidate.kind === "string" &&
     VALID_PROPOSAL_KINDS.has(candidate.kind as EditProposal["kind"]) &&
     (candidate.nodeId === null || typeof candidate.nodeId === "string") &&
     typeof candidate.originalText === "string" &&
     typeof candidate.proposedText === "string" &&
     typeof candidate.rationale === "string" &&
+    (candidate.occurrenceIndex === undefined ||
+      (typeof candidate.occurrenceIndex === "number" &&
+        Number.isInteger(candidate.occurrenceIndex) &&
+        candidate.occurrenceIndex >= 0)) &&
+    (candidate.surroundingContext === undefined || typeof candidate.surroundingContext === "string") &&
     typeof candidate.status === "string" &&
     VALID_PROPOSAL_STATUSES.has(candidate.status as EditProposal["status"]) &&
     typeof candidate.createdAt === "string"
   )
 }
 
-function extractLeadingHeadingText(markdown: string): string | null {
-  const firstLine = markdown.replaceAll("\r\n", "\n").trimStart().split("\n")[0] ?? ""
-  const match = ATX_HEADING_LINE_RE.exec(firstLine)
-  if (!match?.[1]) {
-    return null
-  }
-  const heading = match[1].trim()
-  return heading.length > 0 ? heading : null
-}
-
-function summarizeRationale(rationale: string): string {
-  const singleLine = rationale.replace(/\s+/g, " ").trim()
-  if (singleLine.length <= MAX_RATIONALE_SUMMARY_LEN) {
-    return singleLine
-  }
-  return `${singleLine.slice(0, MAX_RATIONALE_SUMMARY_LEN - 1)}…`
-}
-
-function buildProposalCommitMessage(proposal: EditProposal, label: string): string {
-  const summary = summarizeRationale(proposal.rationale)
-  return summary ? `AI edit: ${label} (${summary})` : `AI edit: ${label}`
-}
-
-function replaceSelectionVerbatim(content: string, originalText: string, proposedText: string): string | null {
-  if (!originalText) {
-    return null
-  }
-  const directIdx = content.indexOf(originalText)
-  if (directIdx !== -1) {
-    return `${content.slice(0, directIdx)}${proposedText}${content.slice(directIdx + originalText.length)}`
-  }
-
-  // Fallback for CRLF files when the proposal captured LF line endings.
-  if (content.includes("\r\n") && !originalText.includes("\r\n")) {
-    const crlfOriginal = originalText.replaceAll("\n", "\r\n")
-    const crlfIdx = content.indexOf(crlfOriginal)
-    if (crlfIdx !== -1) {
-      const crlfProposed = proposedText.replaceAll("\r\n", "\n").replaceAll("\n", "\r\n")
-      return `${content.slice(0, crlfIdx)}${crlfProposed}${content.slice(crlfIdx + crlfOriginal.length)}`
-    }
-  }
-
-  return null
-}
-
 /**
- * Holds pending and resolved AI edit proposals per article in memory with optional
- * atomic crash-safe persistence under `.loreloom/proposals/<article-id>.json`,
- * applies accepted edits atomically through `SectionReconciler`, `ArticleStore`, and
- * `HistoryService`, and broadcasts lifecycle updates over `SseHub`.
+ * Single-responsibility repository for pending and resolved AI edit proposals per article.
+ * Persists crash-safe JSON snapshots under `.loreloom/proposals/<article-id>.json`,
+ * tracks workspace switches/moves/deletes via `WorkspaceService.subscribe`, and broadcasts SSE updates.
  */
 export class ProposalStore {
   private readonly sseHub: SseHub | null
   private readonly workspaceService: WorkspaceService | null
-  private readonly articleStore: ArticleStore | null
-  private readonly sectionReconciler: SectionReconciler
-  private readonly historyService: HistoryService | null
+  private readonly unsubscribeWorkspace: (() => void) | null
   private readonly proposalsById = new Map<string, EditProposal>()
   private readonly proposalIdsByArticle = new Map<string, string[]>()
   private readonly hydratedArticleIds = new Set<string>()
@@ -133,16 +108,26 @@ export class ProposalStore {
   constructor(options: ProposalStoreOptions = {}) {
     this.sseHub = options.sseHub ?? null
     this.workspaceService = options.workspaceService ?? null
-    this.articleStore = options.articleStore ?? null
-    this.sectionReconciler = options.sectionReconciler ?? new SectionReconciler()
-    this.historyService = options.historyService ?? null
+    this.activeWorkspacePath = this.workspaceService?.getCurrentWorkspace()?.path ?? null
+    this.unsubscribeWorkspace = this.workspaceService
+      ? this.workspaceService.subscribe(event => this.handleWorkspaceEvent(event))
+      : null
+  }
+
+  /** Detaches workspace lifecycle hooks on shutdown. */
+  dispose(): void {
+    this.unsubscribeWorkspace?.()
   }
 
   /** Creates a new pending EditProposal, persists it atomically when a workspace is open, and broadcasts SSE. */
   async createProposal(input: CreateProposalInput): Promise<EditProposal> {
     const safeArticleId = assertValidArticleId(input.articleId)
-    if (!input.filePath.trim()) {
+    const trimmedFilePath = input.filePath.trim()
+    if (!trimmedFilePath) {
       throw new WorkspaceError("filePath is required to create an edit proposal.", 400)
+    }
+    if (!VALID_PROPOSAL_KINDS.has(input.kind)) {
+      throw new WorkspaceError(`Invalid proposal kind: ${String(input.kind)}`, 400)
     }
 
     return this.writeQueue.enqueue(async () => {
@@ -153,12 +138,14 @@ export class ProposalStore {
       const proposal: EditProposal = {
         id: generateProposalId(),
         articleId: safeArticleId,
-        filePath: input.filePath,
+        filePath: trimmedFilePath,
         kind: input.kind,
         nodeId: input.nodeId,
         originalText: input.originalText,
         proposedText: input.proposedText,
         rationale: input.rationale,
+        ...(input.occurrenceIndex !== undefined ? { occurrenceIndex: input.occurrenceIndex } : {}),
+        ...(input.surroundingContext !== undefined ? { surroundingContext: input.surroundingContext } : {}),
         status: "pending",
         createdAt: now,
       }
@@ -166,9 +153,11 @@ export class ProposalStore {
       this.storeInMemory(proposal)
       await this.persistArticleProposals(proposal.articleId)
 
+      const workspacePath = this.workspaceService?.getCurrentWorkspace()?.path
       this.sseHub?.broadcast("proposal:created", {
         proposal: { ...proposal },
-        filePath: input.filePath,
+        filePath: proposal.filePath,
+        ...(workspacePath ? { workspacePath } : {}),
         timestamp: now,
       })
 
@@ -181,6 +170,19 @@ export class ProposalStore {
     this.syncWorkspaceScope()
     const found = this.proposalsById.get(id)
     return found ? { ...found } : null
+  }
+
+  /** Finds a proposal by ID, hydrating persisted `.loreloom/proposals/*.json` files on demand. */
+  async findProposal(id: string): Promise<EditProposal | null> {
+    const trimmed = id.trim()
+    if (!trimmed) {
+      return null
+    }
+    return this.writeQueue.enqueue(async () => {
+      this.syncWorkspaceScope()
+      const found = await this.findProposalByIdLocked(trimmed)
+      return found ? { ...found } : null
+    })
   }
 
   /**
@@ -220,7 +222,11 @@ export class ProposalStore {
   }
 
   /** Updates the lifecycle status of an existing proposal and broadcasts `proposal:updated` via SSE. */
-  async updateStatus(id: string, status: EditProposal["status"]): Promise<EditProposal> {
+  async updateStatus(
+    id: string,
+    status: EditProposal["status"],
+    options: UpdateProposalStatusOptions = {}
+  ): Promise<EditProposal> {
     if (!VALID_PROPOSAL_STATUSES.has(status)) {
       throw new WorkspaceError(`Invalid proposal status: ${status}`, 400)
     }
@@ -234,147 +240,14 @@ export class ProposalStore {
 
       const updated: EditProposal = {
         ...existing,
+        ...(options.filePath ? { filePath: options.filePath } : {}),
         status,
       }
       this.proposalsById.set(id, updated)
       await this.persistArticleProposals(updated.articleId)
 
-      this.sseHub?.broadcast("proposal:updated", {
-        proposal: { ...updated },
-        filePath: updated.filePath ?? "",
-        timestamp: new Date().toISOString(),
-      })
-
+      this.broadcastProposalUpdated(updated)
       return { ...updated }
-    })
-  }
-
-  /**
-   * Accepts a pending EditProposal: applies the section or selection diff atomically to disk,
-   * reconciles the article's Blueprint sidecar to `synced`, records an isolated Git commit in
-   * `.loreloom/history.git`, marks the proposal `accepted`, and broadcasts SSE updates.
-   */
-  async acceptProposal(proposalId: string): Promise<AcceptProposalResponse> {
-    const trimmedId = proposalId.trim()
-    if (!trimmedId) {
-      throw new WorkspaceError("Proposal ID is required.", 400)
-    }
-
-    return this.writeQueue.enqueue(async () => {
-      this.syncWorkspaceScope()
-      const proposal = await this.findProposalByIdLocked(trimmedId)
-      if (!proposal) {
-        throw new WorkspaceError(`Edit proposal not found: ${trimmedId}`, 404)
-      }
-      if (proposal.status !== "pending") {
-        throw new WorkspaceError(`Edit proposal ${trimmedId} is already ${proposal.status}.`, 409)
-      }
-
-      if (!this.workspaceService || !this.articleStore || !this.historyService) {
-        throw new WorkspaceError("ProposalStore is not configured with workspace, article, and history services.", 500)
-      }
-
-      const filePath = await this.resolveProposalFilePath(proposal)
-      const currentFile = await this.workspaceService.readFile(filePath)
-      const beforeArticle = await this.articleStore.getSidecar(currentFile.path)
-
-      let updatedMarkdown = currentFile.content
-      let commitLabel = currentFile.path
-
-      if (proposal.kind === "section") {
-        if (!proposal.nodeId) {
-          throw new WorkspaceError(`Section proposal ${proposal.id} is missing nodeId.`, 400)
-        }
-        const targetNode = beforeArticle.sidecar.nodes.find(node => node.id === proposal.nodeId)
-        if (!targetNode) {
-          throw new WorkspaceError(`Target blueprint node not found: ${proposal.nodeId}`, 404)
-        }
-
-        let nodesForReplace = beforeArticle.sidecar.nodes
-        const proposedHeading = extractLeadingHeadingText(proposal.proposedText)
-        /*
-         * When accepting prose for a previously unanchored (`empty` / `unlinked`) node whose
-         * proposed heading text differs from the node title, align the node title before writing
-         * so reconciliation links this exact node ID instead of creating a duplicate section.
-         */
-        if (targetNode.anchor === null && proposedHeading && proposedHeading !== targetNode.title) {
-          const alignedNodes = beforeArticle.sidecar.nodes.map(node =>
-            node.id === targetNode.id ? { ...node, title: proposedHeading } : node
-          )
-          const updatedSidecar = await this.articleStore.updateBlueprint(currentFile.path, alignedNodes)
-          nodesForReplace = updatedSidecar.sidecar.nodes
-        }
-
-        updatedMarkdown = this.sectionReconciler.replaceSectionContent(
-          currentFile.content,
-          nodesForReplace,
-          proposal.nodeId,
-          proposal.proposedText
-        )
-        commitLabel = proposedHeading ?? (targetNode.title || targetNode.id)
-      } else if (proposal.kind === "selection") {
-        const replaced = replaceSelectionVerbatim(currentFile.content, proposal.originalText, proposal.proposedText)
-        if (replaced === null) {
-          throw new WorkspaceError(
-            "Selected passage no longer matches the file on disk. Revise or regenerate this proposal.",
-            409
-          )
-        }
-        updatedMarkdown = replaced
-        commitLabel = "selection"
-      } else {
-        updatedMarkdown = proposal.proposedText
-        commitLabel = "reorder"
-      }
-
-      const writtenFile = await this.workspaceService.writeFile(currentFile.path, updatedMarkdown, {
-        expectedHash: currentFile.hash,
-      })
-
-      let reconciledArticle = await this.articleStore.reconcileArticle(writtenFile.path)
-
-      // Ensure accepting a section proposal clears a lingering `stale` flag when prose is present.
-      if (proposal.kind === "section" && proposal.nodeId) {
-        const matchedNode = reconciledArticle.sidecar.nodes.find(node => node.id === proposal.nodeId)
-        if (matchedNode && matchedNode.status === "stale" && matchedNode.anchor !== null) {
-          const syncedNodes = reconciledArticle.sidecar.nodes.map(node =>
-            node.id === proposal.nodeId ? { ...node, status: "synced" as const } : node
-          )
-          reconciledArticle = await this.articleStore.updateBlueprint(writtenFile.path, syncedNodes)
-        }
-      }
-
-      if (reconciledArticle.sidecar.updatedAt === beforeArticle.sidecar.updatedAt) {
-        this.sseHub?.broadcast("article:updated", {
-          articleId: reconciledArticle.sidecar.articleId || proposal.articleId,
-          filePath: writtenFile.path,
-          updatedAt: reconciledArticle.sidecar.updatedAt || new Date().toISOString(),
-        })
-      }
-
-      const commitMessage = buildProposalCommitMessage(proposal, commitLabel)
-      const historyResult = await this.historyService.commitFile(writtenFile.path, commitMessage)
-
-      const acceptedProposal: EditProposal = {
-        ...proposal,
-        filePath: writtenFile.path,
-        status: "accepted",
-      }
-      this.proposalsById.set(acceptedProposal.id, acceptedProposal)
-      await this.persistArticleProposals(acceptedProposal.articleId)
-
-      this.sseHub?.broadcast("proposal:updated", {
-        proposal: { ...acceptedProposal },
-        filePath: writtenFile.path,
-        timestamp: new Date().toISOString(),
-      })
-
-      return {
-        proposal: { ...acceptedProposal },
-        file: writtenFile,
-        article: reconciledArticle,
-        historyEntry: historyResult.entry,
-      }
     })
   }
 
@@ -392,7 +265,7 @@ export class ProposalStore {
         throw new WorkspaceError(`Edit proposal not found: ${trimmedId}`, 404)
       }
       if (existing.status !== "pending") {
-        throw new WorkspaceError(`Edit proposal ${trimmedId} is already ${existing.status}.`, 409)
+        throw new WorkspaceError(`Edit proposal ${trimmedId} is already ${existing.status}.`, 409, "PROPOSAL_CONFLICT")
       }
 
       const rejected: EditProposal = {
@@ -402,15 +275,102 @@ export class ProposalStore {
       this.proposalsById.set(rejected.id, rejected)
       await this.persistArticleProposals(rejected.articleId)
 
-      this.sseHub?.broadcast("proposal:updated", {
-        proposal: { ...rejected },
-        filePath: rejected.filePath ?? "",
-        timestamp: new Date().toISOString(),
-      })
-
+      this.broadcastProposalUpdated(rejected)
       return {
         proposal: { ...rejected },
       }
+    })
+  }
+
+  private async handleWorkspaceEvent(event: WorkspaceLifecycleEvent): Promise<void> {
+    if (
+      event.type === "workspace:will-switch" ||
+      event.type === "workspace:opened" ||
+      event.type === "workspace:closed"
+    ) {
+      this.clearCache(event.type === "workspace:opened" ? event.workspace.path : null)
+      return
+    }
+    if (event.type === "entry:moved") {
+      await this.handleEntryMoved(event)
+      return
+    }
+    if (event.type === "entry:deleted") {
+      await this.handleEntryDeleted(event)
+    }
+  }
+
+  private async handleEntryMoved(event: WorkspaceEntryMoveEvent): Promise<void> {
+    await this.writeQueue.enqueue(async () => {
+      this.syncWorkspaceScope()
+      await this.hydrateAllPersistedArticlesLocked()
+
+      const affectedArticleIds = new Set<string>()
+      const updatedProposals: EditProposal[] = []
+
+      for (const [id, proposal] of this.proposalsById.entries()) {
+        const nextFilePath = remapPath(proposal.filePath, event)
+        if (nextFilePath === proposal.filePath) {
+          continue
+        }
+        const remapped: EditProposal = {
+          ...proposal,
+          filePath: nextFilePath,
+        }
+        this.proposalsById.set(id, remapped)
+        affectedArticleIds.add(remapped.articleId)
+        updatedProposals.push(remapped)
+      }
+
+      for (const articleId of affectedArticleIds) {
+        await this.persistArticleProposals(articleId)
+      }
+      for (const updated of updatedProposals) {
+        this.broadcastProposalUpdated(updated)
+      }
+    })
+  }
+
+  private async handleEntryDeleted(event: WorkspaceEntryDeleteEvent): Promise<void> {
+    await this.writeQueue.enqueue(async () => {
+      this.syncWorkspaceScope()
+      await this.hydrateAllPersistedArticlesLocked()
+
+      const affectedArticleIds = new Set<string>()
+      const removedIds: string[] = []
+      for (const [id, proposal] of this.proposalsById.entries()) {
+        if (!matchesDeletedPath(proposal.filePath, event.path, event.isDirectory)) {
+          continue
+        }
+        removedIds.push(id)
+        affectedArticleIds.add(proposal.articleId)
+      }
+      for (const id of removedIds) {
+        this.proposalsById.delete(id)
+      }
+
+      for (const articleId of affectedArticleIds) {
+        const remainingIds = (this.proposalIdsByArticle.get(articleId) ?? []).filter(id => this.proposalsById.has(id))
+        if (remainingIds.length === 0) {
+          this.proposalIdsByArticle.delete(articleId)
+          if (this.workspaceService?.getCurrentWorkspace()) {
+            await this.workspaceService.deleteInternalFile(proposalsRelPath(articleId))
+          }
+        } else {
+          this.proposalIdsByArticle.set(articleId, remainingIds)
+          await this.persistArticleProposals(articleId)
+        }
+      }
+    })
+  }
+
+  private broadcastProposalUpdated(proposal: EditProposal): void {
+    const workspacePath = this.workspaceService?.getCurrentWorkspace()?.path
+    this.sseHub?.broadcast("proposal:updated", {
+      proposal: { ...proposal },
+      filePath: proposal.filePath,
+      ...(workspacePath ? { workspacePath } : {}),
+      timestamp: new Date().toISOString(),
     })
   }
 
@@ -420,11 +380,14 @@ export class ProposalStore {
       return cached
     }
 
-    if (!this.workspaceService?.getCurrentWorkspace()) {
-      return null
-    }
+    await this.hydrateAllPersistedArticlesLocked()
+    return this.proposalsById.get(id) ?? null
+  }
 
-    // Hydrate persisted proposal files on demand so accept/reject survives server restarts.
+  private async hydrateAllPersistedArticlesLocked(): Promise<void> {
+    if (!this.workspaceService?.getCurrentWorkspace()) {
+      return
+    }
     const files = await this.workspaceService.listInternalDir(PROPOSALS_DIR_REL)
     for (const fileName of files) {
       if (!fileName.endsWith(".json")) {
@@ -435,32 +398,19 @@ export class ProposalStore {
         await this.hydrateArticle(articleId)
       }
     }
-
-    return this.proposalsById.get(id) ?? null
   }
 
-  private async resolveProposalFilePath(proposal: EditProposal): Promise<string> {
-    if (proposal.filePath && proposal.filePath.trim().length > 0) {
-      return proposal.filePath
-    }
-    if (this.workspaceService?.getCurrentWorkspace()) {
-      const config = await this.workspaceService.readWorkspaceConfig()
-      for (const [articlePath, articleId] of Object.entries(config.articles)) {
-        if (articleId === proposal.articleId) {
-          return articlePath
-        }
-      }
-    }
-    throw new WorkspaceError(`Unable to resolve article file path for proposal ${proposal.id}.`, 404)
+  private clearCache(nextWorkspacePath: string | null): void {
+    this.activeWorkspacePath = nextWorkspacePath
+    this.proposalsById.clear()
+    this.proposalIdsByArticle.clear()
+    this.hydratedArticleIds.clear()
   }
 
   private syncWorkspaceScope(): void {
     const currentPath = this.workspaceService?.getCurrentWorkspace()?.path ?? null
     if (currentPath !== this.activeWorkspacePath) {
-      this.activeWorkspacePath = currentPath
-      this.proposalsById.clear()
-      this.proposalIdsByArticle.clear()
-      this.hydratedArticleIds.clear()
+      this.clearCache(currentPath)
     }
   }
 

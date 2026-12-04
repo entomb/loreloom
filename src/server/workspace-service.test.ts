@@ -347,12 +347,15 @@ describe("WorkspaceService filesystem and API operations", () => {
       recentsPath: path.join(configDir, "recents.json"),
       watchDebounceMs: 60,
       watchAwaitWriteFinishMs: 40,
-      onWorkspaceChanged: payload => {
-        receivedPayloads.push(payload)
-        if (payload.events.some(event => event.path === "external.md")) {
-          resolveDetected?.(payload)
-        }
-      },
+    })
+    service.subscribe(event => {
+      if (event.type !== "files:changed") {
+        return
+      }
+      receivedPayloads.push(event.payload)
+      if (event.payload.events.some(item => item.path === "external.md")) {
+        resolveDetected?.(event.payload)
+      }
     })
 
     await service.openWorkspace(workspaceDir)
@@ -655,5 +658,93 @@ describe("WorkspaceService filesystem and API operations", () => {
     const literalBody = (await literalRes.json()) as WorkspaceSearchResponse
     expect(literalBody.totalMatches).toBe(1)
     expect(literalBody.files[0]?.matches[0]).toMatchObject({ line: 2, column: 12, matchLength: 5 })
+  })
+
+  it("serializes five concurrent openWorkspace calls cleanly without hanging (§6-S7)", async () => {
+    const dirA = await makeTempDir("loreloom-concurrent-a-")
+    const dirB = await makeTempDir("loreloom-concurrent-b-")
+    const dirC = await makeTempDir("loreloom-concurrent-c-")
+    const configDir = await makeTempDir("loreloom-concurrent-cfg-")
+    const service = createTrackedService({
+      recentsPath: path.join(configDir, "recents.json"),
+      watchDebounceMs: 20,
+      watchAwaitWriteFinishMs: 0,
+    })
+
+    const results = await Promise.all([
+      service.openWorkspace(dirA),
+      service.openWorkspace(dirB),
+      service.openWorkspace(dirC),
+      service.openWorkspace(dirA),
+      service.openWorkspace(dirB),
+    ])
+
+    expect(results).toHaveLength(5)
+    expect(service.getCurrentWorkspace()?.path).toBe(path.resolve(dirB))
+  })
+
+  it("supports case-only renames without 409 conflicts (§6-S8)", async () => {
+    const workspaceDir = await makeTempDir("loreloom-case-rename-")
+    const configDir = await makeTempDir("loreloom-case-cfg-")
+    const service = createTrackedService({ recentsPath: path.join(configDir, "recents.json") })
+    await service.openWorkspace(workspaceDir)
+
+    await service.createFile("notes.md", "# Notes\n\nCase rename content.\n")
+    const moved = await service.moveEntry("notes.md", "Notes.md")
+    expect(moved).toEqual({ from: "notes.md", to: "Notes.md" })
+
+    const entries = await fs.readdir(workspaceDir)
+    expect(entries).toContain("Notes.md")
+    expect(entries).not.toContain("notes.md")
+    const loaded = await service.readFile("Notes.md")
+    expect(loaded.content).toBe("# Notes\n\nCase rename content.\n")
+  })
+
+  it("serializes concurrent writeFile calls per path so only one succeeds on identical expectedHash (NEW-6)", async () => {
+    const workspaceDir = await makeTempDir("loreloom-toctou-")
+    const configDir = await makeTempDir("loreloom-toctou-cfg-")
+    const service = createTrackedService({ recentsPath: path.join(configDir, "recents.json") })
+    await service.openWorkspace(workspaceDir)
+
+    const initial = await service.createFile("draft.md", "# Initial\n")
+    const outcomes = await Promise.allSettled([
+      service.writeFile("draft.md", "# Writer A\n", { expectedHash: initial.hash }),
+      service.writeFile("draft.md", "# Writer B\n", { expectedHash: initial.hash }),
+    ])
+
+    const fulfilled = outcomes.filter(item => item.status === "fulfilled")
+    const rejected = outcomes.filter(item => item.status === "rejected")
+    expect(fulfilled).toHaveLength(1)
+    expect(rejected).toHaveLength(1)
+    expect(rejected[0]?.reason).toMatchObject({ statusCode: 409, code: "FILE_CONFLICT" })
+  })
+
+  it("enforces file size bounds (413) and tree walk depth/node limits (§6-L3)", async () => {
+    const workspaceDir = await makeTempDir("loreloom-bounds-")
+    const configDir = await makeTempDir("loreloom-bounds-cfg-")
+    const service = createTrackedService({
+      recentsPath: path.join(configDir, "recents.json"),
+      maxFileBytes: 128,
+      maxTreeDepth: 2,
+      maxTreeNodes: 4,
+    })
+    await service.openWorkspace(workspaceDir)
+
+    await fs.writeFile(path.join(workspaceDir, "huge.md"), `# Huge\n${"x".repeat(512)}\n`, "utf8")
+    await fs.writeFile(path.join(workspaceDir, "small.md"), "# Small\nhello\n", "utf8")
+    await fs.mkdir(path.join(workspaceDir, "d1/d2/d3"), { recursive: true })
+    await fs.writeFile(path.join(workspaceDir, "d1/d2/d3/too-deep.md"), "# Deep\n", "utf8")
+
+    await expect(service.readFile("huge.md")).rejects.toMatchObject({
+      statusCode: 413,
+      code: "PAYLOAD_TOO_LARGE",
+    })
+
+    const search = await service.searchWorkspace("hello")
+    expect(search.files.map(file => file.path)).toEqual(["small.md"])
+
+    const tree = await service.listTree()
+    const serializedTree = JSON.stringify(tree)
+    expect(serializedTree).not.toContain("too-deep.md")
   })
 })

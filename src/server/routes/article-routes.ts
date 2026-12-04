@@ -11,10 +11,9 @@ import type {
   RejectProposalResponse,
   ReorderDraftResponse,
 } from "../../shared/api-contracts.js"
-import type { ArticleStore } from "../article-store.js"
-import type { HistoryService } from "../history-service.js"
-import type { ProposalStore } from "../proposal-store.js"
+import type { ArticleDocumentService } from "../article-document-service.js"
 import {
+  acceptProposalBodySchema,
   asyncRoute,
   filePathQuerySchema,
   historyCheckpointBodySchema,
@@ -28,16 +27,12 @@ import {
   updateArticleBlueprintBodySchema,
   updateArticleContextBodySchema,
 } from "../schemas/api-schemas.js"
-import type { WorkspaceService } from "../workspace-service.js"
 
 export interface ArticleRoutesDeps {
-  workspaceService: WorkspaceService
-  articleStore: ArticleStore
-  historyService: HistoryService
-  proposalStore: ProposalStore
+  articleDocumentService: ArticleDocumentService
 }
 
-/** Registers article sidecar, isolated Git history, and edit proposal routes. */
+/** Registers article sidecar, isolated Git history, and edit proposal routes backed by `ArticleDocumentService`. */
 export function createArticleRoutes(deps: ArticleRoutesDeps): Router {
   const router = createExpressRouter()
 
@@ -45,7 +40,7 @@ export function createArticleRoutes(deps: ArticleRoutesDeps): Router {
     "/api/article",
     asyncRoute<ArticleSidecarResponse>(async (req, res) => {
       const query = filePathQuerySchema.parse(req.query)
-      const response = await deps.articleStore.getSidecar(query.path)
+      const response = await deps.articleDocumentService.getArticle(query.path)
       res.status(200).json(response)
     })
   )
@@ -54,7 +49,7 @@ export function createArticleRoutes(deps: ArticleRoutesDeps): Router {
     "/api/article/context",
     asyncRoute<ArticleSidecarResponse>(async (req, res) => {
       const body = updateArticleContextBodySchema.parse(req.body ?? {})
-      const response = await deps.articleStore.updateContext(body.path, body.contextPaths, body.thesis)
+      const response = await deps.articleDocumentService.updateContext(body.path, body.contextPaths, body.thesis)
       res.status(200).json(response)
     })
   )
@@ -63,7 +58,13 @@ export function createArticleRoutes(deps: ArticleRoutesDeps): Router {
     "/api/article/blueprint",
     asyncRoute<ArticleSidecarResponse>(async (req, res) => {
       const body = updateArticleBlueprintBodySchema.parse(req.body ?? {})
-      const response = await deps.articleStore.updateBlueprint(body.path, body.nodes, body.thesis)
+      const response = await deps.articleDocumentService.updateBlueprint({
+        path: body.path,
+        nodes: body.nodes,
+        thesis: body.thesis,
+        expectedRevision: body.expectedRevision,
+        workspacePath: body.workspacePath,
+      })
       res.status(200).json(response)
     })
   )
@@ -72,13 +73,11 @@ export function createArticleRoutes(deps: ArticleRoutesDeps): Router {
     "/api/article/reorder-draft",
     asyncRoute<ReorderDraftResponse>(async (req, res) => {
       const body = reorderDraftBodySchema.parse(req.body ?? {})
-      const response = await deps.articleStore.reorderDraft(
-        body.path,
-        body.expectedHash !== undefined ? { expectedHash: body.expectedHash } : undefined
-      )
-      if (response.changed) {
-        await deps.historyService.commitFile(response.file.path, `Reorder sections in ${response.file.path}`)
-      }
+      const response = await deps.articleDocumentService.reorderDraft({
+        path: body.path,
+        expectedHash: body.expectedHash,
+        workspacePath: body.workspacePath,
+      })
       res.status(200).json(response)
     })
   )
@@ -87,7 +86,7 @@ export function createArticleRoutes(deps: ArticleRoutesDeps): Router {
     "/api/article/reconcile",
     asyncRoute<ArticleSidecarResponse>(async (req, res) => {
       const body = reconcileArticleBodySchema.parse(req.body ?? {})
-      const response = await deps.articleStore.reconcileArticle(
+      const response = await deps.articleDocumentService.reconcileArticle(
         body.path,
         body.adoptDraftOrder !== undefined ? { adoptDraftOrder: body.adoptDraftOrder } : undefined
       )
@@ -99,7 +98,7 @@ export function createArticleRoutes(deps: ArticleRoutesDeps): Router {
     "/api/history",
     asyncRoute<HistoryListResponse>(async (req, res) => {
       const query = historyListQuerySchema.parse(req.query)
-      const response = await deps.historyService.listHistory(query.path, query.limit)
+      const response = await deps.articleDocumentService.listHistory(query.path, query.limit)
       res.status(200).json(response)
     })
   )
@@ -108,7 +107,7 @@ export function createArticleRoutes(deps: ArticleRoutesDeps): Router {
     "/api/history/checkpoint",
     asyncRoute<HistoryCheckpointResponse>(async (req, res) => {
       const body = historyCheckpointBodySchema.parse(req.body ?? {})
-      const response = await deps.historyService.commitFile(body.path, body.message)
+      const response = await deps.articleDocumentService.checkpointHistory(body.path, body.message)
       res.status(200).json(response)
     })
   )
@@ -117,7 +116,7 @@ export function createArticleRoutes(deps: ArticleRoutesDeps): Router {
     "/api/history/diff",
     asyncRoute<HistoryDiffResponse>(async (req, res) => {
       const query = historyDiffQuerySchema.parse(req.query)
-      const response = await deps.historyService.getRevisionDiff(query.path, query.sha, query.against)
+      const response = await deps.articleDocumentService.getRevisionDiff(query.path, query.sha, query.against)
       res.status(200).json(response)
     })
   )
@@ -126,7 +125,12 @@ export function createArticleRoutes(deps: ArticleRoutesDeps): Router {
     "/api/history/restore",
     asyncRoute<HistoryRestoreResponse>(async (req, res) => {
       const body = historyRestoreBodySchema.parse(req.body ?? {})
-      const response = await deps.historyService.restoreRevision(body.path, body.sha)
+      const response = await deps.articleDocumentService.restoreRevision({
+        path: body.path,
+        sha: body.sha,
+        expectedHash: body.expectedHash,
+        workspacePath: body.workspacePath,
+      })
       res.status(200).json(response)
     })
   )
@@ -135,12 +139,8 @@ export function createArticleRoutes(deps: ArticleRoutesDeps): Router {
     "/api/proposals",
     asyncRoute<ProposalListResponse>(async (req, res) => {
       const query = listProposalsQuerySchema.parse(req.query)
-      const posixPath = await deps.workspaceService.normalizeRelativePath(query.path)
-      const proposals = await deps.proposalStore.listProposals(
-        posixPath,
-        query.status ? { status: query.status } : undefined
-      )
-      res.status(200).json({ path: posixPath, proposals })
+      const response = await deps.articleDocumentService.listProposals(query.path, query.status)
+      res.status(200).json(response)
     })
   )
 
@@ -148,7 +148,10 @@ export function createArticleRoutes(deps: ArticleRoutesDeps): Router {
     "/api/proposals/:id/accept",
     asyncRoute<AcceptProposalResponse>(async (req, res) => {
       const params = idParamSchema.parse(req.params)
-      const response = await deps.proposalStore.acceptProposal(params.id)
+      const body = acceptProposalBodySchema.parse(req.body ?? {})
+      const response = await deps.articleDocumentService.acceptProposal(params.id, {
+        workspacePath: body.workspacePath,
+      })
       res.status(200).json(response)
     })
   )
@@ -157,7 +160,7 @@ export function createArticleRoutes(deps: ArticleRoutesDeps): Router {
     "/api/proposals/:id/reject",
     asyncRoute<RejectProposalResponse>(async (req, res) => {
       const params = idParamSchema.parse(req.params)
-      const response = await deps.proposalStore.rejectProposal(params.id)
+      const response = await deps.articleDocumentService.rejectProposal(params.id)
       res.status(200).json(response)
     })
   )

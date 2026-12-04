@@ -448,7 +448,7 @@ describe("ArticleStore sidecar persistence, context resolution, and optimistic c
     expect(await fs.readFile(packageJsonPath, "utf8")).toBe(originalPackageJson)
 
     // 4. ProposalStore must also reject crafted traversal articleIds directly.
-    const proposalStore = new ProposalStore({ workspaceService, articleStore, sseHub })
+    const proposalStore = new ProposalStore({ workspaceService, sseHub })
     await expect(
       proposalStore.createProposal({
         articleId: "../../package",
@@ -465,6 +465,82 @@ describe("ArticleStore sidecar persistence, context resolution, and optimistic c
     const listedBad = await proposalStore.listProposals("art_../../package")
     expect(listedBad).toEqual([])
     expect(await fs.readFile(packageJsonPath, "utf8")).toBe(originalPackageJson)
+
+    sseHub.closeAll()
+  })
+
+  it("clears lastKnownContent on workspace switch so Workspace A prose never poisons Pass 2b matching in Workspace B (NEW-4)", async () => {
+    const workspaceA = await makeTempDir("loreloom-switch-a-")
+    const workspaceB = await makeTempDir("loreloom-switch-b-")
+    const configDir = await makeTempDir("loreloom-switch-cfg-")
+    const sseHub = new SseHub({ heartbeatIntervalMs: 0 })
+    const workspaceService = new WorkspaceService({
+      sseHub,
+      recentsPath: path.join(configDir, "recents.json"),
+    })
+    openServices.push(workspaceService)
+    const articleStore = new ArticleStore({ workspaceService, sseHub })
+    openStores.push(articleStore)
+
+    const sharedProse =
+      "Distinctive multi-sentence prose about distributed local-first writing engines and deterministic markdown anchors."
+
+    // 1. Open Workspace A and read README.md so `lastKnownContent` caches `README.md` -> `## Alpha`.
+    await fs.writeFile(
+      path.join(workspaceA, "README.md"),
+      `# Workspace A\n\n## Alpha\n\n${sharedProse}\n\n## Beta\n\nBeta body.\n`,
+      "utf8"
+    )
+    await workspaceService.openWorkspace(workspaceA)
+    await articleStore.getSidecar("README.md")
+
+    // 2. Open Workspace B with an identical `README.md` path where `## Completely Unrelated` is at order 1
+    //    (so Pass 3 positional fallback cannot match `sec_ws_b_old` at order 0; only a leaked Pass 2b cache could).
+    await fs.writeFile(
+      path.join(workspaceB, "README.md"),
+      `# Workspace B\n\n## Beta\n\nBeta body.\n\n## Completely Unrelated\n\n${sharedProse}\n`,
+      "utf8"
+    )
+    await workspaceService.openWorkspace(workspaceB)
+
+    const persistedB = await articleStore.updateBlueprint("README.md", [
+      {
+        id: "sec_ws_b_old",
+        parentId: null,
+        order: 0,
+        title: "Alpha",
+        prompt: "Workspace B prompt that must NOT attach to Completely Unrelated via Workspace A cache.",
+        status: "synced",
+        anchor: {
+          headingText: "Alpha",
+          headingLevel: 2,
+          headingPath: ["Alpha"],
+          contentHash: "0".repeat(64),
+        },
+      },
+      {
+        id: "sec_ws_b_beta",
+        parentId: null,
+        order: 1,
+        title: "Beta",
+        prompt: "Existing Beta section.",
+        status: "synced",
+        anchor: {
+          headingText: "Beta",
+          headingLevel: 2,
+          headingPath: ["Beta"],
+          contentHash: "0".repeat(64),
+        },
+      },
+    ])
+
+    // If Workspace A's `lastKnownContent` had leaked, Pass 2b would have linked `sec_ws_b_old` to `## Completely Unrelated`!
+    const oldNode = persistedB.sidecar.nodes.find(node => node.id === "sec_ws_b_old")
+    expect(oldNode?.status).toBe("unlinked")
+    expect(oldNode?.anchor).toBeNull()
+    const unrelatedNode = persistedB.sidecar.nodes.find(node => node.title === "Completely Unrelated")
+    expect(unrelatedNode).toBeDefined()
+    expect(unrelatedNode?.id).not.toBe("sec_ws_b_old")
 
     sseHub.closeAll()
   })

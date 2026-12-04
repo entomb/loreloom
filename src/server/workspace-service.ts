@@ -23,6 +23,7 @@ import type {
 import type { RecentWorkspace, WorkspaceConfigFile, WorkspaceInfo, WorkspaceTreeNode } from "../shared/domain-types.js"
 import { AppError as WorkspaceError, FileConflictError } from "./lib/app-error.js"
 import { atomicWriteJsonFile, atomicWriteTextFile, resolveUserConfigPath } from "./lib/atomic-fs.js"
+import { KeyedLock, SerialQueue } from "./lib/serial-queue.js"
 import type { SseHub } from "./sse-hub.js"
 
 const IGNORED_DIRECTORY_NAMES = new Set([".loreloom", ".git", "node_modules"])
@@ -31,6 +32,11 @@ const DEFAULT_SEARCH_MAX_RESULTS = 200
 const MAX_SEARCH_RESULTS_LIMIT = 1000
 const DEFAULT_WATCH_DEBOUNCE_MS = 120
 const DEFAULT_AWAIT_WRITE_FINISH_MS = 100
+const WATCHER_READY_TIMEOUT_MS = 5000
+const DEFAULT_SELF_WRITE_SUPPRESSION_TTL_MS = 2500
+const DEFAULT_MAX_MARKDOWN_FILE_BYTES = 10 * 1024 * 1024
+const DEFAULT_MAX_TREE_DEPTH = 32
+const DEFAULT_MAX_TREE_NODES = 10_000
 const LORE_META_DIR = ".loreloom"
 const WORKSPACE_CONFIG_REL = ".loreloom/workspace.json"
 const LORE_GITIGNORE_REL = ".loreloom/.gitignore"
@@ -58,6 +64,8 @@ export { AppError as WorkspaceError, FileConflictError } from "./lib/app-error.j
 export interface WriteFileOptions {
   /** Expected SHA-256 hash of the file currently on disk before writing. */
   expectedHash?: string
+  /** True when orchestrated by `ArticleDocumentService` so downstream listeners skip redundant reconciles. */
+  managed?: boolean
 }
 
 export interface WorkspaceSearchOptions {
@@ -71,18 +79,48 @@ export interface WorkspaceEntryMoveEvent {
   from: string
   to: string
   isDirectory: boolean
+  workspacePath: string
 }
 
 export interface WorkspaceEntryDeleteEvent {
   path: string
   isDirectory: boolean
+  workspacePath: string
 }
 
 export interface WorkspaceFileWriteEvent {
   path: string
   previousContent: string | null
   file: WorkspaceFileResponse
+  workspacePath: string
+  managed: boolean
 }
+
+/** Unified discriminated lifecycle event stream emitted by `WorkspaceService.subscribe(...)`. */
+export type WorkspaceLifecycleEvent =
+  | {
+      type: "workspace:will-switch"
+      previousWorkspace: WorkspaceInfo | null
+      nextPath: string
+    }
+  | {
+      type: "workspace:opened"
+      workspace: WorkspaceInfo
+      realRoot: string
+    }
+  | {
+      type: "workspace:closed"
+      previousWorkspace: WorkspaceInfo | null
+    }
+  | ({ type: "entry:moved" } & WorkspaceEntryMoveEvent)
+  | ({ type: "entry:deleted" } & WorkspaceEntryDeleteEvent)
+  | ({ type: "file:written" } & WorkspaceFileWriteEvent)
+  | {
+      type: "files:changed"
+      payload: SseWorkspaceChangedPayload
+    }
+
+export type WorkspaceLifecycleListener = (event: WorkspaceLifecycleEvent) => Promise<void> | void
 
 export type WorkspaceEntryKindOnDisk = "folder" | "file" | "missing"
 
@@ -96,7 +134,15 @@ export interface WorkspaceServiceOptions {
   recentsPath?: string
   watchDebounceMs?: number
   watchAwaitWriteFinishMs?: number
-  onWorkspaceChanged?: (payload: SseWorkspaceChangedPayload) => void
+  selfWriteSuppressionTtlMs?: number
+  maxFileBytes?: number
+  maxTreeDepth?: number
+  maxTreeNodes?: number
+}
+
+interface SelfWriteEntry {
+  hash: string
+  expiresAt: number
 }
 
 export interface SafePathOptions {
@@ -149,25 +195,53 @@ export class WorkspaceService {
   private readonly recentsPath: string
   private readonly watchDebounceMs: number
   private readonly watchAwaitWriteFinishMs: number
-  private readonly onWorkspaceChanged?: (payload: SseWorkspaceChangedPayload) => void
+  private readonly selfWriteSuppressionTtlMs: number
+  private readonly maxFileBytes: number
+  private readonly maxTreeDepth: number
+  private readonly maxTreeNodes: number
 
   private root: string | null = null
   private realRoot: string | null = null
   private currentWorkspace: WorkspaceInfo | null = null
   private watcher: FSWatcher | null = null
+  private abortWatcherReady: (() => void) | null = null
   private debounceTimer: NodeJS.Timeout | null = null
   private readonly pendingChanges = new Map<string, WorkspaceChangeEventType>()
-  private readonly entryMovedListeners = new Set<(event: WorkspaceEntryMoveEvent) => Promise<void> | void>()
-  private readonly entryDeletedListeners = new Set<(event: WorkspaceEntryDeleteEvent) => Promise<void> | void>()
-  private readonly fileWrittenListeners = new Set<(event: WorkspaceFileWriteEvent) => Promise<void> | void>()
-  private readonly filesChangedListeners = new Set<(payload: SseWorkspaceChangedPayload) => Promise<void> | void>()
+  private readonly recentSelfWrites = new Map<string, SelfWriteEntry[]>()
+  private readonly lifecycleListeners = new Set<WorkspaceLifecycleListener>()
+  private readonly lifecycleQueue = new SerialQueue()
+  private readonly pathLock = new KeyedLock()
 
   constructor(options: WorkspaceServiceOptions = {}) {
     this.sseHub = options.sseHub ?? null
     this.recentsPath = options.recentsPath ?? resolveUserConfigPath("recents.json")
     this.watchDebounceMs = options.watchDebounceMs ?? DEFAULT_WATCH_DEBOUNCE_MS
     this.watchAwaitWriteFinishMs = options.watchAwaitWriteFinishMs ?? DEFAULT_AWAIT_WRITE_FINISH_MS
-    this.onWorkspaceChanged = options.onWorkspaceChanged
+    this.selfWriteSuppressionTtlMs =
+      options.selfWriteSuppressionTtlMs ??
+      Math.max(DEFAULT_SELF_WRITE_SUPPRESSION_TTL_MS, (this.watchDebounceMs + this.watchAwaitWriteFinishMs) * 4)
+    this.maxFileBytes = options.maxFileBytes ?? DEFAULT_MAX_MARKDOWN_FILE_BYTES
+    this.maxTreeDepth = options.maxTreeDepth ?? DEFAULT_MAX_TREE_DEPTH
+    this.maxTreeNodes = options.maxTreeNodes ?? DEFAULT_MAX_TREE_NODES
+  }
+
+  /** Subscribes to the unified typed workspace lifecycle and filesystem event stream. */
+  subscribe(listener: WorkspaceLifecycleListener): () => void {
+    this.lifecycleListeners.add(listener)
+    return () => {
+      this.lifecycleListeners.delete(listener)
+    }
+  }
+
+  /**
+   * Records a content hash written by Loreloom so matching chokidar echoes within the
+   * short suppression TTL do not broadcast spurious `workspace:changed` notifications.
+   */
+  recordSelfWrite(posixPath: string, hash: string): void {
+    const now = Date.now()
+    const existing = (this.recentSelfWrites.get(posixPath) ?? []).filter(entry => entry.expiresAt > now)
+    existing.push({ hash, expiresAt: now + this.selfWriteSuppressionTtlMs })
+    this.recentSelfWrites.set(posixPath, existing)
   }
 
   /** Returns the currently active workspace info, or null if none is open. */
@@ -269,44 +343,61 @@ export class WorkspaceService {
   /**
    * Opens or switches to a local workspace folder, initializes `.loreloom/workspace.json`
    * without touching existing Markdown files, starts filesystem watching, and records recents.
+   * Serialized via `lifecycleQueue` so overlapping opens/closes never interleave or hang.
    */
   async openWorkspace(dirPath: string): Promise<WorkspaceStateResponse> {
     if (typeof dirPath !== "string" || dirPath.trim().length === 0) {
       throw new WorkspaceError("Workspace path is required.", 400)
     }
 
-    const resolvedRoot = path.resolve(expandHomeDir(dirPath))
-    let stats: Stats | null = null
-    try {
-      stats = await fs.stat(resolvedRoot)
-    } catch (error) {
-      const code = (error as NodeJS.ErrnoException).code
-      if (code === "ENOENT") {
-        throw new WorkspaceError(`Workspace directory does not exist: ${resolvedRoot}`, 404)
+    return this.lifecycleQueue.enqueue(async () => {
+      const resolvedRoot = path.resolve(expandHomeDir(dirPath))
+      let stats: Stats | null = null
+      try {
+        stats = await fs.stat(resolvedRoot)
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code
+        if (code === "ENOENT") {
+          throw new WorkspaceError(`Workspace directory does not exist: ${resolvedRoot}`, 404)
+        }
+        throw new WorkspaceError(`Unable to access workspace directory: ${resolvedRoot}`, 400)
       }
-      throw new WorkspaceError(`Unable to access workspace directory: ${resolvedRoot}`, 400)
-    }
 
-    if (!stats.isDirectory()) {
-      throw new WorkspaceError(`Workspace path is not a directory: ${resolvedRoot}`, 400)
-    }
+      if (!stats.isDirectory()) {
+        throw new WorkspaceError(`Workspace path is not a directory: ${resolvedRoot}`, 400)
+      }
 
-    const realRoot = await fs.realpath(resolvedRoot)
-    await this.stopWatcher()
+      const realRoot = await fs.realpath(resolvedRoot)
+      const previousWorkspace = this.currentWorkspace
+      await this.emitLifecycleEvent({
+        type: "workspace:will-switch",
+        previousWorkspace,
+        nextPath: resolvedRoot,
+      })
 
-    this.root = resolvedRoot
-    this.realRoot = realRoot
-    this.currentWorkspace = {
-      path: resolvedRoot,
-      name: path.basename(resolvedRoot) || resolvedRoot,
-      openedAt: new Date().toISOString(),
-    }
+      this.recentSelfWrites.clear()
+      await this.stopWatcher()
 
-    await this.ensureWorkspaceMetadata()
-    await this.startWatcher(realRoot, resolvedRoot)
-    await this.recordRecentWorkspace(this.currentWorkspace)
+      this.root = resolvedRoot
+      this.realRoot = realRoot
+      const openedWorkspace: WorkspaceInfo = {
+        path: resolvedRoot,
+        name: path.basename(resolvedRoot) || resolvedRoot,
+        openedAt: new Date().toISOString(),
+      }
+      this.currentWorkspace = openedWorkspace
 
-    return this.getState()
+      await this.ensureWorkspaceMetadata()
+      await this.startWatcher(realRoot, resolvedRoot)
+      await this.recordRecentWorkspace(openedWorkspace)
+      await this.emitLifecycleEvent({
+        type: "workspace:opened",
+        workspace: openedWorkspace,
+        realRoot,
+      })
+
+      return this.getState()
+    })
   }
 
   /**
@@ -420,6 +511,8 @@ export class WorkspaceService {
       parentPosix: null,
       realRoot: this.realRoot,
       visitedRealDirs,
+      depth: 0,
+      nodeCounter: { count: 0 },
     })
   }
 
@@ -480,6 +573,10 @@ export class WorkspaceService {
 
       let content = ""
       try {
+        const fileStats = await fs.stat(target)
+        if (!fileStats.isFile() || fileStats.size > this.maxFileBytes) {
+          continue
+        }
         content = await fs.readFile(target, "utf8")
       } catch {
         continue
@@ -546,10 +643,9 @@ export class WorkspaceService {
     this.assertMarkdownExtension(relPath)
     const target = await this.resolveSafePath(relPath)
 
-    let content = ""
     let stats: Stats | null = null
     try {
-      ;[content, stats] = await Promise.all([fs.readFile(target, "utf8"), fs.stat(target)])
+      stats = await fs.stat(target)
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") {
         throw new WorkspaceError(`File not found: ${relPath}`, 404)
@@ -561,43 +657,29 @@ export class WorkspaceService {
       throw new WorkspaceError(`Path is not a file: ${relPath}`, 400)
     }
 
+    if (stats.size > this.maxFileBytes) {
+      throw new WorkspaceError(
+        `File exceeds maximum supported size of ${Math.round(this.maxFileBytes / (1024 * 1024))} MB: ${relPath}`,
+        413,
+        "PAYLOAD_TOO_LARGE"
+      )
+    }
+
+    let content = ""
+    try {
+      content = await fs.readFile(target, "utf8")
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+        throw new WorkspaceError(`File not found: ${relPath}`, 404)
+      }
+      throw error
+    }
+
     return {
       path: this.toWorkspaceRelativePosix(target),
       content,
       mtimeMs: stats.mtimeMs,
       hash: hashContent(content),
-    }
-  }
-
-  /** Registers a listener invoked after a file or folder is renamed/moved inside the workspace. */
-  onEntryMoved(listener: (event: WorkspaceEntryMoveEvent) => Promise<void> | void): () => void {
-    this.entryMovedListeners.add(listener)
-    return () => {
-      this.entryMovedListeners.delete(listener)
-    }
-  }
-
-  /** Registers a listener invoked after a file or folder is moved to `.loreloom/.trash/`. */
-  onEntryDeleted(listener: (event: WorkspaceEntryDeleteEvent) => Promise<void> | void): () => void {
-    this.entryDeletedListeners.add(listener)
-    return () => {
-      this.entryDeletedListeners.delete(listener)
-    }
-  }
-
-  /** Registers a listener invoked after a workspace Markdown file is saved via `writeFile`. */
-  onFileWritten(listener: (event: WorkspaceFileWriteEvent) => Promise<void> | void): () => void {
-    this.fileWrittenListeners.add(listener)
-    return () => {
-      this.fileWrittenListeners.delete(listener)
-    }
-  }
-
-  /** Registers a listener invoked when debounced filesystem watcher changes flush. */
-  onFilesChanged(listener: (payload: SseWorkspaceChangedPayload) => Promise<void> | void): () => void {
-    this.filesChangedListeners.add(listener)
-    return () => {
-      this.filesChangedListeners.delete(listener)
     }
   }
 
@@ -653,6 +735,8 @@ export class WorkspaceService {
       parentPosix: folderPosix,
       realRoot,
       visitedRealDirs,
+      depth: 0,
+      nodeCounter: { count: 0 },
     })
 
     const collected: string[] = []
@@ -747,167 +831,248 @@ export class WorkspaceService {
     }
   }
 
-  /** Atomically writes a Markdown file inside the active workspace, with optional optimistic hash checking. */
+  /** Atomically writes a Markdown file inside the active workspace, serialized per path with optimistic hash checking. */
   async writeFile(relPath: string, content: string, options: WriteFileOptions = {}): Promise<WorkspaceFileResponse> {
     if (typeof content !== "string") {
       throw new WorkspaceError("File content must be a string.", 400)
     }
     this.assertMarkdownExtension(relPath)
 
-    let previousContent: string | null = null
-    if (options.expectedHash !== undefined) {
-      const target = await this.resolveSafePath(relPath)
-      let currentContent = ""
-      let currentStats: Stats | null = null
-      try {
-        ;[currentContent, currentStats] = await Promise.all([fs.readFile(target, "utf8"), fs.stat(target)])
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-          throw new WorkspaceError(`File not found on disk: ${relPath}`, 404)
+    const initialTarget = await this.resolveSafePath(relPath)
+    const initialPosix = this.toWorkspaceRelativePosix(initialTarget)
+    const workspacePath = this.currentWorkspace?.path ?? this.root ?? ""
+
+    const { writtenFile, previousContent } = await this.pathLock.enqueue(this.pathLockKey(initialPosix), async () => {
+      let prev: string | null = null
+      if (options.expectedHash !== undefined) {
+        const target = await this.resolveSafePath(relPath)
+        let currentContent = ""
+        let currentStats: Stats | null = null
+        try {
+          currentStats = await fs.stat(target)
+          if (!currentStats.isFile()) {
+            throw new WorkspaceError(`Path is not a file: ${relPath}`, 400)
+          }
+          currentContent = await fs.readFile(target, "utf8")
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+            throw new WorkspaceError(`File not found on disk: ${relPath}`, 404)
+          }
+          throw error
         }
-        throw error
+
+        const currentHash = hashContent(currentContent)
+        if (currentHash !== options.expectedHash) {
+          throw new FileConflictError("File was modified externally since it was last loaded.", {
+            path: this.toWorkspaceRelativePosix(target),
+            content: currentContent,
+            mtimeMs: currentStats.mtimeMs,
+            hash: currentHash,
+          })
+        }
+        prev = currentContent
+      } else if (this.lifecycleListeners.size > 0 && !options.managed) {
+        const target = await this.resolveSafePath(relPath)
+        prev = await fs.readFile(target, "utf8").catch(() => null)
       }
 
-      if (!currentStats.isFile()) {
-        throw new WorkspaceError(`Path is not a file: ${relPath}`, 400)
+      const nextHash = hashContent(content)
+      // Record self-write suppression token before disk rename so fast watcher echoes are matched immediately.
+      this.recordSelfWrite(initialPosix, nextHash)
+
+      const target = await this.atomicWrite(relPath, content)
+      const stats = await fs.stat(target)
+      const posixPath = this.toWorkspaceRelativePosix(target)
+      if (posixPath !== initialPosix) {
+        this.recordSelfWrite(posixPath, nextHash)
       }
 
-      const currentHash = hashContent(currentContent)
-      if (currentHash !== options.expectedHash) {
-        throw new FileConflictError("File was modified externally since it was last loaded.", {
-          path: this.toWorkspaceRelativePosix(target),
-          content: currentContent,
-          mtimeMs: currentStats.mtimeMs,
-          hash: currentHash,
-        })
+      const file: WorkspaceFileResponse = {
+        path: posixPath,
+        content,
+        mtimeMs: stats.mtimeMs,
+        hash: nextHash,
       }
-      previousContent = currentContent
-    } else if (this.fileWrittenListeners.size > 0) {
-      const target = await this.resolveSafePath(relPath)
-      previousContent = await fs.readFile(target, "utf8").catch(() => null)
-    }
+      return { writtenFile: file, previousContent: prev }
+    })
 
-    const target = await this.atomicWrite(relPath, content)
-    const stats = await fs.stat(target)
-
-    const writtenFile: WorkspaceFileResponse = {
-      path: this.toWorkspaceRelativePosix(target),
-      content,
-      mtimeMs: stats.mtimeMs,
-      hash: hashContent(content),
-    }
-
-    for (const listener of this.fileWrittenListeners) {
-      await listener({
-        path: writtenFile.path,
-        previousContent,
-        file: writtenFile,
-      })
-    }
+    await this.emitLifecycleEvent({
+      type: "file:written",
+      path: writtenFile.path,
+      previousContent,
+      file: writtenFile,
+      workspacePath,
+      managed: Boolean(options.managed),
+    })
 
     return writtenFile
   }
 
-  /** Creates a new Markdown file without overwriting an existing entry. */
+  /** Creates a new Markdown file without overwriting an existing entry, serialized per path. */
   async createFile(relPath: string, content = ""): Promise<WorkspaceFileResponse> {
     if (typeof content !== "string") {
       throw new WorkspaceError("File content must be a string.", 400)
     }
     this.assertMarkdownExtension(relPath)
     const target = await this.resolveSafePath(relPath)
+    const posixPath = this.toWorkspaceRelativePosix(target)
 
-    const existing = await fs.lstat(target).catch(() => null)
-    if (existing) {
-      throw new WorkspaceError(`Entry already exists: ${relPath}`, 409)
-    }
+    return this.pathLock.enqueue(this.pathLockKey(posixPath), async () => {
+      const resolvedTarget = await this.resolveSafePath(relPath)
+      const existing = await fs.lstat(resolvedTarget).catch(() => null)
+      if (existing) {
+        throw new WorkspaceError(`Entry already exists: ${relPath}`, 409)
+      }
 
-    await this.atomicWrite(relPath, content)
-    const stats = await fs.stat(target)
+      const hash = hashContent(content)
+      this.recordSelfWrite(posixPath, hash)
+      await this.atomicWrite(relPath, content)
+      const stats = await fs.stat(resolvedTarget)
 
-    return {
-      path: this.toWorkspaceRelativePosix(target),
-      content,
-      mtimeMs: stats.mtimeMs,
-      hash: hashContent(content),
-    }
+      return {
+        path: this.toWorkspaceRelativePosix(resolvedTarget),
+        content,
+        mtimeMs: stats.mtimeMs,
+        hash,
+      }
+    })
   }
 
-  /** Creates a new folder (and any missing parents) inside the active workspace. */
+  /** Creates a new folder (and any missing parents) inside the active workspace, serialized per path. */
   async createFolder(relPath: string): Promise<CreateFolderResponse> {
     const target = await this.resolveSafePath(relPath)
-    const existing = await fs.lstat(target).catch(() => null)
-    if (existing) {
-      throw new WorkspaceError(`Folder or file already exists: ${relPath}`, 409)
-    }
+    const posixPath = this.toWorkspaceRelativePosix(target)
 
-    await fs.mkdir(target, { recursive: true })
-    return { path: this.toWorkspaceRelativePosix(target) }
+    return this.pathLock.enqueue(this.pathLockKey(posixPath), async () => {
+      const resolvedTarget = await this.resolveSafePath(relPath)
+      const existing = await fs.lstat(resolvedTarget).catch(() => null)
+      if (existing) {
+        throw new WorkspaceError(`Folder or file already exists: ${relPath}`, 409)
+      }
+
+      await fs.mkdir(resolvedTarget, { recursive: true })
+      return { path: this.toWorkspaceRelativePosix(resolvedTarget) }
+    })
   }
 
-  /** Renames or moves a Markdown file or folder inside the active workspace. */
+  /** Renames or moves a Markdown file or folder inside the active workspace (including safe case-only renames). */
   async moveEntry(fromRelPath: string, toRelPath: string): Promise<MoveEntryResponse> {
-    const fromTarget = await this.resolveSafePath(fromRelPath)
-    const toTarget = await this.resolveSafePath(toRelPath)
+    const initialFrom = await this.resolveSafePath(fromRelPath)
+    const initialTo = await this.resolveSafePath(toRelPath)
+    const initialFromPosix = this.toWorkspaceRelativePosix(initialFrom)
+    const initialToPosix = this.toWorkspaceRelativePosix(initialTo)
+    const workspacePath = this.currentWorkspace?.path ?? this.root ?? ""
 
-    const sourceStats = await fs.lstat(fromTarget).catch(() => null)
-    if (!sourceStats) {
-      throw new WorkspaceError(`Source entry not found: ${fromRelPath}`, 404)
+    const executeMove = async (): Promise<{ from: string; to: string; isDirectory: boolean; moved: boolean }> => {
+      const fromTarget = await this.resolveSafePath(fromRelPath)
+      const toTarget = await this.resolveSafePath(toRelPath)
+
+      const sourceStats = await fs.lstat(fromTarget).catch(() => null)
+      if (!sourceStats) {
+        throw new WorkspaceError(`Source entry not found: ${fromRelPath}`, 404)
+      }
+
+      if (sourceStats.isFile()) {
+        this.assertMarkdownExtension(toRelPath)
+      }
+
+      const fromPosix = this.toWorkspaceRelativePosix(fromTarget)
+      const toPosix = this.toWorkspaceRelativePosix(toTarget)
+      if (fromPosix === toPosix) {
+        return { from: fromPosix, to: toPosix, isDirectory: sourceStats.isDirectory(), moved: false }
+      }
+
+      if (sourceStats.isDirectory() && toTarget.startsWith(`${fromTarget}${path.sep}`)) {
+        throw new WorkspaceError("Cannot move a folder into itself or one of its subdirectories.", 400)
+      }
+
+      const existingDestination = await fs.lstat(toTarget).catch(() => null)
+      const isSameInode =
+        existingDestination !== null &&
+        sourceStats.ino === existingDestination.ino &&
+        sourceStats.dev === existingDestination.dev
+      const isCaseOnlyRename = fromPosix.toLowerCase() === toPosix.toLowerCase()
+
+      if (existingDestination && !isSameInode) {
+        throw new WorkspaceError(`Destination already exists: ${toPosix}`, 409)
+      }
+
+      const isDirectory = sourceStats.isDirectory()
+      await fs.mkdir(path.dirname(toTarget), { recursive: true })
+
+      if (existingDestination && isSameInode && isCaseOnlyRename) {
+        // Two-step rename via a hidden `.tmp` sibling guarantees case-only renames succeed on APFS/NTFS.
+        const tempTarget = path.join(
+          path.dirname(toTarget),
+          `.loreloom-rename-${Date.now()}-${crypto.randomBytes(6).toString("hex")}.tmp`
+        )
+        await fs.rename(fromTarget, tempTarget)
+        try {
+          await fs.rename(tempTarget, toTarget)
+        } catch (error) {
+          await fs.rename(tempTarget, fromTarget).catch(() => undefined)
+          throw error
+        }
+      } else {
+        await fs.rename(fromTarget, toTarget)
+      }
+
+      return { from: fromPosix, to: toPosix, isDirectory, moved: true }
     }
 
-    if (sourceStats.isFile()) {
-      this.assertMarkdownExtension(toRelPath)
+    const result = await this.withDualPathLock(initialFromPosix, initialToPosix, executeMove)
+
+    if (result.moved) {
+      await this.emitLifecycleEvent({
+        type: "entry:moved",
+        from: result.from,
+        to: result.to,
+        isDirectory: result.isDirectory,
+        workspacePath,
+      })
     }
 
-    const fromPosix = this.toWorkspaceRelativePosix(fromTarget)
-    const toPosix = this.toWorkspaceRelativePosix(toTarget)
-    if (fromPosix === toPosix) {
-      return { from: fromPosix, to: toPosix }
-    }
-
-    if (sourceStats.isDirectory() && toTarget.startsWith(`${fromTarget}${path.sep}`)) {
-      throw new WorkspaceError("Cannot move a folder into itself or one of its subdirectories.", 400)
-    }
-
-    const existingDestination = await fs.lstat(toTarget).catch(() => null)
-    if (existingDestination) {
-      throw new WorkspaceError(`Destination already exists: ${toPosix}`, 409)
-    }
-
-    const isDirectory = sourceStats.isDirectory()
-    await fs.mkdir(path.dirname(toTarget), { recursive: true })
-    await fs.rename(fromTarget, toTarget)
-    await this.remapArticleIndexOnMove(fromPosix, toPosix, isDirectory)
-
-    for (const listener of this.entryMovedListeners) {
-      await listener({ from: fromPosix, to: toPosix, isDirectory })
-    }
-
-    return { from: fromPosix, to: toPosix }
+    return { from: result.from, to: result.to }
   }
 
   /** Safely moves a file or folder into `.loreloom/.trash/` (never deleting the workspace root). */
   async deleteEntry(relPath: string): Promise<DeleteEntryResponse> {
-    const sourceTarget = await this.resolveSafePath(relPath)
-    const sourceStats = await fs.lstat(sourceTarget).catch(() => null)
-    if (!sourceStats) {
-      throw new WorkspaceError(`Entry not found: ${relPath}`, 404)
-    }
+    const initialTarget = await this.resolveSafePath(relPath)
+    const initialPosix = this.toWorkspaceRelativePosix(initialTarget)
+    const workspacePath = this.currentWorkspace?.path ?? this.root ?? ""
 
-    const isDirectory = sourceStats.isDirectory()
-    const sourcePosix = this.toWorkspaceRelativePosix(sourceTarget)
-    const trashRel = `${TRASH_DIR_REL}/${Date.now()}-${crypto.randomUUID().slice(0, 8)}-${path.basename(sourceTarget)}`
-    const trashTarget = await this.resolveSafePath(trashRel, { allowInternal: true })
+    const deleted = await this.pathLock.enqueue(this.pathLockKey(initialPosix), async () => {
+      const sourceTarget = await this.resolveSafePath(relPath)
+      const sourceStats = await fs.lstat(sourceTarget).catch(() => null)
+      if (!sourceStats) {
+        throw new WorkspaceError(`Entry not found: ${relPath}`, 404)
+      }
 
-    await fs.mkdir(path.dirname(trashTarget), { recursive: true })
-    await fs.rename(sourceTarget, trashTarget)
+      const isDirectory = sourceStats.isDirectory()
+      const sourcePosix = this.toWorkspaceRelativePosix(sourceTarget)
+      const trashRel = `${TRASH_DIR_REL}/${Date.now()}-${crypto.randomUUID().slice(0, 8)}-${path.basename(sourceTarget)}`
+      const trashTarget = await this.resolveSafePath(trashRel, { allowInternal: true })
 
-    for (const listener of this.entryDeletedListeners) {
-      await listener({ path: sourcePosix, isDirectory })
-    }
+      await fs.mkdir(path.dirname(trashTarget), { recursive: true })
+      await fs.rename(sourceTarget, trashTarget)
+
+      return {
+        path: sourcePosix,
+        trashedPath: toPosixPath(trashRel),
+        isDirectory,
+      }
+    })
+
+    await this.emitLifecycleEvent({
+      type: "entry:deleted",
+      path: deleted.path,
+      isDirectory: deleted.isDirectory,
+      workspacePath,
+    })
 
     return {
-      path: sourcePosix,
-      trashedPath: toPosixPath(trashRel),
+      path: deleted.path,
+      trashedPath: deleted.trashedPath,
     }
   }
 
@@ -934,7 +1099,44 @@ export class WorkspaceService {
 
   /** Stops filesystem watching and clears pending debounce timers for clean shutdown. */
   async close(): Promise<void> {
-    await this.stopWatcher()
+    await this.lifecycleQueue.enqueue(async () => {
+      const previousWorkspace = this.currentWorkspace
+      await this.stopWatcher()
+      this.recentSelfWrites.clear()
+      this.root = null
+      this.realRoot = null
+      this.currentWorkspace = null
+      await this.emitLifecycleEvent({
+        type: "workspace:closed",
+        previousWorkspace,
+      })
+    })
+  }
+
+  private pathLockKey(posixPath: string): string {
+    return `${this.realRoot ?? ""}::${posixPath.toLowerCase()}`
+  }
+
+  private async withDualPathLock<T>(pathA: string, pathB: string, task: () => Promise<T>): Promise<T> {
+    const keyA = this.pathLockKey(pathA)
+    const keyB = this.pathLockKey(pathB)
+    if (keyA === keyB) {
+      return this.pathLock.enqueue(keyA, task)
+    }
+    // Acquire keys in strict lexicographical order so opposing concurrent moves never deadlock.
+    const [first, second] = keyA < keyB ? [keyA, keyB] : [keyB, keyA]
+    return this.pathLock.enqueue(first, () => this.pathLock.enqueue(second, task))
+  }
+
+  private async emitLifecycleEvent(event: WorkspaceLifecycleEvent): Promise<void> {
+    // Isolate post-mutation listener failures so already-committed disk operations never abort.
+    for (const listener of this.lifecycleListeners) {
+      try {
+        await listener(event)
+      } catch (error) {
+        console.warn(`Workspace lifecycle listener failed on ${event.type}:`, error)
+      }
+    }
   }
 
   private requireActiveRoot(): { root: string; realRoot: string } {
@@ -1009,64 +1211,25 @@ export class WorkspaceService {
     }
   }
 
-  private async remapArticleIndexOnMove(fromPosix: string, toPosix: string, isDirectory: boolean): Promise<void> {
-    const configPath = await this.resolveSafePath(WORKSPACE_CONFIG_REL, { allowInternal: true })
-    let config: WorkspaceConfigFile | null = null
-    try {
-      config = JSON.parse(await fs.readFile(configPath, "utf8")) as WorkspaceConfigFile
-    } catch {
-      return
-    }
-
-    if (!config || !config.articles || typeof config.articles !== "object") {
-      return
-    }
-
-    let changed = false
-    const updatedArticles: Record<string, string> = {}
-    const folderPrefix = `${fromPosix}/`
-
-    for (const [articlePath, articleId] of Object.entries(config.articles)) {
-      if (!isValidArticleId(articleId)) {
-        changed = true
-        continue
-      }
-      if (articlePath === fromPosix) {
-        updatedArticles[toPosix] = articleId
-        changed = true
-      } else if (isDirectory && articlePath.startsWith(folderPrefix)) {
-        updatedArticles[`${toPosix}/${articlePath.slice(folderPrefix.length)}`] = articleId
-        changed = true
-      } else {
-        updatedArticles[articlePath] = articleId
-      }
-    }
-
-    if (!changed) {
-      return
-    }
-
-    const nextConfig: WorkspaceConfigFile = {
-      ...config,
-      updatedAt: new Date().toISOString(),
-      articles: updatedArticles,
-    }
-    await this.atomicWrite(WORKSPACE_CONFIG_REL, `${JSON.stringify(nextConfig, null, 2)}\n`, {
-      allowInternal: true,
-    })
-  }
-
   private async walkDirectory(context: {
     dirPath: string
     parentPosix: string | null
     realRoot: string
     visitedRealDirs: Set<string>
+    depth: number
+    nodeCounter: { count: number }
   }): Promise<WorkspaceTreeNode[]> {
-    const { dirPath, parentPosix, realRoot, visitedRealDirs } = context
+    const { dirPath, parentPosix, realRoot, visitedRealDirs, depth, nodeCounter } = context
+    if (depth >= this.maxTreeDepth || nodeCounter.count >= this.maxTreeNodes) {
+      return []
+    }
     const entries = await fs.readdir(dirPath, { withFileTypes: true })
     const nodes: WorkspaceTreeNode[] = []
 
     for (const entry of entries) {
+      if (nodeCounter.count >= this.maxTreeNodes) {
+        break
+      }
       if (isIgnoredSegment(entry.name)) {
         continue
       }
@@ -1093,11 +1256,14 @@ export class WorkspaceService {
             continue
           }
           visitedRealDirs.add(canonical)
+          nodeCounter.count += 1
           const children = await this.walkDirectory({
             dirPath: canonical,
             parentPosix: relPosix,
             realRoot,
             visitedRealDirs,
+            depth: depth + 1,
+            nodeCounter,
           })
           nodes.push({
             path: relPosix,
@@ -1107,6 +1273,7 @@ export class WorkspaceService {
             children,
           })
         } else if (targetStats.isFile() && isMarkdownFile(entry.name)) {
+          nodeCounter.count += 1
           nodes.push({
             path: relPosix,
             name: entry.name,
@@ -1123,11 +1290,14 @@ export class WorkspaceService {
           continue
         }
         visitedRealDirs.add(canonicalDir)
+        nodeCounter.count += 1
         const children = await this.walkDirectory({
           dirPath: fullPath,
           parentPosix: relPosix,
           realRoot,
           visitedRealDirs,
+          depth: depth + 1,
+          nodeCounter,
         })
         nodes.push({
           path: relPosix,
@@ -1137,6 +1307,7 @@ export class WorkspaceService {
           children,
         })
       } else if (entry.isFile() && isMarkdownFile(entry.name)) {
+        nodeCounter.count += 1
         nodes.push({
           path: relPosix,
           name: entry.name,
@@ -1210,7 +1381,7 @@ export class WorkspaceService {
         return
       }
 
-      this.queueChangeNotification(workspacePath, {
+      this.queueChangeNotification(workspacePath, realRoot, {
         type: eventName,
         path: toPosixPath(rel),
       })
@@ -1222,12 +1393,31 @@ export class WorkspaceService {
 
     this.watcher = watcher
 
+    // Guard readiness against error, early stopWatcher(), or timeout so concurrent workspace opens never hang.
     await new Promise<void>(resolve => {
-      watcher.once("ready", () => resolve())
+      let settled = false
+      const finish = (): void => {
+        if (settled) {
+          return
+        }
+        settled = true
+        clearTimeout(timeout)
+        if (this.abortWatcherReady === finish) {
+          this.abortWatcherReady = null
+        }
+        watcher.off("ready", finish)
+        watcher.off("error", finish)
+        resolve()
+      }
+      this.abortWatcherReady = finish
+      const timeout = setTimeout(finish, WATCHER_READY_TIMEOUT_MS)
+      timeout.unref()
+      watcher.once("ready", finish)
+      watcher.once("error", finish)
     })
   }
 
-  private queueChangeNotification(workspacePath: string, item: WorkspaceChangeItem): void {
+  private queueChangeNotification(workspacePath: string, realRoot: string, item: WorkspaceChangeItem): void {
     this.pendingChanges.set(item.path, item.type)
 
     if (this.debounceTimer) {
@@ -1236,32 +1426,71 @@ export class WorkspaceService {
 
     this.debounceTimer = setTimeout(() => {
       this.debounceTimer = null
-      if (this.pendingChanges.size === 0 || this.root !== workspacePath) {
-        this.pendingChanges.clear()
-        return
-      }
-
-      const events: WorkspaceChangeItem[] = [...this.pendingChanges.entries()].map(([changedPath, type]) => ({
-        type,
-        path: changedPath,
-      }))
-      this.pendingChanges.clear()
-
-      const payload: SseWorkspaceChangedPayload = {
-        workspacePath,
-        events,
-        timestamp: new Date().toISOString(),
-      }
-
-      this.sseHub?.broadcast("workspace:changed", payload)
-      this.onWorkspaceChanged?.(payload)
-      for (const listener of this.filesChangedListeners) {
-        void Promise.resolve(listener(payload)).catch(error => {
-          console.warn("Workspace change listener failed:", error)
-        })
-      }
+      void this.flushPendingChanges(workspacePath, realRoot)
     }, this.watchDebounceMs)
     this.debounceTimer.unref()
+  }
+
+  private async flushPendingChanges(workspacePath: string, realRoot: string): Promise<void> {
+    if (this.pendingChanges.size === 0 || this.root !== workspacePath) {
+      this.pendingChanges.clear()
+      return
+    }
+
+    const rawEvents: WorkspaceChangeItem[] = [...this.pendingChanges.entries()].map(([changedPath, type]) => ({
+      type,
+      path: changedPath,
+    }))
+    this.pendingChanges.clear()
+
+    const filteredEvents: WorkspaceChangeItem[] = []
+    for (const item of rawEvents) {
+      if ((item.type === "change" || item.type === "add") && (await this.isSuppressedSelfWrite(realRoot, item.path))) {
+        continue
+      }
+      filteredEvents.push(item)
+    }
+
+    if (filteredEvents.length === 0 || this.root !== workspacePath) {
+      return
+    }
+
+    const payload: SseWorkspaceChangedPayload = {
+      workspacePath,
+      events: filteredEvents,
+      timestamp: new Date().toISOString(),
+    }
+
+    this.sseHub?.broadcast("workspace:changed", payload)
+    await this.emitLifecycleEvent({ type: "files:changed", payload })
+  }
+
+  private async isSuppressedSelfWrite(realRoot: string, posixPath: string): Promise<boolean> {
+    const entries = this.recentSelfWrites.get(posixPath)
+    if (!entries || entries.length === 0) {
+      return false
+    }
+
+    const now = Date.now()
+    const active = entries.filter(entry => entry.expiresAt > now)
+    if (active.length === 0) {
+      this.recentSelfWrites.delete(posixPath)
+      return false
+    }
+    this.recentSelfWrites.set(posixPath, active)
+
+    const target = path.join(realRoot, ...posixPath.split("/"))
+    try {
+      const stats = await fs.stat(target)
+      if (!stats.isFile() || stats.size > this.maxFileBytes) {
+        return false
+      }
+      const content = await fs.readFile(target, "utf8")
+      const diskHash = hashContent(content)
+      return active.some(entry => entry.hash === diskHash)
+    } catch {
+      return false
+    }
   }
 
   private async stopWatcher(): Promise<void> {
@@ -1270,6 +1499,12 @@ export class WorkspaceService {
       this.debounceTimer = null
     }
     this.pendingChanges.clear()
+
+    if (this.abortWatcherReady) {
+      const abort = this.abortWatcherReady
+      this.abortWatcherReady = null
+      abort()
+    }
 
     if (this.watcher) {
       const currentWatcher = this.watcher

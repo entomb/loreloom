@@ -15,6 +15,7 @@ import type {
   SseEventName,
 } from "../shared/api-contracts.js"
 import type { BlueprintNode } from "../shared/domain-types.js"
+import { ArticleDocumentService } from "./article-document-service.js"
 import { ArticleStore } from "./article-store.js"
 import { HistoryService } from "./history-service.js"
 import { createApp } from "./index.js"
@@ -39,6 +40,7 @@ interface ProposalTestFixture {
   articleStore: ArticleStore
   historyService: HistoryService
   proposalStore: ProposalStore
+  articleDocumentService: ArticleDocumentService
   mcpServer: LoreloomMcpServer
   baseUrl: string
   cleanup: () => Promise<void>
@@ -86,12 +88,18 @@ async function createFixture(): Promise<ProposalTestFixture> {
   await workspaceService.openWorkspace(workspaceDir)
 
   const articleStore = new ArticleStore({ workspaceService, sseHub })
-  const historyService = new HistoryService({ workspaceService, articleStore, sseHub })
-  const proposalStore = new ProposalStore({ workspaceService, articleStore, historyService, sseHub })
-  const mcpServer = new LoreloomMcpServer({
+  const historyService = new HistoryService({ workspaceService, sseHub })
+  const proposalStore = new ProposalStore({ workspaceService, sseHub })
+  const articleDocumentService = new ArticleDocumentService({
     workspaceService,
     articleStore,
     proposalStore,
+    historyService,
+    sseHub,
+  })
+  const mcpServer = new LoreloomMcpServer({
+    workspaceService,
+    articleDocumentService,
     sseHub,
     authToken: "proposal-test-mcp-token",
   })
@@ -103,6 +111,7 @@ async function createFixture(): Promise<ProposalTestFixture> {
     articleStore,
     historyService,
     proposalStore,
+    articleDocumentService,
     mcpServer,
   })
 
@@ -125,10 +134,13 @@ async function createFixture(): Promise<ProposalTestFixture> {
     articleStore,
     historyService,
     proposalStore,
+    articleDocumentService,
     mcpServer,
     baseUrl: `http://127.0.0.1:${port}`,
     cleanup: async () => {
       await mcpServer.close()
+      proposalStore.dispose()
+      historyService.dispose()
       articleStore.dispose()
       await workspaceService.close()
       sseHub.closeAll()
@@ -190,7 +202,7 @@ describe("ProposalStore accept/reject & isolated Git history integration", () =>
     })
 
     fixture.events.length = 0
-    const result = await fixture.proposalStore.acceptProposal(proposal.id)
+    const result = await fixture.articleDocumentService.acceptProposal(proposal.id)
 
     expect(result.proposal.status).toBe("accepted")
     expect(result.file.content).toBe(
@@ -215,14 +227,15 @@ describe("ProposalStore accept/reject & isolated Git history integration", () =>
     expect(reconciledFirst?.status).toBe("synced")
     expect(reconciledFirst?.anchor?.contentHash).not.toBe(firstNode!.anchor?.contentHash)
 
-    // History commit recorded in isolated `.loreloom/history.git` (and no `.git` created in workspace root).
+    // History commits include both the pre-overwrite safety snapshot and the AI edit commit (no `.git` in workspace root).
     expect(result.historyEntry).not.toBeNull()
     expect(result.historyEntry?.message).toContain("AI edit: Why Plain Files Matter")
     expect(result.historyEntry?.message).toContain("Highlight concrete portability benefits")
 
     const history = await fixture.historyService.listHistory(INITIAL_ARTICLE_PATH)
-    expect(history.entries).toHaveLength(1)
+    expect(history.entries).toHaveLength(2)
     expect(history.entries[0]?.sha).toBe(result.historyEntry?.sha)
+    expect(history.entries[1]?.message).toContain("Snapshot before AI edit")
     await expect(fs.access(path.join(fixture.workspaceDir, ".git"))).rejects.toThrow(/ENOENT/i)
 
     // SSE broadcasts include proposal:updated, article:updated, and history:updated.
@@ -232,7 +245,7 @@ describe("ProposalStore accept/reject & isolated Git history integration", () =>
     expect(eventNames).toContain("history:updated")
 
     // Re-accepting an already-accepted proposal fails cleanly with 409 Conflict.
-    await expect(fixture.proposalStore.acceptProposal(proposal.id)).rejects.toMatchObject({
+    await expect(fixture.articleDocumentService.acceptProposal(proposal.id)).rejects.toMatchObject({
       statusCode: 409,
     })
   })
@@ -284,7 +297,7 @@ describe("ProposalStore accept/reject & isolated Git history integration", () =>
       rationale: "Draft nested subsection under Why Plain Files Matter",
     })
 
-    const childResult = await fixture.proposalStore.acceptProposal(childProposal.id)
+    const childResult = await fixture.articleDocumentService.acceptProposal(childProposal.id)
     expect(childResult.file.content).toContain("### Zero Vendor Lock-in\n\nNo proprietary database traps your archive.")
     expect(childResult.file.content.indexOf("### Zero Vendor Lock-in")).toBeGreaterThan(
       childResult.file.content.indexOf("## Why Plain Files Matter")
@@ -306,7 +319,7 @@ describe("ProposalStore accept/reject & isolated Git history integration", () =>
       rationale: "Restore unlinked grandchild section",
     })
 
-    const deepResult = await fixture.proposalStore.acceptProposal(deepProposal.id)
+    const deepResult = await fixture.articleDocumentService.acceptProposal(deepProposal.id)
     expect(deepResult.file.content).toContain(
       "#### Git Diff Friendliness\n\nLine-oriented Markdown diffs keep every revision reviewable."
     )
@@ -319,8 +332,9 @@ describe("ProposalStore accept/reject & isolated Git history integration", () =>
     expect(deepResult.article.sidecar.nodes.find(node => node.id === plannedDeepId)?.status).toBe("synced")
     expect(deepResult.article.sidecar.nodes).toHaveLength(4)
 
+    // Pre-overwrite snapshot before first edit + 2 AI edit commits (second accept sees clean disk -> no extra snapshot).
     const history = await fixture.historyService.listHistory(INITIAL_ARTICLE_PATH)
-    expect(history.entries).toHaveLength(2)
+    expect(history.entries).toHaveLength(3)
   })
 
   it("applies exact selection replacement and rejects stale selections with 409 Conflict", async () => {
@@ -337,7 +351,7 @@ describe("ProposalStore accept/reject & isolated Git history integration", () =>
       rationale: "Sharpen closing line with zero-cost emphasis",
     })
 
-    const accepted = await fixture.proposalStore.acceptProposal(validProposal.id)
+    const accepted = await fixture.articleDocumentService.acceptProposal(validProposal.id)
     expect(accepted.proposal.status).toBe("accepted")
     expect(accepted.file.content).toContain("Keep your workflow portable, inspectable, and $0 to migrate.")
     expect(accepted.historyEntry?.message).toContain("AI edit: selection")
@@ -359,7 +373,7 @@ describe("ProposalStore accept/reject & isolated Git history integration", () =>
       latestFile.content.replace("Plain Markdown stays readable everywhere.", "Markdown files never expire.")
     )
 
-    await expect(fixture.proposalStore.acceptProposal(staleProposal.id)).rejects.toSatisfy(
+    await expect(fixture.articleDocumentService.acceptProposal(staleProposal.id)).rejects.toSatisfy(
       (err: unknown) => err instanceof WorkspaceError && err.statusCode === 409
     )
 
@@ -398,7 +412,7 @@ describe("ProposalStore accept/reject & isolated Git history integration", () =>
     expect(fixture.events.map(entry => entry.event)).not.toContain("history:updated")
 
     // Cannot accept or re-reject a rejected proposal.
-    await expect(fixture.proposalStore.acceptProposal(proposal.id)).rejects.toMatchObject({ statusCode: 409 })
+    await expect(fixture.articleDocumentService.acceptProposal(proposal.id)).rejects.toMatchObject({ statusCode: 409 })
     await expect(fixture.proposalStore.rejectProposal(proposal.id)).rejects.toMatchObject({ statusCode: 409 })
   })
 
@@ -533,24 +547,34 @@ describe("ProposalStore accept/reject & isolated Git history integration", () =>
       // Prove crash-safe hydration: accept using a brand-new ProposalStore instance that has empty in-memory maps.
       const freshProposalStore = new ProposalStore({
         workspaceService: fixture.workspaceService,
+        sseHub: fixture.sseHub,
+      })
+      const freshDocumentService = new ArticleDocumentService({
+        workspaceService: fixture.workspaceService,
         articleStore: fixture.articleStore,
+        proposalStore: freshProposalStore,
         historyService: fixture.historyService,
         sseHub: fixture.sseHub,
       })
 
-      const accepted = await freshProposalStore.acceptProposal(created.proposalId)
-      expect(accepted.proposal.status).toBe("accepted")
-      expect(accepted.file.content).toContain(
-        "## Real-World Speed\n\nLocal Markdown files load in single-digit milliseconds with zero cloud roundtrips."
-      )
+      try {
+        const accepted = await freshDocumentService.acceptProposal(created.proposalId)
+        expect(accepted.proposal.status).toBe("accepted")
+        expect(accepted.file.content).toContain(
+          "## Real-World Speed\n\nLocal Markdown files load in single-digit milliseconds with zero cloud roundtrips."
+        )
 
-      const reconciledNode = accepted.article.sidecar.nodes.find(node => node.id === plannedNodeId)
-      expect(reconciledNode?.status).toBe("synced")
-      expect(reconciledNode?.anchor?.headingText).toBe("Real-World Speed")
+        const reconciledNode = accepted.article.sidecar.nodes.find(node => node.id === plannedNodeId)
+        expect(reconciledNode?.status).toBe("synced")
+        expect(reconciledNode?.anchor?.headingText).toBe("Real-World Speed")
 
-      const history = await fixture.historyService.listHistory(INITIAL_ARTICLE_PATH)
-      expect(history.entries).toHaveLength(1)
-      expect(history.entries[0]?.message).toContain("AI edit: Real-World Speed")
+        const history = await fixture.historyService.listHistory(INITIAL_ARTICLE_PATH)
+        expect(history.entries).toHaveLength(2)
+        expect(history.entries[0]?.message).toContain("AI edit: Real-World Speed")
+        expect(history.entries[1]?.message).toContain("Snapshot before AI edit")
+      } finally {
+        freshProposalStore.dispose()
+      }
     } finally {
       await Promise.all([client.close(), mcp.close()])
     }
