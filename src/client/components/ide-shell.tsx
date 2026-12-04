@@ -910,7 +910,12 @@ export function IdeShell() {
 
   const handleSelectSearchMatch = useCallback(
     async (selection: SearchMatchSelection): Promise<void> => {
-      await workspaceController.selectFile(selection.filePath)
+      try {
+        await workspaceController.selectFile(selection.filePath)
+      } catch (selectError) {
+        showToast(selectError instanceof Error ? selectError.message : "Could not switch files")
+        return
+      }
       if (activeTab === "blueprint") {
         setActiveTab("draft")
       }
@@ -927,7 +932,7 @@ export function IdeShell() {
         nonce: Date.now() * 1000 + (jumpNonceRef.current % 1000),
       })
     },
-    [activeTab, setActiveTab, workspaceController]
+    [activeTab, setActiveTab, showToast, workspaceController]
   )
 
   const activeChatTarget = agentChatController.target
@@ -1130,18 +1135,27 @@ export function IdeShell() {
 
   const handleSelectFile = useCallback(
     async (filePath: string): Promise<void> => {
-      setActiveTab(current => (current === "blueprint" ? "draft" : current))
-      await workspaceController.selectFile(filePath)
+      try {
+        await workspaceController.selectFile(filePath)
+        setActiveTab(current => (current === "blueprint" ? "draft" : current))
+      } catch (selectError) {
+        showToast(selectError instanceof Error ? selectError.message : "Could not switch files")
+      }
     },
-    [setActiveTab, workspaceController]
+    [setActiveTab, showToast, workspaceController]
   )
 
   const handleCreateFile = useCallback(
     async (filePath: string): Promise<void> => {
-      await workspaceController.createFile(filePath)
-      setActiveTab("draft")
+      try {
+        await workspaceController.createFile(filePath)
+        setActiveTab("draft")
+      } catch (createError) {
+        showToast(createError instanceof Error ? createError.message : "Could not create file")
+        throw createError
+      }
     },
-    [setActiveTab, workspaceController]
+    [setActiveTab, showToast, workspaceController]
   )
 
   useEffect(() => {

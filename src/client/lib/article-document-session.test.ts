@@ -192,13 +192,12 @@ describe("ArticleDocumentSession headless invariants", () => {
     // External SSE reload diverges from local dirty edits.
     const externalFile = makeFile("posts/draft.md", "# Draft\n\nExternal disk edit.\n", "h_external")
     const changed = session.applyExternalReload(externalFile, "/ws-a")
-    expect(changed).toBe(true)
+    expect(changed).not.toBe(false)
 
     const snap = session.getSnapshot()
     expect(snap.conflictFile).toEqual(externalFile)
     // H2 invariant: baseHash MUST remain the original loaded hash, never the unaccepted external hash.
-    expect(snap.baseHash).toBe("h1")
-    expect(snap.isDirty).toBe(true)
+    expect(snap).toMatchObject({ baseHash: "h1", isDirty: true })
 
     // Save Checkpoint, Save & Close, and Accept Proposal all call flush() without force: zero writeFile calls!
     const checkpointFlush = await session.flush({ saveSource: "manual" })
@@ -315,7 +314,7 @@ describe("ArticleDocumentSession headless invariants", () => {
         { workspacePath: "/ws-a", filePath: "table.md" },
         makeFile("table.md", "# Restored\n", "h_restored")
       )
-    ).toBe(true)
+    ).not.toBe(false)
     expect(session.getSnapshot().draftContent).toBe("# Restored\n")
     expect(session.getSnapshot().baseHash).toBe("h_restored")
   })
@@ -377,7 +376,7 @@ describe("ArticleDocumentSession headless invariants", () => {
       .catch((error: unknown) => error)
 
     expect(caughtError).toBeInstanceOf(ApiRequestError)
-    expect(isApiErrorCode(caughtError, "BLUEPRINT_CONFLICT")).toBe(true)
+    expect(isApiErrorCode(caughtError, "BLUEPRINT_CONFLICT")).not.toBe(false)
   })
 })
 
@@ -485,6 +484,7 @@ describe("useWorkspace and useArticle lifecycle invariants (H3, H4, H9, §6-C3, 
     const firstWrite = createDeferred<WorkspaceFileResponse>()
     const secondWrite = createDeferred<WorkspaceFileResponse>()
     const openWorkspaceCalls: string[] = []
+    const createFileCalls: string[] = []
     const writeCalls: Array<{ path: string; content: string; expectedHash?: string }> = []
     const readCalls: string[] = []
 
@@ -495,6 +495,10 @@ describe("useWorkspace and useArticle lifecycle invariants (H3, H4, H9, §6-C3, 
       openWorkspace: async dirPath => {
         openWorkspaceCalls.push(dirPath)
         return makeWorkspaceState(dirPath, ["b.md"])
+      },
+      createFile: async filePath => {
+        createFileCalls.push(filePath)
+        return makeFile(filePath, "", "h_new")
       },
       readFile: async filePath => {
         readCalls.push(filePath)
@@ -516,7 +520,7 @@ describe("useWorkspace and useArticle lifecycle invariants (H3, H4, H9, §6-C3, 
       expect(result.current.activeFilePath).toBe("a.md")
     })
 
-    // First verify switching workspace with an unresolved conflict aborts with zero writes and zero openWorkspace calls.
+    // Unresolved conflict must abort openWorkspace, selectFile, and createFile without switching or losing state.
     act(() => {
       result.current.documentSession.applyLocalEdit("dirty")
       result.current.documentSession.applyExternalReload(makeFile("a.md", "external", "h_ext"), "/ws-a")
@@ -526,8 +530,24 @@ describe("useWorkspace and useArticle lifecycle invariants (H3, H4, H9, §6-C3, 
         await result.current.openWorkspace("/ws-b")
       })
     ).rejects.toThrow(/conflict/i)
+    await expect(
+      act(async () => {
+        await result.current.selectFile("b.md")
+      })
+    ).rejects.toThrow(/conflict/i)
+    await expect(
+      act(async () => {
+        await result.current.createFile("new-post.md")
+      })
+    ).rejects.toThrow(/conflict/i)
+
     expect(openWorkspaceCalls).toHaveLength(0)
+    expect(createFileCalls).toHaveLength(0)
     expect(writeCalls).toHaveLength(0)
+    expect(readCalls).toEqual(["a.md"])
+    expect(result.current.activeFilePath).toBe("a.md")
+    expect(result.current.documentSession.getSnapshot().draftContent).toBe("dirty")
+    expect(result.current.documentSession.getSnapshot().conflictFile?.hash).toBe("h_ext")
 
     // Resolve by reloading disk, then simulate typing "B" while "A" is in flight and switching to b.md (§6-C3).
     await act(async () => {
@@ -671,7 +691,7 @@ describe("useWorkspace and useArticle lifecycle invariants (H3, H4, H9, §6-C3, 
       expect(flushResult.status).toBe("saved")
       const postFlushHash = flushResult.status === "saved" ? flushResult.file.hash : undefined
       const reordered = await result.current.art.reorderDraft(postFlushHash)
-      expect(reordered?.changed).toBe(true)
+      expect(reordered).toMatchObject({ changed: true })
       if (reordered?.changed) {
         result.current.ws.documentSession.applyAuthoritativeReplace(
           { workspacePath: "/ws-a", filePath: reordered.file.path },

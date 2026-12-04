@@ -547,7 +547,17 @@ export function useWorkspace(options: UseWorkspaceOptions = {}): WorkspaceContro
         return
       }
       if (documentSession.getSnapshot().key !== null) {
-        await documentSession.flush({ saveSource: "autosave" })
+        const flushResult = await documentSession.flush({ saveSource: "autosave" })
+        if (flushResult.status === "conflict") {
+          const message = "Resolve external file conflict before switching files."
+          setError(message)
+          throw new Error(message)
+        }
+        if (flushResult.status === "error") {
+          const message = `Could not save active file before switching: ${flushResult.error.message}`
+          setError(message)
+          throw new Error(message, { cause: flushResult.error })
+        }
       }
       await loadFile(filePath)
     },
@@ -634,7 +644,17 @@ export function useWorkspace(options: UseWorkspaceOptions = {}): WorkspaceContro
       const targetPath = normalized.toLowerCase().endsWith(".md") ? normalized : `${normalized}.md`
       setError(null)
       if (documentSession.getSnapshot().key !== null) {
-        await documentSession.flush({ saveSource: "autosave" })
+        const flushResult = await documentSession.flush({ saveSource: "autosave" })
+        if (flushResult.status === "conflict") {
+          const message = "Resolve external file conflict before creating a new file."
+          setError(message)
+          throw new Error(message)
+        }
+        if (flushResult.status === "error") {
+          const message = `Could not save active file before creating a new file: ${flushResult.error.message}`
+          setError(message)
+          throw new Error(message, { cause: flushResult.error })
+        }
       }
       const created = await api.createFile(targetPath, content)
       const nextState = await api.getWorkspace()
