@@ -10,15 +10,14 @@ import { EditorContent, useEditor } from "@tiptap/react"
 import { StarterKit } from "@tiptap/starter-kit"
 import type { SuggestionKeyDownProps, SuggestionProps } from "@tiptap/suggestion"
 import { Hash, Sparkles, Terminal } from "lucide-react"
-import type { ChatTarget, ChatUserAction, DiscoveredSkill, NodeStatus, SectionGutterItem } from "@shared/domain-types"
-import {
-  buildChatCommandSubmission,
-  filterChatCommands,
-  findChatCommand,
-  parseLeadingSlashCommand,
-} from "@/lib/chat-commands"
-import type { ChatCommandDefinition, ChatCommandSectionRef } from "@/lib/chat-commands"
+import type { ChatTarget, DiscoveredSkill, NodeStatus, SectionGutterItem } from "@shared/domain-types"
+import { filterChatCommands } from "@/lib/chat-commands"
+import type { ChatCommandDefinition } from "@/lib/chat-commands"
+import { docHasSubmittableContent, extractComposerSubmission } from "@/lib/chat-composer-submission"
+import type { ChatComposerSubmission } from "@/lib/chat-composer-submission"
 import { cn } from "@/lib/utils"
+
+export type { ChatComposerSubmission } from "@/lib/chat-composer-submission"
 
 const COMMAND_PLUGIN_KEY = new PluginKey("chatCommand")
 const SKILL_PLUGIN_KEY = new PluginKey("chatSkill")
@@ -43,13 +42,6 @@ const SECTION_STATUS_META: Record<NodeStatus, { dotClass: string; label: string 
 export interface ComposerPrefillRequest {
   text: string
   nonce: number
-}
-
-export interface ChatComposerSubmission {
-  message: string
-  targetOverride?: ChatTarget
-  action?: ChatUserAction
-  skillIds?: string[]
 }
 
 export interface ChatComposerHandle {
@@ -140,167 +132,6 @@ function filterSectionsForQuery(sections: readonly SectionGutterItem[], query: s
     const levelTag = `h${section.headingLevel}`
     return titleLower.includes(normalized) || compactTitle.includes(compactQuery) || levelTag.includes(normalized)
   })
-}
-
-function collapseInlineWhitespace(value: string): string {
-  return value
-    .split("\n")
-    .map(line => line.replace(/[ \t]{2,}/g, " ").trim())
-    .join("\n")
-    .trim()
-}
-
-function docHasSubmittableContent(doc: ProseMirrorNode): boolean {
-  if (doc.textBetween(0, doc.content.size, "\n").trim().length > 0) {
-    return true
-  }
-  let hasMention = false
-  doc.descendants(node => {
-    if (node.type.name === "mention") {
-      hasMention = true
-      return false
-    }
-    return true
-  })
-  return hasMention
-}
-
-function extractComposerSubmission(doc: ProseMirrorNode, currentTarget: ChatTarget): ChatComposerSubmission | null {
-  let commandFromChip: ChatCommandDefinition | null = null
-  const skillIds: string[] = []
-  const seenSkillIds = new Set<string>()
-  const sectionRefs: ChatCommandSectionRef[] = []
-  const seenSectionIds = new Set<string>()
-
-  const linesWithRefs: string[] = []
-  const linesWithoutDirectives: string[] = []
-
-  doc.forEach(block => {
-    let inlineRefsLine = ""
-    let plainLine = ""
-
-    block.forEach(child => {
-      if (child.isText) {
-        const text = child.text ?? ""
-        inlineRefsLine += text
-        plainLine += text
-        return
-      }
-      if (child.type.name === "hardBreak") {
-        inlineRefsLine += "\n"
-        plainLine += "\n"
-        return
-      }
-      if (child.type.name === "mention") {
-        const char = String(child.attrs.mentionSuggestionChar ?? "@")
-        const id = String(child.attrs.id ?? "").trim()
-        const label = String(child.attrs.label ?? id).trim()
-
-        if (char === "/") {
-          const matchedCommand = findChatCommand(id || label)
-          if (matchedCommand && !commandFromChip) {
-            commandFromChip = matchedCommand
-            return
-          }
-          inlineRefsLine += `/${label}`
-          plainLine += `/${label}`
-          return
-        }
-
-        if (char === "$") {
-          if (id && !seenSkillIds.has(id)) {
-            seenSkillIds.add(id)
-            skillIds.push(id)
-          }
-          inlineRefsLine += `$${label}`
-          return
-        }
-
-        if (char === "#") {
-          if (id && !seenSectionIds.has(id)) {
-            seenSectionIds.add(id)
-            sectionRefs.push({
-              nodeId: id,
-              title: label || "Untitled section",
-            })
-          }
-          inlineRefsLine += `#${label}`
-          return
-        }
-
-        inlineRefsLine += `${char}${label}`
-        plainLine += `${char}${label}`
-      }
-    })
-
-    linesWithRefs.push(inlineRefsLine)
-    linesWithoutDirectives.push(plainLine)
-  })
-
-  const proseWithRefs = collapseInlineWhitespace(linesWithRefs.join("\n"))
-  const proseWithoutDirectives = collapseInlineWhitespace(linesWithoutDirectives.join("\n"))
-
-  // Apply single #Section chip as node target unless a highlighted selection overrides it.
-  const targetOverride: ChatTarget | undefined =
-    currentTarget.kind !== "selection" && sectionRefs.length === 1 && sectionRefs[0]
-      ? {
-          kind: "node",
-          nodeId: sectionRefs[0].nodeId,
-          title: sectionRefs[0].title,
-        }
-      : undefined
-
-  const effectiveTarget = targetOverride ?? currentTarget
-
-  // Resolve either a `/` chip or a plain-text leading `/command` token.
-  let activeCommand: ChatCommandDefinition | null = commandFromChip
-  let commandUserNote = proseWithoutDirectives.length > 0 ? proseWithRefs : ""
-
-  if (!activeCommand) {
-    const parsed = parseLeadingSlashCommand(proseWithRefs)
-    if (parsed) {
-      activeCommand = parsed.command
-      // If remaining prose only consists of `$skill` or `#section` chips, keep userNote clean.
-      const remainderHasWords = parseLeadingSlashCommand(proseWithoutDirectives)?.remainder.trim().length ?? 0
-      commandUserNote = remainderHasWords > 0 ? parsed.remainder : ""
-    }
-  }
-
-  if (activeCommand) {
-    const built = buildChatCommandSubmission({
-      command: activeCommand,
-      userNote: commandUserNote,
-      target: effectiveTarget,
-      sectionTargets: sectionRefs,
-    })
-    return {
-      message: built.prompt,
-      ...(targetOverride ? { targetOverride } : {}),
-      action: built.action,
-      ...(skillIds.length > 0 ? { skillIds } : {}),
-    }
-  }
-
-  if (!proseWithRefs) {
-    return null
-  }
-
-  const needsSectionContextBlock =
-    sectionRefs.length > 1 || (currentTarget.kind === "selection" && sectionRefs.length > 0)
-
-  const message = needsSectionContextBlock
-    ? [
-        proseWithRefs,
-        "[Referenced Blueprint Sections]",
-        ...sectionRefs.map(ref => `- "${ref.title}" (nodeId: ${ref.nodeId})`),
-      ].join("\n\n")
-    : proseWithRefs
-
-  return {
-    message,
-    ...(targetOverride ? { targetOverride } : {}),
-    ...(skillIds.length > 0 ? { skillIds } : {}),
-  }
 }
 
 function isAnySuggestionPluginActive(
