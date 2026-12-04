@@ -11,7 +11,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Rich TipTap Markdown extensions for tables, images, task lists, footnotes, and YAML front-matter preservation, plus a lossless round-trip guard that opens unsupported Markdown files in Source mode by default.
 - Server-persisted UI session state (`/api/ui-state` stored under `~/.config/loreloom/ui-state.json`) so open tabs, recents, and layout persist across random-port restarts.
 - `SHA256SUMS` checksum generation and attachment in the GitHub Releases desktop pipeline.
-- Community and security documentation (`SECURITY.md`, `CONTRIBUTING.md`, `CHANGELOG.md`, `CODE_OF_CONDUCT.md`) and expanded `README.md` data, network, and threat-model sections.
+- Security and contributor documentation (`SECURITY.md`, `CONTRIBUTING.md`, `CHANGELOG.md`) and expanded `README.md` data, network, and threat-model sections.
 - Self-hosted SIL OFL fonts for both the app and landing site so cold launch makes zero external requests.
 - React error boundaries, scoped Studio contexts, and Vitest `happy-dom` client test harness.
 
@@ -20,8 +20,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Defaulted `updates.checkOnStartup` and `agent.enrichModelsFromCatalog` to `false` for zero-telemetry cold launches.
 - Retired the legacy OpenCode v1 SDK fallback in favor of the OpenCode v2-only `AgentRuntime` seam (`OpencodeSupervisor`, `OpencodeV2Adapter`, `AgentPromptBuilder`).
 - Unified server-side article mutations under `ArticleDocumentService` with strict lock ordering, checkpoint-before-overwrite, and revision/freshness conflict checks, paired with headless `ArticleDocumentSession` on the client.
-- Moved Vite SPA entry to `src/client/index.html` and removed the unused `scripts/sync-shiki-themes.mjs` script and `@shikijs/themes` dev dependency.
-- Updated GitHub Pages landing site with consistent light-theme studio screenshots, updated feature/FAQ copy, and consistent `x64`/`ARM` download labels, and removed duplicate unreferenced root `screenshots/`.
+- Moved Vite SPA entry (`src/client/index.html`), static app assets (`src/client/public/`), and the Electron desktop icon (`src/electron/assets/icon.png`) into `src/`, and removed the unused `scripts/sync-shiki-themes.mjs` script, `@shikijs/themes`, and duplicate `docs/` and root `screenshots/` directories.
+- Updated the GitHub Pages landing site with developer-focused copy, consistent light-theme studio showcase views, dark chat studio screenshot, 5-color theme palette swatches, direct release asset download links, and consistent `x64`/`ARM` labels.
 - Pinned all GitHub Actions workflows to 40-character commit SHAs and updated Linux `.deb` maintainer metadata.
 
 ### Security
