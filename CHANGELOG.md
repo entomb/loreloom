@@ -6,6 +6,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.4.3] - 2026-12-04
+
+### Fixed
+
+- Improved WSL Node.js 22+ bootstrap detection in Electron to directly probe `nvm` (including XDG `~/.config/nvm` and installations without a `default` alias), `fnm`, `volta`, `mise`, `asdf`, `nodenv`, `n`, and Linuxbrew, ignore `/mnt/<drive>/` Windows shims, select the highest installed version when an older system Node is on `PATH`, and prepend the chosen Node `bin/` directory to `PATH`.
+- Expanded OpenCode binary discovery across XDG `nvm`, `fnm`, `volta`, `mise`, `asdf`, `nodenv`, Linuxbrew, and Windows `npm`/Volta/Scoop directories, ranking native Linux paths ahead of WSL `/mnt/` interop paths and automatically preferring an installed OpenCode v2 binary when a v1 shim appears earlier in `PATH`.
+- Made OpenCode setup guidance and `AgentSetupCard` terminal commands platform-aware so native Windows backends show PowerShell commands (`npm install -g @opencode/cli`, plus `scoop uninstall opencode` or `choco uninstall opencode` when a legacy v1 package is detected) instead of Bash `curl | bash`.
+
 ## [0.4.2] - 2026-12-04
 
 ### Fixed
@@ -78,7 +86,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - OpenCode runtime integration with custom Loreloom MCP tools, Agent Skills (`SKILL.md` / `skills.sh`), 24 themes, workspace search, Zen Focus mode, and isolated `.loreloom/history.git` revision timeline.
 - MIT License, CI workflow, and release workflow.
 
-[Unreleased]: https://github.com/entomb/loreloom/compare/v0.4.2...HEAD
+[Unreleased]: https://github.com/entomb/loreloom/compare/v0.4.3...HEAD
+[0.4.3]: https://github.com/entomb/loreloom/compare/v0.4.2...v0.4.3
 [0.4.2]: https://github.com/entomb/loreloom/compare/v0.4.1...v0.4.2
 [0.4.1]: https://github.com/entomb/loreloom/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/entomb/loreloom/compare/v0.3.0...v0.4.0
