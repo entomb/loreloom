@@ -21,9 +21,14 @@ import type { WriteFileApiOptions } from "@/lib/api"
 import { ArticleDocumentSession } from "@/lib/article-document-session"
 import { SseEventBus } from "@/lib/sse-event-bus"
 import { createClientTestWrapper, createFakeTransport } from "@/test-utils/fake-transport"
+import {
+  StudioTestProviders,
+  makeTestBlueprintContext,
+  makeTestProposalsContext,
+  makeTestWorkspaceContext,
+} from "@/test-utils/studio-context-fixtures"
 
 const noop = () => {}
-const noopAsync = async () => {}
 
 interface Deferred<T> {
   promise: Promise<T>
@@ -845,65 +850,40 @@ describe("WorkspacePane mount stability (NEW-2)", () => {
     const article = makeArticle(file.path)
     const proposal = makePendingProposal(file.path)
 
+    const workspaceValue = makeTestWorkspaceContext({
+      openTabs: [file.path],
+      activeFilePath: file.path,
+      activeFile: file,
+      documentSession: session,
+    })
+    const blueprintValue = makeTestBlueprintContext({ article })
+
     const renderPane = (activeTab: WorkspaceTab, diffReviewOpen: boolean) =>
       createElement(
         TooltipProvider,
         null,
-        createElement(WorkspacePane, {
-          workspacePath: "/ws-a",
-          activeTab,
-          onTabChange: noop,
-          openTabs: [file.path],
-          dirtyFilePath: null,
-          pendingProposalsByPath: { [file.path]: 1 },
-          wordCount: 5,
-          activeFile: file,
-          documentSession: session,
-          isLoadingFile: false,
-          lastSyncedAt: null,
-          article,
-          isLoadingArticle: false,
-          isSavingArticle: false,
-          isReorderingDraft: false,
-          isReconcilingArticle: false,
-          articleError: null,
-          proposals: [proposal],
-          selectedProposalId: proposal.id,
-          diffReviewOpen,
-          processingProposalId: null,
-          proposalError: null,
-          isAgentReady: true,
-          isAgentBusy: false,
-          activeChatTarget: { kind: "article" },
-          onSelectTab: noop,
-          onCloseTab: noop,
-          onCloseOtherTabs: noop,
-          onCloseAllTabs: noop,
-          onCopyRelativePath: noop,
-          onExportMarkdown: noop,
-          onExportHtml: noop,
-          onDownloadMarkdown: noop,
-          onClearArticleError: noop,
-          onUpdateBlueprint: async () => article,
-          onReorderDraft: async () => null,
-          onReconcileArticle: async () => article,
-          onDiffReviewOpenChange: noop,
-          onSelectProposal: noop,
-          onAcceptProposal: noopAsync,
-          onRejectProposal: noopAsync,
-          onReviseProposal: noop,
-          onClearProposalError: noop,
-          onTargetNodeInChat: noop,
-          onGenerateSection: noopAsync,
-          onGenerateBranch: noopAsync,
-          onGenerateAll: noopAsync,
-          onSmoothTransitions: noopAsync,
-          onReviewProposal: noop,
-          onTargetSelection: noop,
-          isHistoryOpen: false,
-          autosaveEnabled: false,
-          onToggleHistory: noop,
-        })
+        createElement(
+          StudioTestProviders,
+          {
+            workspaceValue,
+            blueprintValue,
+            proposalsValue: makeTestProposalsContext({
+              proposals: [proposal],
+              pendingProposals: [proposal],
+              pendingProposalsByPath: { [file.path]: 1 },
+              selectedProposalId: proposal.id,
+              diffReviewOpen,
+            }),
+          },
+          createElement(WorkspacePane, {
+            activeTab,
+            onTabChange: noop,
+            onSelectTab: noop,
+            onCloseTab: noop,
+            onCloseOtherTabs: noop,
+            onCloseAllTabs: noop,
+          })
+        )
       )
 
     const { rerender, getByLabelText } = render(renderPane("draft", false))

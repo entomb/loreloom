@@ -33,6 +33,8 @@ import { DEFAULT_LIGHT_THEME_ID, DEFAULT_THEME_ID } from "@shared/settings-schem
 import type { SettingsSection } from "@/components/settings-modal"
 import type { WorkspaceTab } from "@/components/workspace-pane"
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog"
+import { ZEN_MODE_SHORTCUT_LABEL } from "@/hooks/use-studio-shortcuts"
+import { getBasename, getDirname } from "@/lib/studio-format"
 import { DARK_THEMES, getThemeDefinition, LIGHT_THEMES, THEME_DEFINITIONS } from "@/lib/themes"
 import { cn } from "@/lib/utils"
 
@@ -96,22 +98,8 @@ function flattenMarkdownFiles(nodes: WorkspaceTreeNode[]): WorkspaceTreeNode[] {
   return files
 }
 
-function getBasename(filePath: string): string {
-  const slashIndex = filePath.lastIndexOf("/")
-  return slashIndex === -1 ? filePath : filePath.slice(slashIndex + 1)
-}
-
-function getDirname(filePath: string): string {
-  const slashIndex = filePath.lastIndexOf("/")
-  return slashIndex === -1 ? "" : filePath.slice(0, slashIndex)
-}
-
-/**
- * Keyboard-first Cmd/Ctrl+K Command Palette, Cmd/Ctrl+P Quick File Switcher,
- * and instant Theme Switcher powered by cmdk inside a Base UI Dialog.
- */
-export function CommandPalette({
-  open,
+/** Mounted only when `CommandPalette` is open so tree flattening never runs while closed. */
+function CommandPaletteBody({
   mode,
   onOpenChange,
   onModeChange,
@@ -145,7 +133,7 @@ export function CommandPalette({
   onOpenWorkspacePicker,
   onOpenRecentWorkspace,
   onSelectFile,
-}: CommandPaletteProps) {
+}: Omit<CommandPaletteProps, "open">) {
   const files = useMemo(() => flattenMarkdownFiles(tree), [tree])
   const activeThemeDef = getThemeDefinition(activeTheme)
 
@@ -154,7 +142,6 @@ export function CommandPalette({
     const orderedRecentPaths: string[] = []
     const seen = new Set<string>()
 
-    // Prioritize MRU recently opened files, followed by any other currently open tabs.
     for (const path of [...recentFilePaths, ...openTabs]) {
       if (fileByPath.has(path) && !seen.has(path)) {
         seen.add(path)
@@ -180,6 +167,604 @@ export function CommandPalette({
     onOpenChange(false)
   }
 
+  return (
+    <Command key={mode} className="flex flex-col bg-surface text-foreground">
+      <div className="flex items-center gap-2 border-b border-border px-3">
+        {mode === "files" ? (
+          <FileSearch className="size-3.5 shrink-0 text-accent-warm" />
+        ) : mode === "themes" ? (
+          <Palette className="size-3.5 shrink-0 text-accent-warm" />
+        ) : (
+          <Search className="size-3.5 shrink-0 text-muted-foreground" />
+        )}
+        <Command.Input
+          autoFocus
+          placeholder={
+            mode === "files" ? "Open a file..." : mode === "themes" ? "Search themes..." : "Type a command..."
+          }
+          className="h-10 w-full bg-transparent text-xs text-foreground placeholder:text-foreground-subtle/50 focus:outline-none"
+        />
+
+        {/* Quick Mode Switcher Pill */}
+        <div
+          role="tablist"
+          aria-label="Palette mode"
+          className="flex shrink-0 items-center gap-0.5 rounded border border-border bg-panel p-0.5 font-mono text-[10px]"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mode === "files"}
+            onClick={() => onModeChange("files")}
+            className={cn(
+              "rounded-xs px-1.5 py-0.5 transition-colors",
+              mode === "files" ? "bg-surface text-foreground" : "text-muted-foreground hover:text-foreground"
+            )}
+          >
+            Files
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mode === "commands"}
+            onClick={() => onModeChange("commands")}
+            className={cn(
+              "rounded-xs px-1.5 py-0.5 transition-colors",
+              mode === "commands" ? "bg-surface text-foreground" : "text-muted-foreground hover:text-foreground"
+            )}
+          >
+            Commands
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mode === "themes"}
+            onClick={() => onModeChange("themes")}
+            className={cn(
+              "rounded-xs px-1.5 py-0.5 transition-colors",
+              mode === "themes" ? "bg-surface text-foreground" : "text-muted-foreground hover:text-foreground"
+            )}
+          >
+            Themes
+          </button>
+        </div>
+
+        <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+          ESC
+        </kbd>
+      </div>
+
+      <Command.List className="max-h-80 overflow-y-auto p-1.5">
+        <Command.Empty className="py-8 text-center text-xs text-foreground-subtle/65">
+          {mode === "files"
+            ? "No matching files."
+            : mode === "themes"
+              ? "No matching themes."
+              : "No matching commands."}
+        </Command.Empty>
+
+        {mode === "files" ? (
+          <>
+            {recentFileEntries.length > 0 ? (
+              <Command.Group heading="Recently Opened" className={GROUP_CLASS}>
+                {recentFileEntries.map(file => {
+                  const isActive = file.path === activeFilePath
+                  const isOpen = openTabSet.has(file.path)
+                  const parentDir = getDirname(file.path)
+                  return (
+                    <Command.Item
+                      key={file.path}
+                      value={`${file.name} ${file.path}`}
+                      onSelect={() => runAndClose(() => void onSelectFile(file.path))}
+                      className={ITEM_CLASS}
+                    >
+                      <span className="flex min-w-0 items-center gap-2">
+                        <FileText
+                          className={cn("size-3.5 shrink-0", isActive ? "text-accent-warm" : "text-muted-foreground")}
+                        />
+                        <span className={cn("truncate", isActive && "font-medium")}>{getBasename(file.path)}</span>
+                        {parentDir ? (
+                          <span className="truncate font-mono text-[10px] text-muted-foreground">{parentDir}</span>
+                        ) : null}
+                      </span>
+                      <span className="shrink-0 font-mono text-[10px] text-muted-foreground">
+                        {isActive ? <span className="text-accent-warm">Active</span> : isOpen ? "Open" : "Recent"}
+                      </span>
+                    </Command.Item>
+                  )
+                })}
+              </Command.Group>
+            ) : null}
+
+            {otherFileEntries.length > 0 ? (
+              <Command.Group
+                heading={recentFileEntries.length > 0 ? "Workspace Files" : "Markdown Files"}
+                className={GROUP_CLASS}
+              >
+                {otherFileEntries.map(file => {
+                  const parentDir = getDirname(file.path)
+                  return (
+                    <Command.Item
+                      key={file.path}
+                      value={`${file.name} ${file.path}`}
+                      onSelect={() => runAndClose(() => void onSelectFile(file.path))}
+                      className={ITEM_CLASS}
+                    >
+                      <span className="flex min-w-0 items-center gap-2">
+                        <FileText className="size-3.5 shrink-0 text-muted-foreground" />
+                        <span className="truncate">{file.name}</span>
+                      </span>
+                      <span className="max-w-52 truncate font-mono text-[10px] text-muted-foreground">
+                        {parentDir || file.path}
+                      </span>
+                    </Command.Item>
+                  )
+                })}
+              </Command.Group>
+            ) : null}
+          </>
+        ) : mode === "themes" ? (
+          <>
+            <Command.Group heading={`Dark Themes (${DARK_THEMES.length})`} className={GROUP_CLASS}>
+              {DARK_THEMES.map(themeDef => {
+                const isSelected = themeDef.id === activeTheme
+                return (
+                  <Command.Item
+                    key={themeDef.id}
+                    value={`${themeDef.name} ${themeDef.id} dark ${themeDef.source} ${themeDef.description}`}
+                    onSelect={() => runAndClose(() => onSelectTheme(themeDef.id))}
+                    className={ITEM_CLASS}
+                  >
+                    <span className="flex min-w-0 items-center gap-2.5">
+                      <span
+                        aria-hidden="true"
+                        className="inline-flex h-3.5 w-10 shrink-0 overflow-hidden rounded-[3px] border"
+                        style={{ borderColor: themeDef.swatches.border }}
+                      >
+                        <span className="h-full flex-1" style={{ backgroundColor: themeDef.swatches.rail }} />
+                        <span className="h-full flex-1" style={{ backgroundColor: themeDef.swatches.panel }} />
+                        <span className="h-full flex-1" style={{ backgroundColor: themeDef.swatches.bg }} />
+                        <span className="h-full flex-1" style={{ backgroundColor: themeDef.swatches.accent }} />
+                        <span className="h-full flex-1" style={{ backgroundColor: themeDef.swatches.text }} />
+                      </span>
+                      <span className={cn("truncate", isSelected && "font-medium")}>{themeDef.name}</span>
+                      <span className="hidden truncate text-[11px] text-muted-foreground sm:inline">
+                        {themeDef.description}
+                      </span>
+                    </span>
+                    <span className="flex shrink-0 items-center gap-1.5">
+                      <span className="font-mono text-[9px] text-muted-foreground/80">
+                        {themeDef.source === "editorial" ? "Editorial" : "VS Code"}
+                      </span>
+                      {isSelected ? <Check className="size-3.5 shrink-0 text-accent-warm" /> : null}
+                    </span>
+                  </Command.Item>
+                )
+              })}
+            </Command.Group>
+
+            <Command.Group heading={`Light Themes (${LIGHT_THEMES.length})`} className={GROUP_CLASS}>
+              {LIGHT_THEMES.map(themeDef => {
+                const isSelected = themeDef.id === activeTheme
+                return (
+                  <Command.Item
+                    key={themeDef.id}
+                    value={`${themeDef.name} ${themeDef.id} light ${themeDef.source} ${themeDef.description}`}
+                    onSelect={() => runAndClose(() => onSelectTheme(themeDef.id))}
+                    className={ITEM_CLASS}
+                  >
+                    <span className="flex min-w-0 items-center gap-2.5">
+                      <span
+                        aria-hidden="true"
+                        className="inline-flex h-3.5 w-10 shrink-0 overflow-hidden rounded-[3px] border"
+                        style={{ borderColor: themeDef.swatches.border }}
+                      >
+                        <span className="h-full flex-1" style={{ backgroundColor: themeDef.swatches.rail }} />
+                        <span className="h-full flex-1" style={{ backgroundColor: themeDef.swatches.panel }} />
+                        <span className="h-full flex-1" style={{ backgroundColor: themeDef.swatches.bg }} />
+                        <span className="h-full flex-1" style={{ backgroundColor: themeDef.swatches.accent }} />
+                        <span className="h-full flex-1" style={{ backgroundColor: themeDef.swatches.text }} />
+                      </span>
+                      <span className={cn("truncate", isSelected && "font-medium")}>{themeDef.name}</span>
+                      <span className="hidden truncate text-[11px] text-muted-foreground sm:inline">
+                        {themeDef.description}
+                      </span>
+                    </span>
+                    <span className="flex shrink-0 items-center gap-1.5">
+                      <span className="font-mono text-[9px] text-muted-foreground/80">
+                        {themeDef.source === "editorial" ? "Editorial" : "VS Code"}
+                      </span>
+                      {isSelected ? <Check className="size-3.5 shrink-0 text-accent-warm" /> : null}
+                    </span>
+                  </Command.Item>
+                )
+              })}
+            </Command.Group>
+          </>
+        ) : (
+          <>
+            <Command.Group
+              heading="Workspace"
+              className="[&_[cmdk-group-heading]]:px-2.5 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-[10px] [&_[cmdk-group-heading]]:font-semibold [&_[cmdk-group-heading]]:tracking-[0.08em] [&_[cmdk-group-heading]]:text-muted-foreground [&_[cmdk-group-heading]]:uppercase"
+            >
+              <Command.Item
+                value="quick open file switcher go to file"
+                onSelect={() => onModeChange("files")}
+                className={ITEM_CLASS}
+              >
+                <span className="flex items-center gap-2">
+                  <FileSearch className="size-3.5 text-accent-warm" />
+                  <span>Quick Open File...</span>
+                </span>
+                <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+                  ⌘P
+                </kbd>
+              </Command.Item>
+
+              <Command.Item
+                value="search workspace full text find in files"
+                onSelect={() => runAndClose(onOpenSearch)}
+                className={ITEM_CLASS}
+              >
+                <span className="flex items-center gap-2">
+                  <Search className="size-3.5 text-accent-warm" />
+                  <span>Search in Workspace...</span>
+                </span>
+                <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+                  ⇧⌘F
+                </kbd>
+              </Command.Item>
+
+              <Command.Item
+                value="open local workspace folder picker switch"
+                onSelect={() => runAndClose(onOpenWorkspacePicker)}
+                className={ITEM_CLASS}
+              >
+                <span className="flex items-center gap-2">
+                  <FolderOpen className="size-3.5 text-accent-warm" />
+                  <span>Open Workspace Folder...</span>
+                </span>
+                <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+                  ⌘O
+                </kbd>
+              </Command.Item>
+
+              {recents.slice(0, 4).map(recent => (
+                <Command.Item
+                  key={recent.path}
+                  value={`recent workspace ${recent.name} ${recent.path}`}
+                  onSelect={() => runAndClose(() => void onOpenRecentWorkspace(recent.path).catch(() => {}))}
+                  className={ITEM_CLASS}
+                >
+                  <span className="flex min-w-0 items-center gap-2">
+                    <Clock className="size-3.5 shrink-0 text-muted-foreground" />
+                    <span className="truncate">Switch to {recent.name}</span>
+                  </span>
+                  <span className="max-w-44 truncate font-mono text-[10px] text-muted-foreground">{recent.path}</span>
+                </Command.Item>
+              ))}
+            </Command.Group>
+
+            {files.length > 0 ? (
+              <Command.Group heading="Files" className={GROUP_CLASS}>
+                {files.slice(0, 16).map(file => (
+                  <Command.Item
+                    key={file.path}
+                    value={`file open ${file.name} ${file.path}`}
+                    onSelect={() => runAndClose(() => void onSelectFile(file.path))}
+                    className={ITEM_CLASS}
+                  >
+                    <span className="flex min-w-0 items-center gap-2">
+                      <FileText className="size-3.5 shrink-0 text-muted-foreground" />
+                      <span className="truncate">{file.name}</span>
+                    </span>
+                    <span className="max-w-48 truncate font-mono text-[10px] text-muted-foreground">{file.path}</span>
+                  </Command.Item>
+                ))}
+              </Command.Group>
+            ) : null}
+
+            <Command.Group heading="Export" className={GROUP_CLASS}>
+              <Command.Item
+                value="export copy clean markdown clipboard"
+                disabled={!hasActiveFile}
+                onSelect={() => runAndClose(onExportMarkdown)}
+                className={ITEM_CLASS}
+              >
+                <span className="flex items-center gap-2">
+                  <Copy className="size-3.5 text-muted-foreground" />
+                  <span>Copy Markdown</span>
+                </span>
+              </Command.Item>
+
+              <Command.Item
+                value="export copy html rendered clipboard"
+                disabled={!hasActiveFile}
+                onSelect={() => runAndClose(onExportHtml)}
+                className={ITEM_CLASS}
+              >
+                <span className="flex items-center gap-2">
+                  <Code2 className="size-3.5 text-muted-foreground" />
+                  <span>Copy HTML</span>
+                </span>
+              </Command.Item>
+
+              <Command.Item
+                value="export download markdown file .md"
+                disabled={!hasActiveFile}
+                onSelect={() => runAndClose(onDownloadMarkdown)}
+                className={ITEM_CLASS}
+              >
+                <span className="flex items-center gap-2">
+                  <Download className="size-3.5 text-accent-warm" />
+                  <span>Download .md</span>
+                </span>
+              </Command.Item>
+            </Command.Group>
+
+            <Command.Group heading="Views" className={GROUP_CLASS}>
+              <Command.Item
+                value="blueprint view outline tree"
+                onSelect={() => runAndClose(() => onSelectTab("blueprint"))}
+                className={ITEM_CLASS}
+              >
+                <span className="flex items-center gap-2">
+                  <GitBranch className="size-3.5 text-accent-warm" />
+                  <span>Switch to Blueprint View</span>
+                </span>
+                <span className="flex items-center gap-1.5">
+                  {activeTab === "blueprint" ? (
+                    <span className="font-mono text-[10px] text-accent-warm">Active</span>
+                  ) : null}
+                  <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+                    ⌘1
+                  </kbd>
+                </span>
+              </Command.Item>
+
+              <Command.Item
+                value="split view blueprint draft side by side"
+                onSelect={() => runAndClose(() => onSelectTab("split"))}
+                className={ITEM_CLASS}
+              >
+                <span className="flex items-center gap-2">
+                  <Columns2 className="size-3.5 text-accent-warm" />
+                  <span>Switch to Split View (Blueprint + Draft)</span>
+                </span>
+                <span className="flex items-center gap-1.5">
+                  {activeTab === "split" ? (
+                    <span className="font-mono text-[10px] text-accent-warm">Active</span>
+                  ) : null}
+                  <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+                    ⌘2
+                  </kbd>
+                </span>
+              </Command.Item>
+
+              <Command.Item
+                value="draft view markdown editor"
+                onSelect={() => runAndClose(() => onSelectTab("draft"))}
+                className={ITEM_CLASS}
+              >
+                <span className="flex items-center gap-2">
+                  <FileText className="size-3.5 text-muted-foreground" />
+                  <span>Switch to Draft View</span>
+                </span>
+                <span className="flex items-center gap-1.5">
+                  {activeTab === "draft" ? (
+                    <span className="font-mono text-[10px] text-accent-warm">Active</span>
+                  ) : null}
+                  <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+                    ⌘3
+                  </kbd>
+                </span>
+              </Command.Item>
+
+              <Command.Item
+                value="toggle article history timeline snapshots versions diff restore"
+                disabled={!hasActiveFile}
+                onSelect={() => runAndClose(onToggleHistory)}
+                className={ITEM_CLASS}
+              >
+                <span className="flex items-center gap-2">
+                  <History className="size-3.5 text-accent-warm" />
+                  <span>{isHistoryOpen ? "Close Article History" : "Toggle Article History"}</span>
+                </span>
+                <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+                  ⌘H
+                </kbd>
+              </Command.Item>
+
+              <Command.Item
+                value="close active tab editor file"
+                disabled={!hasActiveFile}
+                onSelect={() => runAndClose(onCloseActiveTab)}
+                className={ITEM_CLASS}
+              >
+                <span className="flex items-center gap-2">
+                  <X className="size-3.5 text-muted-foreground" />
+                  <span>Close Active Tab</span>
+                </span>
+                <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+                  ⌘W
+                </kbd>
+              </Command.Item>
+            </Command.Group>
+
+            <Command.Group heading="Layout" className={GROUP_CLASS}>
+              <Command.Item
+                value="zen focus mode distraction free writing toggle"
+                onSelect={() => runAndClose(onToggleZenMode)}
+                className={ITEM_CLASS}
+              >
+                <span className="flex items-center gap-2">
+                  {isZenMode ? (
+                    <Minimize2 className="size-3.5 text-accent-warm" />
+                  ) : (
+                    <Maximize2 className="size-3.5 text-accent-warm" />
+                  )}
+                  <span>{isZenMode ? "Exit Zen Focus Mode" : "Enter Zen Focus Mode"}</span>
+                </span>
+                <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+                  {ZEN_MODE_SHORTCUT_LABEL}
+                </kbd>
+              </Command.Item>
+
+              <Command.Item
+                value="toggle explorer sidebar left pane"
+                onSelect={() => runAndClose(onToggleExplorer)}
+                className={ITEM_CLASS}
+              >
+                <span className="flex items-center gap-2">
+                  <PanelLeft className="size-3.5 text-muted-foreground" />
+                  <span>{isExplorerCollapsed ? "Show Left Sidebar" : "Hide Left Sidebar"}</span>
+                </span>
+                <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+                  ⌘B
+                </kbd>
+              </Command.Item>
+
+              <Command.Item
+                value="toggle chat panel right pane"
+                onSelect={() => runAndClose(onToggleChat)}
+                className={ITEM_CLASS}
+              >
+                <span className="flex items-center gap-2">
+                  <PanelRight className="size-3.5 text-muted-foreground" />
+                  <span>{isChatCollapsed ? "Show Article Chat" : "Hide Article Chat"}</span>
+                </span>
+                <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+                  ⌘J
+                </kbd>
+              </Command.Item>
+
+              <Command.Item
+                value="reset pane layout sizes"
+                onSelect={() => runAndClose(onResetLayout)}
+                className={ITEM_CLASS}
+              >
+                <span className="flex items-center gap-2">
+                  <LayoutGrid className="size-3.5 text-muted-foreground" />
+                  <span>Reset 3-Pane Layout</span>
+                </span>
+              </Command.Item>
+            </Command.Group>
+
+            <Command.Group heading="Appearance & Settings" className={GROUP_CLASS}>
+              <Command.Item
+                value="switch theme color palette studio loreloom obsidian warm paper catppuccin mocha macchiato frappe latte tokyo night nord dracula rose pine moon dawn gruvbox one dark pro solarized github kanagawa everforest vesper shiki vscode"
+                onSelect={() => onModeChange("themes")}
+                className={ITEM_CLASS}
+              >
+                <span className="flex items-center gap-2">
+                  <Palette className="size-3.5 text-accent-warm" />
+                  <span>Switch Theme...</span>
+                </span>
+                <span className="font-mono text-[10px] text-muted-foreground">{activeThemeDef.name}</span>
+              </Command.Item>
+
+              <Command.Item
+                value="toggle dark light theme appearance mode"
+                onSelect={() => runAndClose(onToggleThemeMode)}
+                className={ITEM_CLASS}
+              >
+                <span className="flex items-center gap-2">
+                  {activeThemeDef.mode === "dark" ? (
+                    <Sun className="size-3.5 text-accent-warm" />
+                  ) : (
+                    <Moon className="size-3.5 text-accent-warm" />
+                  )}
+                  <span>
+                    {activeThemeDef.mode === "dark"
+                      ? `Switch to ${getThemeDefinition(DEFAULT_LIGHT_THEME_ID).name} (Light)`
+                      : `Switch to ${getThemeDefinition(DEFAULT_THEME_ID).name} (Dark)`}
+                  </span>
+                </span>
+                <span className="font-mono text-[10px] text-muted-foreground capitalize">{activeThemeDef.mode}</span>
+              </Command.Item>
+
+              <Command.Item
+                value="open settings preferences theme studio"
+                onSelect={() => runAndClose(() => onOpenSettings("appearance"))}
+                className={ITEM_CLASS}
+              >
+                <span className="flex items-center gap-2">
+                  <Settings className="size-3.5 text-muted-foreground" />
+                  <span>Open Settings</span>
+                </span>
+                <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+                  ⌘,
+                </kbd>
+              </Command.Item>
+
+              <Command.Item
+                value="ai providers opencode mcp models settings configure"
+                onSelect={() => runAndClose(() => onOpenSettings("ai"))}
+                className={ITEM_CLASS}
+              >
+                <span className="flex items-center gap-2">
+                  <Sparkles className="size-3.5 text-accent-warm" />
+                  <span>AI &amp; OpenCode Provider Settings</span>
+                </span>
+              </Command.Item>
+
+              <Command.Item
+                value="agent writing skills skills.sh local discover install settings"
+                onSelect={() => runAndClose(() => onOpenSettings("skills"))}
+                className={ITEM_CLASS}
+              >
+                <span className="flex items-center gap-2">
+                  <BookOpen className="size-3.5 text-accent-warm" />
+                  <span>Agent Writing Skills (skills.sh)</span>
+                </span>
+              </Command.Item>
+
+              <Command.Item
+                value="check for updates version release download github settings"
+                onSelect={() => runAndClose(onCheckForUpdates)}
+                className={ITEM_CLASS}
+              >
+                <span className="flex items-center gap-2">
+                  <Download className="size-3.5 text-accent-warm" />
+                  <span>Check for Updates</span>
+                </span>
+              </Command.Item>
+
+              <Command.Item
+                value="keyboard shortcuts hotkeys keybindings reference"
+                onSelect={() => runAndClose(() => onOpenSettings("shortcuts"))}
+                className={ITEM_CLASS}
+              >
+                <span className="flex items-center gap-2">
+                  <Keyboard className="size-3.5 text-muted-foreground" />
+                  <span>Keyboard Shortcuts Reference</span>
+                </span>
+              </Command.Item>
+
+              <Command.Item
+                value="about loreloom version license github releases"
+                onSelect={() => runAndClose(() => onOpenSettings("about"))}
+                className={ITEM_CLASS}
+              >
+                <span className="flex items-center gap-2">
+                  <Info className="size-3.5 text-muted-foreground" />
+                  <span>About Loreloom</span>
+                </span>
+              </Command.Item>
+            </Command.Group>
+          </>
+        )}
+      </Command.List>
+    </Command>
+  )
+}
+
+/**
+ * Keyboard-first Cmd/Ctrl+K Command Palette, Cmd/Ctrl+P Quick File Switcher,
+ * and instant Theme Switcher. Mounts its body and tree-flattening memos only while `open === true`.
+ */
+export function CommandPalette(props: CommandPaletteProps) {
+  const { open, mode, onOpenChange, ...bodyProps } = props
   const dialogTitle = mode === "files" ? "Quick open file" : mode === "themes" ? "Switch IDE theme" : "Command palette"
 
   return (
@@ -194,593 +779,7 @@ export function CommandPalette({
               : "Search files, workspaces, export actions, navigation, layout, and appearance commands."}
         </DialogDescription>
 
-        <Command key={mode} className="flex flex-col bg-surface text-foreground">
-          <div className="flex items-center gap-2 border-b border-border px-3">
-            {mode === "files" ? (
-              <FileSearch className="size-3.5 shrink-0 text-accent-warm" />
-            ) : mode === "themes" ? (
-              <Palette className="size-3.5 shrink-0 text-accent-warm" />
-            ) : (
-              <Search className="size-3.5 shrink-0 text-muted-foreground" />
-            )}
-            <Command.Input
-              autoFocus
-              placeholder={
-                mode === "files" ? "Open a file..." : mode === "themes" ? "Search themes..." : "Type a command..."
-              }
-              className="h-10 w-full bg-transparent text-xs text-foreground placeholder:text-foreground-subtle/50 focus:outline-none"
-            />
-
-            {/* Quick Mode Switcher Pill */}
-            <div className="flex shrink-0 items-center gap-0.5 rounded border border-border bg-panel p-0.5 font-mono text-[10px]">
-              <button
-                type="button"
-                onClick={() => onModeChange("files")}
-                className={cn(
-                  "rounded-xs px-1.5 py-0.5 transition-colors",
-                  mode === "files" ? "bg-surface text-foreground" : "text-muted-foreground hover:text-foreground"
-                )}
-              >
-                Files
-              </button>
-              <button
-                type="button"
-                onClick={() => onModeChange("commands")}
-                className={cn(
-                  "rounded-xs px-1.5 py-0.5 transition-colors",
-                  mode === "commands" ? "bg-surface text-foreground" : "text-muted-foreground hover:text-foreground"
-                )}
-              >
-                Commands
-              </button>
-              <button
-                type="button"
-                onClick={() => onModeChange("themes")}
-                className={cn(
-                  "rounded-xs px-1.5 py-0.5 transition-colors",
-                  mode === "themes" ? "bg-surface text-foreground" : "text-muted-foreground hover:text-foreground"
-                )}
-              >
-                Themes
-              </button>
-            </div>
-
-            <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
-              ESC
-            </kbd>
-          </div>
-
-          <Command.List className="max-h-80 overflow-y-auto p-1.5">
-            <Command.Empty className="py-8 text-center text-xs text-foreground-subtle/65">
-              {mode === "files"
-                ? "No matching files."
-                : mode === "themes"
-                  ? "No matching themes."
-                  : "No matching commands."}
-            </Command.Empty>
-
-            {mode === "files" ? (
-              <>
-                {recentFileEntries.length > 0 ? (
-                  <Command.Group heading="Recently Opened" className={GROUP_CLASS}>
-                    {recentFileEntries.map(file => {
-                      const isActive = file.path === activeFilePath
-                      const isOpen = openTabSet.has(file.path)
-                      const parentDir = getDirname(file.path)
-                      return (
-                        <Command.Item
-                          key={file.path}
-                          value={`${file.name} ${file.path}`}
-                          onSelect={() => runAndClose(() => void onSelectFile(file.path))}
-                          className={ITEM_CLASS}
-                        >
-                          <span className="flex min-w-0 items-center gap-2">
-                            <FileText
-                              className={cn(
-                                "size-3.5 shrink-0",
-                                isActive ? "text-accent-warm" : "text-muted-foreground"
-                              )}
-                            />
-                            <span className={cn("truncate", isActive && "font-medium")}>{getBasename(file.path)}</span>
-                            {parentDir ? (
-                              <span className="truncate font-mono text-[10px] text-muted-foreground">{parentDir}</span>
-                            ) : null}
-                          </span>
-                          <span className="shrink-0 font-mono text-[10px] text-muted-foreground">
-                            {isActive ? <span className="text-accent-warm">Active</span> : isOpen ? "Open" : "Recent"}
-                          </span>
-                        </Command.Item>
-                      )
-                    })}
-                  </Command.Group>
-                ) : null}
-
-                {otherFileEntries.length > 0 ? (
-                  <Command.Group
-                    heading={recentFileEntries.length > 0 ? "Workspace Files" : "Markdown Files"}
-                    className={GROUP_CLASS}
-                  >
-                    {otherFileEntries.map(file => {
-                      const parentDir = getDirname(file.path)
-                      return (
-                        <Command.Item
-                          key={file.path}
-                          value={`${file.name} ${file.path}`}
-                          onSelect={() => runAndClose(() => void onSelectFile(file.path))}
-                          className={ITEM_CLASS}
-                        >
-                          <span className="flex min-w-0 items-center gap-2">
-                            <FileText className="size-3.5 shrink-0 text-muted-foreground" />
-                            <span className="truncate">{file.name}</span>
-                          </span>
-                          <span className="max-w-52 truncate font-mono text-[10px] text-muted-foreground">
-                            {parentDir || file.path}
-                          </span>
-                        </Command.Item>
-                      )
-                    })}
-                  </Command.Group>
-                ) : null}
-              </>
-            ) : mode === "themes" ? (
-              <>
-                <Command.Group heading={`Dark Themes (${DARK_THEMES.length})`} className={GROUP_CLASS}>
-                  {DARK_THEMES.map(themeDef => {
-                    const isSelected = themeDef.id === activeTheme
-                    return (
-                      <Command.Item
-                        key={themeDef.id}
-                        value={`${themeDef.name} ${themeDef.id} dark ${themeDef.source} ${themeDef.description}`}
-                        onSelect={() => runAndClose(() => onSelectTheme(themeDef.id))}
-                        className={ITEM_CLASS}
-                      >
-                        <span className="flex min-w-0 items-center gap-2.5">
-                          <span
-                            aria-hidden="true"
-                            className="inline-flex h-3.5 w-10 shrink-0 overflow-hidden rounded-[3px] border"
-                            style={{ borderColor: themeDef.swatches.border }}
-                          >
-                            <span className="h-full flex-1" style={{ backgroundColor: themeDef.swatches.rail }} />
-                            <span className="h-full flex-1" style={{ backgroundColor: themeDef.swatches.panel }} />
-                            <span className="h-full flex-1" style={{ backgroundColor: themeDef.swatches.bg }} />
-                            <span className="h-full flex-1" style={{ backgroundColor: themeDef.swatches.accent }} />
-                            <span className="h-full flex-1" style={{ backgroundColor: themeDef.swatches.text }} />
-                          </span>
-                          <span className={cn("truncate", isSelected && "font-medium")}>{themeDef.name}</span>
-                          <span className="hidden truncate text-[11px] text-muted-foreground sm:inline">
-                            {themeDef.description}
-                          </span>
-                        </span>
-                        <span className="flex shrink-0 items-center gap-1.5">
-                          <span className="font-mono text-[9px] text-muted-foreground/80">
-                            {themeDef.source === "editorial" ? "Editorial" : "VS Code"}
-                          </span>
-                          {isSelected ? <Check className="size-3.5 shrink-0 text-accent-warm" /> : null}
-                        </span>
-                      </Command.Item>
-                    )
-                  })}
-                </Command.Group>
-
-                <Command.Group heading={`Light Themes (${LIGHT_THEMES.length})`} className={GROUP_CLASS}>
-                  {LIGHT_THEMES.map(themeDef => {
-                    const isSelected = themeDef.id === activeTheme
-                    return (
-                      <Command.Item
-                        key={themeDef.id}
-                        value={`${themeDef.name} ${themeDef.id} light ${themeDef.source} ${themeDef.description}`}
-                        onSelect={() => runAndClose(() => onSelectTheme(themeDef.id))}
-                        className={ITEM_CLASS}
-                      >
-                        <span className="flex min-w-0 items-center gap-2.5">
-                          <span
-                            aria-hidden="true"
-                            className="inline-flex h-3.5 w-10 shrink-0 overflow-hidden rounded-[3px] border"
-                            style={{ borderColor: themeDef.swatches.border }}
-                          >
-                            <span className="h-full flex-1" style={{ backgroundColor: themeDef.swatches.rail }} />
-                            <span className="h-full flex-1" style={{ backgroundColor: themeDef.swatches.panel }} />
-                            <span className="h-full flex-1" style={{ backgroundColor: themeDef.swatches.bg }} />
-                            <span className="h-full flex-1" style={{ backgroundColor: themeDef.swatches.accent }} />
-                            <span className="h-full flex-1" style={{ backgroundColor: themeDef.swatches.text }} />
-                          </span>
-                          <span className={cn("truncate", isSelected && "font-medium")}>{themeDef.name}</span>
-                          <span className="hidden truncate text-[11px] text-muted-foreground sm:inline">
-                            {themeDef.description}
-                          </span>
-                        </span>
-                        <span className="flex shrink-0 items-center gap-1.5">
-                          <span className="font-mono text-[9px] text-muted-foreground/80">
-                            {themeDef.source === "editorial" ? "Editorial" : "VS Code"}
-                          </span>
-                          {isSelected ? <Check className="size-3.5 shrink-0 text-accent-warm" /> : null}
-                        </span>
-                      </Command.Item>
-                    )
-                  })}
-                </Command.Group>
-              </>
-            ) : (
-              <>
-                <Command.Group
-                  heading="Workspace"
-                  className="[&_[cmdk-group-heading]]:px-2.5 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-[10px] [&_[cmdk-group-heading]]:font-semibold [&_[cmdk-group-heading]]:tracking-[0.08em] [&_[cmdk-group-heading]]:text-muted-foreground [&_[cmdk-group-heading]]:uppercase"
-                >
-                  <Command.Item
-                    value="quick open file switcher go to file"
-                    onSelect={() => onModeChange("files")}
-                    className={ITEM_CLASS}
-                  >
-                    <span className="flex items-center gap-2">
-                      <FileSearch className="size-3.5 text-accent-warm" />
-                      <span>Quick Open File...</span>
-                    </span>
-                    <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
-                      ⌘P
-                    </kbd>
-                  </Command.Item>
-
-                  <Command.Item
-                    value="search workspace full text find in files"
-                    onSelect={() => runAndClose(onOpenSearch)}
-                    className={ITEM_CLASS}
-                  >
-                    <span className="flex items-center gap-2">
-                      <Search className="size-3.5 text-accent-warm" />
-                      <span>Search in Workspace...</span>
-                    </span>
-                    <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
-                      ⇧⌘F
-                    </kbd>
-                  </Command.Item>
-
-                  <Command.Item
-                    value="open local workspace folder picker switch"
-                    onSelect={() => runAndClose(onOpenWorkspacePicker)}
-                    className={ITEM_CLASS}
-                  >
-                    <span className="flex items-center gap-2">
-                      <FolderOpen className="size-3.5 text-accent-warm" />
-                      <span>Open Workspace Folder...</span>
-                    </span>
-                    <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
-                      ⌘O
-                    </kbd>
-                  </Command.Item>
-
-                  {recents.slice(0, 4).map(recent => (
-                    <Command.Item
-                      key={recent.path}
-                      value={`recent workspace ${recent.name} ${recent.path}`}
-                      onSelect={() => runAndClose(() => void onOpenRecentWorkspace(recent.path).catch(() => {}))}
-                      className={ITEM_CLASS}
-                    >
-                      <span className="flex min-w-0 items-center gap-2">
-                        <Clock className="size-3.5 shrink-0 text-muted-foreground" />
-                        <span className="truncate">Switch to {recent.name}</span>
-                      </span>
-                      <span className="max-w-44 truncate font-mono text-[10px] text-muted-foreground">
-                        {recent.path}
-                      </span>
-                    </Command.Item>
-                  ))}
-                </Command.Group>
-
-                {files.length > 0 ? (
-                  <Command.Group heading="Files" className={GROUP_CLASS}>
-                    {files.slice(0, 16).map(file => (
-                      <Command.Item
-                        key={file.path}
-                        value={`file open ${file.name} ${file.path}`}
-                        onSelect={() => runAndClose(() => void onSelectFile(file.path))}
-                        className={ITEM_CLASS}
-                      >
-                        <span className="flex min-w-0 items-center gap-2">
-                          <FileText className="size-3.5 shrink-0 text-muted-foreground" />
-                          <span className="truncate">{file.name}</span>
-                        </span>
-                        <span className="max-w-48 truncate font-mono text-[10px] text-muted-foreground">
-                          {file.path}
-                        </span>
-                      </Command.Item>
-                    ))}
-                  </Command.Group>
-                ) : null}
-
-                <Command.Group heading="Export" className={GROUP_CLASS}>
-                  <Command.Item
-                    value="export copy clean markdown clipboard"
-                    disabled={!hasActiveFile}
-                    onSelect={() => runAndClose(onExportMarkdown)}
-                    className={ITEM_CLASS}
-                  >
-                    <span className="flex items-center gap-2">
-                      <Copy className="size-3.5 text-muted-foreground" />
-                      <span>Copy Markdown</span>
-                    </span>
-                  </Command.Item>
-
-                  <Command.Item
-                    value="export copy html rendered clipboard"
-                    disabled={!hasActiveFile}
-                    onSelect={() => runAndClose(onExportHtml)}
-                    className={ITEM_CLASS}
-                  >
-                    <span className="flex items-center gap-2">
-                      <Code2 className="size-3.5 text-muted-foreground" />
-                      <span>Copy HTML</span>
-                    </span>
-                  </Command.Item>
-
-                  <Command.Item
-                    value="export download markdown file .md"
-                    disabled={!hasActiveFile}
-                    onSelect={() => runAndClose(onDownloadMarkdown)}
-                    className={ITEM_CLASS}
-                  >
-                    <span className="flex items-center gap-2">
-                      <Download className="size-3.5 text-accent-warm" />
-                      <span>Download .md</span>
-                    </span>
-                  </Command.Item>
-                </Command.Group>
-
-                <Command.Group heading="Views" className={GROUP_CLASS}>
-                  <Command.Item
-                    value="blueprint view outline tree"
-                    onSelect={() => runAndClose(() => onSelectTab("blueprint"))}
-                    className={ITEM_CLASS}
-                  >
-                    <span className="flex items-center gap-2">
-                      <GitBranch className="size-3.5 text-accent-warm" />
-                      <span>Switch to Blueprint View</span>
-                    </span>
-                    <span className="flex items-center gap-1.5">
-                      {activeTab === "blueprint" ? (
-                        <span className="font-mono text-[10px] text-accent-warm">Active</span>
-                      ) : null}
-                      <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
-                        ⌘1
-                      </kbd>
-                    </span>
-                  </Command.Item>
-
-                  <Command.Item
-                    value="split view blueprint draft side by side"
-                    onSelect={() => runAndClose(() => onSelectTab("split"))}
-                    className={ITEM_CLASS}
-                  >
-                    <span className="flex items-center gap-2">
-                      <Columns2 className="size-3.5 text-accent-warm" />
-                      <span>Switch to Split View (Blueprint + Draft)</span>
-                    </span>
-                    <span className="flex items-center gap-1.5">
-                      {activeTab === "split" ? (
-                        <span className="font-mono text-[10px] text-accent-warm">Active</span>
-                      ) : null}
-                      <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
-                        ⌘2
-                      </kbd>
-                    </span>
-                  </Command.Item>
-
-                  <Command.Item
-                    value="draft view markdown editor"
-                    onSelect={() => runAndClose(() => onSelectTab("draft"))}
-                    className={ITEM_CLASS}
-                  >
-                    <span className="flex items-center gap-2">
-                      <FileText className="size-3.5 text-muted-foreground" />
-                      <span>Switch to Draft View</span>
-                    </span>
-                    <span className="flex items-center gap-1.5">
-                      {activeTab === "draft" ? (
-                        <span className="font-mono text-[10px] text-accent-warm">Active</span>
-                      ) : null}
-                      <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
-                        ⌘3
-                      </kbd>
-                    </span>
-                  </Command.Item>
-
-                  <Command.Item
-                    value="toggle article history timeline snapshots versions diff restore"
-                    disabled={!hasActiveFile}
-                    onSelect={() => runAndClose(onToggleHistory)}
-                    className={ITEM_CLASS}
-                  >
-                    <span className="flex items-center gap-2">
-                      <History className="size-3.5 text-accent-warm" />
-                      <span>{isHistoryOpen ? "Close Article History" : "Toggle Article History"}</span>
-                    </span>
-                    <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
-                      ⌘H
-                    </kbd>
-                  </Command.Item>
-
-                  <Command.Item
-                    value="close active tab editor file"
-                    disabled={!hasActiveFile}
-                    onSelect={() => runAndClose(onCloseActiveTab)}
-                    className={ITEM_CLASS}
-                  >
-                    <span className="flex items-center gap-2">
-                      <X className="size-3.5 text-muted-foreground" />
-                      <span>Close Active Tab</span>
-                    </span>
-                    <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
-                      ⌘W
-                    </kbd>
-                  </Command.Item>
-                </Command.Group>
-
-                <Command.Group heading="Layout" className={GROUP_CLASS}>
-                  <Command.Item
-                    value="zen focus mode distraction free writing toggle"
-                    onSelect={() => runAndClose(onToggleZenMode)}
-                    className={ITEM_CLASS}
-                  >
-                    <span className="flex items-center gap-2">
-                      {isZenMode ? (
-                        <Minimize2 className="size-3.5 text-accent-warm" />
-                      ) : (
-                        <Maximize2 className="size-3.5 text-accent-warm" />
-                      )}
-                      <span>{isZenMode ? "Exit Zen Focus Mode" : "Enter Zen Focus Mode"}</span>
-                    </span>
-                    <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
-                      ⇧⌘Z
-                    </kbd>
-                  </Command.Item>
-
-                  <Command.Item
-                    value="toggle explorer sidebar left pane"
-                    onSelect={() => runAndClose(onToggleExplorer)}
-                    className={ITEM_CLASS}
-                  >
-                    <span className="flex items-center gap-2">
-                      <PanelLeft className="size-3.5 text-muted-foreground" />
-                      <span>{isExplorerCollapsed ? "Show Left Sidebar" : "Hide Left Sidebar"}</span>
-                    </span>
-                    <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
-                      ⌘B
-                    </kbd>
-                  </Command.Item>
-
-                  <Command.Item
-                    value="toggle chat panel right pane"
-                    onSelect={() => runAndClose(onToggleChat)}
-                    className={ITEM_CLASS}
-                  >
-                    <span className="flex items-center gap-2">
-                      <PanelRight className="size-3.5 text-muted-foreground" />
-                      <span>{isChatCollapsed ? "Show Article Chat" : "Hide Article Chat"}</span>
-                    </span>
-                    <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
-                      ⌘J
-                    </kbd>
-                  </Command.Item>
-
-                  <Command.Item
-                    value="reset pane layout sizes"
-                    onSelect={() => runAndClose(onResetLayout)}
-                    className={ITEM_CLASS}
-                  >
-                    <span className="flex items-center gap-2">
-                      <LayoutGrid className="size-3.5 text-muted-foreground" />
-                      <span>Reset 3-Pane Layout</span>
-                    </span>
-                  </Command.Item>
-                </Command.Group>
-
-                <Command.Group heading="Appearance & Settings" className={GROUP_CLASS}>
-                  <Command.Item
-                    value="switch theme color palette studio loreloom obsidian warm paper catppuccin mocha macchiato frappe latte tokyo night nord dracula rose pine moon dawn gruvbox one dark pro solarized github kanagawa everforest vesper shiki vscode"
-                    onSelect={() => onModeChange("themes")}
-                    className={ITEM_CLASS}
-                  >
-                    <span className="flex items-center gap-2">
-                      <Palette className="size-3.5 text-accent-warm" />
-                      <span>Switch Theme...</span>
-                    </span>
-                    <span className="font-mono text-[10px] text-muted-foreground">{activeThemeDef.name}</span>
-                  </Command.Item>
-
-                  <Command.Item
-                    value="toggle dark light theme appearance mode"
-                    onSelect={() => runAndClose(onToggleThemeMode)}
-                    className={ITEM_CLASS}
-                  >
-                    <span className="flex items-center gap-2">
-                      {activeThemeDef.mode === "dark" ? (
-                        <Sun className="size-3.5 text-accent-warm" />
-                      ) : (
-                        <Moon className="size-3.5 text-accent-warm" />
-                      )}
-                      <span>
-                        {activeThemeDef.mode === "dark"
-                          ? `Switch to ${getThemeDefinition(DEFAULT_LIGHT_THEME_ID).name} (Light)`
-                          : `Switch to ${getThemeDefinition(DEFAULT_THEME_ID).name} (Dark)`}
-                      </span>
-                    </span>
-                    <span className="font-mono text-[10px] text-muted-foreground capitalize">
-                      {activeThemeDef.mode}
-                    </span>
-                  </Command.Item>
-
-                  <Command.Item
-                    value="open settings preferences theme studio"
-                    onSelect={() => runAndClose(() => onOpenSettings("appearance"))}
-                    className={ITEM_CLASS}
-                  >
-                    <span className="flex items-center gap-2">
-                      <Settings className="size-3.5 text-muted-foreground" />
-                      <span>Open Settings</span>
-                    </span>
-                    <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
-                      ⌘,
-                    </kbd>
-                  </Command.Item>
-
-                  <Command.Item
-                    value="ai providers opencode mcp models settings configure"
-                    onSelect={() => runAndClose(() => onOpenSettings("ai"))}
-                    className={ITEM_CLASS}
-                  >
-                    <span className="flex items-center gap-2">
-                      <Sparkles className="size-3.5 text-accent-warm" />
-                      <span>AI &amp; OpenCode Provider Settings</span>
-                    </span>
-                  </Command.Item>
-
-                  <Command.Item
-                    value="agent writing skills skills.sh local discover install settings"
-                    onSelect={() => runAndClose(() => onOpenSettings("skills"))}
-                    className={ITEM_CLASS}
-                  >
-                    <span className="flex items-center gap-2">
-                      <BookOpen className="size-3.5 text-accent-warm" />
-                      <span>Agent Writing Skills (skills.sh)</span>
-                    </span>
-                  </Command.Item>
-
-                  <Command.Item
-                    value="check for updates version release download github settings"
-                    onSelect={() => runAndClose(onCheckForUpdates)}
-                    className={ITEM_CLASS}
-                  >
-                    <span className="flex items-center gap-2">
-                      <Download className="size-3.5 text-accent-warm" />
-                      <span>Check for Updates</span>
-                    </span>
-                  </Command.Item>
-
-                  <Command.Item
-                    value="keyboard shortcuts hotkeys keybindings reference"
-                    onSelect={() => runAndClose(() => onOpenSettings("shortcuts"))}
-                    className={ITEM_CLASS}
-                  >
-                    <span className="flex items-center gap-2">
-                      <Keyboard className="size-3.5 text-muted-foreground" />
-                      <span>Keyboard Shortcuts Reference</span>
-                    </span>
-                  </Command.Item>
-
-                  <Command.Item
-                    value="about loreloom version license github releases"
-                    onSelect={() => runAndClose(() => onOpenSettings("about"))}
-                    className={ITEM_CLASS}
-                  >
-                    <span className="flex items-center gap-2">
-                      <Info className="size-3.5 text-muted-foreground" />
-                      <span>About Loreloom</span>
-                    </span>
-                  </Command.Item>
-                </Command.Group>
-              </>
-            )}
-          </Command.List>
-        </Command>
+        {open ? <CommandPaletteBody mode={mode} onOpenChange={onOpenChange} {...bodyProps} /> : null}
       </DialogContent>
     </Dialog>
   )

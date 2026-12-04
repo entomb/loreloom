@@ -85,35 +85,27 @@ function setsEqual(a: string[], b: string[]): boolean {
   return a.every(item => setB.has(item))
 }
 
-/**
- * Sidebar panel displaying folders and Markdown files attached as persistent context
- * for the active article, paired with a workspace picker dialog.
- */
-export function ContextPanel({
+interface ContextPickerDialogBodyProps {
+  activeFilePath: string | null
+  tree: WorkspaceTreeNode[]
+  attachedPaths: string[]
+  isSaving: boolean
+  onClose: () => void
+  onUpdateContextPaths: (contextPaths: string[]) => Promise<void>
+}
+
+/** Mounted only while the Attach Context dialog is open so tree flattening never runs while closed. */
+function ContextPickerDialogBody({
   activeFilePath,
   tree,
-  article,
-  isLoading,
+  attachedPaths,
   isSaving,
-  error,
-  onClearError,
+  onClose,
   onUpdateContextPaths,
-}: ContextPanelProps) {
-  const [pickerOpen, setPickerOpen] = useState(false)
+}: ContextPickerDialogBodyProps) {
   const [searchQuery, setSearchQuery] = useState("")
-  const [draftSelection, setDraftSelection] = useState<string[]>([])
+  const [draftSelection, setDraftSelection] = useState<string[]>(() => attachedPaths)
   const [pickerError, setPickerError] = useState<string | null>(null)
-
-  const attachedPaths = useMemo(() => article?.sidecar.contextPaths ?? [], [article])
-  const resolvedCount = article?.resolvedContextFiles.length ?? 0
-
-  const resolutionByPath = useMemo(() => {
-    const map = new Map<string, ContextPathResolution>()
-    for (const item of article?.contextResolutions ?? []) {
-      map.set(item.path, item)
-    }
-    return map
-  }, [article])
 
   const selectableEntries = useMemo(() => flattenSelectableEntries(tree, activeFilePath), [activeFilePath, tree])
 
@@ -127,12 +119,8 @@ export function ContextPanel({
     )
   }, [searchQuery, selectableEntries])
 
-  const handleOpenPicker = (): void => {
-    setDraftSelection(attachedPaths)
-    setSearchQuery("")
-    setPickerError(null)
-    setPickerOpen(true)
-  }
+  const draftSet = useMemo(() => new Set(draftSelection), [draftSelection])
+  const hasSelectionChanges = !setsEqual(draftSelection, attachedPaths)
 
   const handleToggleDraftPath = (entryPath: string): void => {
     setDraftSelection(current =>
@@ -140,27 +128,183 @@ export function ContextPanel({
     )
   }
 
-  const handleRemoveAttached = (entryPath: string): void => {
-    const remaining = attachedPaths.filter(item => item !== entryPath)
-    void onUpdateContextPaths(remaining).catch(() => {})
-  }
-
   const handleApplySelection = async (): Promise<void> => {
     if (setsEqual(draftSelection, attachedPaths)) {
-      setPickerOpen(false)
+      onClose()
       return
     }
     setPickerError(null)
     try {
       await onUpdateContextPaths(draftSelection)
-      setPickerOpen(false)
+      onClose()
     } catch (saveError) {
       setPickerError(saveError instanceof Error ? saveError.message : "Failed to save attached context")
     }
   }
 
-  const draftSet = useMemo(() => new Set(draftSelection), [draftSelection])
-  const hasSelectionChanges = !setsEqual(draftSelection, attachedPaths)
+  return (
+    <>
+      <div className="border-b border-border px-4 py-3">
+        <DialogTitle className="flex items-center gap-2">
+          <BookMarked className="size-4 text-accent-warm" />
+          <span>Attach Context</span>
+        </DialogTitle>
+        <DialogDescription className="mt-1 text-foreground-subtle/75">
+          Choose folders or files to use as reference for{" "}
+          <code className="rounded bg-muted px-1 py-0.5 font-mono text-[11px] text-foreground">{activeFilePath}</code>.
+        </DialogDescription>
+      </div>
+
+      <div className="border-b border-border px-3 py-2">
+        <div className="flex items-center gap-2 rounded-md border border-border bg-background px-2.5 py-1.5 focus-within:border-ring">
+          <Search className="size-3.5 shrink-0 text-muted-foreground" />
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={event => setSearchQuery(event.target.value)}
+            placeholder="Filter files..."
+            aria-label="Filter context entries"
+            className="w-full bg-transparent text-xs text-foreground outline-none placeholder:text-foreground-subtle/50"
+          />
+          {searchQuery ? (
+            <button
+              type="button"
+              aria-label="Clear filter"
+              onClick={() => setSearchQuery("")}
+              className="rounded p-0.5 text-muted-foreground hover:text-foreground"
+            >
+              <X className="size-3" />
+            </button>
+          ) : null}
+        </div>
+      </div>
+
+      {pickerError ? (
+        <div
+          role="alert"
+          className="border-b border-destructive/30 bg-destructive/10 px-4 py-2 text-xs text-destructive"
+        >
+          {pickerError}
+        </div>
+      ) : null}
+
+      <div className="max-h-72 overflow-y-auto p-2">
+        {filteredEntries.length === 0 ? (
+          <div className="px-3 py-8 text-center text-xs text-foreground-subtle/65">
+            {selectableEntries.length === 0 ? "No other files in this folder." : "No matching files."}
+          </div>
+        ) : (
+          <div className="space-y-0.5">
+            {filteredEntries.map(entry => {
+              const selected = draftSet.has(entry.path)
+              return (
+                <button
+                  key={entry.path}
+                  type="button"
+                  role="checkbox"
+                  aria-checked={selected}
+                  onClick={() => handleToggleDraftPath(entry.path)}
+                  style={{ paddingLeft: `${8 + (searchQuery.trim() ? 0 : entry.depth * 14)}px` }}
+                  className={cn(
+                    "flex w-full items-center justify-between gap-2 rounded-md py-1.5 pr-2.5 text-left text-xs transition-colors",
+                    selected ? "bg-accent-warm-soft text-foreground" : "text-foreground/90 hover:bg-surface-hover"
+                  )}
+                >
+                  <span className="flex min-w-0 items-center gap-2">
+                    <span
+                      className={cn(
+                        "flex size-4 shrink-0 items-center justify-center rounded border transition-colors",
+                        selected
+                          ? "border-accent-warm bg-accent-warm text-background"
+                          : "border-border-strong bg-background"
+                      )}
+                    >
+                      {selected ? <Check className="size-3 stroke-[2.5]" /> : null}
+                    </span>
+
+                    {entry.kind === "folder" ? (
+                      <Folder className="size-3.5 shrink-0 text-accent-warm" />
+                    ) : (
+                      <FileText className="size-3.5 shrink-0 text-muted-foreground" />
+                    )}
+
+                    <span className="truncate font-mono text-[11px]">
+                      {searchQuery.trim()
+                        ? entry.kind === "folder"
+                          ? `${entry.path}/`
+                          : entry.path
+                        : entry.kind === "folder"
+                          ? `${entry.name}/`
+                          : entry.name}
+                    </span>
+                  </span>
+
+                  {entry.kind === "folder" ? (
+                    <span className="shrink-0 font-mono text-[10px] text-muted-foreground">
+                      {entry.markdownCount} {entry.markdownCount === 1 ? "md" : "mds"}
+                    </span>
+                  ) : null}
+                </button>
+              )
+            })}
+          </div>
+        )}
+      </div>
+
+      <div className="flex items-center justify-between border-t border-border bg-panel/50 px-4 py-2.5">
+        <span className="font-mono text-[11px] text-muted-foreground">
+          {draftSelection.length} {draftSelection.length === 1 ? "path" : "paths"} selected
+        </span>
+        <div className="flex items-center gap-2">
+          <Button variant="ghost" size="sm" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button
+            variant="default"
+            size="sm"
+            disabled={isSaving || !hasSelectionChanges}
+            onClick={() => void handleApplySelection()}
+          >
+            {isSaving ? <Loader2 className="size-3.5 animate-spin" /> : null}
+            <span>Save Context</span>
+          </Button>
+        </div>
+      </div>
+    </>
+  )
+}
+
+/**
+ * Sidebar panel displaying folders and Markdown files attached as persistent context
+ * for the active article, paired with a lazily mounted workspace picker dialog.
+ */
+export function ContextPanel({
+  activeFilePath,
+  tree,
+  article,
+  isLoading,
+  isSaving,
+  error,
+  onClearError,
+  onUpdateContextPaths,
+}: ContextPanelProps) {
+  const [pickerOpen, setPickerOpen] = useState(false)
+
+  const attachedPaths = useMemo(() => article?.sidecar.contextPaths ?? [], [article])
+  const resolvedCount = article?.resolvedContextFiles.length ?? 0
+
+  const resolutionByPath = useMemo(() => {
+    const map = new Map<string, ContextPathResolution>()
+    for (const item of article?.contextResolutions ?? []) {
+      map.set(item.path, item)
+    }
+    return map
+  }, [article])
+
+  const handleRemoveAttached = (entryPath: string): void => {
+    const remaining = attachedPaths.filter(item => item !== entryPath)
+    void onUpdateContextPaths(remaining).catch(() => {})
+  }
 
   return (
     <section aria-label="Attached context" className="shrink-0 px-3 pb-3 pt-2">
@@ -193,7 +337,7 @@ export function ContextPanel({
                 size="icon-sm"
                 aria-label="Attach context"
                 disabled={isSaving}
-                onClick={handleOpenPicker}
+                onClick={() => setPickerOpen(true)}
               >
                 {isSaving ? <Loader2 className="size-3 animate-spin" /> : <Plus className="size-3.5" />}
               </Button>
@@ -237,7 +381,7 @@ export function ContextPanel({
             size="xs"
             className="w-full justify-center"
             disabled={isSaving}
-            onClick={handleOpenPicker}
+            onClick={() => setPickerOpen(true)}
           >
             <Plus className="size-3" />
             <span>Attach files</span>
@@ -305,138 +449,19 @@ export function ContextPanel({
         </div>
       )}
 
-      {/* Attach Context Picker Dialog */}
+      {/* Lazily Mounted Attach Context Picker Dialog */}
       <Dialog open={pickerOpen} onOpenChange={setPickerOpen}>
         <DialogContent className="max-w-md p-0">
-          <div className="border-b border-border px-4 py-3">
-            <DialogTitle className="flex items-center gap-2">
-              <BookMarked className="size-4 text-accent-warm" />
-              <span>Attach Context</span>
-            </DialogTitle>
-            <DialogDescription className="mt-1 text-foreground-subtle/75">
-              Choose folders or files to use as reference for{" "}
-              <code className="rounded bg-muted px-1 py-0.5 font-mono text-[11px] text-foreground">
-                {activeFilePath}
-              </code>
-              .
-            </DialogDescription>
-          </div>
-
-          <div className="border-b border-border px-3 py-2">
-            <div className="flex items-center gap-2 rounded-md border border-border bg-background px-2.5 py-1.5 focus-within:border-ring">
-              <Search className="size-3.5 shrink-0 text-muted-foreground" />
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={event => setSearchQuery(event.target.value)}
-                placeholder="Filter files..."
-                aria-label="Filter context entries"
-                className="w-full bg-transparent text-xs text-foreground outline-none placeholder:text-foreground-subtle/50"
-              />
-              {searchQuery ? (
-                <button
-                  type="button"
-                  aria-label="Clear filter"
-                  onClick={() => setSearchQuery("")}
-                  className="rounded p-0.5 text-muted-foreground hover:text-foreground"
-                >
-                  <X className="size-3" />
-                </button>
-              ) : null}
-            </div>
-          </div>
-
-          {pickerError ? (
-            <div
-              role="alert"
-              className="border-b border-destructive/30 bg-destructive/10 px-4 py-2 text-xs text-destructive"
-            >
-              {pickerError}
-            </div>
+          {pickerOpen ? (
+            <ContextPickerDialogBody
+              activeFilePath={activeFilePath}
+              tree={tree}
+              attachedPaths={attachedPaths}
+              isSaving={isSaving}
+              onClose={() => setPickerOpen(false)}
+              onUpdateContextPaths={onUpdateContextPaths}
+            />
           ) : null}
-
-          <div className="max-h-72 overflow-y-auto p-2">
-            {filteredEntries.length === 0 ? (
-              <div className="px-3 py-8 text-center text-xs text-foreground-subtle/65">
-                {selectableEntries.length === 0 ? "No other files in this folder." : "No matching files."}
-              </div>
-            ) : (
-              <div className="space-y-0.5">
-                {filteredEntries.map(entry => {
-                  const selected = draftSet.has(entry.path)
-                  return (
-                    <button
-                      key={entry.path}
-                      type="button"
-                      role="checkbox"
-                      aria-checked={selected}
-                      onClick={() => handleToggleDraftPath(entry.path)}
-                      style={{ paddingLeft: `${8 + (searchQuery.trim() ? 0 : entry.depth * 14)}px` }}
-                      className={cn(
-                        "flex w-full items-center justify-between gap-2 rounded-md py-1.5 pr-2.5 text-left text-xs transition-colors",
-                        selected ? "bg-accent-warm-soft text-foreground" : "text-foreground/90 hover:bg-surface-hover"
-                      )}
-                    >
-                      <span className="flex min-w-0 items-center gap-2">
-                        <span
-                          className={cn(
-                            "flex size-4 shrink-0 items-center justify-center rounded border transition-colors",
-                            selected
-                              ? "border-accent-warm bg-accent-warm text-background"
-                              : "border-border-strong bg-background"
-                          )}
-                        >
-                          {selected ? <Check className="size-3 stroke-[2.5]" /> : null}
-                        </span>
-
-                        {entry.kind === "folder" ? (
-                          <Folder className="size-3.5 shrink-0 text-accent-warm" />
-                        ) : (
-                          <FileText className="size-3.5 shrink-0 text-muted-foreground" />
-                        )}
-
-                        <span className="truncate font-mono text-[11px]">
-                          {searchQuery.trim()
-                            ? entry.kind === "folder"
-                              ? `${entry.path}/`
-                              : entry.path
-                            : entry.kind === "folder"
-                              ? `${entry.name}/`
-                              : entry.name}
-                        </span>
-                      </span>
-
-                      {entry.kind === "folder" ? (
-                        <span className="shrink-0 font-mono text-[10px] text-muted-foreground">
-                          {entry.markdownCount} {entry.markdownCount === 1 ? "md" : "mds"}
-                        </span>
-                      ) : null}
-                    </button>
-                  )
-                })}
-              </div>
-            )}
-          </div>
-
-          <div className="flex items-center justify-between border-t border-border bg-panel/50 px-4 py-2.5">
-            <span className="font-mono text-[11px] text-muted-foreground">
-              {draftSelection.length} {draftSelection.length === 1 ? "path" : "paths"} selected
-            </span>
-            <div className="flex items-center gap-2">
-              <Button variant="ghost" size="sm" onClick={() => setPickerOpen(false)}>
-                Cancel
-              </Button>
-              <Button
-                variant="default"
-                size="sm"
-                disabled={isSaving || !hasSelectionChanges}
-                onClick={() => void handleApplySelection()}
-              >
-                {isSaving ? <Loader2 className="size-3.5 animate-spin" /> : null}
-                <span>Save Context</span>
-              </Button>
-            </div>
-          </div>
         </DialogContent>
       </Dialog>
     </section>

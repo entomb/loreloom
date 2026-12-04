@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
+import type { KeyboardEvent as ReactKeyboardEvent } from "react"
 import { ChevronDown, Copy, FileDiff, FileText, MoreHorizontal, Paperclip, X } from "lucide-react"
 import {
   Menu,
@@ -10,7 +11,12 @@ import {
   MenuTrigger,
 } from "@/components/ui/menu"
 import { Tooltip } from "@/components/ui/tooltip"
+import { getBasename } from "@/lib/studio-format"
 import { cn } from "@/lib/utils"
+
+const CONTEXT_MENU_MIN_OFFSET_PX = 8
+const CONTEXT_MENU_WIDTH_PX = 220
+const CONTEXT_MENU_HEIGHT_PX = 220
 
 export interface EditorTabsProps {
   openTabs: string[]
@@ -26,17 +32,11 @@ export interface EditorTabsProps {
   onAttachAsContext?: (filePath: string) => void
 }
 
-function getBasename(filePath: string): string {
-  const slashIndex = filePath.lastIndexOf("/")
-  return slashIndex === -1 ? filePath : filePath.slice(slashIndex + 1)
-}
-
 function getParentLabel(filePath: string, collidingPaths: readonly string[]): string {
   const segments = filePath.split("/")
   if (segments.length <= 1) {
     return ""
   }
-  // Pick the shortest trailing directory suffix that uniquely disambiguates duplicate basenames.
   const parentSegments = segments.slice(0, -1)
   for (let depth = 1; depth <= parentSegments.length; depth += 1) {
     const candidate = parentSegments.slice(-depth).join("/")
@@ -56,7 +56,7 @@ function getParentLabel(filePath: string, collidingPaths: readonly string[]): st
 
 /**
  * Horizontal IDE multi-file tab strip with basename disambiguation, dirty indicator,
- * pending-diff badges, middle-click close, and tab overflow/context actions.
+ * pending-diff badges, WAI-ARIA roving tabindex keyboard navigation, and accessible tab context menu.
  */
 export function EditorTabs({
   openTabs,
@@ -72,11 +72,26 @@ export function EditorTabs({
   onAttachAsContext,
 }: EditorTabsProps) {
   const [contextMenuState, setContextMenuState] = useState<{ path: string; x: number; y: number } | null>(null)
+  const [rovingTabPath, setRovingTabPath] = useState<string | null>(null)
+  const tabRefs = useRef<Array<HTMLButtonElement | null>>([])
+  const contextMenuRef = useRef<HTMLDivElement | null>(null)
 
+  const focusableTabPath =
+    rovingTabPath && openTabs.includes(rovingTabPath)
+      ? rovingTabPath
+      : activeFilePath && openTabs.includes(activeFilePath)
+        ? activeFilePath
+        : (openTabs[0] ?? null)
+
+  // Focus the first enabled menuitem when the right-click context menu opens.
   useEffect(() => {
     if (!contextMenuState) {
       return
     }
+    const menuEl = contextMenuRef.current
+    const firstItem = menuEl?.querySelector<HTMLButtonElement>('button[role="menuitem"]:not(:disabled)')
+    firstItem?.focus()
+
     const handleKeyDown = (event: KeyboardEvent): void => {
       if (event.key === "Escape") {
         event.preventDefault()
@@ -117,7 +132,66 @@ export function EditorTabs({
     return null
   }
 
+  const handleTabKeyDown = (event: ReactKeyboardEvent<HTMLButtonElement>, currentIndex: number): void => {
+    const count = openTabs.length
+    if (count === 0) {
+      return
+    }
+    let nextIndex: number | null = null
+    if (event.key === "ArrowRight") {
+      nextIndex = (currentIndex + 1) % count
+    } else if (event.key === "ArrowLeft") {
+      nextIndex = (currentIndex - 1 + count) % count
+    } else if (event.key === "Home") {
+      nextIndex = 0
+    } else if (event.key === "End") {
+      nextIndex = count - 1
+    }
+
+    if (nextIndex === null) {
+      return
+    }
+    event.preventDefault()
+    const nextPath = openTabs[nextIndex]
+    if (nextPath) {
+      setRovingTabPath(nextPath)
+    }
+    tabRefs.current[nextIndex]?.focus()
+  }
+
+  const handleContextMenuKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>): void => {
+    const menuEl = contextMenuRef.current
+    if (!menuEl) {
+      return
+    }
+    const items = [...menuEl.querySelectorAll<HTMLButtonElement>('button[role="menuitem"]:not(:disabled)')]
+    if (items.length === 0) {
+      return
+    }
+    const activeIdx = items.indexOf(document.activeElement as HTMLButtonElement)
+    if (event.key === "ArrowDown") {
+      event.preventDefault()
+      items[(activeIdx + 1) % items.length]?.focus()
+    } else if (event.key === "ArrowUp") {
+      event.preventDefault()
+      items[(activeIdx - 1 + items.length) % items.length]?.focus()
+    } else if (event.key === "Home") {
+      event.preventDefault()
+      items[0]?.focus()
+    } else if (event.key === "End") {
+      event.preventDefault()
+      items[items.length - 1]?.focus()
+    }
+  }
+
   const contextMenuPath = contextMenuState?.path ?? null
+  const clampedMenuLeft = contextMenuState
+    ? Math.max(CONTEXT_MENU_MIN_OFFSET_PX, Math.min(contextMenuState.x, window.innerWidth - CONTEXT_MENU_WIDTH_PX))
+    : CONTEXT_MENU_MIN_OFFSET_PX
+  const clampedMenuTop = contextMenuState
+    ? Math.max(CONTEXT_MENU_MIN_OFFSET_PX, Math.min(contextMenuState.y, window.innerHeight - CONTEXT_MENU_HEIGHT_PX))
+    : CONTEXT_MENU_MIN_OFFSET_PX
+
   const canAttachContextFor = (tabPath: string): boolean =>
     Boolean(onAttachAsContext && activeFilePath && tabPath !== activeFilePath)
   const isAlreadyAttached = (tabPath: string): boolean => attachedContextPaths.includes(tabPath)
@@ -130,8 +204,9 @@ export function EditorTabs({
         aria-label="Open Markdown files"
         className="flex min-w-0 flex-1 items-stretch overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
       >
-        {openTabs.map(tabPath => {
+        {openTabs.map((tabPath, index) => {
           const isActive = tabPath === activeFilePath
+          const isFocusable = tabPath === focusableTabPath
           const isDirty = tabPath === dirtyFilePath
           const pendingCount = pendingProposalsByPath[tabPath] ?? 0
           const fileName = getBasename(tabPath)
@@ -141,7 +216,6 @@ export function EditorTabs({
             <div
               key={tabPath}
               onMouseDown={event => {
-                // Prevent middle-click autoscroll icon so middle-click closes tabs cleanly.
                 if (event.button === 1) {
                   event.preventDefault()
                 }
@@ -168,12 +242,20 @@ export function EditorTabs({
               ) : null}
 
               <button
+                ref={el => {
+                  tabRefs.current[index] = el
+                }}
                 type="button"
                 role="tab"
                 aria-selected={isActive}
-                tabIndex={isActive ? 0 : -1}
+                tabIndex={isFocusable ? 0 : -1}
                 title={tabPath}
-                onClick={() => onSelectTab(tabPath)}
+                onFocus={() => setRovingTabPath(tabPath)}
+                onKeyDown={event => handleTabKeyDown(event, index)}
+                onClick={() => {
+                  setRovingTabPath(tabPath)
+                  onSelectTab(tabPath)
+                }}
                 className="flex h-full min-w-0 flex-1 items-center gap-1.5 py-0 pr-1 pl-2.5 text-left text-xs outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
               >
                 <FileText
@@ -327,7 +409,7 @@ export function EditorTabs({
         </Menu>
       </div>
 
-      {/* Right-Click Context Menu for Any Individual Tab */}
+      {/* Right-Click Context Menu with Clamped Coordinates and Keyboard Navigation */}
       {contextMenuState && contextMenuPath ? (
         <>
           <div
@@ -340,11 +422,13 @@ export function EditorTabs({
             }}
           />
           <div
+            ref={contextMenuRef}
             role="menu"
             aria-label={`Actions for ${getBasename(contextMenuPath)}`}
+            onKeyDown={handleContextMenuKeyDown}
             style={{
-              left: `${Math.min(contextMenuState.x, window.innerWidth - 220)}px`,
-              top: `${Math.min(contextMenuState.y, window.innerHeight - 220)}px`,
+              left: `${clampedMenuLeft}px`,
+              top: `${clampedMenuTop}px`,
             }}
             className="fixed z-50 w-52 overflow-hidden rounded-md border border-border-strong bg-surface p-1 text-foreground shadow-xl"
           >
@@ -355,7 +439,7 @@ export function EditorTabs({
                 setContextMenuState(null)
                 onCloseTab(contextMenuPath)
               }}
-              className="flex w-full items-center justify-between rounded-sm px-2 py-1.5 text-left text-xs hover:bg-surface-hover"
+              className="flex w-full items-center justify-between rounded-sm px-2 py-1.5 text-left text-xs outline-none hover:bg-surface-hover focus-visible:bg-surface-hover"
             >
               <span>Close</span>
               <kbd className="font-mono text-[10px] text-muted-foreground">⌘W</kbd>
@@ -369,7 +453,7 @@ export function EditorTabs({
                 setContextMenuState(null)
                 onCloseOtherTabs(contextMenuPath)
               }}
-              className="flex w-full items-center rounded-sm px-2 py-1.5 text-left text-xs hover:bg-surface-hover disabled:pointer-events-none disabled:opacity-45"
+              className="flex w-full items-center rounded-sm px-2 py-1.5 text-left text-xs outline-none hover:bg-surface-hover focus-visible:bg-surface-hover disabled:pointer-events-none disabled:opacity-45"
             >
               Close Others
             </button>
@@ -381,7 +465,7 @@ export function EditorTabs({
                 setContextMenuState(null)
                 onCloseAllTabs()
               }}
-              className="flex w-full items-center rounded-sm px-2 py-1.5 text-left text-xs hover:bg-surface-hover"
+              className="flex w-full items-center rounded-sm px-2 py-1.5 text-left text-xs outline-none hover:bg-surface-hover focus-visible:bg-surface-hover"
             >
               Close All
             </button>
@@ -395,7 +479,7 @@ export function EditorTabs({
                 setContextMenuState(null)
                 onCopyRelativePath(contextMenuPath)
               }}
-              className="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-xs hover:bg-surface-hover"
+              className="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-xs outline-none hover:bg-surface-hover focus-visible:bg-surface-hover"
             >
               <Copy className="size-3.5 text-muted-foreground" />
               <span>Copy Relative Path</span>
@@ -410,7 +494,7 @@ export function EditorTabs({
                   setContextMenuState(null)
                   onAttachAsContext?.(contextMenuPath)
                 }}
-                className="flex w-full items-center justify-between gap-2 rounded-sm px-2 py-1.5 text-left text-xs hover:bg-surface-hover disabled:pointer-events-none disabled:opacity-45"
+                className="flex w-full items-center justify-between gap-2 rounded-sm px-2 py-1.5 text-left text-xs outline-none hover:bg-surface-hover focus-visible:bg-surface-hover disabled:pointer-events-none disabled:opacity-45"
               >
                 <span className="flex items-center gap-2">
                   <Paperclip className="size-3.5 text-accent-warm" />

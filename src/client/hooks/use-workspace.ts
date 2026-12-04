@@ -10,6 +10,7 @@ import type { WriteFileApiOptions } from "@/lib/api"
 import { useLoreloomApi, useSseReconnect } from "@/lib/api-context"
 import { ArticleDocumentSession } from "@/lib/article-document-session"
 import type { DocumentKey } from "@/lib/article-document-session"
+import { getBasename } from "@/lib/studio-format"
 
 const LAST_WORKSPACE_STORAGE_KEY = "loreloom:last-workspace"
 const LAST_FILE_KEY_PREFIX = "loreloom:last-file:"
@@ -35,11 +36,6 @@ function findNodeInTree(nodes: WorkspaceTreeNode[], targetPath: string): Workspa
 function getParentPosixPath(entryPath: string): string | null {
   const slashIndex = entryPath.lastIndexOf("/")
   return slashIndex === -1 ? null : entryPath.slice(0, slashIndex)
-}
-
-function getBasename(entryPath: string): string {
-  const slashIndex = entryPath.lastIndexOf("/")
-  return slashIndex === -1 ? entryPath : entryPath.slice(slashIndex + 1)
 }
 
 function remapPath(entryPath: string, fromPath: string, toPath: string): string {

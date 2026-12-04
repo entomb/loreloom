@@ -2,6 +2,7 @@ import { Files, History, Maximize2, Minimize2, Moon, Search, Settings, Sun } fro
 import type { ThemeId } from "@shared/domain-types"
 import { ThemeQuickPicker } from "@/components/theme-quick-picker"
 import { Tooltip } from "@/components/ui/tooltip"
+import { ZEN_MODE_SHORTCUT_LABEL } from "@/hooks/use-studio-shortcuts"
 import { getThemeDefinition } from "@/lib/themes"
 import { cn } from "@/lib/utils"
 
@@ -117,7 +118,11 @@ export function ActivityRail({
       <div className="flex flex-col items-center gap-1">
         <RailIconButton
           label={isZenMode ? "Exit Zen Focus Mode" : "Zen Focus Mode"}
-          tooltip={isZenMode ? "Exit Zen Focus Mode (⇧⌘Z)" : "Zen Focus Mode (⇧⌘Z)"}
+          tooltip={
+            isZenMode
+              ? `Exit Zen Focus Mode (${ZEN_MODE_SHORTCUT_LABEL})`
+              : `Zen Focus Mode (${ZEN_MODE_SHORTCUT_LABEL})`
+          }
           active={isZenMode}
           onClick={onToggleZenMode}
         >

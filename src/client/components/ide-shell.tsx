@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   BookOpen,
   Check,
@@ -19,32 +19,17 @@ import {
   X,
 } from "lucide-react"
 import { Group, Panel, Separator, useGroupRef, usePanelRef } from "react-resizable-panels"
-import type {
-  AcceptProposalResponse,
-  HistoryRestoreResponse,
-  ReorderDraftResponse,
-  SseProposalCreatedPayload,
-  SseProposalUpdatedPayload,
-} from "@shared/api-contracts"
-import type {
-  AgentModelRef,
-  BlueprintNode,
-  ChatTarget,
-  ChatUserAction,
-  EditProposal,
-  ThemeId,
-} from "@shared/domain-types"
+import type { ThemeId } from "@shared/domain-types"
 import { ActivityRail } from "@/components/activity-rail"
 import type { SidebarView } from "@/components/activity-rail"
 import { BackendSwitcher } from "@/components/backend-switcher"
-import type { BlueprintGenerationNode } from "@/components/blueprint-tree"
 import { ChatPane } from "@/components/chat-pane"
-import type { ComposerPrefillRequest } from "@/components/chat-composer"
 import { CommandPalette } from "@/components/command-palette"
 import type { PaletteMode } from "@/components/command-palette"
 import type { DraftJumpTarget } from "@/components/draft-editor"
+import { ErrorBoundary } from "@/components/error-boundary"
 import { ExplorerPane } from "@/components/explorer-pane"
-import { HistoryDrawer } from "@/components/history-drawer"
+import { ConnectedHistoryDrawer } from "@/components/history-drawer"
 import { SearchPane } from "@/components/search-pane"
 import type { SearchMatchSelection } from "@/components/search-pane"
 import { SettingsModal } from "@/components/settings-modal"
@@ -56,19 +41,19 @@ import { WorkspacePickerModal } from "@/components/workspace-picker-modal"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog"
 import { Tooltip, TooltipProvider } from "@/components/ui/tooltip"
-import { useAgentChat } from "@/hooks/use-agent-chat"
-import { useArticle } from "@/hooks/use-article"
-import { useDesktopBackend } from "@/hooks/use-desktop-backend"
-import { useHistory } from "@/hooks/use-history"
-import { useServerStatus } from "@/hooks/use-server-status"
-import { useSettings } from "@/hooks/use-settings"
-import { useSkills } from "@/hooks/use-skills"
-import { useUpdateCheck } from "@/hooks/use-update-check"
-import { useWorkspace } from "@/hooks/use-workspace"
-import { useSseEvent, useSseReconnect } from "@/lib/api-context"
-import { formatBrowserRuntimeHostLabel, formatRuntimeHostLabel, getDesktopBridge } from "@/lib/desktop-bridge"
+import {
+  useAgentRuntime,
+  useArticleBlueprint,
+  useArticleHistory,
+  useChatOpenRequestNonce,
+} from "@/context/article-session-context"
+import { useStudioSettings } from "@/context/studio-settings-context"
+import { useDraftMetrics, useStudioToast, useWorkspaceContext } from "@/context/workspace-context"
+import { ZEN_MODE_SHORTCUT_LABEL, useStudioShortcuts } from "@/hooks/use-studio-shortcuts"
+import { formatBrowserRuntimeHostLabel, formatRuntimeHostLabel } from "@/lib/desktop-bridge"
 import { clearDiffReviewSplitLayout } from "@/lib/diff-review-layout"
-import { copyArticleHtml, copyCleanMarkdown, copyTextToClipboard, downloadMarkdownFile } from "@/lib/export-article"
+import { copyArticleHtml, copyCleanMarkdown, downloadMarkdownFile } from "@/lib/export-article"
+import { formatVersionTag, getBasename } from "@/lib/studio-format"
 import { getThemeDefinition } from "@/lib/themes"
 import { cn } from "@/lib/utils"
 
@@ -78,91 +63,76 @@ const DEFAULT_LAYOUT = {
   chat: 25,
 }
 
-const READING_WPM = 200
-const TOAST_DURATION_MS = 2600
-
 type PendingTabCloseAction = { kind: "single"; path: string } | { kind: "others"; keepPath: string } | { kind: "all" }
 
-function countWords(text: string): number {
-  const trimmed = text.trim()
-  if (!trimmed) {
-    return 0
+/** Leaf status-bar counters isolated from `IdeShell` so debounced draft typing only updates this span. */
+function StatusBarDocumentMetrics() {
+  const { wordCount, charCount, readingMinutes } = useDraftMetrics()
+  const { article } = useArticleBlueprint()
+  const sectionCount = article?.sidecar.nodes.length ?? 0
+  const headingCount = article?.sections.length ?? 0
+
+  return (
+    <>
+      <Tooltip
+        content={`${sectionCount} blueprint ${sectionCount === 1 ? "section" : "sections"} · ${headingCount} Markdown ${headingCount === 1 ? "heading" : "headings"} · ${charCount.toLocaleString()} ${charCount === 1 ? "char" : "chars"}`}
+        side="top"
+      >
+        <span className="hidden px-1 text-foreground/85 sm:inline">
+          {sectionCount} {sectionCount === 1 ? "section" : "sections"} · {wordCount}{" "}
+          {wordCount === 1 ? "word" : "words"} · {readingMinutes} min read
+        </span>
+      </Tooltip>
+      <span className="hidden text-border-strong sm:inline">|</span>
+    </>
+  )
+}
+
+/** Leaf status-bar history button subscribing narrowly to revision count. */
+function StatusBarHistoryButton({ activeTab }: { activeTab: WorkspaceTab }) {
+  const { entries, historyOpen, toggleHistory } = useArticleHistory()
+
+  return (
+    <>
+      <span className="hidden text-border-strong md:inline">|</span>
+      <Tooltip content="Article History (⌘H)" side="top">
+        <button
+          type="button"
+          onClick={toggleHistory}
+          className={cn(
+            "hidden items-center gap-1 rounded px-1.5 py-0.5 transition-colors hover:bg-surface-hover hover:text-foreground md:inline-flex",
+            historyOpen && "bg-surface-hover text-foreground"
+          )}
+        >
+          <History className="size-2.5 text-accent-warm" />
+          <span className="capitalize">{activeTab}</span>
+          <span className="text-border-strong">·</span>
+          <span>{entries.length > 0 ? `${entries.length} ${entries.length === 1 ? "rev" : "revs"}` : "Git"}</span>
+        </button>
+      </Tooltip>
+    </>
+  )
+}
+
+/** Leaf toast notification pill isolated from `IdeShell` so showing a toast never re-renders the workspace. */
+function StudioToastBanner({ isZenMode }: { isZenMode: boolean }) {
+  const toastMessage = useStudioToast()
+  if (!toastMessage) {
+    return null
   }
-  return trimmed.split(/\s+/).length
-}
-
-function estimateReadingMinutes(wordCount: number): number {
-  if (wordCount <= 0) {
-    return 0
-  }
-  return Math.max(1, Math.round(wordCount / READING_WPM))
-}
-
-function getBasename(filePath: string): string {
-  const slashIndex = filePath.lastIndexOf("/")
-  return slashIndex === -1 ? filePath : filePath.slice(slashIndex + 1)
-}
-
-function buildGenerateSectionPrompt(node: BlueprintNode, headingLevel: number): string {
-  const hashes = "#".repeat(Math.max(2, Math.min(6, headingLevel)))
-  const promptDetails = node.prompt.trim() ? `\nNode prompt:\n${node.prompt.trim()}` : ""
-  return [
-    `Draft or revise ONLY the Blueprint section "${node.title}" (nodeId: ${node.id}, heading: \`${hashes} ${node.title}\`).`,
-    "Call `get_blueprint` once (returns full blueprint tree + current prose for every section) rather than calling `get_section` repeatedly, and read any attached context files so your prose matches the article's thesis, voice, and sibling structure without repeating parent or sibling sections.",
-    `Then call \`propose_section_edit\` for nodeId "${node.id}" with the complete section Markdown starting with \`${hashes} ${node.title}\` and a concise rationale.`,
-    promptDetails,
-  ]
-    .filter(Boolean)
-    .join("\n")
-}
-
-function buildGenerateBranchPrompt(rootNode: BlueprintNode, branchNodes: readonly BlueprintGenerationNode[]): string {
-  const orderedList = branchNodes
-    .map(({ node, headingLevel }, idx) => {
-      const hashes = "#".repeat(Math.max(2, Math.min(6, headingLevel)))
-      const promptHint = node.prompt.trim() ? ` — prompt: ${node.prompt.trim().replace(/\s+/g, " ")}` : ""
-      return `${idx + 1}. \`${hashes} ${node.title}\` (nodeId: ${node.id}, status: ${node.status})${promptHint}`
-    })
-    .join("\n")
-
-  return [
-    `Expand the Blueprint branch rooted at "${rootNode.title}" (nodeId: ${rootNode.id}) and its child subsections in order:`,
-    orderedList,
-    "Call `get_blueprint` once (returns full blueprint tree + current prose for every section) rather than calling `get_section` repeatedly, and read attached context files first. Keep each parent and child section distinct without repeating points across siblings.",
-    "Call `propose_section_edit` once for each node listed above in order, using its exact heading level and nodeId.",
-  ].join("\n\n")
-}
-
-function buildGenerateAllPrompt(targetNodes: readonly BlueprintGenerationNode[]): string {
-  const orderedList = targetNodes
-    .map(({ node, headingLevel }, idx) => {
-      const hashes = "#".repeat(Math.max(2, Math.min(6, headingLevel)))
-      const promptHint = node.prompt.trim() ? ` — prompt: ${node.prompt.trim().replace(/\s+/g, " ")}` : ""
-      return `${idx + 1}. \`${hashes} ${node.title}\` (nodeId: ${node.id}, status: ${node.status})${promptHint}`
-    })
-    .join("\n")
-
-  return [
-    "Generate prose for all remaining empty, stale, or unlinked Blueprint sections in order:",
-    orderedList,
-    "Call `get_blueprint` once (returns full blueprint tree + current prose for every section) rather than calling `get_section` repeatedly, and read attached context files first so all sections cohere around the article thesis and voice without duplicating sibling content.",
-    "Call `propose_section_edit` for each listed nodeId in order with its exact heading level and a concise rationale.",
-  ].join("\n\n")
-}
-
-function buildSmoothTransitionsPrompt(orderedNodes: readonly BlueprintGenerationNode[]): string {
-  const outlineSummary = orderedNodes
-    .map(({ node, headingLevel }, idx) => {
-      const hashes = "#".repeat(Math.max(2, Math.min(6, headingLevel)))
-      return `${idx + 1}. \`${hashes} ${node.title}\` (nodeId: ${node.id})`
-    })
-    .join("\n")
-
-  return [
-    "Review the transitions between consecutive sections in this article (especially after Blueprint reordering):",
-    outlineSummary,
-    "Call `get_blueprint` once (returns full blueprint tree + current prose for every section) rather than calling `get_section` repeatedly. Preserve the writer's voice and core arguments; only where a transition between adjacent sections is abrupt or references an outdated order, propose light bridging edits via `propose_section_edit`.",
-  ].join("\n\n")
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      className={cn(
+        "fixed left-1/2 z-50 flex -translate-x-1/2 items-center gap-2 rounded-full border border-border-strong bg-surface/95 px-3.5 py-1.5 text-xs font-medium text-foreground shadow-lg backdrop-blur-md",
+        isZenMode ? "bottom-5" : "bottom-9"
+      )}
+    >
+      <Check className="size-3.5 text-accent-warm" />
+      <span>{toastMessage}</span>
+    </div>
+  )
 }
 
 /**
@@ -170,110 +140,39 @@ function buildSmoothTransitionsPrompt(orderedNodes: readonly BlueprintGeneration
  * Zen Focus Mode, article export actions, interactive status bar, and keyboard shortcuts.
  */
 export function IdeShell() {
-  const desktopBackend = useDesktopBackend()
-  const refreshArticleRef = useRef<() => Promise<void>>(async () => {})
-  const activeArticleRef = useRef<{
-    filePath: string | null
-    contextPaths: string[]
-    resolvedContextFiles: string[]
-  }>({
-    filePath: null,
-    contextPaths: [],
-    resolvedContextFiles: [],
-  })
-
-  const handleFileSaved = useCallback((): void => {
-    // Trigger one authoritative sidecar refresh after a save; echoed workspace:changed frames are suppressed (NEW-5).
-    void refreshArticleRef.current()
-  }, [])
-
-  const handleExternalFileChanged = useCallback((changedPaths: string[]): void => {
-    const current = activeArticleRef.current
-    if (!current.filePath) {
-      return
-    }
-    const affectsActiveOrContext = changedPaths.some(
-      changed =>
-        changed === current.filePath ||
-        current.resolvedContextFiles.includes(changed) ||
-        current.contextPaths.some(ctx => changed === ctx || changed.startsWith(`${ctx}/`))
-    )
-    if (affectsActiveOrContext) {
-      void refreshArticleRef.current()
-    }
-  }, [])
-
-  const workspaceController = useWorkspace({
-    onFileSaved: handleFileSaved,
-    onExternalFileChanged: handleExternalFileChanged,
-  })
-  const documentSession = workspaceController.documentSession
-  const docSnapshot = useSyncExternalStore(
-    documentSession.subscribe,
-    documentSession.getSnapshot,
-    documentSession.getSnapshot
-  )
-  const settingsController = useSettings({
-    workspacePath: workspaceController.workspace?.path ?? null,
-    isWorkspaceLoading: workspaceController.isLoadingWorkspace,
-  })
+  const {
+    workspace,
+    tree,
+    recents,
+    openTabs,
+    recentFilePaths,
+    workspaceVersion,
+    activeFilePath,
+    activeFile,
+    documentSession,
+    openWorkspace,
+    selectFile,
+    createFile,
+    closeTab: closeWorkspaceTab,
+    closeOtherTabs: closeOtherWorkspaceTabs,
+    closeAllTabs: closeAllWorkspaceTabs,
+    showToast,
+  } = useWorkspaceContext()
+  const { settingsController, skillsController, updateController, desktopBackend, connection, health } =
+    useStudioSettings()
   const {
     settings,
     setTheme: setStudioTheme,
     toggleThemeMode,
     updateSettings: handleUpdateSettings,
     resetSettings: resetStudioSettings,
-    handleSettingsUpdated,
     clearError: handleClearSettingsError,
   } = settingsController
-  const skillsController = useSkills({
-    workspacePath: workspaceController.workspace?.path ?? null,
-    enabledSkillIds: settings.agent.enabledSkillIds,
-  })
-  const { refreshSkills: handleRefreshSkills, handleSkillsUpdated } = skillsController
+  const { agentStatus, isLoadingStatus, isReconnecting, reconnectAgent } = useAgentRuntime()
+  const { historyOpen, toggleHistory } = useArticleHistory()
+  const chatOpenRequestNonce = useChatOpenRequestNonce()
+
   const activeThemeDef = getThemeDefinition(settings.theme)
-  const articleController = useArticle(workspaceController.activeFilePath, workspaceController.workspace?.path ?? null)
-  const {
-    handleWorkspaceChanged: handleWorkspaceSseChanged,
-    clearError: handleClearError,
-    openWorkspace: handleOpenWorkspace,
-    createFolder: handleCreateFolder,
-    renameEntry: handleRenameEntry,
-    moveEntry: handleMoveEntry,
-    deleteEntry: handleDeleteEntry,
-    acceptDiskFile: handleAcceptDiskFile,
-    closeTab: closeWorkspaceTab,
-    closeOtherTabs: closeOtherWorkspaceTabs,
-    closeAllTabs: closeAllWorkspaceTabs,
-  } = workspaceController
-  const {
-    clearError: handleClearArticleError,
-    updateContextPaths: handleUpdateContextPaths,
-    updateBlueprint: handleUpdateBlueprint,
-    reorderDraft: handleReorderDraft,
-    reconcileArticle: handleReconcileArticle,
-    applyArticle: handleApplyArticle,
-    refreshArticle: handleRefreshArticle,
-    handleArticleUpdated,
-  } = articleController
-
-  const workspacePathRef = useRef<string | null>(workspaceController.workspace?.path ?? null)
-
-  useEffect(() => {
-    workspacePathRef.current = workspaceController.workspace?.path ?? null
-    refreshArticleRef.current = handleRefreshArticle
-    activeArticleRef.current = {
-      filePath: workspaceController.activeFilePath,
-      contextPaths: articleController.article?.sidecar.contextPaths ?? [],
-      resolvedContextFiles: articleController.article?.resolvedContextFiles ?? [],
-    }
-  }, [
-    articleController.article?.resolvedContextFiles,
-    articleController.article?.sidecar.contextPaths,
-    handleRefreshArticle,
-    workspaceController.activeFilePath,
-    workspaceController.workspace?.path,
-  ])
 
   const [manualTab, setManualTab] = useState<WorkspaceTab | null>(null)
   const activeTab: WorkspaceTab = manualTab ?? settings.editor.defaultView
@@ -302,318 +201,19 @@ export function IdeShell() {
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [settingsSection, setSettingsSection] = useState<SettingsSection>("appearance")
   const [pickerOpen, setPickerOpen] = useState(false)
-  const [historyOpen, setHistoryOpen] = useState(false)
   const [isZenMode, setIsZenMode] = useState(false)
   const [layoutResetNonce, setLayoutResetNonce] = useState(0)
   const [isExplorerCollapsed, setIsExplorerCollapsed] = useState(false)
   const [isChatCollapsed, setIsChatCollapsed] = useState(false)
-  const [diffReviewOpen, setDiffReviewOpen] = useState(true)
-  const [selectedProposalId, setSelectedProposalId] = useState<string | null>(null)
-  const [composerFocusNonce, setComposerFocusNonce] = useState(0)
-  const [composerPrefill, setComposerPrefill] = useState<ComposerPrefillRequest | null>(null)
   const [pendingCloseAction, setPendingCloseAction] = useState<PendingTabCloseAction | null>(null)
   const [isSavingBeforeClose, setIsSavingBeforeClose] = useState(false)
-  const [toastMessage, setToastMessage] = useState<string | null>(null)
-  const [proposalTrackerByWorkspace, setProposalTrackerByWorkspace] = useState<{
-    workspacePath: string | null
-    byPath: Record<string, Record<string, EditProposal["status"]>>
-  }>({
-    workspacePath: null,
-    byPath: {},
-  })
 
-  const prefillNonceRef = useRef(0)
   const jumpNonceRef = useRef(0)
-  const toastTimerRef = useRef<number | null>(null)
+  const lastChatOpenRequestNonceRef = useRef(chatOpenRequestNonce)
   const preZenLayoutRef = useRef<{ explorerCollapsed: boolean; chatCollapsed: boolean }>({
     explorerCollapsed: false,
     chatCollapsed: false,
   })
-
-  const showToast = useCallback((message: string): void => {
-    setToastMessage(message)
-    if (toastTimerRef.current !== null) {
-      window.clearTimeout(toastTimerRef.current)
-    }
-    toastTimerRef.current = window.setTimeout(() => {
-      toastTimerRef.current = null
-      setToastMessage(null)
-    }, TOAST_DURATION_MS)
-  }, [])
-
-  useEffect(
-    () => () => {
-      if (toastTimerRef.current !== null) {
-        window.clearTimeout(toastTimerRef.current)
-      }
-    },
-    []
-  )
-
-  const handleHistoryRestored = useCallback(
-    (response: HistoryRestoreResponse): void => {
-      const wsPath = workspacePathRef.current
-      if (wsPath) {
-        documentSession.applyAuthoritativeReplace(
-          { workspacePath: wsPath, filePath: response.file.path },
-          response.file
-        )
-      }
-      handleAcceptDiskFile(response.file)
-      handleApplyArticle(response.article)
-    },
-    [documentSession, handleAcceptDiskFile, handleApplyArticle]
-  )
-
-  const handleProposalAccepted = useCallback(
-    (response: AcceptProposalResponse): void => {
-      const wsPath = workspacePathRef.current
-      if (wsPath) {
-        documentSession.applyAuthoritativeReplace(
-          { workspacePath: wsPath, filePath: response.file.path },
-          response.file
-        )
-      }
-      handleAcceptDiskFile(response.file)
-      handleApplyArticle(response.article)
-    },
-    [documentSession, handleAcceptDiskFile, handleApplyArticle]
-  )
-
-  const handleReorderDraftWithFlush = useCallback(async (): Promise<ReorderDraftResponse | null> => {
-    // Flush dirty draft edits before reordering Markdown sections so disk content is never stale (H9).
-    const flushResult = await documentSession.flush({ saveSource: "autosave" })
-    if (flushResult.status === "conflict") {
-      showToast("File changed on disk — resolve the conflict before syncing section order.")
-      return null
-    }
-    if (flushResult.status === "error") {
-      showToast(`Could not save draft edits before reordering: ${flushResult.error.message}`)
-      return null
-    }
-    const postFlushHash =
-      flushResult.status === "saved" ? flushResult.file.hash : documentSession.getSnapshot().baseHash || undefined
-    const result = await handleReorderDraft(postFlushHash)
-    if (result?.changed) {
-      const wsPath = workspacePathRef.current
-      if (wsPath) {
-        documentSession.applyAuthoritativeReplace({ workspacePath: wsPath, filePath: result.file.path }, result.file)
-      }
-      handleAcceptDiskFile(result.file)
-    }
-    return result
-  }, [documentSession, handleAcceptDiskFile, handleReorderDraft, showToast])
-
-  const handleProposalCreatedNotice = useCallback((proposal: EditProposal): void => {
-    setSelectedProposalId(proposal.id)
-    setDiffReviewOpen(true)
-  }, [])
-
-  const historyController = useHistory({
-    activeFilePath: workspaceController.activeFilePath,
-    workspacePath: workspaceController.workspace?.path ?? null,
-    isOpen: historyOpen,
-    onRestored: handleHistoryRestored,
-  })
-  const {
-    selectSha: handleSelectHistorySha,
-    setAgainst: handleChangeHistoryAgainst,
-    refreshHistory: handleRefreshHistory,
-    clearError: handleClearHistoryError,
-    clearStatusMessage: handleClearHistoryStatusMessage,
-    handleHistoryUpdated,
-  } = historyController
-
-  const agentChatController = useAgentChat(workspaceController.activeFilePath, {
-    workspacePath: workspaceController.workspace?.path ?? null,
-    defaultModelOverride: settings.agent.defaultModel,
-    disabledProviders: settings.agent.disabledProviders,
-    onProposalAccepted: handleProposalAccepted,
-    onProposalCreated: handleProposalCreatedNotice,
-  })
-  const {
-    setSelectedModel: handleSelectAgentModel,
-    setTarget: handleSetChatTarget,
-    resetTarget: handleResetChatTarget,
-    refreshStatus: handleRefreshAgentStatus,
-    reconnectAgent: handleReconnectAgent,
-    sendMessage: handleSendAgentMessage,
-    cancelTurn: handleCancelAgentTurn,
-    resetSession: handleResetAgentSession,
-    acceptProposal: acceptProposalRequest,
-    rejectProposal: rejectProposalRequest,
-    reportProposalError: handleReportProposalError,
-    clearError: handleClearAgentError,
-    clearProposalError: handleClearProposalError,
-    handleAgentDelta,
-    handleAgentTool,
-    handleAgentStatus,
-    handleAgentMessage,
-    handleProposalCreated: handleAgentProposalCreated,
-    handleProposalUpdated: handleAgentProposalUpdated,
-  } = agentChatController
-
-  const handleSseProposalCreated = useCallback(
-    (payload: SseProposalCreatedPayload): void => {
-      handleAgentProposalCreated(payload)
-      const activeWorkspacePath = workspacePathRef.current
-      if (payload.workspacePath && activeWorkspacePath && payload.workspacePath !== activeWorkspacePath) {
-        return
-      }
-      const targetWorkspacePath = payload.workspacePath ?? activeWorkspacePath
-      setProposalTrackerByWorkspace(prev => {
-        const baseByPath = prev.workspacePath === targetWorkspacePath ? prev.byPath : {}
-        return {
-          workspacePath: targetWorkspacePath,
-          byPath: {
-            ...baseByPath,
-            [payload.filePath]: {
-              ...baseByPath[payload.filePath],
-              [payload.proposal.id]: payload.proposal.status,
-            },
-          },
-        }
-      })
-    },
-    [handleAgentProposalCreated]
-  )
-
-  const handleSseProposalUpdated = useCallback(
-    (payload: SseProposalUpdatedPayload): void => {
-      handleAgentProposalUpdated(payload)
-      const activeWorkspacePath = workspacePathRef.current
-      if (payload.workspacePath && activeWorkspacePath && payload.workspacePath !== activeWorkspacePath) {
-        return
-      }
-      const targetWorkspacePath = payload.workspacePath ?? activeWorkspacePath
-      setProposalTrackerByWorkspace(prev => {
-        const baseByPath = prev.workspacePath === targetWorkspacePath ? prev.byPath : {}
-        return {
-          workspacePath: targetWorkspacePath,
-          byPath: {
-            ...baseByPath,
-            [payload.filePath]: {
-              ...baseByPath[payload.filePath],
-              [payload.proposal.id]: payload.proposal.status,
-            },
-          },
-        }
-      })
-    },
-    [handleAgentProposalUpdated]
-  )
-
-  // Overlay active file's authoritative proposal list onto workspace-scoped SSE-tracked counts for background tabs.
-  const pendingProposalsByPath = useMemo(() => {
-    const counts: Record<string, number> = {}
-    const currentWorkspacePath = workspaceController.workspace?.path ?? null
-    const scopedTracker =
-      proposalTrackerByWorkspace.workspacePath === currentWorkspacePath ? proposalTrackerByWorkspace.byPath : {}
-    for (const [filePath, statuses] of Object.entries(scopedTracker)) {
-      const pendingCount = Object.values(statuses).filter(status => status === "pending").length
-      if (pendingCount > 0) {
-        counts[filePath] = pendingCount
-      }
-    }
-
-    const activePath = workspaceController.activeFilePath
-    if (activePath) {
-      const activePendingCount = agentChatController.proposals.filter(item => item.status === "pending").length
-      if (activePendingCount > 0) {
-        counts[activePath] = activePendingCount
-      } else {
-        delete counts[activePath]
-      }
-    }
-    return counts
-  }, [
-    agentChatController.proposals,
-    proposalTrackerByWorkspace,
-    workspaceController.activeFilePath,
-    workspaceController.workspace?.path,
-  ])
-
-  const { connection, health } = useServerStatus()
-
-  useSseEvent("workspace:changed", handleWorkspaceSseChanged)
-  useSseEvent("article:updated", handleArticleUpdated)
-  useSseEvent("history:updated", handleHistoryUpdated)
-  useSseEvent("settings:updated", handleSettingsUpdated)
-  useSseEvent("skills:updated", handleSkillsUpdated)
-  useSseEvent("agent:delta", handleAgentDelta)
-  useSseEvent("agent:tool", handleAgentTool)
-  useSseEvent("agent:status", handleAgentStatus)
-  useSseEvent("agent:message", handleAgentMessage)
-  useSseEvent("proposal:created", handleSseProposalCreated)
-  useSseEvent("proposal:updated", handleSseProposalUpdated)
-
-  // Workspace, settings, and agent chat resync themselves on SSE reconnect; refresh remaining shell slices here.
-  const handleSseReconnect = useCallback((): void => {
-    void handleRefreshArticle()
-    void handleRefreshSkills()
-    if (historyOpen) {
-      void handleRefreshHistory()
-    }
-  }, [handleRefreshArticle, handleRefreshHistory, handleRefreshSkills, historyOpen])
-
-  useSseReconnect(handleSseReconnect)
-
-  const handleDismissUpdateVersion = useCallback(
-    (version: string | null) => handleUpdateSettings({ updates: { dismissedVersion: version } }),
-    [handleUpdateSettings]
-  )
-
-  const updateController = useUpdateCheck({
-    settings: settings.updates,
-    isLoadingSettings: settingsController.isLoading,
-    desktopPlatform: desktopBackend.backendState?.platform ?? getDesktopBridge()?.platform ?? null,
-    currentVersion: health?.version ?? null,
-    onDismissVersion: handleDismissUpdateVersion,
-  })
-
-  const activeFile = workspaceController.activeFile
-  const isDraftDirty = docSnapshot.isDirty
-  const dirtyFilePath = docSnapshot.isDirty && docSnapshot.key ? docSnapshot.key.filePath : null
-
-  const effectiveDraftContent = docSnapshot.key ? docSnapshot.draftContent : (activeFile?.content ?? "")
-  const wordCount = useMemo(
-    () => (activeFile ? countWords(effectiveDraftContent) : 0),
-    [activeFile, effectiveDraftContent]
-  )
-  const readingMinutes = useMemo(() => estimateReadingMinutes(wordCount), [wordCount])
-  const sectionCount = articleController.article?.sidecar.nodes.length ?? 0
-  const headingCount = articleController.article?.sections.length ?? 0
-  const charCount = activeFile ? effectiveDraftContent.length : 0
-
-  const handleSaveCheckpoint = useCallback(
-    async (message?: string): Promise<void> => {
-      if (!workspaceController.activeFile) {
-        return
-      }
-      const flushResult = await documentSession.flush({ saveSource: "manual" })
-      if (flushResult.status === "conflict") {
-        showToast("File changed on disk — resolve the conflict before saving a checkpoint.")
-        return
-      }
-      if (flushResult.status === "error") {
-        showToast(`Save failed: ${flushResult.error.message}`)
-        return
-      }
-      await historyController.createCheckpoint(message)
-    },
-    [documentSession, historyController, showToast, workspaceController.activeFile]
-  )
-
-  const handleRestoreRevision = useCallback(
-    async (sha: string): Promise<void> => {
-      await historyController.restoreRevision(sha)
-    },
-    [historyController]
-  )
-
-  const toggleHistory = useCallback(() => {
-    setHistoryOpen(open => !open)
-  }, [])
 
   const groupRef = useGroupRef()
   const explorerPanelRef = usePanelRef()
@@ -663,10 +263,13 @@ export function IdeShell() {
     }
   }, [chatPanelRef, isZenMode])
 
-  const focusChatComposer = useCallback(() => {
+  useEffect(() => {
+    if (chatOpenRequestNonce === lastChatOpenRequestNonceRef.current) {
+      return
+    }
+    lastChatOpenRequestNonceRef.current = chatOpenRequestNonce
     ensureChatOpen()
-    setComposerFocusNonce(nonce => nonce + 1)
-  }, [ensureChatOpen])
+  }, [chatOpenRequestNonce, ensureChatOpen])
 
   const handleSelectSidebarView = useCallback(
     (view: SidebarView): void => {
@@ -698,45 +301,6 @@ export function IdeShell() {
     setSearchFocusNonce(nonce => nonce + 1)
   }, [explorerPanelRef, isZenMode])
 
-  const handleTogglePinModel = useCallback(
-    (model: AgentModelRef): void => {
-      const currentPinned = settings.agent.pinnedModels
-      const exists = currentPinned.some(item => item.providerID === model.providerID && item.modelID === model.modelID)
-      const nextPinned = exists
-        ? currentPinned.filter(item => !(item.providerID === model.providerID && item.modelID === model.modelID))
-        : [...currentPinned, { providerID: model.providerID, modelID: model.modelID }]
-      void handleUpdateSettings({ agent: { pinnedModels: nextPinned } })
-    },
-    [handleUpdateSettings, settings.agent.pinnedModels]
-  )
-
-  const handleSelectChatModel = useCallback(
-    (model: AgentModelRef): void => {
-      handleSelectAgentModel(model)
-      const nextRef: AgentModelRef = { providerID: model.providerID, modelID: model.modelID }
-      const currentRecent = settings.agent.recentModels
-      const nextRecent = [
-        nextRef,
-        ...currentRecent.filter(item => !(item.providerID === nextRef.providerID && item.modelID === nextRef.modelID)),
-      ].slice(0, 5)
-      const unchanged =
-        currentRecent.length === nextRecent.length &&
-        currentRecent.every(
-          (item, index) =>
-            item.providerID === nextRecent[index]?.providerID && item.modelID === nextRecent[index]?.modelID
-        )
-      if (!unchanged) {
-        void handleUpdateSettings({ agent: { recentModels: nextRecent } })
-      }
-    },
-    [handleSelectAgentModel, handleUpdateSettings, settings.agent.recentModels]
-  )
-
-  const handleResetChatAndNotify = useCallback(async (): Promise<void> => {
-    await handleResetAgentSession()
-    showToast("Started a fresh chat session")
-  }, [handleResetAgentSession, showToast])
-
   const handleToggleZenMode = useCallback((): void => {
     if (!isZenMode) {
       preZenLayoutRef.current = {
@@ -763,6 +327,15 @@ export function IdeShell() {
     setSettingsOpen(true)
   }, [])
 
+  const handleToggleSettings = useCallback((): void => {
+    setSettingsOpen(open => {
+      if (!open) {
+        setSettingsSection("appearance")
+      }
+      return !open
+    })
+  }, [])
+
   const handleCheckForUpdates = useCallback((): void => {
     setSettingsSection("updates")
     setSettingsOpen(true)
@@ -787,6 +360,10 @@ export function IdeShell() {
     setPaletteOpen(true)
   }, [])
 
+  const closeCommandPalette = useCallback((): void => {
+    setPaletteOpen(false)
+  }, [])
+
   const executeTabClose = useCallback(
     async (action: PendingTabCloseAction): Promise<void> => {
       if (action.kind === "single") {
@@ -804,8 +381,10 @@ export function IdeShell() {
 
   const requestTabClose = useCallback(
     (action: PendingTabCloseAction): void => {
+      // Read dirty status lazily from the session so `IdeShell` never subscribes to high-frequency draft edits.
+      const snap = documentSession.getSnapshot()
       const affectsDirtyActive =
-        isDraftDirty &&
+        snap.isDirty &&
         activeFile !== null &&
         ((action.kind === "single" && action.path === activeFile.path) ||
           (action.kind === "others" && action.keepPath !== activeFile.path) ||
@@ -818,7 +397,7 @@ export function IdeShell() {
 
       void executeTabClose(action)
     },
-    [activeFile, executeTabClose, isDraftDirty]
+    [activeFile, documentSession, executeTabClose]
   )
 
   const handleCloseTab = useCallback(
@@ -874,65 +453,41 @@ export function IdeShell() {
     void executeTabClose(action)
   }, [documentSession, executeTabClose, pendingCloseAction])
 
-  const handleCopyRelativePath = useCallback(
-    (filePath: string): void => {
-      void copyTextToClipboard(filePath)
-        .then(() => showToast(`Copied path: ${filePath}`))
-        .catch(() => showToast("Unable to copy path to clipboard"))
-    },
-    [showToast]
-  )
-
-  const handleAttachContextPath = useCallback(
-    (filePath: string): void => {
-      if (!articleController.article || !workspaceController.activeFilePath) {
-        return
-      }
-      if (filePath === workspaceController.activeFilePath) {
-        return
-      }
-      const existing = articleController.article.sidecar.contextPaths
-      if (existing.includes(filePath)) {
-        showToast(`${getBasename(filePath)} is already attached as context`)
-        return
-      }
-      void handleUpdateContextPaths([...existing, filePath])
-        .then(() => showToast(`Attached ${getBasename(filePath)} as context`))
-        .catch(() => showToast("Failed to attach context file"))
-    },
-    [articleController.article, handleUpdateContextPaths, showToast, workspaceController.activeFilePath]
-  )
+  const readCurrentDraftContent = useCallback((): string => {
+    const snap = documentSession.getSnapshot()
+    return snap.key ? snap.draftContent : (activeFile?.content ?? "")
+  }, [activeFile?.content, documentSession])
 
   const handleExportMarkdown = useCallback((): void => {
     if (!activeFile) {
       return
     }
-    void copyCleanMarkdown(effectiveDraftContent)
+    void copyCleanMarkdown(readCurrentDraftContent())
       .then(() => showToast("Copied clean Markdown to clipboard"))
       .catch(() => showToast("Failed to copy Markdown"))
-  }, [activeFile, effectiveDraftContent, showToast])
+  }, [activeFile, readCurrentDraftContent, showToast])
 
   const handleExportHtml = useCallback((): void => {
     if (!activeFile) {
       return
     }
-    void copyArticleHtml(effectiveDraftContent)
+    void copyArticleHtml(readCurrentDraftContent())
       .then(() => showToast("Copied rendered HTML to clipboard"))
       .catch(() => showToast("Failed to render or copy HTML"))
-  }, [activeFile, effectiveDraftContent, showToast])
+  }, [activeFile, readCurrentDraftContent, showToast])
 
   const handleDownloadMarkdown = useCallback((): void => {
     if (!activeFile) {
       return
     }
-    const fileName = downloadMarkdownFile(activeFile.path, effectiveDraftContent)
+    const fileName = downloadMarkdownFile(activeFile.path, readCurrentDraftContent())
     showToast(`Downloaded ${fileName}`)
-  }, [activeFile, effectiveDraftContent, showToast])
+  }, [activeFile, readCurrentDraftContent, showToast])
 
   const handleSelectSearchMatch = useCallback(
     async (selection: SearchMatchSelection): Promise<void> => {
       try {
-        await workspaceController.selectFile(selection.filePath)
+        await selectFile(selection.filePath)
       } catch (selectError) {
         showToast(selectError instanceof Error ? selectError.message : "Could not switch files")
         return
@@ -953,198 +508,7 @@ export function IdeShell() {
         nonce: Date.now() * 1000 + (jumpNonceRef.current % 1000),
       })
     },
-    [activeTab, setActiveTab, showToast, workspaceController]
-  )
-
-  const activeChatTarget = agentChatController.target
-
-  const handleToggleChatTargetNode = useCallback(
-    (node: BlueprintNode): void => {
-      const isAlreadyTargeted =
-        (activeChatTarget.kind === "node" || activeChatTarget.kind === "branch") && activeChatTarget.nodeId === node.id
-      if (isAlreadyTargeted) {
-        handleResetChatTarget()
-        return
-      }
-      handleSetChatTarget({ kind: "node", nodeId: node.id, title: node.title || "Untitled section" })
-    },
-    [activeChatTarget, handleResetChatTarget, handleSetChatTarget]
-  )
-
-  const handleTargetNodeInChat = useCallback(
-    (node: BlueprintNode): void => {
-      const isAlreadyTargeted =
-        (activeChatTarget.kind === "node" || activeChatTarget.kind === "branch") && activeChatTarget.nodeId === node.id
-      if (isAlreadyTargeted) {
-        handleResetChatTarget()
-        return
-      }
-      handleSetChatTarget({ kind: "node", nodeId: node.id, title: node.title || "Untitled section" })
-      focusChatComposer()
-    },
-    [activeChatTarget, focusChatComposer, handleResetChatTarget, handleSetChatTarget]
-  )
-
-  const handleTargetSelection = useCallback(
-    (selectionText: string): void => {
-      const preview = selectionText.trim().replace(/\s+/g, " ")
-      handleSetChatTarget({ kind: "selection", text: selectionText, preview })
-      focusChatComposer()
-    },
-    [focusChatComposer, handleSetChatTarget]
-  )
-
-  const handleGenerateSection = useCallback(
-    async (node: BlueprintNode, headingLevel: number): Promise<void> => {
-      ensureChatOpen()
-      const title = node.title.trim() || "Untitled section"
-      const nextTarget: ChatTarget = { kind: "node", nodeId: node.id, title }
-      const action: ChatUserAction = {
-        kind: "generate-section",
-        label: "Generate section",
-        subject: title,
-      }
-      try {
-        await handleSendAgentMessage(buildGenerateSectionPrompt(node, headingLevel), { target: nextTarget, action })
-      } catch {
-        // Error surfaced in ChatPane error banner.
-      }
-    },
-    [ensureChatOpen, handleSendAgentMessage]
-  )
-
-  const handleGenerateBranch = useCallback(
-    async (rootNode: BlueprintNode, branchNodes: BlueprintGenerationNode[]): Promise<void> => {
-      ensureChatOpen()
-      const title = rootNode.title.trim() || "Branch"
-      const nextTarget: ChatTarget = { kind: "branch", nodeId: rootNode.id, title }
-      const count = branchNodes.length
-      const action: ChatUserAction = {
-        kind: "generate-branch",
-        label: "Generate branch",
-        subject: `${title} (${count} ${count === 1 ? "section" : "sections"})`,
-      }
-      try {
-        await handleSendAgentMessage(buildGenerateBranchPrompt(rootNode, branchNodes), { target: nextTarget, action })
-      } catch {
-        // Error surfaced in ChatPane error banner.
-      }
-    },
-    [ensureChatOpen, handleSendAgentMessage]
-  )
-
-  const handleGenerateAll = useCallback(
-    async (targetNodes: BlueprintGenerationNode[]): Promise<void> => {
-      ensureChatOpen()
-      const count = targetNodes.length
-      const action: ChatUserAction = {
-        kind: "generate-all",
-        label: "Generate all",
-        subject: `${count} ${count === 1 ? "section" : "sections"}`,
-      }
-      try {
-        await handleSendAgentMessage(buildGenerateAllPrompt(targetNodes), { target: { kind: "article" }, action })
-      } catch {
-        // Error surfaced in ChatPane error banner.
-      }
-    },
-    [ensureChatOpen, handleSendAgentMessage]
-  )
-
-  const handleSmoothTransitions = useCallback(
-    async (orderedNodes: BlueprintGenerationNode[]): Promise<void> => {
-      ensureChatOpen()
-      const action: ChatUserAction = {
-        kind: "smooth-transitions",
-        label: "Smooth transitions",
-        subject: "Smooth section transitions",
-      }
-      try {
-        await handleSendAgentMessage(buildSmoothTransitionsPrompt(orderedNodes), {
-          target: { kind: "article" },
-          action,
-        })
-      } catch {
-        // Error surfaced in ChatPane error banner.
-      }
-    },
-    [ensureChatOpen, handleSendAgentMessage]
-  )
-
-  const handleReviewProposal = useCallback((proposalId: string): void => {
-    setSelectedProposalId(proposalId)
-    setDiffReviewOpen(true)
-  }, [])
-
-  const handleAcceptProposal = useCallback(
-    async (proposalId: string): Promise<void> => {
-      try {
-        // Flush unsaved manual edits through ArticleDocumentSession so external conflicts cannot be bypassed (H2).
-        const flushResult = await documentSession.flush({ saveSource: "manual" })
-        if (flushResult.status === "conflict") {
-          handleReportProposalError(
-            "File changed on disk — resolve the conflict in Draft before accepting this proposal."
-          )
-          setSelectedProposalId(proposalId)
-          setDiffReviewOpen(true)
-          return
-        }
-        if (flushResult.status === "error") {
-          handleReportProposalError(
-            `Could not save unsaved draft edits before applying proposal: ${flushResult.error.message}`
-          )
-          setSelectedProposalId(proposalId)
-          setDiffReviewOpen(true)
-          return
-        }
-        await acceptProposalRequest(proposalId)
-      } catch {
-        setSelectedProposalId(proposalId)
-        setDiffReviewOpen(true)
-      }
-    },
-    [acceptProposalRequest, documentSession, handleReportProposalError]
-  )
-
-  const handleRejectProposal = useCallback(
-    async (proposalId: string): Promise<void> => {
-      try {
-        await rejectProposalRequest(proposalId)
-      } catch {
-        setSelectedProposalId(proposalId)
-        setDiffReviewOpen(true)
-      }
-    },
-    [rejectProposalRequest]
-  )
-
-  const handleReviseProposal = useCallback(
-    (proposal: EditProposal, targetLabel: string): void => {
-      if (proposal.kind === "section" && proposal.nodeId) {
-        const node = articleController.article?.sidecar.nodes.find(item => item.id === proposal.nodeId)
-        handleSetChatTarget({
-          kind: "node",
-          nodeId: proposal.nodeId,
-          title: node?.title || targetLabel,
-        })
-      } else if (proposal.kind === "selection") {
-        handleSetChatTarget({
-          kind: "selection",
-          text: proposal.originalText,
-          preview: proposal.originalText.trim().replace(/\s+/g, " "),
-        })
-      } else {
-        handleSetChatTarget({ kind: "article" })
-      }
-
-      prefillNonceRef.current += 1
-      setComposerPrefill({
-        text: `Please revise the proposed edit for ${targetLabel} (proposal ${proposal.id}): `,
-        nonce: prefillNonceRef.current,
-      })
-      ensureChatOpen()
-    },
-    [articleController.article, ensureChatOpen, handleSetChatTarget]
+    [activeTab, selectFile, setActiveTab, showToast]
   )
 
   const resetLayout = useCallback(() => {
@@ -1157,147 +521,61 @@ export function IdeShell() {
   const handleSelectFile = useCallback(
     async (filePath: string): Promise<void> => {
       try {
-        await workspaceController.selectFile(filePath)
+        await selectFile(filePath)
         setActiveTab(current => (current === "blueprint" ? "draft" : current))
       } catch (selectError) {
         showToast(selectError instanceof Error ? selectError.message : "Could not switch files")
       }
     },
-    [setActiveTab, showToast, workspaceController]
+    [selectFile, setActiveTab, showToast]
+  )
+
+  const handleSelectWorkspaceTab = useCallback(
+    (filePath: string): void => {
+      void handleSelectFile(filePath)
+    },
+    [handleSelectFile]
   )
 
   const handleCreateFile = useCallback(
     async (filePath: string): Promise<void> => {
       try {
-        await workspaceController.createFile(filePath)
+        await createFile(filePath)
         setActiveTab("draft")
       } catch (createError) {
         showToast(createError instanceof Error ? createError.message : "Could not create file")
         throw createError
       }
     },
-    [setActiveTab, showToast, workspaceController]
+    [createFile, setActiveTab, showToast]
   )
 
-  useEffect(() => {
-    const handleKeyDown = (event: KeyboardEvent): void => {
-      if (!(event.metaKey || event.ctrlKey) || event.altKey) {
-        return
-      }
+  const handleOpenWorkspacePicker = useCallback((): void => {
+    setPickerOpen(true)
+  }, [])
 
-      const key = event.key.toLowerCase()
-      if (key === "k" && !event.shiftKey) {
-        event.preventDefault()
-        if (paletteOpen && paletteMode === "commands") {
-          setPaletteOpen(false)
-        } else {
-          openCommandPalette("commands")
-        }
-        return
-      }
+  const handleOpenAiSettings = useCallback((): void => {
+    handleOpenSettings("ai")
+  }, [handleOpenSettings])
 
-      if (key === "p" && !event.shiftKey) {
-        event.preventDefault()
-        if (paletteOpen && paletteMode === "files") {
-          setPaletteOpen(false)
-        } else {
-          openCommandPalette("files")
-        }
-        return
-      }
-
-      if (key === "f" && event.shiftKey) {
-        event.preventDefault()
-        handleOpenSearch()
-        return
-      }
-
-      if (key === "z" && event.shiftKey) {
-        event.preventDefault()
-        handleToggleZenMode()
-        return
-      }
-
-      if (key === "," && !event.shiftKey) {
-        event.preventDefault()
-        setSettingsOpen(open => {
-          if (!open) {
-            setSettingsSection("appearance")
-          }
-          return !open
-        })
-        return
-      }
-
-      if ((key === "1" || key === "2" || key === "3") && !event.shiftKey) {
-        event.preventDefault()
-        if (key === "1") {
-          setActiveTab("blueprint")
-        } else if (key === "2") {
-          setActiveTab("split")
-        } else {
-          setActiveTab("draft")
-        }
-        return
-      }
-
-      if (key === "w" && !event.shiftKey && workspaceController.activeFilePath) {
-        event.preventDefault()
-        handleCloseTab(workspaceController.activeFilePath)
-        return
-      }
-
-      if (key === "o" && !event.shiftKey) {
-        event.preventDefault()
-        setPickerOpen(true)
-        return
-      }
-
-      if (key === "b" && !event.shiftKey) {
-        // Let editable surfaces (like TipTap's Cmd+B bold shortcut) handle Cmd/Ctrl+B first.
-        const target = event.target as HTMLElement | null
-        const isEditableTarget =
-          event.defaultPrevented ||
-          Boolean(target?.isContentEditable) ||
-          target?.tagName === "TEXTAREA" ||
-          target?.tagName === "INPUT"
-        if (isEditableTarget) {
-          return
-        }
-        event.preventDefault()
-        toggleExplorer()
-        return
-      }
-
-      if (key === "j" && !event.shiftKey) {
-        event.preventDefault()
-        toggleChat()
-        return
-      }
-
-      if (key === "h" && !event.shiftKey && workspaceController.activeFilePath) {
-        event.preventDefault()
-        toggleHistory()
-      }
-    }
-
-    window.addEventListener("keydown", handleKeyDown)
-    return () => {
-      window.removeEventListener("keydown", handleKeyDown)
-    }
-  }, [
-    handleCloseTab,
-    handleOpenSearch,
-    handleToggleZenMode,
-    openCommandPalette,
-    paletteMode,
+  useStudioShortcuts({
+    activeFilePath,
     paletteOpen,
-    setActiveTab,
-    toggleChat,
-    toggleExplorer,
-    toggleHistory,
-    workspaceController.activeFilePath,
-  ])
+    paletteMode,
+    settingsOpen,
+    isAnyModalOpen: settingsOpen || pickerOpen || paletteOpen || historyOpen || pendingCloseAction !== null,
+    onOpenCommandPalette: openCommandPalette,
+    onCloseCommandPalette: closeCommandPalette,
+    onToggleSettings: handleToggleSettings,
+    onOpenSearch: handleOpenSearch,
+    onToggleZenMode: handleToggleZenMode,
+    onSelectTab: setActiveTab,
+    onCloseTab: handleCloseTab,
+    onOpenWorkspacePicker: handleOpenWorkspacePicker,
+    onToggleExplorer: toggleExplorer,
+    onToggleChat: toggleChat,
+    onToggleHistory: toggleHistory,
+  })
 
   const connectionDotClass =
     connection === "connected" ? "bg-status-ok" : connection === "connecting" ? "bg-status-warn" : "bg-status-error"
@@ -1310,13 +588,12 @@ export function IdeShell() {
     [settings.agent.disabledProviders]
   )
 
-  const totalProviderCount = agentChatController.agentStatus?.providers.length ?? 0
+  const totalProviderCount = agentStatus?.providers.length ?? 0
   const enabledProviderCount = useMemo(
     () =>
-      (agentChatController.agentStatus?.providers ?? []).filter(
-        provider => !disabledProviderSet.has(provider.id.trim().toLowerCase())
-      ).length,
-    [agentChatController.agentStatus?.providers, disabledProviderSet]
+      (agentStatus?.providers ?? []).filter(provider => !disabledProviderSet.has(provider.id.trim().toLowerCase()))
+        .length,
+    [agentStatus?.providers, disabledProviderSet]
   )
 
   const providerCountLabel =
@@ -1338,10 +615,9 @@ export function IdeShell() {
       ? `${enabledSkillCount} active writing ${enabledSkillCount === 1 ? "skill" : "skills"} — open Settings → Skills`
       : "No active writing skills — open Settings → Skills"
 
-  const rawCurrentVersion = updateController.updateInfo?.currentVersion ?? health?.version ?? "0.1.0"
-  const currentVersionTag = `v${rawCurrentVersion.trim().replace(/^v/i, "") || "0.1.0"}`
+  const currentVersionTag = formatVersionTag(updateController.updateInfo?.currentVersion ?? health?.version ?? "0.1.0")
   const latestVersionTag = updateController.updateInfo?.latest
-    ? `v${updateController.updateInfo.latest.version.trim().replace(/^v/i, "")}`
+    ? formatVersionTag(updateController.updateInfo.latest.version)
     : null
   const runtimeHostLabel = formatRuntimeHostLabel(desktopBackend.isElectron, desktopBackend.backendState, health)
 
@@ -1359,21 +635,15 @@ export function IdeShell() {
               <span className="text-border-strong/70">/</span>
 
               <Tooltip
-                content={
-                  workspaceController.workspace
-                    ? `${workspaceController.workspace.path} (Click to switch)`
-                    : "Open a local workspace folder (⌘O)"
-                }
+                content={workspace ? `${workspace.path} (Click to switch)` : "Open a local workspace folder (⌘O)"}
               >
                 <button
                   type="button"
-                  onClick={() => setPickerOpen(true)}
+                  onClick={handleOpenWorkspacePicker}
                   className="flex max-w-52 items-center gap-1.5 rounded-md border border-transparent px-1.5 py-1 font-mono text-[11px] text-muted-foreground/85 transition-colors hover:border-border/60 hover:bg-surface-hover/70 hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
                 >
                   <FolderOpen className="size-3 shrink-0 text-accent-warm" />
-                  <span className="truncate">
-                    {workspaceController.workspace ? workspaceController.workspace.name : "Open workspace..."}
-                  </span>
+                  <span className="truncate">{workspace ? workspace.name : "Open workspace..."}</span>
                   <ChevronDown className="size-3 shrink-0 opacity-70" />
                 </button>
               </Tooltip>
@@ -1421,7 +691,7 @@ export function IdeShell() {
                 </Button>
               </Tooltip>
 
-              <Tooltip content="Zen Focus Mode (⇧⌘Z)">
+              <Tooltip content={`Zen Focus Mode (${ZEN_MODE_SHORTCUT_LABEL})`}>
                 <Button variant="ghost" size="icon" aria-label="Enter Zen Focus Mode" onClick={handleToggleZenMode}>
                   <Maximize2 className="size-3.5" />
                 </Button>
@@ -1466,7 +736,7 @@ export function IdeShell() {
               sidebarView={sidebarView}
               isSidebarCollapsed={isExplorerCollapsed}
               isHistoryOpen={historyOpen}
-              hasActiveFile={Boolean(workspaceController.activeFilePath)}
+              hasActiveFile={Boolean(activeFilePath)}
               isZenMode={isZenMode}
               activeTheme={settings.theme}
               onSelectSidebarView={handleSelectSidebarView}
@@ -1493,38 +763,20 @@ export function IdeShell() {
               >
                 {sidebarView === "search" ? (
                   <SearchPane
-                    key={workspaceController.workspace?.path ?? "no-workspace"}
-                    workspace={workspaceController.workspace}
-                    workspaceVersion={workspaceController.workspaceVersion}
+                    key={workspace?.path ?? "no-workspace"}
+                    workspace={workspace}
+                    workspaceVersion={workspaceVersion}
                     focusNonce={searchFocusNonce}
                     onCollapse={toggleExplorer}
-                    onOpenWorkspacePicker={() => setPickerOpen(true)}
+                    onOpenWorkspacePicker={handleOpenWorkspacePicker}
                     onSelectMatch={handleSelectSearchMatch}
                   />
                 ) : (
                   <ExplorerPane
-                    workspace={workspaceController.workspace}
-                    tree={workspaceController.tree}
-                    recents={workspaceController.recents}
-                    activeFilePath={workspaceController.activeFilePath}
-                    isLoadingWorkspace={workspaceController.isLoadingWorkspace}
-                    error={workspaceController.error}
-                    article={articleController.article}
-                    isLoadingArticle={articleController.isLoading}
-                    isSavingArticle={articleController.isSaving}
-                    articleError={articleController.error}
-                    onClearError={handleClearError}
-                    onClearArticleError={handleClearArticleError}
-                    onUpdateContextPaths={handleUpdateContextPaths}
                     onCollapse={toggleExplorer}
-                    onOpenWorkspacePicker={() => setPickerOpen(true)}
-                    onOpenRecentWorkspace={handleOpenWorkspace}
+                    onOpenWorkspacePicker={handleOpenWorkspacePicker}
                     onSelectFile={handleSelectFile}
                     onCreateFile={handleCreateFile}
-                    onCreateFolder={handleCreateFolder}
-                    onRenameEntry={handleRenameEntry}
-                    onMoveEntry={handleMoveEntry}
-                    onDeleteEntry={handleDeleteEntry}
                   />
                 )}
               </Panel>
@@ -1536,68 +788,14 @@ export function IdeShell() {
 
               <Panel id="workspace" defaultSize="55%" minSize="35%">
                 <WorkspacePane
-                  workspacePath={workspaceController.workspace?.path ?? null}
                   activeTab={activeTab}
                   onTabChange={setActiveTab}
-                  openTabs={workspaceController.openTabs}
-                  dirtyFilePath={dirtyFilePath}
-                  pendingProposalsByPath={pendingProposalsByPath}
-                  wordCount={wordCount}
-                  activeFile={workspaceController.activeFile}
-                  documentSession={documentSession}
-                  isLoadingFile={workspaceController.isLoadingFile}
-                  lastSyncedAt={workspaceController.lastSyncedAt}
-                  article={articleController.article}
-                  isLoadingArticle={articleController.isLoading}
-                  isSavingArticle={articleController.isSaving}
-                  isReorderingDraft={articleController.isReordering}
-                  isReconcilingArticle={articleController.isReconciling}
-                  articleError={articleController.error}
-                  proposals={agentChatController.proposals}
-                  selectedProposalId={selectedProposalId}
-                  diffReviewOpen={diffReviewOpen}
-                  processingProposalId={agentChatController.processingProposalId}
-                  proposalError={agentChatController.proposalError}
-                  isAgentReady={agentChatController.agentStatus?.state === "ready"}
-                  isAgentBusy={agentChatController.isBusy || agentChatController.isSending}
-                  activeChatTarget={activeChatTarget}
                   externalJumpTarget={externalJumpTarget}
-                  onSelectTab={filePath => void handleSelectFile(filePath)}
+                  resetLayoutNonce={layoutResetNonce}
+                  onSelectTab={handleSelectWorkspaceTab}
                   onCloseTab={handleCloseTab}
                   onCloseOtherTabs={handleCloseOtherTabs}
                   onCloseAllTabs={handleCloseAllTabs}
-                  onCopyRelativePath={handleCopyRelativePath}
-                  onAttachContextPath={handleAttachContextPath}
-                  onExportMarkdown={handleExportMarkdown}
-                  onExportHtml={handleExportHtml}
-                  onDownloadMarkdown={handleDownloadMarkdown}
-                  onClearArticleError={handleClearArticleError}
-                  onUpdateBlueprint={handleUpdateBlueprint}
-                  onReorderDraft={handleReorderDraftWithFlush}
-                  onReconcileArticle={handleReconcileArticle}
-                  onAcceptDiskFile={handleAcceptDiskFile}
-                  onDiffReviewOpenChange={setDiffReviewOpen}
-                  onSelectProposal={setSelectedProposalId}
-                  onAcceptProposal={handleAcceptProposal}
-                  onRejectProposal={handleRejectProposal}
-                  onReviseProposal={handleReviseProposal}
-                  onClearProposalError={handleClearProposalError}
-                  onTargetNodeInChat={handleTargetNodeInChat}
-                  onToggleChatTargetNode={handleToggleChatTargetNode}
-                  onResetChatTarget={handleResetChatTarget}
-                  onGenerateSection={handleGenerateSection}
-                  onGenerateBranch={handleGenerateBranch}
-                  onGenerateAll={handleGenerateAll}
-                  onSmoothTransitions={handleSmoothTransitions}
-                  onReviewProposal={handleReviewProposal}
-                  onTargetSelection={handleTargetSelection}
-                  isHistoryOpen={historyOpen}
-                  autosaveEnabled={settings.editor.autosaveEnabled}
-                  autosaveDelayMs={settings.editor.autosaveDelayMs}
-                  showSourceLineNumbers={settings.editor.showSourceLineNumbers}
-                  defaultDiffLayout={settings.editor.defaultDiffLayout}
-                  resetLayoutNonce={layoutResetNonce}
-                  onToggleHistory={toggleHistory}
                 />
               </Panel>
 
@@ -1618,43 +816,9 @@ export function IdeShell() {
                   setIsChatCollapsed(size.asPercentage <= 0.1)
                 }}
               >
-                <ChatPane
-                  activeFilePath={workspaceController.activeFilePath}
-                  article={articleController.article}
-                  agentStatus={agentChatController.agentStatus}
-                  isLoadingStatus={agentChatController.isLoadingStatus}
-                  selectedModel={agentChatController.selectedModel}
-                  pinnedModels={settings.agent.pinnedModels}
-                  recentModels={settings.agent.recentModels}
-                  disabledProviders={settings.agent.disabledProviders}
-                  skills={skillsController.skills}
-                  sessionId={agentChatController.sessionId}
-                  messages={agentChatController.messages}
-                  proposals={agentChatController.proposals}
-                  isLoadingChat={agentChatController.isLoadingChat}
-                  isBusy={agentChatController.isBusy}
-                  isSending={agentChatController.isSending}
-                  isCancelling={agentChatController.isCancelling}
-                  isResetting={agentChatController.isResetting}
-                  processingProposalId={agentChatController.processingProposalId}
-                  error={agentChatController.error}
-                  target={agentChatController.target}
-                  composerFocusNonce={composerFocusNonce}
-                  composerPrefill={composerPrefill}
-                  onSelectModel={handleSelectChatModel}
-                  onTogglePinModel={handleTogglePinModel}
-                  onOpenAiSettings={() => handleOpenSettings("ai")}
-                  onResetSession={handleResetChatAndNotify}
-                  onResetTarget={handleResetChatTarget}
-                  onRefreshStatus={handleRefreshAgentStatus}
-                  onSendMessage={handleSendAgentMessage}
-                  onCancelTurn={handleCancelAgentTurn}
-                  onReviewProposal={handleReviewProposal}
-                  onAcceptProposal={handleAcceptProposal}
-                  onRejectProposal={handleRejectProposal}
-                  onClearError={handleClearAgentError}
-                  onCollapse={toggleChat}
-                />
+                <ErrorBoundary name="Article Chat" resetKey={activeFilePath}>
+                  <ChatPane onOpenAiSettings={handleOpenAiSettings} onCollapse={toggleChat} />
+                </ErrorBoundary>
               </Panel>
             </Group>
           </div>
@@ -1670,24 +834,12 @@ export function IdeShell() {
             <Minimize2 className="size-3.5 text-accent-warm" />
             <span>Exit Focus</span>
             <span className="text-border-strong">·</span>
-            <kbd className="font-mono text-[10px] text-muted-foreground">⇧⌘Z</kbd>
+            <kbd className="font-mono text-[10px] text-muted-foreground">{ZEN_MODE_SHORTCUT_LABEL}</kbd>
           </button>
         ) : null}
 
         {/* Transient Editorial Toast Notification */}
-        {toastMessage ? (
-          <div
-            role="status"
-            aria-live="polite"
-            className={cn(
-              "fixed left-1/2 z-50 flex -translate-x-1/2 items-center gap-2 rounded-full border border-border-strong bg-surface/95 px-3.5 py-1.5 text-xs font-medium text-foreground shadow-lg backdrop-blur-md",
-              isZenMode ? "bottom-5" : "bottom-9"
-            )}
-          >
-            <Check className="size-3.5 text-accent-warm" />
-            <span>{toastMessage}</span>
-          </div>
-        ) : null}
+        <StudioToastBanner isZenMode={isZenMode} />
 
         {/* Transient Backend Switch Error Notice (when switching outside Workspace Picker) */}
         {desktopBackend.switchError && !pickerOpen ? (
@@ -1713,7 +865,7 @@ export function IdeShell() {
             {/* Left Group: Connection, Host Runtime, Workspace & Git History */}
             <div className="flex min-w-0 items-center gap-2">
               <Tooltip
-                content={`Local studio · 127.0.0.1${health ? ` · v${health.version.replace(/^v/i, "")}` : ""}`}
+                content={`Local studio · 127.0.0.1${health ? ` · ${formatVersionTag(health.version)}` : ""}`}
                 side="top"
               >
                 <span className="flex shrink-0 items-center gap-1.5 px-1">
@@ -1751,64 +903,28 @@ export function IdeShell() {
                 </>
               ) : null}
 
-              {workspaceController.workspace ? (
+              {workspace ? (
                 <>
                   <span className="text-border-strong">|</span>
-                  <Tooltip content={workspaceController.workspace.path} side="top">
+                  <Tooltip content={workspace.path} side="top">
                     <button
                       type="button"
-                      onClick={() => setPickerOpen(true)}
+                      onClick={handleOpenWorkspacePicker}
                       className="flex max-w-44 items-center gap-1 rounded px-1.5 py-0.5 transition-colors hover:bg-surface-hover hover:text-foreground"
                     >
                       <FolderOpen className="size-2.5 shrink-0 text-accent-warm" />
-                      <span className="truncate">{workspaceController.workspace.name}</span>
+                      <span className="truncate">{workspace.name}</span>
                     </button>
                   </Tooltip>
                 </>
               ) : null}
 
-              {activeFile ? (
-                <>
-                  <span className="hidden text-border-strong md:inline">|</span>
-                  <Tooltip content="Article History (⌘H)" side="top">
-                    <button
-                      type="button"
-                      onClick={toggleHistory}
-                      className={cn(
-                        "hidden items-center gap-1 rounded px-1.5 py-0.5 transition-colors hover:bg-surface-hover hover:text-foreground md:inline-flex",
-                        historyOpen && "bg-surface-hover text-foreground"
-                      )}
-                    >
-                      <History className="size-2.5 text-accent-warm" />
-                      <span className="capitalize">{activeTab}</span>
-                      <span className="text-border-strong">·</span>
-                      <span>
-                        {historyController.entries.length > 0
-                          ? `${historyController.entries.length} ${historyController.entries.length === 1 ? "rev" : "revs"}`
-                          : "Git"}
-                      </span>
-                    </button>
-                  </Tooltip>
-                </>
-              ) : null}
+              {activeFile ? <StatusBarHistoryButton activeTab={activeTab} /> : null}
             </div>
 
             {/* Right Group: Document Counters, Skills, Providers, Version/Updates & About */}
             <div className="flex shrink-0 items-center gap-1.5">
-              {activeFile ? (
-                <>
-                  <Tooltip
-                    content={`${sectionCount} blueprint ${sectionCount === 1 ? "section" : "sections"} · ${headingCount} Markdown ${headingCount === 1 ? "heading" : "headings"} · ${charCount.toLocaleString()} ${charCount === 1 ? "char" : "chars"}`}
-                    side="top"
-                  >
-                    <span className="hidden px-1 text-foreground/85 sm:inline">
-                      {sectionCount} {sectionCount === 1 ? "section" : "sections"} · {wordCount}{" "}
-                      {wordCount === 1 ? "word" : "words"} · {readingMinutes} min read
-                    </span>
-                  </Tooltip>
-                  <span className="hidden text-border-strong sm:inline">|</span>
-                </>
-              ) : null}
+              {activeFile ? <StatusBarDocumentMetrics /> : null}
 
               <Tooltip content={skillCountTooltip} side="top">
                 <button
@@ -1834,7 +950,7 @@ export function IdeShell() {
               <Tooltip content={providerCountTooltip} side="top">
                 <button
                   type="button"
-                  onClick={() => handleOpenSettings("ai")}
+                  onClick={handleOpenAiSettings}
                   className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 transition-colors hover:bg-surface-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
                 >
                   <Cpu className="size-2.5 shrink-0 text-muted-foreground" />
@@ -1946,9 +1062,9 @@ export function IdeShell() {
         <WorkspacePickerModal
           open={pickerOpen}
           onOpenChange={setPickerOpen}
-          currentWorkspace={workspaceController.workspace}
-          recents={workspaceController.recents}
-          onOpenWorkspace={handleOpenWorkspace}
+          currentWorkspace={workspace}
+          recents={recents}
+          onOpenWorkspace={openWorkspace}
           desktopBackend={desktopBackend}
         />
 
@@ -1962,13 +1078,13 @@ export function IdeShell() {
           isChatCollapsed={isChatCollapsed}
           isHistoryOpen={historyOpen}
           isZenMode={isZenMode}
-          hasActiveFile={Boolean(workspaceController.activeFilePath)}
-          activeFilePath={workspaceController.activeFilePath}
-          openTabs={workspaceController.openTabs}
-          recentFilePaths={workspaceController.recentFilePaths}
+          hasActiveFile={Boolean(activeFilePath)}
+          activeFilePath={activeFilePath}
+          openTabs={openTabs}
+          recentFilePaths={recentFilePaths}
           activeTab={activeTab}
-          tree={workspaceController.tree}
-          recents={workspaceController.recents}
+          tree={tree}
+          recents={recents}
           onSelectTab={setActiveTab}
           onToggleExplorer={toggleExplorer}
           onOpenSearch={handleOpenSearch}
@@ -1976,8 +1092,8 @@ export function IdeShell() {
           onToggleHistory={toggleHistory}
           onToggleZenMode={handleToggleZenMode}
           onCloseActiveTab={() => {
-            if (workspaceController.activeFilePath) {
-              handleCloseTab(workspaceController.activeFilePath)
+            if (activeFilePath) {
+              handleCloseTab(activeFilePath)
             }
           }}
           onExportMarkdown={handleExportMarkdown}
@@ -1988,8 +1104,8 @@ export function IdeShell() {
           onResetLayout={resetLayout}
           onSelectTheme={handleSelectTheme}
           onToggleThemeMode={handleToggleThemeMode}
-          onOpenWorkspacePicker={() => setPickerOpen(true)}
-          onOpenRecentWorkspace={handleOpenWorkspace}
+          onOpenWorkspacePicker={handleOpenWorkspacePicker}
+          onOpenRecentWorkspace={openWorkspace}
           onSelectFile={handleSelectFile}
         />
 
@@ -2003,9 +1119,9 @@ export function IdeShell() {
           globalSettingsPath={settingsController.globalSettingsPath}
           workspaceSettingsPath={settingsController.workspaceSettingsPath}
           hasWorkspaceOverrides={settingsController.hasWorkspaceOverrides}
-          agentStatus={agentChatController.agentStatus}
-          isLoadingAgentStatus={agentChatController.isLoadingStatus}
-          isReconnectingAgent={agentChatController.isReconnecting}
+          agentStatus={agentStatus}
+          isLoadingAgentStatus={isLoadingStatus}
+          isReconnectingAgent={isReconnecting}
           skillsController={skillsController}
           updateController={updateController}
           appVersion={health?.version ?? null}
@@ -2013,32 +1129,11 @@ export function IdeShell() {
           runtimeHostLabel={runtimeHostLabel}
           onUpdateSettings={handleUpdateSettings}
           onResetSettings={handleResetSettings}
-          onReconnectAgent={handleReconnectAgent}
+          onReconnectAgent={reconnectAgent}
           onClearError={handleClearSettingsError}
         />
 
-        <HistoryDrawer
-          open={historyOpen}
-          onOpenChange={setHistoryOpen}
-          activeFilePath={workspaceController.activeFilePath}
-          isDraftDirty={isDraftDirty}
-          entries={historyController.entries}
-          selectedSha={historyController.selectedSha}
-          against={historyController.against}
-          diff={historyController.diff}
-          isLoadingList={historyController.isLoadingList}
-          isLoadingDiff={historyController.isLoadingDiff}
-          isCreatingCheckpoint={historyController.isCreatingCheckpoint}
-          isRestoring={historyController.isRestoring}
-          error={historyController.error}
-          statusMessage={historyController.statusMessage}
-          onSelectSha={handleSelectHistorySha}
-          onChangeAgainst={handleChangeHistoryAgainst}
-          onSaveCheckpoint={handleSaveCheckpoint}
-          onRestoreRevision={handleRestoreRevision}
-          onClearError={handleClearHistoryError}
-          onClearStatusMessage={handleClearHistoryStatusMessage}
-        />
+        <ConnectedHistoryDrawer />
       </div>
     </TooltipProvider>
   )

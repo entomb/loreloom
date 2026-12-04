@@ -1,11 +1,23 @@
+import { StudioErrorBoundary } from "@/components/error-boundary"
 import { IdeShell } from "@/components/ide-shell"
+import { ArticleSessionProvider } from "@/context/article-session-context"
+import { StudioSettingsProvider } from "@/context/studio-settings-context"
+import { WorkspaceProvider } from "@/context/workspace-context"
 import { LoreloomClientProvider } from "@/lib/api-context"
 
 /** Root Loreloom client application component. */
 export function App() {
   return (
-    <LoreloomClientProvider>
-      <IdeShell />
-    </LoreloomClientProvider>
+    <StudioErrorBoundary>
+      <LoreloomClientProvider>
+        <WorkspaceProvider>
+          <StudioSettingsProvider>
+            <ArticleSessionProvider>
+              <IdeShell />
+            </ArticleSessionProvider>
+          </StudioSettingsProvider>
+        </WorkspaceProvider>
+      </LoreloomClientProvider>
+    </StudioErrorBoundary>
   )
 }

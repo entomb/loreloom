@@ -3,6 +3,7 @@ import { Popover as BasePopover } from "@base-ui/react/popover"
 import { Command } from "cmdk"
 import { Brain, Check, ChevronDown, Clock, Loader2, Search, Settings2, Sparkles, Star, X, Zap } from "lucide-react"
 import type { AgentModelOption, AgentModelRef } from "@shared/domain-types"
+import { encodeModelKey } from "@/lib/studio-format"
 import { cn } from "@/lib/utils"
 
 export interface ModelPickerProps {
@@ -48,10 +49,6 @@ const ITEM_CLASS =
 
 const GROUP_CLASS =
   "mt-1 first:mt-0 [&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:py-1 [&_[cmdk-group-heading]]:text-[10px] [&_[cmdk-group-heading]]:font-semibold [&_[cmdk-group-heading]]:tracking-[0.06em] [&_[cmdk-group-heading]]:text-muted-foreground [&_[cmdk-group-heading]]:uppercase"
-
-function encodeModelKey(model: AgentModelRef): string {
-  return `${model.providerID}::${model.modelID}`
-}
 
 export function isFlashModel(model: Pick<AgentModelOption, "modelID" | "name">): boolean {
   const haystack = `${model.modelID} ${model.name}`.toLowerCase()

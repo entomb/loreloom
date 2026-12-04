@@ -52,6 +52,7 @@ export interface ChatComposerHandle {
 
 export interface ChatComposerProps {
   ref?: Ref<ChatComposerHandle>
+  activeFilePath?: string | null
   disabled: boolean
   isSubmitBlocked: boolean
   placeholder: string
@@ -163,6 +164,7 @@ function getSuggestionHeaderLabel(kind: SuggestionKind): string {
  */
 export function ChatComposer({
   ref,
+  activeFilePath = null,
   disabled,
   isSubmitBlocked,
   placeholder,
@@ -178,6 +180,7 @@ export function ChatComposer({
   const [selectedIndex, setSelectedIndex] = useState(0)
   const enabledSkills = useMemo(() => skills.filter(skill => skill.enabled), [skills])
 
+  const activeFilePathRef = useRef(activeFilePath)
   const targetRef = useRef(target)
   const disabledRef = useRef(disabled)
   const isSubmitBlockedRef = useRef(isSubmitBlocked)
@@ -191,12 +194,13 @@ export function ChatComposer({
   const submitCurrentEditorRef = useRef<() => Promise<void>>(async () => {})
 
   useEffect(() => {
+    activeFilePathRef.current = activeFilePath
     targetRef.current = target
     disabledRef.current = disabled
     isSubmitBlockedRef.current = isSubmitBlocked
     onCanSubmitChangeRef.current = onCanSubmitChange
     onSubmitRef.current = onSubmit
-  }, [disabled, isSubmitBlocked, onCanSubmitChange, onSubmit, target])
+  }, [activeFilePath, disabled, isSubmitBlocked, onCanSubmitChange, onSubmit, target])
 
   const updateSuggestionState = useCallback((next: ActiveSuggestionState | null): void => {
     activeSuggestionRef.current = next
@@ -489,6 +493,7 @@ export function ChatComposer({
     }
 
     const snapshotJson: JSONContent = editor.getJSON()
+    const submittedFilePath = activeFilePathRef.current
     editor.commands.clearContent(false)
     onCanSubmitChangeRef.current(false)
     updateSuggestionState(null)
@@ -496,9 +501,15 @@ export function ChatComposer({
     try {
       await onSubmitRef.current(payload)
     } catch {
-      // Restore draft and chips when send fails so nothing is lost.
-      editor.commands.setContent(snapshotJson, { emitUpdate: false })
-      onCanSubmitChangeRef.current(docHasSubmittableContent(editor.state.doc))
+      // Restore draft only if the composer is still empty and the user has not switched files.
+      if (
+        !editor.isDestroyed &&
+        activeFilePathRef.current === submittedFilePath &&
+        !docHasSubmittableContent(editor.state.doc)
+      ) {
+        editor.commands.setContent(snapshotJson, { emitUpdate: false })
+        onCanSubmitChangeRef.current(docHasSubmittableContent(editor.state.doc))
+      }
     }
   }, [editor, updateSuggestionState])
 
@@ -537,9 +548,12 @@ export function ChatComposer({
     if (!editor) {
       return
     }
+    const previousPlaceholder = COMPOSER_CONTEXT.get(editor)?.placeholder
     COMPOSER_CONTEXT.set(editor, { placeholder, skills: enabledSkills, sections })
-    // Re-evaluate Placeholder decoration when connection/file status changes the placeholder text.
-    editor.view.dispatch(editor.state.tr)
+    // Dispatch a ProseMirror refresh transaction only when the placeholder string actually changed.
+    if (previousPlaceholder !== placeholder) {
+      editor.view.dispatch(editor.state.tr)
+    }
   }, [editor, enabledSkills, placeholder, sections])
 
   useEffect(() => {

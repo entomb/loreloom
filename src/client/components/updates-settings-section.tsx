@@ -2,7 +2,9 @@ import { AlertCircle, CheckCircle2, Download, ExternalLink, RefreshCw } from "lu
 import type { StudioSettingsPatch, UpdateSettings } from "@shared/domain-types"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import { Switch } from "@/components/ui/switch"
 import type { UpdateCheckController } from "@/hooks/use-update-check"
+import { formatVersionTag } from "@/lib/studio-format"
 import { cn } from "@/lib/utils"
 
 export interface UpdatesSettingsSectionProps {
@@ -11,11 +13,6 @@ export interface UpdatesSettingsSectionProps {
   currentVersion: string | null
   isSavingSettings: boolean
   onUpdateSettings: (patch: StudioSettingsPatch) => Promise<unknown>
-}
-
-function formatVersionTag(version: string | null | undefined): string {
-  const cleaned = version?.trim().replace(/^v/i, "") ?? ""
-  return cleaned ? `v${cleaned}` : "v0.1.0"
 }
 
 function formatFileSize(sizeBytes: number): string | null {
@@ -81,27 +78,7 @@ function UpdateToggleRow({
         <div className="text-xs font-medium text-foreground">{label}</div>
         <p className="mt-0.5 text-[11px] leading-snug text-foreground-subtle/75">{description}</p>
       </div>
-      <button
-        type="button"
-        role="switch"
-        aria-checked={checked}
-        aria-label={label}
-        disabled={disabled}
-        onClick={() => onCheckedChange(!checked)}
-        className={cn(
-          "relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
-          checked ? "border-accent-warm bg-accent-warm" : "border-border-strong bg-muted",
-          disabled && "pointer-events-none opacity-45"
-        )}
-      >
-        <span
-          aria-hidden="true"
-          className={cn(
-            "inline-block size-3.5 rounded-full bg-white shadow-xs transition-transform",
-            checked ? "translate-x-4" : "translate-x-0.5"
-          )}
-        />
-      </button>
+      <Switch checked={checked} onCheckedChange={onCheckedChange} ariaLabel={label} disabled={disabled} />
     </div>
   )
 }

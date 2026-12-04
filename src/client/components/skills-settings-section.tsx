@@ -15,6 +15,7 @@ import {
 } from "lucide-react"
 import type { DiscoveredSkill, RemoteSkillResult } from "@shared/domain-types"
 import { Button } from "@/components/ui/button"
+import { Switch } from "@/components/ui/switch"
 import type { SkillsController } from "@/hooks/use-skills"
 import { cn } from "@/lib/utils"
 
@@ -52,42 +53,6 @@ function getSourceTagLabel(skill: DiscoveredSkill): string {
       return "Local"
     }
   }
-}
-
-function SkillSwitch({
-  checked,
-  onCheckedChange,
-  ariaLabel,
-  disabled = false,
-}: {
-  checked: boolean
-  onCheckedChange: (next: boolean) => void
-  ariaLabel: string
-  disabled?: boolean
-}) {
-  return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={checked}
-      aria-label={ariaLabel}
-      disabled={disabled}
-      onClick={() => onCheckedChange(!checked)}
-      className={cn(
-        "relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
-        checked ? "border-accent-warm bg-accent-warm" : "border-border-strong bg-muted",
-        disabled && "pointer-events-none opacity-45"
-      )}
-    >
-      <span
-        aria-hidden="true"
-        className={cn(
-          "inline-block size-3.5 rounded-full bg-white shadow-xs transition-transform",
-          checked ? "translate-x-4" : "translate-x-0.5"
-        )}
-      />
-    </button>
-  )
 }
 
 interface SkillPreviewState {
@@ -177,7 +142,7 @@ function SkillRow({
             </button>
           ) : null}
 
-          <SkillSwitch
+          <Switch
             checked={skill.enabled}
             onCheckedChange={onToggleEnabled}
             ariaLabel={`Enable skill ${skill.name}`}

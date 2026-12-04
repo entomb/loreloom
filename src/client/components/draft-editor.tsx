@@ -619,6 +619,28 @@ export function DraftEditor({
 
   const lastHandledJumpNonceRef = useRef<number>(0)
 
+  // Memoize source line count and gutter text so typing on the same line never reallocates the gutter.
+  const sourceLineCount = useMemo(() => {
+    if (mode !== "source" || !showSourceLineNumbers) {
+      return 1
+    }
+    let count = 1
+    for (let idx = 0; idx < draftContent.length; idx += 1) {
+      if (draftContent.charCodeAt(idx) === 10) {
+        count += 1
+      }
+    }
+    return count
+  }, [draftContent, mode, showSourceLineNumbers])
+
+  const sourceLineNumbersText = useMemo(() => {
+    const lines: string[] = []
+    for (let line = 1; line <= sourceLineCount; line += 1) {
+      lines.push(String(line))
+    }
+    return lines.join("\n")
+  }, [sourceLineCount])
+
   useEffect(() => {
     if (!jumpTarget) {
       return
@@ -1204,11 +1226,9 @@ export function DraftEditor({
                   <div
                     ref={sourceLineNumbersRef}
                     aria-hidden="true"
-                    className="w-11 shrink-0 select-none overflow-hidden border-r border-border/70 bg-panel/60 py-4 pr-2.5 text-right font-mono text-[13px] leading-relaxed text-muted-foreground/70"
+                    className="w-11 shrink-0 select-none overflow-hidden whitespace-pre border-r border-border/70 bg-panel/60 py-4 pr-2.5 text-right font-mono text-[13px] leading-relaxed text-muted-foreground/70"
                   >
-                    {Array.from({ length: Math.max(1, draftContent.split("\n").length) }, (_, idx) => (
-                      <div key={idx + 1}>{idx + 1}</div>
-                    ))}
+                    {sourceLineNumbersText}
                   </div>
                 ) : null}
                 <textarea
@@ -1223,12 +1243,16 @@ export function DraftEditor({
                   onSelect={syncSourceSelection}
                   onMouseUp={syncSourceSelection}
                   onKeyUp={syncSourceSelection}
+                  wrap={showSourceLineNumbers ? "off" : "soft"}
                   spellCheck={false}
                   autoCapitalize="off"
                   autoCorrect="off"
                   aria-label={`Markdown source for ${filePath}`}
                   placeholder="Start writing..."
-                  className="min-h-[60vh] w-full flex-1 resize-none bg-transparent p-4 font-mono text-[13px] leading-relaxed text-foreground placeholder:text-foreground-subtle/50 outline-none"
+                  className={cn(
+                    "min-h-[60vh] w-full flex-1 resize-none bg-transparent p-4 font-mono text-[13px] leading-relaxed text-foreground placeholder:text-foreground-subtle/50 outline-none",
+                    showSourceLineNumbers && "whitespace-pre overflow-x-auto"
+                  )}
                 />
               </div>
             </div>

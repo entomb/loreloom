@@ -10,64 +10,46 @@ import {
   PanelLeftClose,
   X,
 } from "lucide-react"
-import type { ArticleSidecarResponse } from "@shared/api-contracts"
-import type { RecentWorkspace, WorkspaceInfo, WorkspaceTreeNode } from "@shared/domain-types"
 import { ContextPanel } from "@/components/context-panel"
 import { Button } from "@/components/ui/button"
 import { Tooltip } from "@/components/ui/tooltip"
 import { WorkspaceTree } from "@/components/workspace-tree"
 import type { PendingCreateRequest } from "@/components/workspace-tree"
+import { useArticleBlueprint } from "@/context/article-session-context"
+import { useWorkspaceContext } from "@/context/workspace-context"
 
 export interface ExplorerPaneProps {
-  workspace: WorkspaceInfo | null
-  tree: WorkspaceTreeNode[]
-  recents: RecentWorkspace[]
-  activeFilePath: string | null
-  isLoadingWorkspace: boolean
-  error: string | null
-  article: ArticleSidecarResponse | null
-  isLoadingArticle: boolean
-  isSavingArticle: boolean
-  articleError: string | null
-  onClearError: () => void
-  onClearArticleError: () => void
-  onUpdateContextPaths: (contextPaths: string[]) => Promise<void>
   onCollapse: () => void
   onOpenWorkspacePicker: () => void
-  onOpenRecentWorkspace: (dirPath: string) => Promise<void>
   onSelectFile: (filePath: string) => Promise<void>
   onCreateFile: (filePath: string) => Promise<void>
-  onCreateFolder: (folderPath: string) => Promise<void>
-  onRenameEntry: (oldPath: string, newName: string) => Promise<void>
-  onMoveEntry: (fromPath: string, targetFolderPath: string | null) => Promise<void>
-  onDeleteEntry: (entryPath: string) => Promise<void>
 }
 
 /** Left IDE sidebar housing the local folder explorer and per-article attached context. */
-export function ExplorerPane({
-  workspace,
-  tree,
-  recents,
-  activeFilePath,
-  isLoadingWorkspace,
-  error,
-  article,
-  isLoadingArticle,
-  isSavingArticle,
-  articleError,
-  onClearError,
-  onClearArticleError,
-  onUpdateContextPaths,
-  onCollapse,
-  onOpenWorkspacePicker,
-  onOpenRecentWorkspace,
-  onSelectFile,
-  onCreateFile,
-  onCreateFolder,
-  onRenameEntry,
-  onMoveEntry,
-  onDeleteEntry,
-}: ExplorerPaneProps) {
+export function ExplorerPane({ onCollapse, onOpenWorkspacePicker, onSelectFile, onCreateFile }: ExplorerPaneProps) {
+  const {
+    workspace,
+    tree,
+    recents,
+    activeFilePath,
+    isLoadingWorkspace,
+    error,
+    clearError,
+    openWorkspace,
+    createFolder,
+    renameEntry,
+    moveEntry,
+    deleteEntry,
+  } = useWorkspaceContext()
+  const {
+    article,
+    isLoading: isLoadingArticle,
+    isSaving: isSavingArticle,
+    error: articleError,
+    clearError: clearArticleError,
+    updateContextPaths,
+  } = useArticleBlueprint()
+
   const [selectedFolder, setSelectedFolder] = useState<string | null>(null)
   const [pendingCreate, setPendingCreate] = useState<PendingCreateRequest | null>(null)
   const [collapseTrigger, setCollapseTrigger] = useState(0)
@@ -155,7 +137,7 @@ export function ExplorerPane({
           <button
             type="button"
             aria-label="Dismiss error"
-            onClick={onClearError}
+            onClick={clearError}
             className="shrink-0 rounded p-0.5 hover:bg-destructive/15"
           >
             <X className="size-3" />
@@ -180,10 +162,10 @@ export function ExplorerPane({
             onRequestCreateInFolder={(kind, folderPath) => handleRequestCreate(kind, folderPath)}
             onSelectFile={onSelectFile}
             onCreateFile={onCreateFile}
-            onCreateFolder={onCreateFolder}
-            onRenameEntry={onRenameEntry}
-            onMoveEntry={onMoveEntry}
-            onDeleteEntry={onDeleteEntry}
+            onCreateFolder={createFolder}
+            onRenameEntry={renameEntry}
+            onMoveEntry={moveEntry}
+            onDeleteEntry={deleteEntry}
             onSelectedFolderChange={setSelectedFolder}
           />
         ) : (
@@ -215,7 +197,7 @@ export function ExplorerPane({
                     <button
                       key={recent.path}
                       type="button"
-                      onClick={() => void onOpenRecentWorkspace(recent.path).catch(() => {})}
+                      onClick={() => void openWorkspace(recent.path).catch(() => {})}
                       className="flex w-full flex-col rounded-md border border-transparent px-2 py-1.5 text-left transition-colors hover:border-border hover:bg-surface-hover"
                     >
                       <span className="truncate text-xs font-medium text-foreground">{recent.name}</span>
@@ -236,8 +218,8 @@ export function ExplorerPane({
           isLoading={isLoadingArticle}
           isSaving={isSavingArticle}
           error={articleError}
-          onClearError={onClearArticleError}
-          onUpdateContextPaths={onUpdateContextPaths}
+          onClearError={clearArticleError}
+          onUpdateContextPaths={updateContextPaths}
         />
       </div>
     </aside>

@@ -26,6 +26,8 @@ import { useLoreloomApi, useSseReconnect } from "@/lib/api-context"
 const SELECTED_MODEL_STORAGE_KEY = "loreloom:selected-agent-model"
 const DEFAULT_TARGET: ChatTarget = { kind: "article" }
 const LORELOOM_MCP_TOOL_COUNT = 6
+const EMPTY_MESSAGES: ChatMessage[] = []
+const EMPTY_PROPOSALS: EditProposal[] = []
 
 function buildChatKey(workspacePath: string | null, filePath: string | null): string | null {
   if (!filePath) {
@@ -1055,8 +1057,8 @@ export function useAgentChat(activeFilePath: string | null, options: UseAgentCha
     isReconnecting,
     selectedModel,
     setSelectedModel,
-    messages: activeChat?.messages ?? [],
-    proposals: activeChat?.proposals ?? [],
+    messages: activeChat?.messages ?? EMPTY_MESSAGES,
+    proposals: activeChat?.proposals ?? EMPTY_PROPOSALS,
     sessionId: activeChat?.sessionId ?? null,
     isLoadingChat,
     isBusy: activeChat?.isBusy ?? false,

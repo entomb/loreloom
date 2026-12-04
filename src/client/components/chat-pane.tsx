@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from "react"
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   AlertCircle,
+  ArrowDown,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -49,11 +50,20 @@ import { SafeMarkdown } from "@/components/safe-markdown"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Tooltip } from "@/components/ui/tooltip"
+import {
+  useAgentRuntime,
+  useArticleBlueprint,
+  useArticleProposals,
+  useStreamingChat,
+} from "@/context/article-session-context"
+import { useStudioSettings } from "@/context/studio-settings-context"
+import { useWorkspaceContext } from "@/context/workspace-context"
 import type { SendChatMessageOptions } from "@/hooks/use-agent-chat"
 import { copyTextToClipboard } from "@/lib/export-article"
+import { encodeModelKey, getBasename } from "@/lib/studio-format"
 import { cn } from "@/lib/utils"
 
-export interface ChatPaneProps {
+export interface ChatPaneViewProps {
   activeFilePath: string | null
   article: ArticleSidecarResponse | null
   agentStatus: AgentStatusResponse | null
@@ -91,6 +101,11 @@ export interface ChatPaneProps {
   onCollapse: () => void
 }
 
+export interface ChatPaneProps {
+  onOpenAiSettings: () => void
+  onCollapse: () => void
+}
+
 const QUICK_PROMPTS = [
   {
     label: "Outline from context",
@@ -107,10 +122,7 @@ const QUICK_PROMPTS = [
 ]
 
 const COPY_FEEDBACK_MS = 1800
-
-function encodeModelKey(model: AgentModelRef): string {
-  return `${model.providerID}::${model.modelID}`
-}
+const STICKY_SCROLL_THRESHOLD_PX = 48
 
 function formatTargetChipLabel(target: ChatTarget): string {
   switch (target.kind) {
@@ -145,7 +157,6 @@ function extractInputField(inputSummary: string | undefined, keys: readonly stri
       }
     }
   } catch {
-    // Input summaries truncated at 240 chars are not valid JSON; extract string values with a targeted pattern.
     for (const key of keys) {
       const escapedKey = key.replace(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`)
       const match = new RegExp(`"${escapedKey}"\\s*:\\s*"([^"\\\\]*(?:\\\\.[^"\\\\]*)*)"`).exec(inputSummary)
@@ -276,7 +287,13 @@ function ToolKindIcon({ toolName }: { toolName: string }) {
   return <Wrench className="size-3 shrink-0 text-muted-foreground" />
 }
 
-function ChatToolPill({ tool, nodeTitleById }: { tool: ChatToolActivity; nodeTitleById: ReadonlyMap<string, string> }) {
+function ChatToolPillInner({
+  tool,
+  nodeTitleById,
+}: {
+  tool: ChatToolActivity
+  nodeTitleById: ReadonlyMap<string, string>
+}) {
   const [expanded, setExpanded] = useState(false)
   const hasDetails = Boolean(tool.inputSummary || tool.outputSummary || tool.error)
   const label = formatHumanToolLabel(tool, nodeTitleById)
@@ -349,6 +366,8 @@ function ChatToolPill({ tool, nodeTitleById }: { tool: ChatToolActivity; nodeTit
   )
 }
 
+const ChatToolPill = memo(ChatToolPillInner)
+
 function UserActionKindIcon({ kind }: { kind: ChatUserAction["kind"] }) {
   switch (kind) {
     case "generate-branch": {
@@ -378,7 +397,7 @@ function UserActionKindIcon({ kind }: { kind: ChatUserAction["kind"] }) {
   }
 }
 
-function ChatUserActionPill({ action, promptText }: { action: ChatUserAction; promptText: string }) {
+function ChatUserActionPillInner({ action, promptText }: { action: ChatUserAction; promptText: string }) {
   const [expanded, setExpanded] = useState(false)
   const hasPrompt = promptText.trim().length > 0
 
@@ -425,15 +444,18 @@ function ChatUserActionPill({ action, promptText }: { action: ChatUserAction; pr
   )
 }
 
-function ChatMessageRow({
-  message,
-  nodeTitleById,
-  modelLabelByKey,
-}: {
+const ChatUserActionPill = memo(ChatUserActionPillInner)
+
+export interface ChatMessageRowProps {
   message: ChatMessage
   nodeTitleById: ReadonlyMap<string, string>
   modelLabelByKey: ReadonlyMap<string, string>
-}) {
+  /** Optional render observer used in tests to verify historical rows skip re-renders during streaming. */
+  onRender?: (messageId: string) => void
+}
+
+function ChatMessageRowInner({ message, nodeTitleById, modelLabelByKey, onRender }: ChatMessageRowProps) {
+  onRender?.(message.id)
   const [copied, setCopied] = useState(false)
   const copyTimerRef = useRef<number | null>(null)
 
@@ -557,6 +579,9 @@ function ChatMessageRow({
   )
 }
 
+/** Memoized chat message row so streaming tokens re-render and re-parse Markdown only for the active trailing message. */
+export const ChatMessageRow = memo(ChatMessageRowInner)
+
 function AgentSetupCard({
   status,
   isLoading,
@@ -590,8 +615,8 @@ function AgentSetupCard({
   )
 }
 
-/** Right IDE sidebar hosting the per-article OpenCode streaming chat, human action pills, tool cards, proposal chips, and unified composer with model picker. */
-export function ChatPane({
+/** Presentational chat pane view with sticky-scroll tracking, memoized message rows, proposal chips, and TipTap composer. */
+export function ChatPaneView({
   activeFilePath,
   article,
   agentStatus,
@@ -627,11 +652,15 @@ export function ChatPane({
   onRejectProposal,
   onClearError,
   onCollapse,
-}: ChatPaneProps) {
+}: ChatPaneViewProps) {
   const [hasComposerContent, setHasComposerContent] = useState(false)
   const [confirmResetForPath, setConfirmResetForPath] = useState<string | null>(null)
+  const [scrolledUpFilePath, setScrolledUpFilePath] = useState<string | null>(null)
   const scrollContainerRef = useRef<HTMLDivElement | null>(null)
+  const isNearBottomRef = useRef(true)
+  const lastAutoScrollFileRef = useRef<string | null>(activeFilePath)
   const composerRef = useRef<ChatComposerHandle | null>(null)
+  const showJumpToBottom = Boolean(activeFilePath && scrolledUpFilePath === activeFilePath)
 
   const pendingProposals = useMemo(() => proposals.filter(item => item.status === "pending"), [proposals])
 
@@ -673,18 +702,41 @@ export function ChatPane({
     return map
   }, [agentStatus?.models])
 
+  const handleThreadScroll = useCallback((): void => {
+    const container = scrollContainerRef.current
+    if (!container) {
+      return
+    }
+    const distanceFromBottom = container.scrollHeight - container.scrollTop - container.clientHeight
+    const nearBottom = distanceFromBottom <= STICKY_SCROLL_THRESHOLD_PX
+    isNearBottomRef.current = nearBottom
+    setScrolledUpFilePath(nearBottom ? null : activeFilePath)
+  }, [activeFilePath])
+
+  const handleJumpToBottom = useCallback((): void => {
+    const container = scrollContainerRef.current
+    isNearBottomRef.current = true
+    setScrolledUpFilePath(null)
+    if (container) {
+      container.scrollTop = container.scrollHeight
+    }
+  }, [])
+
   const lastMessageText = messages[messages.length - 1]?.text ?? ""
   const lastToolCount = messages[messages.length - 1]?.tools.length ?? 0
-
-  const scrollSignature = `${messages.length}:${lastMessageText.length}:${lastToolCount}:${pendingProposals.length}`
+  const scrollSignature = `${activeFilePath ?? ""}:${messages.length}:${lastMessageText.length}:${lastToolCount}:${pendingProposals.length}`
 
   useEffect(() => {
+    if (lastAutoScrollFileRef.current !== activeFilePath) {
+      lastAutoScrollFileRef.current = activeFilePath
+      isNearBottomRef.current = true
+    }
     const container = scrollContainerRef.current
-    if (!container || !scrollSignature) {
+    if (!container || !scrollSignature || !isNearBottomRef.current) {
       return
     }
     container.scrollTop = container.scrollHeight
-  }, [scrollSignature])
+  }, [activeFilePath, scrollSignature])
 
   const disabledProviderSet = useMemo(
     () => new Set(disabledProviders.map(id => id.trim().toLowerCase()).filter(Boolean)),
@@ -749,6 +801,8 @@ export function ChatPane({
       return
     }
     setConfirmResetForPath(null)
+    isNearBottomRef.current = true
+    setScrolledUpFilePath(null)
     await onSendMessage(submission.message, {
       target: submission.targetOverride,
       action: submission.action,
@@ -762,6 +816,8 @@ export function ChatPane({
       return
     }
     setConfirmResetForPath(null)
+    isNearBottomRef.current = true
+    setScrolledUpFilePath(null)
     try {
       await onSendMessage(trimmed)
     } catch {
@@ -785,7 +841,7 @@ export function ChatPane({
         ? "Connecting to OpenCode..."
         : (agentStatus?.reason ?? "OpenCode unavailable")
 
-  const fileName = activeFilePath ? (activeFilePath.split("/").pop() ?? activeFilePath) : null
+  const fileName = activeFilePath ? getBasename(activeFilePath) : null
 
   return (
     <aside className="@container flex h-full flex-col bg-panel text-foreground">
@@ -838,7 +894,6 @@ export function ChatPane({
         </div>
       </div>
 
-      {/* Lightweight Inline New Chat Confirmation Bar */}
       {isConfirmingReset ? (
         <div className="flex shrink-0 items-center justify-between gap-2 border-b border-accent-warm/30 bg-accent-warm-soft/75 px-3 py-1.5 text-[11px]">
           <span className="min-w-0 truncate text-foreground">Start a fresh session?</span>
@@ -866,56 +921,76 @@ export function ChatPane({
         </div>
       ) : null}
 
-      {/* Scrollable Thread / Empty / Setup Area */}
-      <div ref={scrollContainerRef} className="min-h-0 flex-1 overflow-y-auto">
-        {agentStatus && (agentStatus.state === "unavailable" || agentStatus.state === "error") ? (
-          <AgentSetupCard status={agentStatus} isLoading={isLoadingStatus} onRetry={() => void onRefreshStatus()} />
-        ) : !activeFilePath ? (
-          <div className="flex h-full flex-col items-center justify-center px-5 py-8 text-center">
-            <MessageSquare className="mb-2.5 size-5 text-foreground-subtle/45" />
-            <p className="text-xs text-foreground-subtle/65">Open a file to chat.</p>
-          </div>
-        ) : isLoadingChat ? (
-          <div className="flex h-full items-center justify-center gap-2 text-xs text-foreground-subtle/70">
-            <Loader2 className="size-3.5 animate-spin text-accent-warm" />
-            <span>Loading chat...</span>
-          </div>
-        ) : messages.length === 0 ? (
-          <div className="flex flex-col gap-4 px-4 py-6">
-            <div className="flex flex-col items-center text-center">
-              <Sparkles className="mb-2 size-4 text-accent-warm/70" />
-              <h2 className="text-xs font-medium text-foreground-muted">{fileName}</h2>
-              <p className="mt-1 max-w-[26ch] text-xs leading-relaxed text-foreground-subtle/65">
-                Ask to outline, draft, or edit this file.
-              </p>
+      {/* Scrollable Thread Area with Sticky-Scroll Tracking */}
+      <div className="relative flex min-h-0 flex-1 flex-col">
+        <div
+          ref={scrollContainerRef}
+          onScroll={handleThreadScroll}
+          aria-label="Chat messages"
+          className="min-h-0 flex-1 overflow-y-auto"
+        >
+          {agentStatus && (agentStatus.state === "unavailable" || agentStatus.state === "error") ? (
+            <AgentSetupCard status={agentStatus} isLoading={isLoadingStatus} onRetry={() => void onRefreshStatus()} />
+          ) : !activeFilePath ? (
+            <div className="flex h-full flex-col items-center justify-center px-5 py-8 text-center">
+              <MessageSquare className="mb-2.5 size-5 text-foreground-subtle/45" />
+              <p className="text-xs text-foreground-subtle/65">Open a file to chat.</p>
             </div>
+          ) : isLoadingChat ? (
+            <div className="flex h-full items-center justify-center gap-2 text-xs text-foreground-subtle/70">
+              <Loader2 className="size-3.5 animate-spin text-accent-warm" />
+              <span>Loading chat...</span>
+            </div>
+          ) : messages.length === 0 ? (
+            <div className="flex flex-col gap-4 px-4 py-6">
+              <div className="flex flex-col items-center text-center">
+                <Sparkles className="mb-2 size-4 text-accent-warm/70" />
+                <h2 className="text-xs font-medium text-foreground-muted">{fileName}</h2>
+                <p className="mt-1 max-w-[26ch] text-xs leading-relaxed text-foreground-subtle/65">
+                  Ask to outline, draft, or edit this file.
+                </p>
+              </div>
 
-            <div className="flex flex-col gap-1.5">
-              {QUICK_PROMPTS.map(item => (
-                <button
-                  key={item.label}
-                  type="button"
-                  disabled={!canCompose || isBusy}
-                  onClick={() => void handleQuickPromptSubmit(item.prompt)}
-                  className="rounded-md border border-border/70 bg-surface/75 px-2.5 py-2 text-left text-xs text-foreground-muted transition-colors hover:border-border-strong hover:bg-surface-hover hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
-                >
-                  {item.label}
-                </button>
+              <div className="flex flex-col gap-1.5">
+                {QUICK_PROMPTS.map(item => (
+                  <button
+                    key={item.label}
+                    type="button"
+                    disabled={!canCompose || isBusy}
+                    onClick={() => void handleQuickPromptSubmit(item.prompt)}
+                    className="rounded-md border border-border/70 bg-surface/75 px-2.5 py-2 text-left text-xs text-foreground-muted transition-colors hover:border-border-strong hover:bg-surface-hover hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : (
+            <div className="flex flex-col gap-4 px-3 py-3.5">
+              {messages.map(message => (
+                <ChatMessageRow
+                  key={message.id}
+                  message={message}
+                  nodeTitleById={nodeTitleById}
+                  modelLabelByKey={modelLabelByKey}
+                />
               ))}
             </div>
+          )}
+        </div>
+
+        {showJumpToBottom && messages.length > 0 ? (
+          <div className="pointer-events-none absolute right-0 bottom-2 left-0 flex justify-center">
+            <button
+              type="button"
+              onClick={handleJumpToBottom}
+              className="pointer-events-auto inline-flex items-center gap-1 rounded-full border border-border-strong bg-surface/95 px-2.5 py-1 text-[11px] font-medium text-foreground shadow-md backdrop-blur-xs transition-colors hover:border-accent-warm/50 hover:text-accent-warm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+            >
+              <ArrowDown className="size-3" />
+              <span>Jump to bottom</span>
+            </button>
           </div>
-        ) : (
-          <div className="flex flex-col gap-4 px-3 py-3.5">
-            {messages.map(message => (
-              <ChatMessageRow
-                key={message.id}
-                message={message}
-                nodeTitleById={nodeTitleById}
-                modelLabelByKey={modelLabelByKey}
-              />
-            ))}
-          </div>
-        )}
+        ) : null}
       </div>
 
       {/* Pending Proposals Interactive Review Strip */}
@@ -1049,6 +1124,7 @@ export function ChatPane({
 
           <ChatComposer
             ref={composerRef}
+            activeFilePath={activeFilePath}
             disabled={!canCompose}
             isSubmitBlocked={isBusy || isSending}
             placeholder={
@@ -1127,5 +1203,75 @@ export function ChatPane({
         </div>
       </div>
     </aside>
+  )
+}
+
+/** Context-connected ChatPane isolating high-frequency `useStreamingChat()` updates from the surrounding IDE shell. */
+export function ChatPane({ onOpenAiSettings, onCollapse }: ChatPaneProps) {
+  const { activeFilePath } = useWorkspaceContext()
+  const { settingsController, skillsController } = useStudioSettings()
+  const { article } = useArticleBlueprint()
+  const { proposals, processingProposalId, reviewProposal, acceptProposal, rejectProposal } = useArticleProposals()
+  const { agentStatus, isLoadingStatus, refreshStatus } = useAgentRuntime()
+  const {
+    selectedModel,
+    sessionId,
+    messages,
+    isLoadingChat,
+    isBusy,
+    isSending,
+    isCancelling,
+    isResetting,
+    error,
+    target,
+    composerFocusNonce,
+    composerPrefill,
+    selectChatModel,
+    togglePinModel,
+    resetSession,
+    resetTarget,
+    sendMessage,
+    cancelTurn,
+    clearError,
+  } = useStreamingChat()
+
+  return (
+    <ChatPaneView
+      activeFilePath={activeFilePath}
+      article={article}
+      agentStatus={agentStatus}
+      isLoadingStatus={isLoadingStatus}
+      selectedModel={selectedModel}
+      pinnedModels={settingsController.settings.agent.pinnedModels}
+      recentModels={settingsController.settings.agent.recentModels}
+      disabledProviders={settingsController.settings.agent.disabledProviders}
+      skills={skillsController.skills}
+      sessionId={sessionId}
+      messages={messages}
+      proposals={proposals}
+      isLoadingChat={isLoadingChat}
+      isBusy={isBusy}
+      isSending={isSending}
+      isCancelling={isCancelling}
+      isResetting={isResetting}
+      processingProposalId={processingProposalId}
+      error={error}
+      target={target}
+      composerFocusNonce={composerFocusNonce}
+      composerPrefill={composerPrefill}
+      onSelectModel={selectChatModel}
+      onTogglePinModel={togglePinModel}
+      onOpenAiSettings={onOpenAiSettings}
+      onResetSession={resetSession}
+      onResetTarget={resetTarget}
+      onRefreshStatus={refreshStatus}
+      onSendMessage={sendMessage}
+      onCancelTurn={cancelTurn}
+      onReviewProposal={reviewProposal}
+      onAcceptProposal={acceptProposal}
+      onRejectProposal={rejectProposal}
+      onClearError={clearError}
+      onCollapse={onCollapse}
+    />
   )
 }

@@ -15,28 +15,21 @@ import {
 } from "lucide-react"
 import { Group, Panel, Separator, useGroupRef } from "react-resizable-panels"
 import type { Layout, LayoutChangedMeta } from "react-resizable-panels"
-import type { ArticleSidecarResponse, ReorderDraftResponse, WorkspaceFileResponse } from "@shared/api-contracts"
-import type {
-  AutosaveDelayMs,
-  BlueprintNode,
-  ChatTarget,
-  DefaultDiffLayout,
-  EditProposal,
-  SectionGutterItem,
-} from "@shared/domain-types"
+import type { SectionGutterItem } from "@shared/domain-types"
 import { BlueprintTree } from "@/components/blueprint-tree"
-import type { BlueprintGenerationNode } from "@/components/blueprint-tree"
 import { DraftEditor } from "@/components/draft-editor"
 import type { DraftJumpTarget } from "@/components/draft-editor"
 import { EditorTabs } from "@/components/editor-tabs"
+import { ErrorBoundary } from "@/components/error-boundary"
 import { ProposalDiffReview } from "@/components/proposal-diff-review"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from "@/components/ui/menu"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Tooltip } from "@/components/ui/tooltip"
-import type { ReconcileArticleClientOptions, UpdateBlueprintOptions } from "@/hooks/use-article"
-import type { ArticleDocumentSession } from "@/lib/article-document-session"
+import { useArticleBlueprint, useArticleHistory, useArticleProposals } from "@/context/article-session-context"
+import { useStudioSettings } from "@/context/studio-settings-context"
+import { useDirtyFilePath, useWorkspaceContext } from "@/context/workspace-context"
 import {
   CENTER_DIFF_REVIEW_PANEL_ID,
   CENTER_EDITOR_PANEL_ID,
@@ -49,143 +42,144 @@ import {
   saveDiffReviewSplitLayout,
 } from "@/lib/diff-review-layout"
 import type { DiffReviewSplitLayout } from "@/lib/diff-review-layout"
+import { copyArticleHtml, copyCleanMarkdown, copyTextToClipboard, downloadMarkdownFile } from "@/lib/export-article"
+import { getBasename } from "@/lib/studio-format"
 import { cn } from "@/lib/utils"
 
 export type WorkspaceTab = "blueprint" | "draft" | "split"
 
 export interface WorkspacePaneProps {
-  workspacePath?: string | null
   activeTab: WorkspaceTab
   onTabChange: (tab: WorkspaceTab) => void
-  openTabs: string[]
-  dirtyFilePath: string | null
-  pendingProposalsByPath: Record<string, number>
-  wordCount: number
-  activeFile: WorkspaceFileResponse | null
-  documentSession: ArticleDocumentSession
-  isLoadingFile: boolean
-  lastSyncedAt: string | null
-  article: ArticleSidecarResponse | null
-  isLoadingArticle: boolean
-  isSavingArticle: boolean
-  isReorderingDraft: boolean
-  isReconcilingArticle: boolean
-  articleError: string | null
-  proposals: EditProposal[]
-  selectedProposalId: string | null
-  diffReviewOpen: boolean
-  processingProposalId: string | null
-  proposalError: string | null
-  isAgentReady: boolean
-  isAgentBusy: boolean
-  activeChatTarget: ChatTarget
   externalJumpTarget?: DraftJumpTarget | null
+  resetLayoutNonce?: number
+  onSelectTab: (filePath: string) => void
+  onCloseTab: (filePath: string) => void
+  onCloseOtherTabs: (keepPath: string) => void
+  onCloseAllTabs: () => void
+}
+
+interface WorkspaceEditorTabsProps {
+  openTabs: string[]
+  activeFilePath: string | null
+  pendingProposalsByPath: Record<string, number>
+  attachedContextPaths: string[]
   onSelectTab: (filePath: string) => void
   onCloseTab: (filePath: string) => void
   onCloseOtherTabs: (keepPath: string) => void
   onCloseAllTabs: () => void
   onCopyRelativePath: (filePath: string) => void
-  onAttachContextPath?: (filePath: string) => void
-  onExportMarkdown: () => void
-  onExportHtml: () => void
-  onDownloadMarkdown: () => void
-  onClearArticleError: () => void
-  onUpdateBlueprint: (
-    nodes: BlueprintNode[],
-    thesis?: string,
-    options?: UpdateBlueprintOptions
-  ) => Promise<ArticleSidecarResponse | null>
-  onReorderDraft: (expectedHash?: string) => Promise<ReorderDraftResponse | null>
-  onReconcileArticle: (options?: ReconcileArticleClientOptions) => Promise<ArticleSidecarResponse | null>
-  onAcceptDiskFile?: (file: WorkspaceFileResponse) => void
-  onDiffReviewOpenChange: (open: boolean) => void
-  onSelectProposal: (proposalId: string) => void
-  onAcceptProposal: (proposalId: string) => Promise<void>
-  onRejectProposal: (proposalId: string) => Promise<void>
-  onReviseProposal: (proposal: EditProposal, targetLabel: string) => void
-  onClearProposalError: () => void
-  onTargetNodeInChat: (node: BlueprintNode) => void
-  onToggleChatTargetNode?: (node: BlueprintNode) => void
-  onResetChatTarget?: () => void
-  onGenerateSection: (node: BlueprintNode, headingLevel: number) => Promise<void>
-  onGenerateBranch: (rootNode: BlueprintNode, branchNodes: BlueprintGenerationNode[]) => Promise<void>
-  onGenerateAll: (targetNodes: BlueprintGenerationNode[]) => Promise<void>
-  onSmoothTransitions: (orderedNodes: BlueprintGenerationNode[]) => Promise<void>
-  onReviewProposal: (proposalId: string) => void
-  onTargetSelection: (selectionText: string) => void
-  isHistoryOpen: boolean
-  autosaveEnabled?: boolean
-  autosaveDelayMs?: AutosaveDelayMs
-  showSourceLineNumbers?: boolean
-  defaultDiffLayout?: DefaultDiffLayout
-  resetLayoutNonce?: number
-  onToggleHistory: () => void
+  onAttachAsContext: (filePath: string) => void
 }
 
-/** Center IDE pane housing multi-file tabs, Blueprint/Split/Draft switcher, Export menu, and diff review. */
-export function WorkspacePane({
-  workspacePath = null,
-  activeTab,
-  onTabChange,
+/** Isolates dirty-path subscription to the tab strip so typing clean/dirty flips do not re-render `WorkspacePane`. */
+function WorkspaceEditorTabs({
   openTabs,
-  dirtyFilePath,
+  activeFilePath,
   pendingProposalsByPath,
-  activeFile,
-  documentSession,
-  isLoadingFile,
-  lastSyncedAt,
-  article,
-  isLoadingArticle,
-  isSavingArticle,
-  isReorderingDraft,
-  isReconcilingArticle,
-  articleError,
-  proposals,
-  selectedProposalId,
-  diffReviewOpen,
-  processingProposalId,
-  proposalError,
-  isAgentReady,
-  isAgentBusy,
-  activeChatTarget,
-  externalJumpTarget = null,
+  attachedContextPaths,
   onSelectTab,
   onCloseTab,
   onCloseOtherTabs,
   onCloseAllTabs,
   onCopyRelativePath,
-  onAttachContextPath,
-  onExportMarkdown,
-  onExportHtml,
-  onDownloadMarkdown,
-  onClearArticleError,
-  onUpdateBlueprint,
-  onReorderDraft,
-  onReconcileArticle,
-  onAcceptDiskFile,
-  onDiffReviewOpenChange,
-  onSelectProposal,
-  onAcceptProposal,
-  onRejectProposal,
-  onReviseProposal,
-  onClearProposalError,
-  onTargetNodeInChat,
-  onToggleChatTargetNode,
-  onResetChatTarget,
-  onGenerateSection,
-  onGenerateBranch,
-  onGenerateAll,
-  onSmoothTransitions,
-  onReviewProposal,
-  onTargetSelection,
-  isHistoryOpen,
-  autosaveEnabled = true,
-  autosaveDelayMs = 1200,
-  showSourceLineNumbers = true,
-  defaultDiffLayout = "unified",
+  onAttachAsContext,
+}: WorkspaceEditorTabsProps) {
+  const dirtyFilePath = useDirtyFilePath()
+  return (
+    <EditorTabs
+      openTabs={openTabs}
+      activeFilePath={activeFilePath}
+      dirtyFilePath={dirtyFilePath}
+      pendingProposalsByPath={pendingProposalsByPath}
+      attachedContextPaths={attachedContextPaths}
+      onSelectTab={onSelectTab}
+      onCloseTab={onCloseTab}
+      onCloseOtherTabs={onCloseOtherTabs}
+      onCloseAllTabs={onCloseAllTabs}
+      onCopyRelativePath={onCopyRelativePath}
+      onAttachAsContext={onAttachAsContext}
+    />
+  )
+}
+
+/** Isolates history context subscription to the toolbar button so loading history entries does not re-render `WorkspacePane`. */
+function WorkspaceHistoryToggleButton() {
+  const { historyOpen, toggleHistory } = useArticleHistory()
+  return (
+    <Tooltip content="Article History (⌘H)">
+      <Button
+        variant="ghost"
+        size="sm"
+        aria-label="Toggle Article History"
+        aria-pressed={historyOpen}
+        onClick={toggleHistory}
+        className={cn("h-7 gap-1.5 px-2 text-xs", historyOpen && "bg-surface-hover text-foreground")}
+      >
+        <History className="size-3.5 text-accent-warm" />
+        <span className="hidden sm:inline">History</span>
+      </Button>
+    </Tooltip>
+  )
+}
+
+/** Center IDE pane housing multi-file tabs, Blueprint/Split/Draft switcher, Export menu, and diff review. */
+export function WorkspacePane({
+  activeTab,
+  onTabChange,
+  externalJumpTarget = null,
   resetLayoutNonce = 0,
-  onToggleHistory,
+  onSelectTab,
+  onCloseTab,
+  onCloseOtherTabs,
+  onCloseAllTabs,
 }: WorkspacePaneProps) {
+  const { workspace, openTabs, activeFile, documentSession, isLoadingFile, lastSyncedAt, acceptDiskFile, showToast } =
+    useWorkspaceContext()
+  const { settingsController } = useStudioSettings()
+  const {
+    article,
+    isLoading: isLoadingArticle,
+    isSaving: isSavingArticle,
+    isReordering: isReorderingDraft,
+    isReconciling: isReconcilingArticle,
+    error: articleError,
+    updateContextPaths,
+    updateBlueprint,
+    reorderDraft,
+    reconcileArticle,
+    clearError: clearArticleError,
+  } = useArticleBlueprint()
+  const {
+    pendingProposals,
+    pendingProposalsByPath,
+    selectedProposalId,
+    setSelectedProposalId,
+    diffReviewOpen,
+    setDiffReviewOpen,
+    processingProposalId,
+    proposalError,
+    clearProposalError,
+    activeChatTarget,
+    isAgentReady,
+    isAgentBusy,
+    reviewProposal,
+    acceptProposal,
+    rejectProposal,
+    reviseProposal,
+    targetNodeInChat,
+    toggleChatTargetNode,
+    resetChatTarget,
+    targetSelection,
+    generateSection,
+    generateBranch,
+    generateAll,
+    smoothTransitions,
+  } = useArticleProposals()
+
+  const { autosaveEnabled, autosaveDelayMs, showSourceLineNumbers, defaultDiffLayout } =
+    settingsController.settings.editor
+
   const [localJumpTarget, setLocalJumpTarget] = useState<DraftJumpTarget | null>(null)
   const [focusedNodeId, setFocusedNodeId] = useState<string | null>(null)
   const [diffSplitLayout, setDiffSplitLayout] = useState<DiffReviewSplitLayout>(() => loadDiffReviewSplitLayout())
@@ -194,8 +188,8 @@ export function WorkspacePane({
   const lastResetNonceRef = useRef(resetLayoutNonce)
   const jumpNonceRef = useRef(0)
 
+  const workspacePath = workspace?.path ?? null
   const activeFilePath = activeFile?.path ?? null
-  const pendingProposals = useMemo(() => proposals.filter(item => item.status === "pending"), [proposals])
   const hasPendingProposals = Boolean(activeFile && pendingProposals.length > 0)
   const showExpandedDiffPanel = hasPendingProposals && diffReviewOpen
   const showBlueprint = activeTab !== "draft"
@@ -267,6 +261,63 @@ export function WorkspacePane({
     },
     [showExpandedDiffPanel]
   )
+
+  const handleCopyRelativePath = useCallback(
+    (filePath: string): void => {
+      void copyTextToClipboard(filePath)
+        .then(() => showToast(`Copied path: ${filePath}`))
+        .catch(() => showToast("Unable to copy path to clipboard"))
+    },
+    [showToast]
+  )
+
+  const handleAttachContextPath = useCallback(
+    (filePath: string): void => {
+      if (!article || !activeFilePath || filePath === activeFilePath) {
+        return
+      }
+      const existing = article.sidecar.contextPaths
+      if (existing.includes(filePath)) {
+        showToast(`${getBasename(filePath)} is already attached as context`)
+        return
+      }
+      void updateContextPaths([...existing, filePath])
+        .then(() => showToast(`Attached ${getBasename(filePath)} as context`))
+        .catch(() => showToast("Failed to attach context file"))
+    },
+    [activeFilePath, article, showToast, updateContextPaths]
+  )
+
+  const readCurrentDraftContent = useCallback((): string => {
+    const snap = documentSession.getSnapshot()
+    return snap.key ? snap.draftContent : (activeFile?.content ?? "")
+  }, [activeFile?.content, documentSession])
+
+  const handleExportMarkdown = useCallback((): void => {
+    if (!activeFile) {
+      return
+    }
+    void copyCleanMarkdown(readCurrentDraftContent())
+      .then(() => showToast("Copied clean Markdown to clipboard"))
+      .catch(() => showToast("Failed to copy Markdown"))
+  }, [activeFile, readCurrentDraftContent, showToast])
+
+  const handleExportHtml = useCallback((): void => {
+    if (!activeFile) {
+      return
+    }
+    void copyArticleHtml(readCurrentDraftContent())
+      .then(() => showToast("Copied rendered HTML to clipboard"))
+      .catch(() => showToast("Failed to render or copy HTML"))
+  }, [activeFile, readCurrentDraftContent, showToast])
+
+  const handleDownloadMarkdown = useCallback((): void => {
+    if (!activeFile) {
+      return
+    }
+    const fileName = downloadMarkdownFile(activeFile.path, readCurrentDraftContent())
+    showToast(`Downloaded ${fileName}`)
+  }, [activeFile, readCurrentDraftContent, showToast])
 
   const handleJumpToDraftSection = useCallback(
     (item: SectionGutterItem): void => {
@@ -346,20 +397,20 @@ export function WorkspacePane({
         pendingProposals={pendingProposals}
         isAgentReady={isAgentReady}
         isAgentBusy={isAgentBusy}
-        onClearError={onClearArticleError}
-        onUpdateBlueprint={onUpdateBlueprint}
-        onReorderDraft={onReorderDraft}
-        onReconcileArticle={onReconcileArticle}
-        onDraftReordered={onAcceptDiskFile}
+        onClearError={clearArticleError}
+        onUpdateBlueprint={updateBlueprint}
+        onReorderDraft={reorderDraft}
+        onReconcileArticle={reconcileArticle}
+        onDraftReordered={acceptDiskFile}
         onJumpToDraftSection={handleJumpToDraftSection}
-        onTargetNodeInChat={onTargetNodeInChat}
-        onToggleChatTargetNode={onToggleChatTargetNode}
-        onResetChatTarget={onResetChatTarget}
-        onGenerateSection={onGenerateSection}
-        onGenerateBranch={onGenerateBranch}
-        onGenerateAll={onGenerateAll}
-        onSmoothTransitions={onSmoothTransitions}
-        onReviewProposal={onReviewProposal}
+        onTargetNodeInChat={targetNodeInChat}
+        onToggleChatTargetNode={toggleChatTargetNode}
+        onResetChatTarget={resetChatTarget}
+        onGenerateSection={generateSection}
+        onGenerateBranch={generateBranch}
+        onGenerateAll={generateAll}
+        onSmoothTransitions={smoothTransitions}
+        onReviewProposal={reviewProposal}
       />
     )
   }
@@ -399,7 +450,7 @@ export function WorkspacePane({
         autosaveDelayMs={autosaveDelayMs}
         showSourceLineNumbers={showSourceLineNumbers}
         onJumpToBlueprintNode={handleJumpToBlueprintNode}
-        onTargetSelection={onTargetSelection}
+        onTargetSelection={targetSelection}
       />
     )
   }
@@ -413,30 +464,29 @@ export function WorkspacePane({
       defaultLayout={defaultDiffLayout}
       processingProposalId={processingProposalId}
       error={proposalError}
-      onExpandedChange={onDiffReviewOpenChange}
-      onSelectProposal={onSelectProposal}
-      onAcceptProposal={onAcceptProposal}
-      onRejectProposal={onRejectProposal}
-      onReviseProposal={onReviseProposal}
-      onClearError={onClearProposalError}
+      onExpandedChange={setDiffReviewOpen}
+      onSelectProposal={setSelectedProposalId}
+      onAcceptProposal={acceptProposal}
+      onRejectProposal={rejectProposal}
+      onReviseProposal={reviseProposal}
+      onClearError={clearProposalError}
     />
   )
 
   return (
     <main className="flex h-full min-w-0 flex-col bg-background text-foreground">
       {/* Multi-File Editor Tab Bar */}
-      <EditorTabs
+      <WorkspaceEditorTabs
         openTabs={openTabs}
         activeFilePath={activeFilePath}
-        dirtyFilePath={dirtyFilePath}
         pendingProposalsByPath={pendingProposalsByPath}
         attachedContextPaths={article?.sidecar.contextPaths ?? []}
         onSelectTab={onSelectTab}
         onCloseTab={onCloseTab}
         onCloseOtherTabs={onCloseOtherTabs}
         onCloseAllTabs={onCloseAllTabs}
-        onCopyRelativePath={onCopyRelativePath}
-        onAttachAsContext={onAttachContextPath}
+        onCopyRelativePath={handleCopyRelativePath}
+        onAttachAsContext={handleAttachContextPath}
       />
 
       <Tabs
@@ -473,7 +523,7 @@ export function WorkspacePane({
                   variant="accent"
                   size="xs"
                   aria-pressed={diffReviewOpen}
-                  onClick={() => onDiffReviewOpenChange(!diffReviewOpen)}
+                  onClick={() => setDiffReviewOpen(!diffReviewOpen)}
                   className="h-6 gap-1 px-2 font-mono text-[10px]"
                 >
                   <FileDiff className="size-3" />
@@ -512,20 +562,20 @@ export function WorkspacePane({
                   </Tooltip>
 
                   <MenuContent align="end" className="w-48">
-                    <MenuItem onClick={onExportMarkdown}>
+                    <MenuItem onClick={handleExportMarkdown}>
                       <span className="flex items-center gap-2">
                         <Copy className="size-3.5 text-muted-foreground" />
                         <span>Copy Markdown</span>
                       </span>
                     </MenuItem>
-                    <MenuItem onClick={onExportHtml}>
+                    <MenuItem onClick={handleExportHtml}>
                       <span className="flex items-center gap-2">
                         <Code2 className="size-3.5 text-muted-foreground" />
                         <span>Copy HTML</span>
                       </span>
                     </MenuItem>
                     <MenuSeparator />
-                    <MenuItem onClick={onDownloadMarkdown}>
+                    <MenuItem onClick={handleDownloadMarkdown}>
                       <span className="flex items-center gap-2">
                         <Download className="size-3.5 text-accent-warm" />
                         <span>Download .md</span>
@@ -534,19 +584,7 @@ export function WorkspacePane({
                   </MenuContent>
                 </Menu>
 
-                <Tooltip content="Article History (⌘H)">
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    aria-label="Toggle Article History"
-                    aria-pressed={isHistoryOpen}
-                    onClick={onToggleHistory}
-                    className={cn("h-7 gap-1.5 px-2 text-xs", isHistoryOpen && "bg-surface-hover text-foreground")}
-                  >
-                    <History className="size-3.5 text-accent-warm" />
-                    <span className="hidden sm:inline">History</span>
-                  </Button>
-                </Tooltip>
+                <WorkspaceHistoryToggleButton />
               </>
             ) : (
               <Badge variant="muted" className="font-mono text-[10px]">
@@ -586,7 +624,11 @@ export function WorkspacePane({
                       defaultSize={showDraft ? "44%" : "100%"}
                       minSize="28%"
                     >
-                      <div className="flex h-full min-h-0 flex-col overflow-hidden">{renderBlueprintContent()}</div>
+                      <div className="flex h-full min-h-0 flex-col overflow-hidden">
+                        <ErrorBoundary name="Blueprint" resetKey={activeFilePath}>
+                          {renderBlueprintContent()}
+                        </ErrorBoundary>
+                      </div>
                     </Panel>
                   ) : null}
                   {showBlueprint && showDraft ? (
@@ -603,7 +645,11 @@ export function WorkspacePane({
                       defaultSize={showBlueprint ? "56%" : "100%"}
                       minSize="32%"
                     >
-                      <div className="flex h-full min-h-0 flex-col overflow-hidden">{renderDraftContent()}</div>
+                      <div className="flex h-full min-h-0 flex-col overflow-hidden">
+                        <ErrorBoundary name="Draft Editor" resetKey={activeFilePath} documentSession={documentSession}>
+                          {renderDraftContent()}
+                        </ErrorBoundary>
+                      </div>
                     </Panel>
                   ) : null}
                 </Group>
