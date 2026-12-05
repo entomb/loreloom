@@ -14,6 +14,7 @@ The diff header switches **Unified** / **Split** layout and **Side** / **Bottom*
 ## Accept, reject, or revise
 
 - **Accept** applies the edit to your file. Loreloom saves a history snapshot first, so you can restore the earlier version.
+- **Accept all** appears in the proposal switcher strip when two or more proposals are pending in the expanded review panel. It opens a confirmation dialog listing each queued edit, saves a single history checkpoint, and applies all compatible edits in order. Any proposal that conflicts with earlier changes stays pending with an error notice so you can review or revise it on its own.
 - **Reject** discards the proposal. Your file is not touched.
 - **Revise in chat** opens the chat with this proposal as the target and starts a message for you. Finish it with what should change, then send.
 
@@ -27,4 +28,4 @@ A proposal is tied to the text it was written against. If you edit that section 
 
 You always see the exact wording a change would introduce, next to what is there now, before it lands. That makes it safe to try an aggressive rewrite and reject it without cleaning up afterwards.
 
-> **Tip:** Several proposals can queue up at once, for example after `/generate-all`. The panel shows how many are pending and steps through them one at a time.
+> **Tip:** Several proposals can queue up at once, for example after `/generate-all`. Switch between them in the queue strip to inspect each diff, or use **Accept all** to land the batch under one history checkpoint.

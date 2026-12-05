@@ -109,8 +109,8 @@
         {
           "id": "review-proposals",
           "title": "Review proposals",
-          "summary": "How AI edits arrive as diffs, and how to accept, reject, or send one back for another pass.",
-          "keywords": "diff proposal accept reject revise drawer split unified pending"
+          "summary": "How AI edits arrive as diffs, and how to accept one or all, reject, or send one back for another pass.",
+          "keywords": "diff proposal accept accept all batch reject revise drawer split unified pending"
         },
         {
           "id": "agent-permissions",
