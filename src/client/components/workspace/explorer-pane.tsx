@@ -10,11 +10,11 @@ import {
   PanelLeftClose,
   X,
 } from "lucide-react"
-import { ContextPanel } from "@/components/context-panel"
+import { ContextPanel } from "@/components/workspace/context-panel"
 import { Button } from "@/components/ui/button"
 import { Tooltip } from "@/components/ui/tooltip"
-import { WorkspaceTree } from "@/components/workspace-tree"
-import type { PendingCreateRequest } from "@/components/workspace-tree"
+import { WorkspaceTree } from "@/components/workspace/workspace-tree"
+import type { PendingCreateRequest } from "@/components/workspace/workspace-tree"
 import { useArticleBlueprint } from "@/context/article-session-context"
 import { useWorkspaceContext } from "@/context/workspace-context"
 

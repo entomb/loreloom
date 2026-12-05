@@ -10,7 +10,7 @@ import {
 } from "@shared/settings-schema"
 import { useSettings } from "@/hooks/use-settings"
 import { SseEventBus } from "@/lib/sse-event-bus"
-import { applyStudioSettingsToDocument } from "@/lib/themes"
+import { applyStudioSettingsToDocument } from "@/lib/themes/themes"
 import { createClientTestWrapper, createFakeTransport } from "@/test-utils/fake-transport"
 
 const noop = () => {}

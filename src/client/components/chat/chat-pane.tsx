@@ -43,11 +43,15 @@ import type {
   EditProposal,
   SectionGutterItem,
 } from "@shared/domain-types"
-import { ChatComposer } from "@/components/chat-composer"
-import type { ChatComposerHandle, ChatComposerSubmission, ComposerPrefillRequest } from "@/components/chat-composer"
-import { ModelPicker } from "@/components/model-picker"
-import { resolveProposalTargetLabel } from "@/components/proposal-diff-review"
-import { SafeMarkdown } from "@/components/safe-markdown"
+import { ChatComposer } from "@/components/chat/chat-composer"
+import type {
+  ChatComposerHandle,
+  ChatComposerSubmission,
+  ComposerPrefillRequest,
+} from "@/components/chat/chat-composer"
+import { ModelPicker } from "@/components/chat/model-picker"
+import { resolveProposalTargetLabel } from "@/components/editor/proposal-diff-review"
+import { SafeMarkdown } from "@/components/chat/safe-markdown"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Tooltip } from "@/components/ui/tooltip"

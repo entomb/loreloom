@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { SafeMarkdown } from "@/components/safe-markdown"
+import { SafeMarkdown } from "@/components/chat/safe-markdown"
 
 describe("SafeMarkdown wiki links", () => {
   afterEach(() => {

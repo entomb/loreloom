@@ -11,10 +11,10 @@ import {
   UI_FONT_CSS,
 } from "@shared/settings-schema"
 import { getDesktopBridge } from "@/lib/desktop-bridge"
-import type { ShikiThemeId } from "@/lib/shiki-palettes"
-import { SHIKI_WORKBENCH_PALETTES } from "@/lib/shiki-palettes"
-import type { ResolvedThemeTokens, ShikiThemeMapOptions } from "@/lib/shiki-theme-mapper"
-import { mapShikiWorkbenchToTokens, REQUIRED_THEME_CSS_VARS } from "@/lib/shiki-theme-mapper"
+import type { ShikiThemeId } from "@/lib/themes/shiki-palettes"
+import { SHIKI_WORKBENCH_PALETTES } from "@/lib/themes/shiki-palettes"
+import type { ResolvedThemeTokens, ShikiThemeMapOptions } from "@/lib/themes/shiki-theme-mapper"
+import { mapShikiWorkbenchToTokens, REQUIRED_THEME_CSS_VARS } from "@/lib/themes/shiki-theme-mapper"
 
 export type ThemeAppearanceMode = "dark" | "light"
 export type ThemeSource = "editorial" | "shiki"

@@ -1,8 +1,8 @@
 import type { WorkspaceFileResponse } from "@shared/api-contracts"
 import type { WriteFileApiOptions } from "@/lib/api"
 import { FileConflictApiError } from "@/lib/api"
-import type { UnsupportedMarkdownConstruct } from "@/lib/markdown-schema"
-import { checkMarkdownRichCompatibility } from "@/lib/markdown-schema"
+import type { UnsupportedMarkdownConstruct } from "@/lib/markdown/codec"
+import { checkMarkdownRichCompatibility } from "@/lib/markdown/codec"
 
 /** Composite identity uniquely addressing an open Markdown document across workspaces. */
 export interface DocumentKey {

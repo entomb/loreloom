@@ -17,8 +17,8 @@ import {
 } from "@shared/settings-schema"
 import type { LoreloomTransport } from "@/lib/api"
 import { useLoreloomApi, useSseReconnect } from "@/lib/api-context"
-import type { ThemeAppearanceMode } from "@/lib/themes"
-import { applyStudioSettingsToDocument, getThemeDefinition } from "@/lib/themes"
+import type { ThemeAppearanceMode } from "@/lib/themes/themes"
+import { applyStudioSettingsToDocument, getThemeDefinition } from "@/lib/themes/themes"
 
 function readCachedSettings(): StudioSettings {
   try {

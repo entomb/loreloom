@@ -5,8 +5,8 @@ import {
   mapShikiWorkbenchToTokens,
   parseHexColor,
   REQUIRED_THEME_CSS_VARS,
-} from "@/lib/shiki-theme-mapper"
-import { DARK_THEMES, LIGHT_THEMES, THEME_BY_ID, THEME_DEFINITIONS } from "@/lib/themes"
+} from "@/lib/themes/shiki-theme-mapper"
+import { DARK_THEMES, LIGHT_THEMES, THEME_BY_ID, THEME_DEFINITIONS } from "@/lib/themes/themes"
 
 const HEX_COLOR_RE = /^#[0-9a-f]{6}$/
 const RGBA_COLOR_RE = /^rgba\(\d{1,3}, \d{1,3}, \d{1,3}, (?:0|1|0?\.\d+)\)$/

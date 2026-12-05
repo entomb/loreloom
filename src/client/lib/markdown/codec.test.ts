@@ -2,8 +2,8 @@ import { createElement } from "react"
 import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { afterEach, describe, expect, it } from "vitest"
-import { DraftEditor } from "@/components/draft-editor"
-import { SafeMarkdown } from "@/components/safe-markdown"
+import { DraftEditor } from "@/components/editor/draft-editor"
+import { SafeMarkdown } from "@/components/chat/safe-markdown"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { ArticleDocumentSession } from "@/lib/article-document-session"
 import { renderMarkdownToHtml as exportRenderMarkdownToHtml } from "@/lib/export-article"
@@ -11,18 +11,18 @@ import {
   MarkdownEditorCodec,
   checkMarkdownRichCompatibility,
   createMarkdownEditorExtensions,
-  extractYamlFrontMatter,
   formatUnsupportedConstructList,
   getHeadlessMarkdownExtensions,
-  isRemoteImageUrl,
-  joinFrontMatter,
   renderMarkdownToHtml,
+} from "@/lib/markdown/codec"
+import type { UnsupportedMarkdownConstruct } from "@/lib/markdown/codec"
+import { extractYamlFrontMatter, joinFrontMatter, splitFrontMatter } from "@/lib/markdown/front-matter"
+import {
+  isRemoteImageUrl,
   sanitizeExternalMarkdownLinkUrl,
   sanitizeMarkdownImageUrl,
   sanitizeMarkdownLinkUrl,
-  splitFrontMatter,
-} from "@/lib/markdown-schema"
-import type { UnsupportedMarkdownConstruct } from "@/lib/markdown-schema"
+} from "@/lib/markdown/sanitize"
 
 describe("checkMarkdownRichCompatibility — lossy Markdown regression corpus", () => {
   const lossyFixtures: Array<{

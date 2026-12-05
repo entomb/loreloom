@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react"
 import { afterEach, describe, expect, it } from "vitest"
-import { SettingsModal } from "@/components/settings-modal"
+import { SettingsModal } from "@/components/settings/settings-modal"
 import { HelpBrowser } from "@/help/help-browser"
 import { makeTestStudioSettingsContext } from "@/test-utils/studio-context-fixtures"
 

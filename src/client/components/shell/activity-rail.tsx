@@ -1,9 +1,9 @@
 import { CircleQuestionMark, Files, History, Maximize2, Minimize2, Moon, Search, Settings, Sun } from "lucide-react"
 import type { ThemeId } from "@shared/domain-types"
-import { ThemeQuickPicker } from "@/components/theme-quick-picker"
+import { ThemeQuickPicker } from "@/components/shell/theme-quick-picker"
 import { Tooltip } from "@/components/ui/tooltip"
 import { ZEN_MODE_SHORTCUT_LABEL } from "@/hooks/use-studio-shortcuts"
-import { getThemeDefinition } from "@/lib/themes"
+import { getThemeDefinition } from "@/lib/themes/themes"
 import { cn } from "@/lib/utils"
 
 export type SidebarView = "explorer" | "search"

@@ -1,7 +1,7 @@
 import { useState } from "react"
 import { cleanup, fireEvent, render, waitFor } from "@testing-library/react"
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { ErrorBoundary } from "@/components/error-boundary"
+import { ErrorBoundary } from "@/components/shell/error-boundary"
 import { ArticleDocumentSession } from "@/lib/article-document-session"
 
 function ExplodingChild({ shouldThrow, message }: { shouldThrow: boolean; message: string }) {

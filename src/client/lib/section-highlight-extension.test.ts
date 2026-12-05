@@ -3,7 +3,7 @@ import { Editor } from "@tiptap/core"
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import type { SectionGutterItem } from "@shared/domain-types"
-import { createMarkdownEditorExtensions } from "@/lib/markdown-schema"
+import { createMarkdownEditorExtensions } from "@/lib/markdown/codec"
 import {
   SECTION_HIGHLIGHT_FOCUS_CLASS,
   SECTION_HIGHLIGHT_META_KEY,

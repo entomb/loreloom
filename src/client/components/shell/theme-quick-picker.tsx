@@ -4,8 +4,8 @@ import type { ReactNode } from "react"
 import { Check, Palette, Search, X } from "lucide-react"
 import type { ThemeId } from "@shared/domain-types"
 import { Tooltip } from "@/components/ui/tooltip"
-import type { ThemeDefinition } from "@/lib/themes"
-import { DARK_THEMES, LIGHT_THEMES } from "@/lib/themes"
+import type { ThemeDefinition } from "@/lib/themes/themes"
+import { DARK_THEMES, LIGHT_THEMES } from "@/lib/themes/themes"
 import { cn } from "@/lib/utils"
 
 export interface ThemeQuickPickerProps {

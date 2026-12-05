@@ -23,7 +23,7 @@ import {
   Trash2,
 } from "lucide-react"
 import type { BlueprintNode, EditProposal, NodeStatus, SectionGutterItem } from "@shared/domain-types"
-import { SafeMarkdown } from "@/components/safe-markdown"
+import { SafeMarkdown } from "@/components/chat/safe-markdown"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Tooltip } from "@/components/ui/tooltip"

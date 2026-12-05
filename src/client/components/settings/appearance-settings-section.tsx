@@ -25,8 +25,8 @@ import {
 import { ToggleSwitch } from "@/components/settings/settings-primitives"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import type { ThemeDefinition } from "@/lib/themes"
-import { DARK_THEMES, LIGHT_THEMES, THEME_DEFINITIONS } from "@/lib/themes"
+import type { ThemeDefinition } from "@/lib/themes/themes"
+import { DARK_THEMES, LIGHT_THEMES, THEME_DEFINITIONS } from "@/lib/themes/themes"
 import { cn } from "@/lib/utils"
 
 const SCALE_SLIDER_DEBOUNCE_MS = 180

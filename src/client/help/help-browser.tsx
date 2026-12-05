@@ -3,7 +3,7 @@ import { ChevronLeft, ChevronRight, Search } from "lucide-react"
 import type { HelpArticle } from "@shared/help"
 import { findHelpArticle, helpArticles, helpWiki, searchHelp } from "@shared/help"
 import { resolveHelpLink } from "@shared/help-links"
-import { SafeMarkdown } from "@/components/safe-markdown"
+import { SafeMarkdown } from "@/components/chat/safe-markdown"
 import { cn } from "@/lib/utils"
 
 export interface HelpBrowserProps {

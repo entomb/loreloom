@@ -43,15 +43,10 @@ import { Button } from "@/components/ui/button"
 import { Tooltip } from "@/components/ui/tooltip"
 import type { ArticleDocumentSession, DocumentKey, EditorMode } from "@/lib/article-document-session"
 import { isSameDocumentKey } from "@/lib/article-document-session"
-import type { UnsupportedMarkdownConstruct } from "@/lib/markdown-schema"
-import {
-  createMarkdownEditorExtensions,
-  formatUnsupportedConstructList,
-  joinFrontMatter,
-  sanitizeMarkdownImageUrl,
-  sanitizeMarkdownLinkUrl,
-  splitFrontMatter,
-} from "@/lib/markdown-schema"
+import type { UnsupportedMarkdownConstruct } from "@/lib/markdown/codec"
+import { createMarkdownEditorExtensions, formatUnsupportedConstructList } from "@/lib/markdown/codec"
+import { joinFrontMatter, splitFrontMatter } from "@/lib/markdown/front-matter"
+import { sanitizeMarkdownImageUrl, sanitizeMarkdownLinkUrl } from "@/lib/markdown/sanitize"
 import type { SectionHighlightInput } from "@/lib/section-highlight-extension"
 import {
   SectionHighlightExtension,

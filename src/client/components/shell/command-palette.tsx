@@ -40,12 +40,12 @@ import {
   MAX_UI_SCALE,
   MIN_UI_SCALE,
 } from "@shared/settings-schema"
-import type { SettingsSection } from "@/components/settings-modal"
-import type { WorkspaceTab } from "@/components/workspace-pane"
+import type { SettingsSection } from "@/components/settings/settings-modal"
+import type { WorkspaceTab } from "@/components/workspace/workspace-pane"
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog"
 import { ZEN_MODE_SHORTCUT_LABEL } from "@/hooks/use-studio-shortcuts"
 import { getBasename, getDirname } from "@/lib/studio-format"
-import { DARK_THEMES, getThemeDefinition, LIGHT_THEMES, THEME_DEFINITIONS } from "@/lib/themes"
+import { DARK_THEMES, getThemeDefinition, LIGHT_THEMES, THEME_DEFINITIONS } from "@/lib/themes/themes"
 import { cn } from "@/lib/utils"
 
 export type PaletteMode = "commands" | "files" | "themes"

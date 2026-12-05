@@ -1,4 +1,4 @@
-import { renderMarkdownToHtml as renderCanonicalMarkdownToHtml } from "@/lib/markdown-schema"
+import { renderMarkdownToHtml as renderCanonicalMarkdownToHtml } from "@/lib/markdown/codec"
 
 /** Copies plain text to the system clipboard with a textarea fallback for non-secure contexts. */
 export async function copyTextToClipboard(text: string): Promise<void> {

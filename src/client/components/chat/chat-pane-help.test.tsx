@@ -2,8 +2,8 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, describe, expect, it, vi } from "vitest"
 import type { AgentStatusResponse } from "@shared/api-contracts"
 import type { ChatMessage } from "@shared/domain-types"
-import { ChatPaneView } from "@/components/chat-pane"
-import type { ChatPaneViewProps } from "@/components/chat-pane"
+import { ChatPaneView } from "@/components/chat/chat-pane"
+import type { ChatPaneViewProps } from "@/components/chat/chat-pane"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import type { SendChatMessageOptions } from "@/hooks/use-agent-chat"
 

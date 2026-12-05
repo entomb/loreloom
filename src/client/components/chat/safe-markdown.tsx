@@ -4,7 +4,7 @@ import Markdown from "react-markdown"
 import type { Components, ExtraProps, Options } from "react-markdown"
 import remarkGfm from "remark-gfm"
 import { isHelpWikiLink } from "@shared/help-links"
-import { sanitizeExternalMarkdownLinkUrl } from "@/lib/markdown-schema"
+import { sanitizeExternalMarkdownLinkUrl } from "@/lib/markdown/sanitize"
 
 export interface SafeMarkdownProps {
   children: string

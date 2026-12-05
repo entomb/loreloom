@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react"
-import type { PaletteMode } from "@/components/command-palette"
-import type { WorkspaceTab } from "@/components/workspace-pane"
+import type { PaletteMode } from "@/components/shell/command-palette"
+import type { WorkspaceTab } from "@/components/workspace/workspace-pane"
 
 /** Display label for the rebound Zen Focus Mode shortcut (non-colliding with Redo `⇧⌘Z`). */
 export const ZEN_MODE_SHORTCUT_LABEL = "⇧⌘\\"

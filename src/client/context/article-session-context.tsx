@@ -20,7 +20,7 @@ import type {
   EditProposal,
   HistoryEntry,
 } from "@shared/domain-types"
-import type { ComposerPrefillRequest } from "@/components/chat-composer"
+import type { ComposerPrefillRequest } from "@/components/chat/chat-composer"
 import { useStudioSettings } from "@/context/studio-settings-context"
 import { useWorkspaceContext } from "@/context/workspace-context"
 import type { SendChatMessageOptions } from "@/hooks/use-agent-chat"

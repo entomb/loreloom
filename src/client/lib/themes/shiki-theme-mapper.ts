@@ -1,4 +1,4 @@
-import type { ShikiThemeMode, ShikiTokenAccents } from "@/lib/shiki-palettes"
+import type { ShikiThemeMode, ShikiTokenAccents } from "@/lib/themes/shiki-palettes"
 
 /** Complete set of Loreloom CSS custom properties driven by the active theme. */
 export type ThemeCssVarName =

@@ -1,10 +1,10 @@
 import { cleanup, fireEvent, render } from "@testing-library/react"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import type { SectionGutterItem, StudioSettingsPatch } from "@shared/domain-types"
-import { DraftEditor } from "@/components/draft-editor"
-import type { DraftEditorProps } from "@/components/draft-editor"
+import { DraftEditor } from "@/components/editor/draft-editor"
+import type { DraftEditorProps } from "@/components/editor/draft-editor"
 import { TooltipProvider } from "@/components/ui/tooltip"
-import { WorkspacePane } from "@/components/workspace-pane"
+import { WorkspacePane } from "@/components/workspace/workspace-pane"
 import { ArticleDocumentSession } from "@/lib/article-document-session"
 import {
   StudioTestProviders,

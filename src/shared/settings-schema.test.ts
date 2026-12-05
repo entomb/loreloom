@@ -24,12 +24,12 @@ import {
   DEFAULT_STUDIO_SETTINGS as CLIENT_DEFAULT_SETTINGS,
   DEFAULT_THEME_ID as CLIENT_DEFAULT_THEME_ID,
   LIGHT_THEMES,
-} from "../client/lib/themes.js"
+} from "../client/lib/themes/themes.js"
 import { AppError } from "../server/lib/app-error.js"
 import {
   createDefaultStudioSettings as createServerDefaultSettings,
   parseSettingsPatch as parseServerSettingsPatch,
-} from "../server/settings-service.js"
+} from "../server/studio/settings-service.js"
 
 describe("settings-schema canonical defaults & boot config", () => {
   it("exposes nord as default theme and loreloom-light as default light theme across shared, server, and client", () => {

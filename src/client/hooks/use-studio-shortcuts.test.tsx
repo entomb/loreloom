@@ -1,8 +1,8 @@
 import { cleanup, fireEvent, render } from "@testing-library/react"
 import { afterEach, describe, expect, it, vi } from "vitest"
-import type { PaletteMode } from "@/components/command-palette"
+import type { PaletteMode } from "@/components/shell/command-palette"
 import { ShortcutsSettingsSection } from "@/components/settings/shortcuts-settings-section"
-import type { WorkspaceTab } from "@/components/workspace-pane"
+import type { WorkspaceTab } from "@/components/workspace/workspace-pane"
 import { ZEN_MODE_SHORTCUT_LABEL, useStudioShortcuts } from "@/hooks/use-studio-shortcuts"
 import type { UseStudioShortcutsOptions } from "@/hooks/use-studio-shortcuts"
 
