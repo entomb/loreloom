@@ -797,7 +797,8 @@ export function DraftEditor({
         if (!textarea || target.startLine === null) {
           return
         }
-        const lines = draftContentRef.current.split("\n")
+        // HTML `<textarea>` normalizes CRLF to LF in `.value`, so selection indices must be computed on `.value`.
+        const lines = textarea.value.split("\n")
         const clampedLine = Math.max(1, Math.min(lines.length, target.startLine))
         let offset = 0
         for (let idx = 0; idx < clampedLine - 1; idx += 1) {

@@ -331,6 +331,52 @@ describe("DraftEditor Source mode word wrap", () => {
     expect(textarea.selectionStart).toBe(MARKDOWN.indexOf("## Details"))
   })
 
+  it("selects the exact heading and search match on CRLF files without drifting per preceding line", () => {
+    const crlfMarkdown = MARKDOWN.replaceAll("\n", "\r\n")
+    const session = makeSession(crlfMarkdown)
+    const { getByRole, rerender, textarea } = renderSourceEditor(session, { sectionGutter: [DETAILS_ITEM] })
+
+    // Mirror HTML `<textarea>` CRLF -> LF normalization on `.value` (happy-dom preserves `\r\n`, browsers strip `\r`).
+    let normalizedValue = textarea.value.replace(/\r\n?/g, "\n")
+    Object.defineProperty(textarea, "value", {
+      configurable: true,
+      get: () => normalizedValue,
+      set: (next: string) => {
+        normalizedValue = String(next).replace(/\r\n?/g, "\n")
+      },
+    })
+
+    fireEvent.click(getByRole("button", { name: /Details/ }))
+    expect(textarea.value.slice(textarea.selectionStart, textarea.selectionEnd)).toBe("## Details")
+
+    // Search-match jump with 1-based column + matchLength on line 5 ("Short line", matching "line" at column 7).
+    const rafSpy = vi.spyOn(window, "requestAnimationFrame").mockImplementation(cb => {
+      cb(0)
+      return 1
+    })
+    rerender(
+      <TooltipProvider>
+        <DraftEditor
+          session={session}
+          showSourceLineNumbers
+          sectionGutter={[DETAILS_ITEM]}
+          jumpTarget={{
+            nodeId: "",
+            title: "Short line",
+            sectionIndex: null,
+            startLine: 5,
+            filePath: FILE_PATH,
+            column: 7,
+            matchLength: 4,
+            nonce: 1,
+          }}
+        />
+      </TooltipProvider>
+    )
+    rafSpy.mockRestore()
+    expect(textarea.value.slice(textarea.selectionStart, textarea.selectionEnd)).toBe("line")
+  })
+
   it("persists the toggle through WorkspacePane settings", () => {
     const file = { path: FILE_PATH, content: MARKDOWN, mtimeMs: 1_700_000_000_000, hash: "h1" }
     const session = makeSession(MARKDOWN)
