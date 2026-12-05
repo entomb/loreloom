@@ -197,6 +197,23 @@ describe("settings-schema validation & merging", () => {
     ).toThrow(SettingsValidationError)
   })
 
+  it("defaults sourceWordWrap on and validates it like the other editor booleans", () => {
+    expect(DEFAULT_STUDIO_SETTINGS.editor).toMatchObject({ sourceWordWrap: true })
+    expect(createDefaultStudioSettings().editor).toMatchObject({ sourceWordWrap: true })
+
+    for (const strict of [true, false]) {
+      expect(parseSettingsPatch({ editor: { sourceWordWrap: false } }, { strict })).toEqual({
+        editor: { sourceWordWrap: false },
+      })
+    }
+
+    expect(() => parseSettingsPatch({ editor: { sourceWordWrap: "no" } }, { strict: true })).toThrow(
+      SettingsValidationError
+    )
+    // Lenient loads (disk/cache) drop the bad value so the factory default still applies.
+    expect(parseSettingsPatch({ editor: { sourceWordWrap: 1 } }, { strict: false })).toEqual({})
+  })
+
   it("deep-merges settings without mutating inputs", () => {
     const base = createDefaultStudioSettings()
     const merged = mergeStudioSettings(

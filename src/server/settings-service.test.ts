@@ -109,6 +109,7 @@ describe("SettingsService & Slice 10 Settings/Agent integration", () => {
       proseWidth: "comfortable",
       uiScale: 100,
       showSourceLineNumbers: true,
+      sourceWordWrap: true,
       autosaveEnabled: true,
       autosaveDelayMs: 1200,
       defaultView: "blueprint",
@@ -134,6 +135,23 @@ describe("SettingsService & Slice 10 Settings/Agent integration", () => {
     })
   })
 
+  it("backfills sourceWordWrap from defaults when an existing settings file predates the option", async () => {
+    const fixture = await createSettingsFixture({ openWorkspace: false })
+    cleanups.add(fixture.cleanup)
+
+    // Settings persisted before Word Wrap existed carry no `sourceWordWrap` key.
+    await fs.mkdir(path.dirname(fixture.globalSettingsPath), { recursive: true })
+    await fs.writeFile(
+      fixture.globalSettingsPath,
+      JSON.stringify({ theme: "tokyo-night", editor: { fontSize: 18, showSourceLineNumbers: false } }),
+      "utf8"
+    )
+
+    const result = await fixture.settingsService.getSettings()
+    expect(result.settings.theme).toBe("tokyo-night")
+    expect(result.settings.editor).toMatchObject({ fontSize: 18, showSourceLineNumbers: false, sourceWordWrap: true })
+  })
+
   it("atomically saves settings, reloads cleanly in a new SettingsService instance, and broadcasts SSE", async () => {
     const fixture = await createSettingsFixture({ openWorkspace: false })
     cleanups.add(fixture.cleanup)
@@ -148,6 +166,7 @@ describe("SettingsService & Slice 10 Settings/Agent integration", () => {
         proseWidth: "full",
         uiScale: 125,
         showSourceLineNumbers: false,
+        sourceWordWrap: false,
         autosaveEnabled: false,
         autosaveDelayMs: 3000,
         defaultView: "split",
@@ -170,6 +189,7 @@ describe("SettingsService & Slice 10 Settings/Agent integration", () => {
 
     expect(updated.settings.theme).toBe("tokyo-night")
     expect(updated.settings.editor.fontSize).toBe(18)
+    expect(updated.settings.editor.sourceWordWrap).toBe(false)
     expect(updated.settings.agent.pinnedModels).toEqual([
       { providerID: "opencode", modelID: "glm-5.3-flash" },
       { providerID: "anthropic", modelID: "claude-sonnet" },

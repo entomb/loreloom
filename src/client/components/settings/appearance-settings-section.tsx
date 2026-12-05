@@ -501,6 +501,13 @@ export function AppearanceSettingsSection({ settings, onUpdateSettings }: Appear
           label="Show Source Mode Line Numbers"
           description="Show line numbers in Source mode."
         />
+
+        <ToggleSwitch
+          checked={settings.editor.sourceWordWrap}
+          onCheckedChange={next => void onUpdateSettings({ editor: { sourceWordWrap: next } })}
+          label="Wrap Lines in Source Mode"
+          description="Wrap long lines instead of scrolling horizontally."
+        />
       </section>
 
       <section className="space-y-3 border-t border-border/80 pt-5">

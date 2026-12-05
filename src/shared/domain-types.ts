@@ -266,6 +266,7 @@ export interface EditorSettings {
   proseWidth: ProseWidth
   uiScale: UiScale
   showSourceLineNumbers: boolean
+  sourceWordWrap: boolean
   autosaveEnabled: boolean
   autosaveDelayMs: AutosaveDelayMs
   defaultView: DefaultCenterView

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import type { FormEvent, ReactElement } from "react"
 import type { Editor, JSONContent } from "@tiptap/core"
 import { EditorContent, useEditor, useEditorState } from "@tiptap/react"
@@ -35,6 +35,7 @@ import {
   Table2,
   Undo2,
   Unlink,
+  WrapText,
   X,
 } from "lucide-react"
 import type { AutosaveDelayMs, NodeStatus, SectionGutterItem } from "@shared/domain-types"
@@ -63,6 +64,131 @@ import { cn } from "@/lib/utils"
 interface PendingRichSwitchState {
   filePath: string
   reasons: UnsupportedMarkdownConstruct[]
+}
+
+const NO_LINES: string[] = []
+
+/** Measured wrapped height (px) of one Source logical line, keyed by its text. */
+type WrappedLineHeightCache = Map<string, number>
+
+interface SourceWrapMeasureTarget {
+  textarea: HTMLTextAreaElement
+  gutter: HTMLElement
+  mirror: HTMLElement
+  probe: HTMLElement
+  sentinel: HTMLElement
+}
+
+function createSourceMirrorLine(text: string): HTMLDivElement {
+  const line = document.createElement("div")
+  // The textarea never shows the carriage return of a CRLF line break, so the mirror must not receive it either.
+  // A CR is a line-break character: an engine that honours it would give every line of a Windows-authored file an extra row.
+  const visibleText = text.endsWith("\r") ? text.slice(0, -1) : text
+  // Blank lines keep a non-breaking space so they still measure a full row.
+  line.textContent = visibleText.length > 0 ? visibleText : "\u00a0"
+  return line
+}
+
+/**
+ * Keeps the Source line-number gutter aligned under soft wrap, where one logical line can span several visual rows.
+ * Each line's wrapped height is measured once in a hidden mirror sized to the textarea's scrollport and remembered by
+ * its text, so a keystroke only lays out the lines it touched. Forgetting happens whenever the scrollport width or the
+ * font metrics change, since either can move every wrap point. It writes row heights to the DOM directly, so measuring
+ * never cascades into another React render.
+ */
+class SourceWrapMeasurer {
+  private cache: WrappedLineHeightCache = new Map()
+  private cacheWidth = Number.NaN
+  private lines: readonly string[] = NO_LINES
+  private heights: number[] = []
+  private appliedHeights: number[] = []
+
+  /** Wrapped height of each logical line from the last `measure()` call; empty before the first call. */
+  getLineHeights(): readonly number[] {
+    return this.heights
+  }
+
+  /** Drops every measurement and clears inline wrapped heights when the gutter stays mounted unwrapped. */
+  reset(gutter?: HTMLElement | null): void {
+    if (gutter) {
+      for (const child of gutter.children) {
+        const row = child as HTMLElement
+        if (row.style.height) {
+          row.style.height = ""
+        }
+      }
+    }
+    this.cache.clear()
+    this.cacheWidth = Number.NaN
+    this.lines = NO_LINES
+    this.heights = []
+    this.appliedHeights = []
+  }
+
+  /** Re-measures the lines from the last `measure()` call. Only pass `true` when the font metrics moved. */
+  remeasure(target: SourceWrapMeasureTarget, fontMetricsChanged: boolean): void {
+    if (this.lines.length > 0) {
+      this.measure(target, this.lines, fontMetricsChanged)
+    }
+  }
+
+  measure(target: SourceWrapMeasureTarget, lines: readonly string[], forgetCachedHeights: boolean): void {
+    // The scrollport is the padding box minus any classic scrollbar.
+    // `clientWidth` alone rounds to whole pixels, which is enough to flip a wrap point and skew a line's row count.
+    const scrollportWidth =
+      target.textarea.getBoundingClientRect().width - (target.textarea.offsetWidth - target.textarea.clientWidth)
+    if (forgetCachedHeights || scrollportWidth !== this.cacheWidth) {
+      this.cache.clear()
+      this.cacheWidth = scrollportWidth
+    }
+    target.mirror.style.width = `${scrollportWidth}px`
+
+    // Only lines without a known height enter the mirror, so a keystroke lays out one line rather than the document.
+    const unmeasured = new Set<string>()
+    for (const line of lines) {
+      if (!this.cache.has(line)) {
+        unmeasured.add(line)
+      }
+    }
+    if (unmeasured.size > 0) {
+      const mirrorLines = [...unmeasured]
+      target.probe.replaceChildren(...mirrorLines.map(line => createSourceMirrorLine(line)))
+      // Keep heights fractional: rows are ~22.75px tall.
+      // Rounding each line would drift the gutter by a full row within roughly 20 wrapped lines.
+      const probeLines = target.probe.children
+      mirrorLines.forEach((line, probeIdx) => {
+        this.cache.set(line, (probeLines[probeIdx] as HTMLElement).getBoundingClientRect().height)
+      })
+      target.probe.replaceChildren()
+    }
+
+    const heights = lines.map(line => this.cache.get(line) ?? 0)
+    this.lines = lines
+    this.heights = heights
+
+    // Typing keeps adding intermediate line texts, so cap the cache at a small multiple of the document.
+    if (this.cache.size > lines.length * 2 + 64) {
+      this.cache = new Map(lines.map((line, index) => [line, heights[index] ?? 0]))
+    }
+
+    // Rows are index-keyed, so a changed line count shifts every row after the edit and all of them must be rewritten.
+    const previous = this.appliedHeights
+    const rewriteAll = previous.length !== lines.length
+    const rows = target.gutter.children
+    for (const [idx, height] of heights.entries()) {
+      if (!rewriteAll && previous[idx] === height) {
+        continue
+      }
+      const row = rows[idx] as HTMLElement | null
+      if (row) {
+        row.style.height = height > 0 ? `${height}px` : ""
+      }
+    }
+    this.appliedHeights = heights
+
+    // Re-measured rows can change the gutter's scroll extent, so re-pin it to the textarea.
+    target.gutter.scrollTop = target.textarea.scrollTop
+  }
 }
 
 const DEFAULT_AUTOSAVE_DEBOUNCE_MS: AutosaveDelayMs = 1200
@@ -104,12 +230,16 @@ export interface DraftEditorProps {
   autosaveDelayMs?: AutosaveDelayMs
   /** Displays synchronized line numbers alongside raw Markdown in Source mode. */
   showSourceLineNumbers?: boolean
+  /** Soft-wraps long lines in Source mode; the gutter stretches each number across its wrapped rows. */
+  sourceWordWrap?: boolean
   /** Blueprint section focused in the Blueprint pane; gets a faint highlight and a passive scroll into view. */
   highlightedNodeId?: string | null
   /** Blueprint section targeted in AI chat; gets a deeper highlight that wins over `highlightedNodeId`. */
   chatTargetNodeId?: string | null
   onJumpToBlueprintNode?: (nodeId: string) => void
   onTargetSelection?: (selectionText: string) => void
+  /** Persists a Word Wrap toggle; when omitted the button falls back to local component state. */
+  onToggleSourceWordWrap?: () => void
 }
 
 /** Inclusive 1-based Source line span of a linked gutter item, or null when it has no lines in the Draft. */
@@ -119,6 +249,32 @@ function resolveSectionLineRange(item: SectionGutterItem | undefined): [number, 
 
 function isLineInRange(line: number, range: [number, number] | null): boolean {
   return range !== null && line >= range[0] && line <= range[1]
+}
+
+/** Resolves vertical offset and row height for a 1-based Source line, preferring measured wrapped heights when available. */
+function resolveSourceLineMetrics({
+  lineCount,
+  clampedLine,
+  scrollHeight,
+  measuredHeights,
+}: {
+  lineCount: number
+  clampedLine: number
+  scrollHeight: number
+  measuredHeights: readonly number[]
+}): { lineTop: number; lineHeight: number } {
+  if (measuredHeights.length === lineCount && measuredHeights.some(height => height > 0)) {
+    let lineTop = 0
+    for (let idx = 0; idx < clampedLine - 1; idx += 1) {
+      lineTop += measuredHeights[idx] ?? 0
+    }
+    return { lineTop, lineHeight: measuredHeights[clampedLine - 1] ?? 0 }
+  }
+  const lineRatio = lineCount > 1 ? (clampedLine - 1) / lineCount : 0
+  return {
+    lineTop: lineRatio * scrollHeight,
+    lineHeight: scrollHeight / lineCount,
+  }
 }
 
 /** Gutter row styling for a Source line number; the chat target wins when both highlights cover the line. */
@@ -186,10 +342,12 @@ export function DraftEditor({
   autosaveEnabled = true,
   autosaveDelayMs = DEFAULT_AUTOSAVE_DEBOUNCE_MS,
   showSourceLineNumbers = true,
+  sourceWordWrap: sourceWordWrapProp = true,
   highlightedNodeId = null,
   chatTargetNodeId = null,
   onJumpToBlueprintNode,
   onTargetSelection,
+  onToggleSourceWordWrap,
 }: DraftEditorProps) {
   const doc = useSyncExternalStore(session.subscribe, session.getSnapshot, session.getSnapshot)
   const filePath = doc.key?.filePath ?? ""
@@ -213,6 +371,17 @@ export function DraftEditor({
   const [gutterOpen, setGutterOpen] = useState(defaultGutterOpen)
   const [activeGutterNodeId, setActiveGutterNodeId] = useState<string | null>(null)
   const [sourceSelection, setSourceSelection] = useState("")
+
+  // Uncontrolled Word Wrap fallback (no `onToggleSourceWordWrap`): follows the prop until toggled locally.
+  const [localSourceWordWrap, setLocalSourceWordWrap] = useState({
+    prop: sourceWordWrapProp,
+    value: sourceWordWrapProp,
+  })
+  const sourceWordWrap = onToggleSourceWordWrap
+    ? sourceWordWrapProp
+    : localSourceWordWrap.prop === sourceWordWrapProp
+      ? localSourceWordWrap.value
+      : sourceWordWrapProp
 
   const pendingRichSwitchReasons = pendingRichSwitch?.filePath === filePath ? pendingRichSwitch.reasons : null
   const richFrontMatter = useMemo(
@@ -240,6 +409,10 @@ export function DraftEditor({
   const imageInputRef = useRef<HTMLInputElement | null>(null)
   const sourceTextareaRef = useRef<HTMLTextAreaElement | null>(null)
   const sourceLineNumbersRef = useRef<HTMLDivElement | null>(null)
+  const sourceWrapMirrorRef = useRef<HTMLDivElement | null>(null)
+  const sourceWrapProbeRef = useRef<HTMLDivElement | null>(null)
+  const sourceWrapSentinelRef = useRef<HTMLDivElement | null>(null)
+  const sourceWrapMeasurer = useMemo(() => new SourceWrapMeasurer(), [])
 
   useEffect(() => {
     modeRef.current = mode
@@ -497,6 +670,14 @@ export function DraftEditor({
     enterRichMode(true)
   }
 
+  const handleToggleSourceWordWrap = (): void => {
+    if (onToggleSourceWordWrap) {
+      onToggleSourceWordWrap()
+      return
+    }
+    setLocalSourceWordWrap({ prop: sourceWordWrapProp, value: !sourceWordWrap })
+  }
+
   const handleCancelRichSwitch = (): void => {
     setPendingRichSwitch(null)
   }
@@ -634,8 +815,18 @@ export function DraftEditor({
             : offset + lineLength
         textarea.focus()
         textarea.setSelectionRange(selStart, selEnd)
-        const lineRatio = lines.length > 1 ? (clampedLine - 1) / lines.length : 0
-        textarea.scrollTop = Math.max(0, lineRatio * textarea.scrollHeight - textarea.clientHeight * 0.25)
+        // Wrapped rows make line ratios a poor proxy for scroll offset, so prefer measured heights when they cover the document.
+        const { lineTop } = resolveSourceLineMetrics({
+          lineCount: lines.length,
+          clampedLine,
+          scrollHeight: textarea.scrollHeight,
+          measuredHeights: sourceWrapMeasurer.getLineHeights(),
+        })
+        const nextScrollTop = Math.max(0, lineTop - textarea.clientHeight * 0.25)
+        textarea.scrollTop = nextScrollTop
+        if (sourceLineNumbersRef.current) {
+          sourceLineNumbersRef.current.scrollTop = nextScrollTop
+        }
         return
       }
 
@@ -709,7 +900,7 @@ export function DraftEditor({
         domNode.scrollIntoView({ behavior: "smooth", block: "center" })
       }
     },
-    [editor, mode]
+    [editor, mode, sourceWrapMeasurer]
   )
 
   // Scrolls the Draft to a Blueprint section without moving the selection or focus, so Blueprint inputs keep typing.
@@ -727,8 +918,12 @@ export function DraftEditor({
       }
       const lineCount = draftContentRef.current.split("\n").length
       const clampedLine = Math.max(1, Math.min(lineCount, gutterItem.startLine))
-      const lineTop = ((clampedLine - 1) / lineCount) * textarea.scrollHeight
-      const lineHeight = textarea.scrollHeight / lineCount
+      const { lineTop, lineHeight } = resolveSourceLineMetrics({
+        lineCount,
+        clampedLine,
+        scrollHeight: textarea.scrollHeight,
+        measuredHeights: sourceWrapMeasurer.getLineHeights(),
+      })
       const isFullyVisible =
         lineTop >= textarea.scrollTop && lineTop + lineHeight <= textarea.scrollTop + textarea.clientHeight
       if (!isFullyVisible) {
@@ -776,6 +971,9 @@ export function DraftEditor({
 
   const lastHandledJumpNonceRef = useRef<number>(0)
 
+  // Soft wrap decouples visual rows from logical lines, so the gutter needs measured per-line heights from a hidden mirror.
+  const hasWrappedSourceGutter = mode === "source" && showSourceLineNumbers && sourceWordWrap
+
   // Memoize source line count and gutter rows so typing on the same line never reallocates the gutter.
   const sourceLineCount = useMemo(() => {
     if (mode !== "source" || !showSourceLineNumbers) {
@@ -790,7 +988,7 @@ export function DraftEditor({
     return count
   }, [draftContent, mode, showSourceLineNumbers])
 
-  // One row per line so the focused and chat-targeted sections can tint their exact line range.
+  // One row per line so Blueprint/chat highlights can tint exact line ranges and wrapped heights can stretch each row.
   const sourceLineNumberRows = useMemo(() => {
     if (mode !== "source" || !showSourceLineNumbers) {
       return EMPTY_SOURCE_LINE_ROWS
@@ -807,6 +1005,67 @@ export function DraftEditor({
       )
     })
   }, [chatTargetNodeId, highlightedNodeId, mode, sectionGutter, showSourceLineNumbers, sourceLineCount])
+
+  const sourceLines = useMemo(
+    () => (hasWrappedSourceGutter ? draftContent.split("\n") : NO_LINES),
+    [draftContent, hasWrappedSourceGutter]
+  )
+
+  const getSourceWrapTarget = useCallback((): SourceWrapMeasureTarget | null => {
+    const textarea = sourceTextareaRef.current
+    const gutter = sourceLineNumbersRef.current
+    const mirror = sourceWrapMirrorRef.current
+    const probe = sourceWrapProbeRef.current
+    const sentinel = sourceWrapSentinelRef.current
+    return textarea && gutter && mirror && probe && sentinel ? { textarea, gutter, mirror, probe, sentinel } : null
+  }, [])
+
+  // Re-measure on every content change before paint so the gutter never shows stale rows.
+  useLayoutEffect(() => {
+    const target = hasWrappedSourceGutter ? getSourceWrapTarget() : null
+    if (target) {
+      sourceWrapMeasurer.measure(target, sourceLines, false)
+    } else {
+      // Clear any inline wrapped heights on the shared gutter rows when soft wrap turns off.
+      sourceWrapMeasurer.reset(sourceLineNumbersRef.current)
+    }
+  }, [getSourceWrapTarget, hasWrappedSourceGutter, sourceLines, sourceWrapMeasurer])
+
+  // Width and font changes (window/panel resizes, scrollbar appearing, font swaps) re-wrap lines without a content change.
+  // The sentinel is a fixed text sample in the editor font, so its box moves whenever that font's metrics do.
+  useEffect(() => {
+    const target = getSourceWrapTarget()
+    if (!hasWrappedSourceGutter || !target || typeof ResizeObserver === "undefined") {
+      return
+    }
+    // ResizeObserver notifications arrive after layout but before paint, so direct DOM writes land in the same frame.
+    const readSentinelSize = (): string => {
+      const { width, height } = target.sentinel.getBoundingClientRect()
+      return `${width}x${height}`
+    }
+    // It reports each observed element once when observation starts, and that first report carries the size just measured.
+    let sentinelSize = readSentinelSize()
+    const observer = new ResizeObserver(entries => {
+      // Only a font metric move (seen on the sentinel) invalidates every cached height outright.
+      // A textarea resize is judged by `measure()` instead: it compares the scrollport width, so a height-only change
+      // (the selection strip, the window height) re-measures nothing.
+      const fontMetricsChanged = entries.some(entry => {
+        if (entry.target !== target.sentinel) {
+          return false
+        }
+        const nextSize = readSentinelSize()
+        const changed = nextSize !== sentinelSize
+        sentinelSize = nextSize
+        return changed
+      })
+      sourceWrapMeasurer.remeasure(target, fontMetricsChanged)
+    })
+    observer.observe(target.textarea)
+    observer.observe(target.sentinel)
+    return () => {
+      observer.disconnect()
+    }
+  }, [getSourceWrapTarget, hasWrappedSourceGutter, sourceWrapMeasurer])
 
   useEffect(() => {
     if (!jumpTarget) {
@@ -1113,8 +1372,24 @@ export function DraftEditor({
           )}
         </div>
 
-        {/* Save Status, Outline Toggle & Manual Save Control */}
+        {/* Save Status, Word Wrap (Source), Outline Toggle & Manual Save Control */}
         <div className="flex shrink-0 items-center gap-2">
+          {mode === "source" ? (
+            <Tooltip content={sourceWordWrap ? "Disable Word Wrap" : "Enable Word Wrap"} side="bottom">
+              <Button
+                variant="ghost"
+                size="xs"
+                aria-label="Toggle word wrap"
+                aria-pressed={sourceWordWrap}
+                onClick={handleToggleSourceWordWrap}
+                className={cn(sourceWordWrap && "bg-surface-hover text-foreground")}
+              >
+                <WrapText className="size-3" />
+                <span className="hidden sm:inline">Wrap</span>
+              </Button>
+            </Tooltip>
+          ) : null}
+
           <Tooltip content={gutterOpen ? "Hide Section Outline" : "Show Section Outline"} side="bottom">
             <Button
               variant="ghost"
@@ -1505,7 +1780,7 @@ export function DraftEditor({
 
         <div className={cn("min-h-0 flex-1", mode === "source" ? "overflow-hidden" : "overflow-y-auto")}>
           {mode === "source" ? (
-            <div className="flex h-full min-h-0 w-full flex-col">
+            <div className="relative flex h-full min-h-0 w-full flex-col">
               {sourceSelection.length > 0 && onTargetSelection ? (
                 <div className="flex shrink-0 items-center justify-between gap-2 border-b border-accent-warm/40 bg-accent-warm-soft/80 px-3 py-1.5 text-sm">
                   <span className="min-w-0 truncate font-mono text-xs text-foreground">
@@ -1531,6 +1806,7 @@ export function DraftEditor({
                 </div>
               ) : null}
               <div className="flex min-h-0 flex-1 overflow-hidden bg-surface/40">
+                {/* Line-number gutter: while wrapping, each logical line gets its own block so measured heights can stretch it. */}
                 {showSourceLineNumbers ? (
                   <div
                     ref={sourceLineNumbersRef}
@@ -1552,7 +1828,7 @@ export function DraftEditor({
                   onSelect={syncSourceSelection}
                   onMouseUp={syncSourceSelection}
                   onKeyUp={syncSourceSelection}
-                  wrap={showSourceLineNumbers ? "off" : "soft"}
+                  wrap={sourceWordWrap ? "soft" : "off"}
                   spellCheck={false}
                   autoCapitalize="off"
                   autoCorrect="off"
@@ -1560,10 +1836,27 @@ export function DraftEditor({
                   placeholder="Start writing..."
                   className={cn(
                     "h-full w-full flex-1 resize-none bg-transparent px-4 py-3 loreloom-content-mono leading-relaxed text-foreground placeholder:text-foreground-subtle/50 outline-none",
-                    showSourceLineNumbers && "whitespace-pre overflow-x-auto"
+                    sourceWordWrap
+                      ? "whitespace-pre-wrap break-words overflow-x-hidden"
+                      : "whitespace-pre overflow-x-auto"
                   )}
                 />
               </div>
+
+              {/* Hidden measurement mirror: sized to the textarea's scrollport, it lays out lines whose wrapped height
+                  is not known yet. The sentinel tracks the editor font's metrics for the ResizeObserver above. */}
+              {hasWrappedSourceGutter ? (
+                <div
+                  ref={sourceWrapMirrorRef}
+                  aria-hidden="true"
+                  className="pointer-events-none invisible absolute top-0 left-0 -z-10 box-border overflow-hidden whitespace-pre-wrap break-words px-4 py-3 loreloom-content-mono leading-relaxed select-none"
+                >
+                  <div ref={sourceWrapSentinelRef} className="w-max">
+                    MM MM MM MM MM MM MM MM
+                  </div>
+                  <div ref={sourceWrapProbeRef} />
+                </div>
+              ) : null}
             </div>
           ) : (
             <div className="loreloom-editor mx-auto w-full px-8 py-9">

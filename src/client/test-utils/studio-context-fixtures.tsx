@@ -29,6 +29,7 @@ export function makeTestStudioSettings(overrides: Partial<StudioSettings> = {}):
       proseWidth: "comfortable",
       uiScale: 100,
       showSourceLineNumbers: true,
+      sourceWordWrap: true,
       autosaveEnabled: false,
       autosaveDelayMs: 1200,
       defaultView: "draft",

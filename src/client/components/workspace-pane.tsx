@@ -183,8 +183,14 @@ export function WorkspacePane({
     smoothTransitions,
   } = useArticleProposals()
 
-  const { autosaveEnabled, autosaveDelayMs, showSourceLineNumbers, defaultDiffLayout, diffReviewDisplay } =
-    settingsController.settings.editor
+  const {
+    autosaveEnabled,
+    autosaveDelayMs,
+    showSourceLineNumbers,
+    sourceWordWrap,
+    defaultDiffLayout,
+    diffReviewDisplay,
+  } = settingsController.settings.editor
 
   const api = useLoreloomApi()
   const [localJumpTarget, setLocalJumpTarget] = useState<DraftJumpTarget | null>(null)
@@ -504,6 +510,10 @@ export function WorkspacePane({
         showSourceLineNumbers={showSourceLineNumbers}
         highlightedNodeId={focusedNodeId}
         chatTargetNodeId={chatTargetNodeId}
+        sourceWordWrap={sourceWordWrap}
+        onToggleSourceWordWrap={() =>
+          void settingsController.updateSettings({ editor: { sourceWordWrap: !sourceWordWrap } })
+        }
         onJumpToBlueprintNode={handleJumpToBlueprintNode}
         onTargetSelection={targetSelection}
       />
