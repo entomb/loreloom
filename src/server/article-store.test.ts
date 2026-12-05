@@ -203,6 +203,9 @@ describe("ArticleStore sidecar persistence, context resolution, and optimistic c
       sseHub: harness.sseHub,
       workspaceService: harness.workspaceService,
       articleStore: harness.articleStore,
+      historyService: harness.historyService,
+      settingsService: harness.settingsService,
+      articleDocumentService: harness.articleDocumentService,
     })
     cleanups.add(httpHandle.close)
 

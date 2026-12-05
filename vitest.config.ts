@@ -12,6 +12,7 @@ export default defineConfig({
   },
   test: {
     exclude: SHARED_EXCLUDE,
+    globalSetup: ["./src/server/test-utils/vitest-xdg-setup.ts"],
     projects: [
       {
         extends: true,

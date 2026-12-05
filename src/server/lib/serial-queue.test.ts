@@ -155,6 +155,14 @@ describe("atomic-fs", () => {
     }
   })
 
+  it("runs Vitest with XDG_CONFIG_HOME isolated inside os.tmpdir() so tests never touch real user config", () => {
+    expect(originalXdg).toBeDefined()
+    expect(path.dirname(originalXdg ?? "")).toBe(os.tmpdir())
+    expect(resolveUserConfigPath("history-owners.json")).toBe(
+      path.join(originalXdg ?? "", "loreloom", "history-owners.json")
+    )
+  })
+
   it("resolves user config paths using XDG_CONFIG_HOME when set and falls back to ~/.config", () => {
     process.env.XDG_CONFIG_HOME = "  /tmp/custom-xdg  "
     expect(resolveXdgConfigBase()).toBe("/tmp/custom-xdg")
