@@ -415,6 +415,32 @@ export interface RejectProposalResponse {
   proposal: EditProposal
 }
 
+/** Request body for POST /api/proposals/accept-all. */
+export interface AcceptAllProposalsRequest {
+  path: string
+  /** Optional explicit ordered proposal IDs to apply; defaults to all currently pending proposals for `path`. */
+  proposalIds?: string[]
+  workspacePath?: string
+}
+
+/** Per-proposal failure entry returned when part of a batch accept cannot be applied cleanly. */
+export interface FailedProposalItem {
+  proposalId: string
+  error: string
+  code?: ApiErrorCode
+}
+
+/** Response returned by POST /api/proposals/accept-all. */
+export interface AcceptAllProposalsResponse {
+  path: string
+  accepted: EditProposal[]
+  failed: FailedProposalItem[]
+  file: WorkspaceFileResponse
+  article: ArticleSidecarResponse
+  historyEntry: HistoryEntry | null
+  historyWarning?: string
+}
+
 /** Streaming assistant text delta emitted over GET /api/events. */
 export interface SseAgentDeltaPayload {
   path: string

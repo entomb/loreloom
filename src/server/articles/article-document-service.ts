@@ -2,8 +2,11 @@ import { promises as fs } from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import type {
+  AcceptAllProposalsRequest,
+  AcceptAllProposalsResponse,
   AcceptProposalResponse,
   ArticleSidecarResponse,
+  FailedProposalItem,
   HistoryCheckpointResponse,
   HistoryDiffAgainst,
   HistoryDiffResponse,
@@ -14,7 +17,13 @@ import type {
   ReorderDraftResponse,
   WorkspaceFileResponse,
 } from "../../shared/api-contracts.js"
-import type { BlueprintNode, EditProposal, HistoryEntry } from "../../shared/domain-types.js"
+import type {
+  BlueprintNode,
+  EditProposal,
+  HistoryEntry,
+  ParsedMarkdownSection,
+  SectionGutterItem,
+} from "../../shared/domain-types.js"
 import type { ArticleStore, ReconcileArticleOptions } from "./article-store.js"
 import type { HistoryService } from "../workspace/history-service.js"
 import { AppError, FileConflictError } from "../lib/app-error.js"
@@ -504,74 +513,24 @@ export class ArticleDocumentService {
       const currentFile = await this.workspaceService.readFile(posixPath)
       const beforeArticle = await this.articleStore.getSidecar(currentFile.path)
 
-      let updatedMarkdown = currentFile.content
-      let commitLabel = currentFile.path
-      let alignNodeTitle: { nodeId: string; title: string } | undefined = undefined
-      let clearStaleNodeId: string | undefined = undefined
-
-      if (proposal.kind === "section") {
-        if (!proposal.nodeId) {
-          throw new AppError(`Section proposal ${proposal.id} is missing nodeId.`, 400, "VALIDATION_ERROR")
-        }
-        const targetNode = beforeArticle.sidecar.nodes.find(node => node.id === proposal.nodeId)
-        if (!targetNode) {
-          throw new AppError(`Target blueprint node not found: ${proposal.nodeId}`, 404, "NOT_FOUND")
-        }
-
-        // H1: Verify the target section on disk still matches the snapshot captured when the proposal was created.
-        const gutterItem = beforeArticle.sectionGutter.find(item => item.nodeId === targetNode.id) ?? null
-        const currentSection =
-          gutterItem && gutterItem.sectionIndex !== null
-            ? (beforeArticle.sections[gutterItem.sectionIndex] ?? null)
-            : null
-        const currentRawSection = currentSection?.rawSection ?? ""
-
-        if (normalizeSectionForFreshness(currentRawSection) !== normalizeSectionForFreshness(proposal.originalText)) {
-          throw new AppError(
-            "Target section changed on disk since this proposal was created. Revise or regenerate this proposal.",
-            409,
-            "PROPOSAL_STALE"
-          )
-        }
-
-        let nodesForReplace = beforeArticle.sidecar.nodes
-        const proposedHeading = extractLeadingHeadingText(proposal.proposedText)
-        /*
-         * When accepting prose for a previously unanchored (`empty` / `unlinked`) node whose
-         * proposed heading text differs from the node title, align the node title in-memory
-         * for replacement and apply it atomically during the single post-write reconcile pass.
-         */
-        if (targetNode.anchor === null && proposedHeading && proposedHeading !== targetNode.title) {
-          alignNodeTitle = { nodeId: targetNode.id, title: proposedHeading }
-          nodesForReplace = beforeArticle.sidecar.nodes.map(node =>
-            node.id === targetNode.id ? { ...node, title: proposedHeading } : node
-          )
-        }
-
-        updatedMarkdown = this.sectionReconciler.replaceSectionContent(
-          currentFile.content,
-          nodesForReplace,
-          proposal.nodeId,
-          proposal.proposedText
-        )
-        clearStaleNodeId = proposal.nodeId
-        commitLabel = proposedHeading ?? (targetNode.title || targetNode.id)
-      } else {
-        // H5 + NEW-9: Disambiguate selection occurrences consistently across LF and CRLF line endings.
-        const targetMatch = this.resolveSelectionTargetForAccept(currentFile.content, currentFile.path, proposal)
-        updatedMarkdown = applySelectionReplacement(currentFile.content, targetMatch, proposal.proposedText)
-        commitLabel = "selection"
-      }
+      const applied = this.applySingleProposalToBuffer({
+        workingContent: currentFile.content,
+        workingNodes: beforeArticle.sidecar.nodes,
+        workingSections: beforeArticle.sections,
+        workingGutter: beforeArticle.sectionGutter,
+        proposal,
+        filePath: currentFile.path,
+      })
 
       const mutation = await this.executeLockedMarkdownMutation({
         posixPath: currentFile.path,
         currentFile,
-        nextContent: updatedMarkdown,
-        preSnapshotMessage: `Snapshot before AI edit: ${commitLabel}`,
-        postCommitMessage: buildProposalCommitMessage(proposal, commitLabel),
+        nextContent: applied.nextContent,
+        preSnapshotMessage: `Snapshot before AI edit: ${applied.commitLabel}`,
+        postCommitMessage: buildProposalCommitMessage(proposal, applied.commitLabel),
         reconcileOnWrite: true,
-        alignNodeTitle,
-        clearStaleNodeId,
+        alignNodeTitle: applied.alignNodeTitle,
+        clearStaleNodeId: applied.clearStaleNodeId,
         ensurePersisted: true,
         alwaysBroadcast: true,
       })
@@ -585,6 +544,153 @@ export class ArticleDocumentService {
         proposal: acceptedProposal,
         file: mutation.file,
         article: mutation.article ?? (await this.articleStore.getSidecar(mutation.file.path)),
+        historyEntry: mutation.historyEntry,
+        ...(mutation.historyWarning ? { historyWarning: mutation.historyWarning } : {}),
+      }
+    })
+  }
+
+  /**
+   * Accepts all pending EditProposals for one article in a single locked batch:
+   * one pre-batch Git snapshot, sequential in-memory application with partial-conflict
+   * tolerance, a single atomic disk write + reconcile + history commit, then status updates.
+   */
+  async acceptAllProposals(params: AcceptAllProposalsRequest): Promise<AcceptAllProposalsResponse> {
+    await this.assertWorkspaceMatch(params.workspacePath)
+    const posixPath = await this.workspaceService.normalizeRelativePath(params.path)
+
+    return this.articleLock.enqueue(this.lockKey(posixPath), async () => {
+      const pending = await this.proposalStore.listProposals(posixPath, { status: "pending" })
+
+      let ordered: EditProposal[] = [...pending]
+      const failed: FailedProposalItem[] = []
+      if (params.proposalIds !== undefined) {
+        const pendingById = new Map(pending.map(item => [item.id, item]))
+        ordered = []
+        for (const rawId of params.proposalIds) {
+          const id = rawId.trim()
+          const match = pendingById.get(id)
+          if (!match) {
+            failed.push({
+              proposalId: id,
+              error: "Proposal is no longer pending",
+              code: "PROPOSAL_CONFLICT",
+            })
+            continue
+          }
+          ordered.push(match)
+        }
+      }
+
+      const currentFile = await this.workspaceService.readFile(posixPath)
+      const currentArticle = await this.articleStore.getSidecar(currentFile.path)
+
+      if (ordered.length === 0) {
+        return {
+          path: posixPath,
+          accepted: [],
+          failed,
+          file: currentFile,
+          article: currentArticle,
+          historyEntry: null,
+        }
+      }
+
+      let workingContent = currentFile.content
+      let workingNodes: BlueprintNode[] = [...currentArticle.sidecar.nodes]
+      let workingSections: ParsedMarkdownSection[] = [...currentArticle.sections]
+      let workingGutter: SectionGutterItem[] = [...currentArticle.sectionGutter]
+      const appliedProposals: EditProposal[] = []
+      const alignedTitles: Array<{ nodeId: string; title: string }> = []
+      const clearStaleNodeIds = new Set<string>()
+
+      for (const proposal of ordered) {
+        try {
+          const applied = this.applySingleProposalToBuffer({
+            workingContent,
+            workingNodes,
+            workingSections,
+            workingGutter,
+            proposal,
+            filePath: currentFile.path,
+          })
+          const previousContent = workingContent
+          workingContent = applied.nextContent
+          const alignedTitle = applied.alignNodeTitle
+          if (alignedTitle) {
+            alignedTitles.push(alignedTitle)
+            workingNodes = workingNodes.map(node =>
+              node.id === alignedTitle.nodeId ? { ...node, title: alignedTitle.title } : node
+            )
+          }
+          if (applied.clearStaleNodeId) {
+            clearStaleNodeIds.add(applied.clearStaleNodeId)
+          }
+          const reconciled = this.sectionReconciler.reconcile(workingNodes, workingContent, {
+            previousMarkdown: previousContent,
+            adoptDraftOrder: false,
+          })
+          workingNodes = [...reconciled.nodes]
+          workingSections = [...reconciled.parsed.sections]
+          workingGutter = [...reconciled.sectionGutter]
+          if (applied.clearStaleNodeId) {
+            workingNodes = workingNodes.map(node =>
+              node.id === applied.clearStaleNodeId && node.status === "stale" && node.anchor !== null
+                ? { ...node, status: "synced" as const }
+                : node
+            )
+          }
+          appliedProposals.push(proposal)
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error)
+          const code = error instanceof AppError ? error.code : undefined
+          failed.push({
+            proposalId: proposal.id,
+            error: message,
+            ...(code ? { code } : {}),
+          })
+        }
+      }
+
+      if (appliedProposals.length === 0) {
+        return {
+          path: currentFile.path,
+          accepted: [],
+          failed,
+          file: currentFile,
+          article: currentArticle,
+          historyEntry: null,
+        }
+      }
+
+      const mutation = await this.executeLockedMarkdownMutation({
+        posixPath: currentFile.path,
+        currentFile,
+        nextContent: workingContent,
+        preSnapshotMessage: `Snapshot before accepting ${appliedProposals.length} AI edits`,
+        postCommitMessage: `AI batch edit: accepted ${appliedProposals.length} proposals`,
+        reconcileOnWrite: true,
+        alignNodeTitles: alignedTitles,
+        clearStaleNodeIds: [...clearStaleNodeIds],
+        ensurePersisted: true,
+        alwaysBroadcast: true,
+      })
+
+      const accepted: EditProposal[] = []
+      for (const proposal of appliedProposals) {
+        const updated = await this.proposalStore.updateStatus(proposal.id, "accepted", {
+          filePath: mutation.file.path,
+        })
+        accepted.push(updated)
+      }
+
+      const article = mutation.article ?? (await this.articleStore.getSidecar(mutation.file.path))
+      return {
+        path: mutation.file.path,
+        accepted,
+        failed,
+        file: mutation.file,
+        article,
         historyEntry: mutation.historyEntry,
         ...(mutation.historyWarning ? { historyWarning: mutation.historyWarning } : {}),
       }
@@ -896,6 +1002,8 @@ export class ArticleDocumentService {
     reconcileOnWrite: boolean
     alignNodeTitle?: { nodeId: string; title: string }
     clearStaleNodeId?: string
+    alignNodeTitles?: Array<{ nodeId: string; title: string }>
+    clearStaleNodeIds?: readonly string[]
     ensurePersisted?: boolean
     alwaysBroadcast?: boolean
   }): Promise<MarkdownMutationResult> {
@@ -908,9 +1016,16 @@ export class ArticleDocumentService {
       reconcileOnWrite,
       alignNodeTitle,
       clearStaleNodeId,
+      alignNodeTitles,
+      clearStaleNodeIds,
       ensurePersisted,
       alwaysBroadcast,
     } = params
+    const effectiveAlignTitles: Array<{ nodeId: string; title: string }> = [
+      ...(alignNodeTitles ?? []),
+      ...(alignNodeTitle ? [alignNodeTitle] : []),
+    ]
+    const effectiveClearIds: string[] = [...(clearStaleNodeIds ?? []), ...(clearStaleNodeId ? [clearStaleNodeId] : [])]
 
     let historyWarning: string | undefined = undefined
 
@@ -936,8 +1051,8 @@ export class ArticleDocumentService {
           posixPath: writtenFile.path,
           content: writtenFile.content,
           previousContent: currentFile.content,
-          alignNodeTitle,
-          clearStaleNodeId,
+          ...(effectiveAlignTitles.length > 0 ? { alignNodeTitles: effectiveAlignTitles } : {}),
+          ...(effectiveClearIds.length > 0 ? { clearStaleNodeIds: effectiveClearIds } : {}),
           ensurePersisted,
           alwaysBroadcast,
         })
@@ -962,6 +1077,84 @@ export class ArticleDocumentService {
       changed: true,
       historyEntry,
       ...(historyWarning ? { historyWarning } : {}),
+    }
+  }
+
+  /**
+   * Canonical single-proposal application shared by `acceptProposal` and `acceptAllProposals`
+   * so section freshness (H1) and selection disambiguation (H5) cannot drift between paths.
+   */
+  private applySingleProposalToBuffer(params: {
+    workingContent: string
+    workingNodes: readonly BlueprintNode[]
+    workingSections: readonly ParsedMarkdownSection[]
+    workingGutter: readonly SectionGutterItem[]
+    proposal: EditProposal
+    filePath: string
+  }): {
+    nextContent: string
+    commitLabel: string
+    alignNodeTitle?: { nodeId: string; title: string }
+    clearStaleNodeId?: string
+  } {
+    const { workingContent, workingNodes, workingSections, workingGutter, proposal, filePath } = params
+    if (proposal.kind === "section") {
+      if (!proposal.nodeId) {
+        throw new AppError(`Section proposal ${proposal.id} is missing nodeId.`, 400, "VALIDATION_ERROR")
+      }
+      const targetNode = workingNodes.find(node => node.id === proposal.nodeId)
+      if (!targetNode) {
+        throw new AppError(`Target blueprint node not found: ${proposal.nodeId}`, 404, "NOT_FOUND")
+      }
+
+      // H1: Verify the target section still matches the snapshot captured when the proposal was created.
+      const gutterItem = workingGutter.find(item => item.nodeId === targetNode.id) ?? null
+      const currentSection =
+        gutterItem && gutterItem.sectionIndex !== null ? (workingSections[gutterItem.sectionIndex] ?? null) : null
+      const currentRawSection = currentSection?.rawSection ?? ""
+
+      if (normalizeSectionForFreshness(currentRawSection) !== normalizeSectionForFreshness(proposal.originalText)) {
+        throw new AppError(
+          "Target section changed on disk since this proposal was created. Revise or regenerate this proposal.",
+          409,
+          "PROPOSAL_STALE"
+        )
+      }
+
+      let nodesForReplace: readonly BlueprintNode[] = workingNodes
+      const proposedHeading = extractLeadingHeadingText(proposal.proposedText)
+      let alignNodeTitle: { nodeId: string; title: string } | undefined = undefined
+      /*
+       * When accepting prose for a previously unanchored (`empty` / `unlinked`) node whose
+       * proposed heading text differs from the node title, align the node title in-memory
+       * for replacement and apply it atomically during the single post-write reconcile pass.
+       */
+      if (targetNode.anchor === null && proposedHeading && proposedHeading !== targetNode.title) {
+        alignNodeTitle = { nodeId: targetNode.id, title: proposedHeading }
+        nodesForReplace = workingNodes.map(node =>
+          node.id === targetNode.id ? { ...node, title: proposedHeading } : node
+        )
+      }
+
+      const nextContent = this.sectionReconciler.replaceSectionContent(
+        workingContent,
+        nodesForReplace,
+        proposal.nodeId,
+        proposal.proposedText
+      )
+      return {
+        nextContent,
+        commitLabel: proposedHeading ?? (targetNode.title || targetNode.id),
+        ...(alignNodeTitle ? { alignNodeTitle } : {}),
+        clearStaleNodeId: proposal.nodeId,
+      }
+    }
+
+    // H5 + NEW-9: Disambiguate selection occurrences consistently across LF and CRLF line endings.
+    const targetMatch = this.resolveSelectionTargetForAccept(workingContent, filePath, proposal)
+    return {
+      nextContent: applySelectionReplacement(workingContent, targetMatch, proposal.proposedText),
+      commitLabel: "selection",
     }
   }
 

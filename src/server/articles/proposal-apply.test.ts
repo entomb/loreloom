@@ -2,6 +2,7 @@ import fs from "node:fs/promises"
 import path from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
 import type {
+  AcceptAllProposalsResponse,
   AcceptProposalResponse,
   ApiErrorResponse,
   ProposalListResponse,
@@ -451,5 +452,182 @@ describe("ProposalStore persistence, accept/reject, & isolated Git history integ
     expect(history.entries).toHaveLength(2)
     expect(history.entries[0]?.message).toContain("AI edit: Real-World Speed")
     expect(history.entries[1]?.message).toContain("Snapshot before AI edit")
+  })
+
+  it("accepts 3 non-overlapping proposals in one lock with a single pre-batch snapshot and batch commit", async () => {
+    const harness = await createProposalHarness()
+    const seeded = await harness.articleStore.ensureSidecar(INITIAL_ARTICLE_PATH)
+    const whyNode = seeded.sidecar.nodes.find(node => node.title === "Why Plain Files Matter")
+    expect(whyNode).toBeDefined()
+
+    const sectionProposal = await harness.proposalStore.createProposal({
+      articleId: seeded.sidecar.articleId,
+      filePath: INITIAL_ARTICLE_PATH,
+      kind: "section",
+      nodeId: whyNode!.id,
+      originalText: "## Why Plain Files Matter\n\nWriters own their work when drafts remain standard Markdown.",
+      proposedText: "## Why Plain Files Matter\n\nWriters own their work when drafts stay portable across editors.",
+      rationale: "Emphasize portability",
+    })
+    const selectionA = await harness.proposalStore.createProposal({
+      articleId: seeded.sidecar.articleId,
+      filePath: INITIAL_ARTICLE_PATH,
+      kind: "selection",
+      nodeId: null,
+      originalText: "Plain Markdown stays readable everywhere.",
+      proposedText: "Plain Markdown stays readable anywhere.",
+      rationale: "Tighten intro",
+    })
+    const selectionB = await harness.proposalStore.createProposal({
+      articleId: seeded.sidecar.articleId,
+      filePath: INITIAL_ARTICLE_PATH,
+      kind: "selection",
+      nodeId: null,
+      originalText: "Keep your workflow portable and inspectable.",
+      proposedText: "Keep your workflow portable, reviewable, and inspectable.",
+      rationale: "Sharpen closing",
+    })
+
+    harness.clearEvents()
+    const result = await harness.articleDocumentService.acceptAllProposals({ path: INITIAL_ARTICLE_PATH })
+
+    expect(result.path).toBe(INITIAL_ARTICLE_PATH)
+    expect(result.accepted).toHaveLength(3)
+    expect(result.failed).toHaveLength(0)
+    expect(result.accepted.map(item => item.id)).toEqual(
+      expect.arrayContaining([sectionProposal.id, selectionA.id, selectionB.id])
+    )
+    expect(result.file.content).toContain("Writers own their work when drafts stay portable across editors.")
+    expect(result.file.content).toContain("Plain Markdown stays readable anywhere.")
+    expect(result.file.content).toContain("Keep your workflow portable, reviewable, and inspectable.")
+    expect(result.historyEntry).not.toBeNull()
+    expect(result.historyEntry?.message).toContain("AI batch edit: accepted 3 proposals")
+
+    const history = await harness.historyService.listHistory(INITIAL_ARTICLE_PATH)
+    expect(history.entries).toHaveLength(2)
+    expect(history.entries[0]?.sha).toBe(result.historyEntry?.sha)
+    expect(history.entries[1]?.message).toContain("Snapshot before accepting 3 AI edits")
+
+    const remaining = await harness.proposalStore.listProposals(INITIAL_ARTICLE_PATH, { status: "pending" })
+    expect(remaining).toHaveLength(0)
+    for (const id of [sectionProposal.id, selectionA.id, selectionB.id]) {
+      expect(harness.proposalStore.getProposal(id)?.status).toBe("accepted")
+    }
+    expect(result.article.sidecar.nodes.find(node => node.id === whyNode!.id)?.status).toBe("synced")
+
+    const eventNames = harness.events.map(entry => entry.event)
+    expect(eventNames).toContain("proposal:updated")
+    expect(eventNames).toContain("article:updated")
+    expect(eventNames).toContain("history:updated")
+  })
+
+  it("applies compatible proposals while reporting stale conflicts as failed without rolling back", async () => {
+    const harness = await createProposalHarness()
+    const seeded = await harness.articleStore.ensureSidecar(INITIAL_ARTICLE_PATH)
+    const whyNode = seeded.sidecar.nodes.find(node => node.title === "Why Plain Files Matter")
+    expect(whyNode).toBeDefined()
+
+    const sharedOriginal = "## Why Plain Files Matter\n\nWriters own their work when drafts remain standard Markdown."
+    const firstEdit = await harness.proposalStore.createProposal({
+      articleId: seeded.sidecar.articleId,
+      filePath: INITIAL_ARTICLE_PATH,
+      kind: "section",
+      nodeId: whyNode!.id,
+      originalText: sharedOriginal,
+      proposedText: "## Why Plain Files Matter\n\nFirst rewrite wins for this section.",
+      rationale: "First rewrite",
+    })
+    const conflictingEdit = await harness.proposalStore.createProposal({
+      articleId: seeded.sidecar.articleId,
+      filePath: INITIAL_ARTICLE_PATH,
+      kind: "section",
+      nodeId: whyNode!.id,
+      originalText: sharedOriginal,
+      proposedText: "## Why Plain Files Matter\n\nSecond rewrite conflicts with the first.",
+      rationale: "Conflicting rewrite",
+    })
+    const independentEdit = await harness.proposalStore.createProposal({
+      articleId: seeded.sidecar.articleId,
+      filePath: INITIAL_ARTICLE_PATH,
+      kind: "selection",
+      nodeId: null,
+      originalText: "Keep your workflow portable and inspectable.",
+      proposedText: "Keep your workflow portable and auditable.",
+      rationale: "Independent closing tweak",
+    })
+
+    const result = await harness.articleDocumentService.acceptAllProposals({ path: INITIAL_ARTICLE_PATH })
+
+    expect(result.accepted.map(item => item.id)).toEqual(expect.arrayContaining([firstEdit.id, independentEdit.id]))
+    expect(result.accepted).toHaveLength(2)
+    expect(result.failed).toHaveLength(1)
+    expect(result.failed[0]?.proposalId).toBe(conflictingEdit.id)
+    expect(result.failed[0]?.code).toBe("PROPOSAL_STALE")
+    expect(result.file.content).toContain("First rewrite wins for this section.")
+    expect(result.file.content).not.toContain("Second rewrite conflicts with the first.")
+    expect(result.file.content).toContain("Keep your workflow portable and auditable.")
+    expect(harness.proposalStore.getProposal(conflictingEdit.id)?.status).toBe("pending")
+    expect(harness.proposalStore.getProposal(firstEdit.id)?.status).toBe("accepted")
+  })
+
+  it("returns empty accepted/failed without touching disk or history when nothing is pending", async () => {
+    const harness = await createProposalHarness()
+    await harness.articleStore.ensureSidecar(INITIAL_ARTICLE_PATH)
+    const beforeDisk = await fs.readFile(path.join(harness.workspaceDir, INITIAL_ARTICLE_PATH), "utf8")
+
+    const result = await harness.articleDocumentService.acceptAllProposals({ path: INITIAL_ARTICLE_PATH })
+
+    expect(result.accepted).toEqual([])
+    expect(result.failed).toEqual([])
+    expect(result.historyEntry).toBeNull()
+    expect(result.file.content).toBe(beforeDisk)
+    const afterDisk = await fs.readFile(path.join(harness.workspaceDir, INITIAL_ARTICLE_PATH), "utf8")
+    expect(afterDisk).toBe(beforeDisk)
+    const history = await harness.historyService.listHistory(INITIAL_ARTICLE_PATH)
+    expect(history.entries).toHaveLength(0)
+  })
+
+  it("exposes POST /api/proposals/accept-all over HTTP with validation", async () => {
+    const harness = await createProposalHarness()
+    const httpHandle = await startTestHttpServer({
+      sseHub: harness.sseHub,
+      workspaceService: harness.workspaceService,
+      articleStore: harness.articleStore,
+      historyService: harness.historyService,
+      proposalStore: harness.proposalStore,
+      settingsService: harness.settingsService,
+      articleDocumentService: harness.articleDocumentService,
+      mcpServer: harness.mcpServer,
+    })
+    cleanups.add(httpHandle.close)
+
+    const article = await harness.articleStore.ensureSidecar(INITIAL_ARTICLE_PATH)
+    const node = article.sidecar.nodes[0]!
+    const proposal = await harness.proposalStore.createProposal({
+      articleId: article.sidecar.articleId,
+      filePath: INITIAL_ARTICLE_PATH,
+      kind: "section",
+      nodeId: node.id,
+      originalText: "## Why Plain Files Matter\n\nWriters own their work when drafts remain standard Markdown.",
+      proposedText: "## Why Plain Files Matter\n\nHTTP batch-accepted section prose.",
+      rationale: "Refine via HTTP batch accept",
+    })
+
+    const missingPathRes = await httpHandle.fetchApi("/api/proposals/accept-all", {
+      method: "POST",
+      body: JSON.stringify({}),
+    })
+    expect(missingPathRes.status).toBe(400)
+
+    const acceptRes = await httpHandle.fetchApi("/api/proposals/accept-all", {
+      method: "POST",
+      body: JSON.stringify({ path: INITIAL_ARTICLE_PATH }),
+    })
+    expect(acceptRes.status).toBe(200)
+    const acceptBody = (await acceptRes.json()) as AcceptAllProposalsResponse
+    expect(acceptBody.accepted.map(item => item.id)).toContain(proposal.id)
+    expect(acceptBody.failed).toEqual([])
+    expect(acceptBody.file.content).toContain("HTTP batch-accepted section prose.")
+    expect(acceptBody.historyEntry?.message).toContain("AI batch edit: accepted 1 proposals")
   })
 })

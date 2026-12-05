@@ -2,6 +2,7 @@ import { Router as createExpressRouter } from "express"
 import type { Router } from "express"
 import { z } from "zod"
 import type {
+  AcceptAllProposalsResponse,
   AcceptProposalResponse,
   ArticleSidecarResponse,
   HistoryCheckpointResponse,
@@ -95,6 +96,12 @@ const acceptProposalBodySchema = z
     workspacePath: nonEmptyTrimmedString.optional(),
   })
   .default({})
+
+const acceptAllProposalsBodySchema = z.object({
+  path: nonEmptyTrimmedString,
+  proposalIds: z.array(nonEmptyTrimmedString).min(1).optional(),
+  workspacePath: nonEmptyTrimmedString.optional(),
+})
 
 const listProposalsQuerySchema = z.object({
   path: nonEmptyTrimmedString,
@@ -216,6 +223,19 @@ export function createArticleRoutes(deps: ArticleRoutesDeps): Router {
     asyncRoute<ProposalListResponse>(async (req, res) => {
       const query = listProposalsQuerySchema.parse(req.query)
       const response = await deps.articleDocumentService.listProposals(query.path, query.status)
+      res.status(200).json(response)
+    })
+  )
+
+  router.post(
+    "/api/proposals/accept-all",
+    asyncRoute<AcceptAllProposalsResponse>(async (req, res) => {
+      const body = acceptAllProposalsBodySchema.parse(req.body ?? {})
+      const response = await deps.articleDocumentService.acceptAllProposals({
+        path: body.path,
+        proposalIds: body.proposalIds,
+        workspacePath: body.workspacePath,
+      })
       res.status(200).json(response)
     })
   )

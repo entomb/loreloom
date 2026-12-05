@@ -1,10 +1,11 @@
 import http from "node:http"
 import { afterEach, describe, expect, it, vi } from "vitest"
-import type { ApiErrorResponse, HealthResponse } from "../shared/api-contracts.js"
+import type { AcceptAllProposalsResponse, ApiErrorResponse, HealthResponse } from "../shared/api-contracts.js"
 import { parseServerCliArgs, startServer } from "./index.js"
 import type { Logger } from "./lib/logger.js"
 import {
   createCleanupStack,
+  createTempWorkspaceHarness,
   sendRawLoopbackRequest,
   startTestHttpServer,
   TEST_CLIENT_HEADERS,
@@ -278,6 +279,56 @@ describe("Loreloom Express server", () => {
     const payload = JSON.parse(dataLine!.slice("data: ".length)) as { clientId: string; connectedAt: string }
     expect(payload.clientId).toMatch(/^[0-9a-f-]{36}$/i)
     expect(Number.isNaN(Date.parse(payload.connectedAt))).toBe(false)
+  })
+
+  it("accepts pending proposals via POST /api/proposals/accept-all and validates missing path", async () => {
+    const harness = await createTempWorkspaceHarness({
+      prefix: "loreloom-accept-all-route-",
+      files: {
+        "posts/batch.md": ["# Batch", "", "## Section One", "", "Original body copy.", ""].join("\n"),
+      },
+      mcpAuthToken: "accept-all-route-token",
+    })
+    cleanups.add(harness.cleanup)
+    const httpHandle = await startTestHttpServer({
+      sseHub: harness.sseHub,
+      workspaceService: harness.workspaceService,
+      articleStore: harness.articleStore,
+      historyService: harness.historyService,
+      proposalStore: harness.proposalStore,
+      settingsService: harness.settingsService,
+      articleDocumentService: harness.articleDocumentService,
+      mcpServer: harness.mcpServer,
+    })
+    cleanups.add(httpHandle.close)
+
+    const article = await harness.articleStore.ensureSidecar("posts/batch.md")
+    const node = article.sidecar.nodes[0]!
+    await harness.proposalStore.createProposal({
+      articleId: article.sidecar.articleId,
+      filePath: "posts/batch.md",
+      kind: "section",
+      nodeId: node.id,
+      originalText: "## Section One\n\nOriginal body copy.",
+      proposedText: "## Section One\n\nBatch-accepted body copy.",
+      rationale: "Route smoke test",
+    })
+
+    const missingPathRes = await httpHandle.fetchApi("/api/proposals/accept-all", {
+      method: "POST",
+      body: JSON.stringify({}),
+    })
+    expect(missingPathRes.status).toBe(400)
+
+    const acceptRes = await httpHandle.fetchApi("/api/proposals/accept-all", {
+      method: "POST",
+      body: JSON.stringify({ path: "posts/batch.md" }),
+    })
+    expect(acceptRes.status).toBe(200)
+    const acceptBody = (await acceptRes.json()) as AcceptAllProposalsResponse
+    expect(acceptBody.accepted).toHaveLength(1)
+    expect(acceptBody.failed).toEqual([])
+    expect(acceptBody.file.content).toContain("Batch-accepted body copy.")
   })
 
   it("resolves startServer().close() promptly even with an open HTTP keep-alive socket", async () => {

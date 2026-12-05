@@ -57,6 +57,10 @@ export interface ReconcileAfterWriteParams {
   alignNodeTitle?: { nodeId: string; title: string }
   /** Optional node ID whose `stale` flag should clear to `synced` once anchored with prose. */
   clearStaleNodeId?: string
+  /** Plural title alignments applied before reconciling during batch proposal acceptance. */
+  alignNodeTitles?: Array<{ nodeId: string; title: string }>
+  /** Plural node IDs whose `stale` flag should clear to `synced` during batch acceptance. */
+  clearStaleNodeIds?: readonly string[]
   /** When true, creates and persists a sidecar even if none existed previously. */
   ensurePersisted?: boolean
   /** When true, broadcasts `article:updated` even if sidecar metadata did not change. */
@@ -511,9 +515,13 @@ export class ArticleStore {
         previousContent,
         alignNodeTitle,
         clearStaleNodeId,
+        alignNodeTitles,
+        clearStaleNodeIds,
         ensurePersisted,
         alwaysBroadcast,
       } = params
+      const effectiveAlignTitles = [...(alignNodeTitles ?? []), ...(alignNodeTitle ? [alignNodeTitle] : [])]
+      const effectiveClearIds = [...(clearStaleNodeIds ?? []), ...(clearStaleNodeId ? [clearStaleNodeId] : [])]
       const effectivePrevious = previousContent ?? this.lastKnownContent.get(posixPath)
       this.lastKnownContent.set(posixPath, content)
 
@@ -534,11 +542,13 @@ export class ArticleStore {
 
       let baseNodes = existing?.nodes ?? []
       let titleAligned = false
-      if (alignNodeTitle) {
+      if (effectiveAlignTitles.length > 0) {
+        const titleById = new Map(effectiveAlignTitles.map(item => [item.nodeId, item.title]))
         baseNodes = baseNodes.map(node => {
-          if (node.id === alignNodeTitle.nodeId && node.anchor === null && node.title !== alignNodeTitle.title) {
+          const nextTitle = titleById.get(node.id)
+          if (nextTitle !== undefined && node.anchor === null && node.title !== nextTitle) {
             titleAligned = true
-            return { ...node, title: alignNodeTitle.title }
+            return { ...node, title: nextTitle }
           }
           return node
         })
@@ -551,9 +561,10 @@ export class ArticleStore {
 
       let finalNodes = reconciled.nodes
       let staleCleared = false
-      if (clearStaleNodeId) {
+      if (effectiveClearIds.length > 0) {
+        const clearIds = new Set(effectiveClearIds)
         finalNodes = reconciled.nodes.map(node => {
-          if (node.id === clearStaleNodeId && node.status === "stale" && node.anchor !== null) {
+          if (clearIds.has(node.id) && node.status === "stale" && node.anchor !== null) {
             staleCleared = true
             return { ...node, status: "synced" as const }
           }
