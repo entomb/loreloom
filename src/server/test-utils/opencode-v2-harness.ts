@@ -1,7 +1,7 @@
 import http from "node:http"
 import type { AddressInfo } from "node:net"
 import type { AgentModelRef, ChatMessage } from "../../shared/domain-types.js"
-import type { AgentRuntime, AgentRuntimeEvent, RawRuntimeModel, RawRuntimeProvider } from "../agent-runtime.js"
+import type { AgentRuntime, AgentRuntimeEvent, RawRuntimeModel, RawRuntimeProvider } from "../agent/agent-runtime.js"
 
 /** Abort-aware async queue used by stubbed `AgentRuntime` implementations in tests. */
 export class MockEventQueue<T> {

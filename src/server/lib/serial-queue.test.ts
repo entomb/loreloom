@@ -6,7 +6,7 @@ import { AppError, FileConflictError } from "./app-error.js"
 import { atomicWriteJsonFile, atomicWriteTextFile, resolveUserConfigPath, resolveXdgConfigBase } from "./atomic-fs.js"
 import { createLogger, createNoopLogger } from "./logger.js"
 import { KeyedLock, SerialQueue } from "./serial-queue.js"
-import { WorkspaceError } from "../workspace-service.js"
+import { WorkspaceError } from "../workspace/workspace-service.js"
 
 describe("SerialQueue FIFO serialization", () => {
   it("executes overlapping async tasks strictly in FIFO order", async () => {
