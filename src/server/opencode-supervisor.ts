@@ -4,31 +4,16 @@ import fs from "node:fs/promises"
 import net from "node:net"
 import os from "node:os"
 import path from "node:path"
-import type { AgentStatusResponse } from "../shared/api-contracts.js"
-import type {
-  AgentMcpStatus,
-  AgentModelOption,
-  AgentModelRef,
-  AgentProviderSummary,
-  AgentSettings,
-} from "../shared/domain-types.js"
 import type {
   AgentRuntime,
-  AgentRuntimeEvent,
-  AgentRuntimeFactory,
+  AgentRuntimeProvider,
   AgentRuntimeStartParams,
-  McpEndpointInfo,
-  RuntimeExitDetail,
+  AgentSetupGuidance,
+  AgentSetupGuidanceOptions,
+  ResolvedLaunchTarget,
+  ResolveLaunchTargetOptions,
 } from "./agent-runtime.js"
-import {
-  AgentRuntimeUnavailableError,
-  formatAgentErrorMessage,
-  isLoopbackHttpUrl,
-  runRuntimeEventStream,
-  sanitizeErrorText,
-} from "./agent-runtime.js"
-import { applyRecommendedModelFlag, buildModelOptions } from "./model-catalog-service.js"
-import type { ModelCatalogService } from "./model-catalog-service.js"
+import { AgentRuntimeUnavailableError, isLoopbackHttpUrl, sanitizeErrorText } from "./agent-runtime.js"
 import { OpencodeV2Adapter } from "./opencode-v2-adapter.js"
 
 const DEFAULT_STARTUP_TIMEOUT_MS = 15_000
@@ -38,16 +23,10 @@ const DEFAULT_MAX_CAPTURED_OUTPUT_CHARS = 16_384
 const DEFAULT_MCP_TIMEOUT_MS = 15_000
 
 /** Structured platform-aware setup instructions and terminal commands for OpenCode v2. */
-export interface OpencodeSetupGuidance {
-  instructions: string
-  commands: string[]
-}
+export type OpencodeSetupGuidance = AgentSetupGuidance
 
 /** Options used to tailor OpenCode setup instructions to the active backend OS and discovered install. */
-export interface OpencodeSetupGuidanceOptions {
-  binaryPath?: string | null
-  reason?: string | null
-}
+export type OpencodeSetupGuidanceOptions = AgentSetupGuidanceOptions
 
 /** Builds OS-appropriate OpenCode v2 install/upgrade instructions and shell commands. */
 export function buildOpencodeSetupGuidance(
@@ -87,11 +66,6 @@ export function buildOpencodeSetupGuidance(
 
 /** Default POSIX setup guidance surfaced when OpenCode v2 is missing, incompatible, or failed to start. */
 export const OPENCODE_SETUP_INSTRUCTIONS = buildOpencodeSetupGuidance("linux").instructions
-
-/** Outcome of resolving the OpenCode URL or local binary launch target from settings and environment. */
-export type ResolvedLaunchTarget =
-  | { ok: true; binaryPath: string | null; opencodeUrl: string | null }
-  | { ok: false; state: "unavailable" | "error"; reason: string; binaryPath: string | null }
 
 /** Minimal process spawn signature allowing unit tests to inject fake child processes. */
 export type SpawnProcessFn = (command: string, args: readonly string[], options: SpawnOptions) => ChildProcess
@@ -358,7 +332,9 @@ function appendBoundedOutput(current: string, chunk: string, maxChars: number): 
  * stdio capture, startup/shutdown escalation (POSIX `SIGTERM -> SIGKILL`, Windows `taskkill /T /F`),
  * external loopback server connection, and post-startup crash notification.
  */
-export class OpencodeSupervisor {
+export class OpencodeSupervisor implements AgentRuntimeProvider {
+  readonly id = "opencode"
+  readonly displayName = "OpenCode runtime"
   private readonly spawnProcess: SpawnProcessFn
   private readonly platform: NodeJS.Platform
   private readonly binaryResolver: () => Promise<string | null>
@@ -422,13 +398,10 @@ export class OpencodeSupervisor {
    * Resolves and validates the launch target (either an external loopback URL or a local OpenCode binary)
    * from settings overrides, explicit URL config, and binary discovery.
    */
-  async resolveLaunchTarget(input: {
-    urlOverride?: string | null
-    binaryOverride?: string | null
-    explicitOpencodeUrl?: string | null
-    validateBinaryOverride?: boolean
-  }): Promise<ResolvedLaunchTarget> {
-    const opencodeUrl = input.urlOverride?.trim() || input.explicitOpencodeUrl || null
+  async resolveLaunchTarget(input: ResolveLaunchTargetOptions): Promise<ResolvedLaunchTarget> {
+    const rawUrlOverride = input.urlOverride ?? input.settings?.opencodeUrlOverride
+    const rawExplicitUrl = input.explicitUrl ?? input.explicitOpencodeUrl
+    const opencodeUrl = rawUrlOverride?.trim() || rawExplicitUrl || null
     if (opencodeUrl) {
       if (!isLoopbackHttpUrl(opencodeUrl)) {
         return {
@@ -441,7 +414,7 @@ export class OpencodeSupervisor {
       return { ok: true, binaryPath: null, opencodeUrl }
     }
 
-    const trimmedBinaryOverride = input.binaryOverride?.trim() || null
+    const trimmedBinaryOverride = (input.binaryOverride ?? input.settings?.opencodeBinaryOverride)?.trim() || null
     if (trimmedBinaryOverride) {
       if (input.validateBinaryOverride !== false && !(await this.isExecutable(trimmedBinaryOverride))) {
         return {
@@ -834,333 +807,6 @@ export class OpencodeSupervisor {
       } catch {
         finish()
       }
-    })
-  }
-}
-
-const DEFAULT_EVENT_STREAM_RECONNECT_DELAYS_MS: readonly number[] = [500, 1_000, 2_000, 5_000]
-
-/** Options for `AgentRuntimeHost` coordinating runtime connection state, model catalog discovery, and SSE subscription. */
-export interface AgentRuntimeHostOptions {
-  supervisor: OpencodeSupervisor
-  modelCatalogService: ModelCatalogService
-  runtimeFactory?: AgentRuntimeFactory
-  explicitOpencodeUrl: string | null
-  eventStreamReconnectDelaysMs?: readonly number[]
-  getMcpEndpoint: () => McpEndpointInfo | null
-  getWorkspacePath: () => string | null
-  readAgentSettings: () => Promise<AgentSettings | null>
-  onEvent: (event: AgentRuntimeEvent) => void
-  onStreamDrop: (reason: string) => void
-  onRuntimeExited: (detail: RuntimeExitDetail) => void
-}
-
-/**
- * Manages the active `AgentRuntime` connection lifecycle: lazy startup, reconnect, unexpected-exit
- * recovery, model catalog fusion/refresh, and resilient SSE event stream consumption.
- */
-export class AgentRuntimeHost {
-  private readonly supervisor: OpencodeSupervisor
-  private readonly modelCatalogService: ModelCatalogService
-  private readonly runtimeFactory: AgentRuntimeFactory
-  private readonly usesDefaultSupervisor: boolean
-  private readonly explicitOpencodeUrl: string | null
-  private readonly eventStreamReconnectDelaysMs: readonly number[]
-  private readonly getMcpEndpoint: () => McpEndpointInfo | null
-  private readonly getWorkspacePath: () => string | null
-  private readonly readAgentSettings: () => Promise<AgentSettings | null>
-  private readonly onEvent: (event: AgentRuntimeEvent) => void
-  private readonly onStreamDrop: (reason: string) => void
-  private readonly onRuntimeExited: (detail: RuntimeExitDetail) => void
-
-  private runtime: AgentRuntime | null = null
-  private startPromise: Promise<void> | null = null
-  private eventStreamAbort: AbortController | null = null
-  private state: AgentStatusResponse["state"] = "unavailable"
-  private statusReason: string | null = null
-  private binaryPath: string | null = null
-  private runtimeVersion: string | null = null
-  private providers: AgentProviderSummary[] = []
-  private models: AgentModelOption[] = []
-  private providerDefaults: Record<string, string> = {}
-  private defaultModel: AgentModelRef | null = null
-  private workspaceModelsStale = false
-  private disposed = false
-
-  constructor(options: AgentRuntimeHostOptions) {
-    this.supervisor = options.supervisor
-    this.modelCatalogService = options.modelCatalogService
-    this.usesDefaultSupervisor = options.runtimeFactory === undefined
-    this.runtimeFactory = options.runtimeFactory ?? (params => this.supervisor.startRuntime(params))
-    this.explicitOpencodeUrl = options.explicitOpencodeUrl
-    this.eventStreamReconnectDelaysMs =
-      options.eventStreamReconnectDelaysMs && options.eventStreamReconnectDelaysMs.length > 0
-        ? options.eventStreamReconnectDelaysMs
-        : DEFAULT_EVENT_STREAM_RECONNECT_DELAYS_MS
-    this.getMcpEndpoint = options.getMcpEndpoint
-    this.getWorkspacePath = options.getWorkspacePath
-    this.readAgentSettings = options.readAgentSettings
-    this.onEvent = options.onEvent
-    this.onStreamDrop = options.onStreamDrop
-    this.onRuntimeExited = options.onRuntimeExited
-  }
-
-  getRuntime(): AgentRuntime | null {
-    return this.runtime
-  }
-
-  getStatusReason(): string | null {
-    return this.statusReason
-  }
-
-  getModelPool(): {
-    models: readonly AgentModelOption[]
-    providerDefaults: Record<string, string>
-    defaultModel: AgentModelRef | null
-  } {
-    return {
-      models: this.models,
-      providerDefaults: this.providerDefaults,
-      defaultModel: this.defaultModel,
-    }
-  }
-
-  markModelsStale(): void {
-    if (this.runtime) {
-      this.workspaceModelsStale = true
-    }
-  }
-
-  async ensureStarted(): Promise<void> {
-    if (this.runtime || this.disposed) {
-      return
-    }
-    if (this.startPromise) {
-      await this.startPromise
-      return
-    }
-    this.startPromise = this.startRuntime()
-    try {
-      await this.startPromise
-    } finally {
-      this.startPromise = null
-    }
-  }
-
-  async getStatus(activeTurnPaths: string[], options: { refreshModels?: boolean } = {}): Promise<AgentStatusResponse> {
-    if (!this.runtime && !this.disposed && (this.state !== "error" || options.refreshModels === true)) {
-      await this.ensureStarted()
-    } else if (this.runtime && (options.refreshModels || this.workspaceModelsStale)) {
-      this.workspaceModelsStale = false
-      await this.refreshModelsSafe()
-    } else if (this.runtime && this.models.length > 0) {
-      const agentSettings = await this.readAgentSettings()
-      this.applyRecommendedDefault(agentSettings?.disabledProviders ?? [])
-    }
-
-    const isUnavailableOrError = this.state === "unavailable" || this.state === "error"
-    const setupGuidance = isUnavailableOrError
-      ? this.supervisor.getSetupGuidance({
-          binaryPath: this.binaryPath,
-          reason: this.statusReason,
-        })
-      : null
-
-    return {
-      state: this.state,
-      reason: this.statusReason,
-      setupInstructions: setupGuidance?.instructions ?? null,
-      ...(setupGuidance ? { setupCommands: setupGuidance.commands } : {}),
-      binaryPath: this.binaryPath,
-      serverUrl: this.runtime?.serverUrl ?? null,
-      runtimeVersion: this.runtimeVersion,
-      mcpStatus: this.computeMcpStatus(),
-      providers: this.providers.map(item => ({ ...item })),
-      models: this.models.map(item => ({ ...item })),
-      defaultModel: this.defaultModel ? { ...this.defaultModel } : null,
-      activeTurnPaths,
-    }
-  }
-
-  async reconnect(beforeClose: () => void, getActiveTurnPaths: () => string[]): Promise<AgentStatusResponse> {
-    if (this.disposed) {
-      return this.getStatus(getActiveTurnPaths())
-    }
-    // Wait for any in-flight startup attempt before tearing down so handles never leak.
-    if (this.startPromise) {
-      await this.startPromise.catch(() => undefined)
-    }
-
-    beforeClose()
-    this.stopEventStream()
-
-    const runtimeToClose = this.runtime
-    this.resetRuntimeState("unavailable", null, null)
-    this.workspaceModelsStale = false
-
-    if (runtimeToClose) {
-      await runtimeToClose.close().catch(error => {
-        console.warn("Failed to close previous OpenCode runtime during reconnect:", error)
-      })
-    }
-
-    return this.getStatus(getActiveTurnPaths(), { refreshModels: true })
-  }
-
-  async close(): Promise<void> {
-    this.disposed = true
-    this.stopEventStream()
-    const runtimeToClose = this.runtime
-    this.runtime = null
-    if (runtimeToClose) {
-      await runtimeToClose.close().catch(error => {
-        console.warn("Failed to close OpenCode runtime cleanly:", error)
-      })
-    }
-  }
-
-  private computeMcpStatus(): AgentMcpStatus {
-    if (this.state !== "ready" || !this.runtime) {
-      return "unavailable"
-    }
-    if (!this.getMcpEndpoint()) {
-      return "not-configured"
-    }
-    return this.runtime.isMcpRegistered() ? "connected" : "registered"
-  }
-
-  private async startRuntime(): Promise<void> {
-    this.state = "starting"
-    this.statusReason = null
-
-    try {
-      const agentSettings = await this.readAgentSettings()
-      const launchTarget = await this.supervisor.resolveLaunchTarget({
-        urlOverride: agentSettings?.opencodeUrlOverride,
-        binaryOverride: agentSettings?.opencodeBinaryOverride,
-        explicitOpencodeUrl: this.explicitOpencodeUrl,
-        validateBinaryOverride: this.usesDefaultSupervisor,
-      })
-
-      if (!launchTarget.ok) {
-        this.resetRuntimeState(launchTarget.state, launchTarget.reason, launchTarget.binaryPath)
-        return
-      }
-      this.binaryPath = launchTarget.binaryPath
-
-      let startedRuntime: AgentRuntime | null = null
-      const runtime = await this.runtimeFactory({
-        binaryPath: launchTarget.binaryPath,
-        opencodeUrl: launchTarget.opencodeUrl,
-        mcpEndpoint: this.getMcpEndpoint(),
-        workspacePath: this.getWorkspacePath(),
-        onRuntimeExited: detail => {
-          if (startedRuntime) {
-            this.handleRuntimeExited(startedRuntime, detail)
-          }
-        },
-      })
-      startedRuntime = runtime
-
-      if (this.disposed) {
-        await runtime.close()
-        return
-      }
-
-      this.runtime = runtime
-      this.runtimeVersion = runtime.runtimeVersion
-      await this.refreshModelsSafe()
-      // Guard in case the supervised child exited while refreshModelsSafe() was awaiting.
-      if (this.disposed || this.runtime !== runtime) {
-        return
-      }
-      this.state = "ready"
-      this.statusReason = null
-      this.startEventSubscription(runtime)
-    } catch (error) {
-      const state = error instanceof AgentRuntimeUnavailableError ? "unavailable" : "error"
-      const reason =
-        error instanceof AgentRuntimeUnavailableError
-          ? formatAgentErrorMessage(error)
-          : `Failed to start OpenCode runtime: ${formatAgentErrorMessage(error)}`
-      this.resetRuntimeState(state, reason, this.binaryPath)
-    }
-  }
-
-  private resetRuntimeState(state: "unavailable" | "error", reason: string | null, binaryPath: string | null): void {
-    this.binaryPath = binaryPath
-    this.runtime = null
-    this.runtimeVersion = null
-    this.state = state
-    this.statusReason = reason
-    this.providers = []
-    this.models = []
-    this.providerDefaults = {}
-    this.defaultModel = null
-  }
-
-  private handleRuntimeExited(exitedRuntime: AgentRuntime, detail: RuntimeExitDetail): void {
-    if (this.disposed || this.runtime !== exitedRuntime) {
-      return
-    }
-    this.stopEventStream()
-    this.runtime = null
-    this.state = "error"
-    this.statusReason = detail.reason
-    this.onRuntimeExited(detail)
-  }
-
-  private async refreshModelsSafe(): Promise<void> {
-    if (!this.runtime) {
-      return
-    }
-    try {
-      const workspacePath = this.getWorkspacePath() ?? undefined
-      const agentSettings = await this.readAgentSettings()
-      const allowRemoteFetch = agentSettings?.enrichModelsFromCatalog === true
-      const [discovered, catalog] = await Promise.all([
-        this.runtime.listProvidersAndModels(workspacePath),
-        this.modelCatalogService.getCatalog({ allowRemoteFetch }).catch(() => null),
-      ])
-
-      const fused = buildModelOptions({ providers: discovered.providers, models: discovered.models, catalog })
-      this.providers = fused.providers
-      this.providerDefaults = { ...discovered.defaults }
-      this.models = fused.models
-      this.applyRecommendedDefault(agentSettings?.disabledProviders ?? [])
-    } catch (error) {
-      console.warn("Unable to list OpenCode models:", error)
-    }
-  }
-
-  private applyRecommendedDefault(disabledProviders: readonly string[]): void {
-    const applied = applyRecommendedModelFlag(this.models, this.providerDefaults, disabledProviders)
-    this.defaultModel = applied.defaultModel
-    this.models = applied.models
-  }
-
-  private stopEventStream(): void {
-    if (this.eventStreamAbort) {
-      this.eventStreamAbort.abort()
-      this.eventStreamAbort = null
-    }
-  }
-
-  private startEventSubscription(runtime: AgentRuntime): void {
-    this.stopEventStream()
-    const abortController = new AbortController()
-    this.eventStreamAbort = abortController
-    void runRuntimeEventStream({
-      runtime,
-      signal: abortController.signal,
-      reconnectDelaysMs: this.eventStreamReconnectDelaysMs,
-      shouldContinue: () => !this.disposed && this.runtime === runtime,
-      onEvent: this.onEvent,
-      onStreamDrop: this.onStreamDrop,
-      onReconnectExhausted: reason => {
-        this.state = "error"
-        this.statusReason = reason
-      },
     })
   }
 }

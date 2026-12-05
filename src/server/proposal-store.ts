@@ -1,6 +1,7 @@
 import crypto from "node:crypto"
 import type { RejectProposalResponse } from "../shared/api-contracts.js"
 import type { EditProposal } from "../shared/domain-types.js"
+import { AppError } from "./lib/app-error.js"
 import { SerialQueue } from "./lib/serial-queue.js"
 import type { SseHub } from "./sse-hub.js"
 import type {
@@ -9,7 +10,7 @@ import type {
   WorkspaceLifecycleEvent,
   WorkspaceService,
 } from "./workspace-service.js"
-import { assertValidArticleId, isValidArticleId, WorkspaceError } from "./workspace-service.js"
+import { assertValidArticleId, isValidArticleId } from "./workspace-service.js"
 
 const PROPOSALS_DIR_REL = ".loreloom/proposals"
 const VALID_PROPOSAL_STATUSES = new Set<EditProposal["status"]>(["pending", "accepted", "rejected"])
@@ -124,10 +125,10 @@ export class ProposalStore {
     const safeArticleId = assertValidArticleId(input.articleId)
     const trimmedFilePath = input.filePath.trim()
     if (!trimmedFilePath) {
-      throw new WorkspaceError("filePath is required to create an edit proposal.", 400)
+      throw new AppError("filePath is required to create an edit proposal.", 400)
     }
     if (!VALID_PROPOSAL_KINDS.has(input.kind)) {
-      throw new WorkspaceError(`Invalid proposal kind: ${String(input.kind)}`, 400)
+      throw new AppError(`Invalid proposal kind: ${String(input.kind)}`, 400)
     }
 
     return this.writeQueue.enqueue(async () => {
@@ -228,14 +229,14 @@ export class ProposalStore {
     options: UpdateProposalStatusOptions = {}
   ): Promise<EditProposal> {
     if (!VALID_PROPOSAL_STATUSES.has(status)) {
-      throw new WorkspaceError(`Invalid proposal status: ${status}`, 400)
+      throw new AppError(`Invalid proposal status: ${status}`, 400)
     }
 
     return this.writeQueue.enqueue(async () => {
       this.syncWorkspaceScope()
       const existing = await this.findProposalByIdLocked(id)
       if (!existing) {
-        throw new WorkspaceError(`Edit proposal not found: ${id}`, 404)
+        throw new AppError(`Edit proposal not found: ${id}`, 404)
       }
 
       const updated: EditProposal = {
@@ -255,17 +256,17 @@ export class ProposalStore {
   async rejectProposal(proposalId: string): Promise<RejectProposalResponse> {
     const trimmedId = proposalId.trim()
     if (!trimmedId) {
-      throw new WorkspaceError("Proposal ID is required.", 400)
+      throw new AppError("Proposal ID is required.", 400)
     }
 
     return this.writeQueue.enqueue(async () => {
       this.syncWorkspaceScope()
       const existing = await this.findProposalByIdLocked(trimmedId)
       if (!existing) {
-        throw new WorkspaceError(`Edit proposal not found: ${trimmedId}`, 404)
+        throw new AppError(`Edit proposal not found: ${trimmedId}`, 404)
       }
       if (existing.status !== "pending") {
-        throw new WorkspaceError(`Edit proposal ${trimmedId} is already ${existing.status}.`, 409, "PROPOSAL_CONFLICT")
+        throw new AppError(`Edit proposal ${trimmedId} is already ${existing.status}.`, 409, "PROPOSAL_CONFLICT")
       }
 
       const rejected: EditProposal = {

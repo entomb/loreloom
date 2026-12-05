@@ -9,10 +9,10 @@ import type {
 } from "../shared/api-contracts.js"
 import type { BlueprintNode } from "../shared/domain-types.js"
 import { ArticleDocumentService } from "./article-document-service.js"
+import { AppError } from "./lib/app-error.js"
 import { ProposalStore } from "./proposal-store.js"
 import { connectInMemoryMcpClient } from "./test-utils/mcp-harness.js"
 import { createCleanupStack, createTempWorkspaceHarness, startTestHttpServer } from "./test-utils/server-harness.js"
-import { WorkspaceError } from "./workspace-service.js"
 
 const INITIAL_ARTICLE_PATH = "posts/local-first-writing.md"
 const INITIAL_ARTICLE_CONTENT = [
@@ -279,7 +279,7 @@ describe("ProposalStore persistence, accept/reject, & isolated Git history integ
     )
 
     await expect(harness.articleDocumentService.acceptProposal(staleProposal.id)).rejects.toSatisfy(
-      (err: unknown) => err instanceof WorkspaceError && err.statusCode === 409
+      (err: unknown) => err instanceof AppError && err.statusCode === 409
     )
 
     expect(harness.proposalStore.getProposal(staleProposal.id)?.status).toBe("pending")

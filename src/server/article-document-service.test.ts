@@ -13,7 +13,7 @@ import type {
 import { ArticleDocumentService } from "./article-document-service.js"
 import { ArticleStore } from "./article-store.js"
 import { HistoryService } from "./history-service.js"
-import { createApp } from "./index.js"
+import { createApp } from "./app.js"
 import { ProposalStore } from "./proposal-store.js"
 import { SectionReconciler } from "./section-reconciler.js"
 import { SettingsService } from "./settings-service.js"

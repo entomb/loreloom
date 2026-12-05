@@ -14,17 +14,19 @@ import {
   normalizeTurnSkillIds,
   USER_MESSAGE_MARKER,
 } from "./agent-prompt-builder.js"
-import type { AgentRuntimeEvent, AgentRuntimeFactory, McpEndpointInfo } from "./agent-runtime.js"
+import { AgentRuntimeHost } from "./agent-runtime-host.js"
+import type { AgentRuntimeEvent, AgentRuntimeFactory, AgentRuntimeProvider, McpEndpointInfo } from "./agent-runtime.js"
 import { cloneChatMessage, formatAgentErrorMessage, isAgentNotFoundError } from "./agent-runtime.js"
 import type { ArticleStore } from "./article-store.js"
+import { AppError } from "./lib/app-error.js"
+import type { Logger } from "./lib/logger.js"
 import { ModelCatalogService, resolveTurnModel } from "./model-catalog-service.js"
-import { AgentRuntimeHost, OpencodeSupervisor } from "./opencode-supervisor.js"
+import { OpencodeSupervisor } from "./opencode-supervisor.js"
 import type { ProposalStore } from "./proposal-store.js"
 import type { SettingsService } from "./settings-service.js"
 import type { SkillsService } from "./skills-service.js"
 import type { SseHub } from "./sse-hub.js"
 import type { WorkspaceLifecycleEvent, WorkspaceService } from "./workspace-service.js"
-import { WorkspaceError } from "./workspace-service.js"
 
 const DEFAULT_TURN_INACTIVITY_TIMEOUT_MS = 120_000
 const MAX_TRACKED_MESSAGE_ROLES = 2_000
@@ -36,7 +38,9 @@ export interface AgentServiceOptions {
   settingsService?: SettingsService
   skillsService?: SkillsService
   modelCatalogService?: ModelCatalogService
+  provider?: AgentRuntimeProvider
   supervisor?: OpencodeSupervisor
+  logger?: Logger
   sseHub: SseHub
   getMcpEndpoint: () => McpEndpointInfo | null
   runtimeFactory?: AgentRuntimeFactory
@@ -112,16 +116,17 @@ export class AgentService {
     this.sseHub = options.sseHub
     this.turnInactivityTimeoutMs = options.turnInactivityTimeoutMs ?? DEFAULT_TURN_INACTIVITY_TIMEOUT_MS
 
-    const supervisor =
+    const provider =
+      options.provider ??
       options.supervisor ??
       new OpencodeSupervisor(options.binaryResolver ? { binaryResolver: options.binaryResolver } : undefined)
     this.runtimeHost = new AgentRuntimeHost({
-      supervisor,
+      provider,
       modelCatalogService: options.modelCatalogService ?? new ModelCatalogService(),
       runtimeFactory: options.runtimeFactory,
-      explicitOpencodeUrl:
-        options.opencodeUrl !== undefined ? options.opencodeUrl : (process.env.OPENCODE_URL?.trim() ?? null),
+      explicitUrl: options.opencodeUrl !== undefined ? options.opencodeUrl : (process.env.OPENCODE_URL?.trim() ?? null),
       eventStreamReconnectDelaysMs: options.eventStreamReconnectDelaysMs,
+      logger: options.logger,
       getMcpEndpoint: options.getMcpEndpoint,
       getWorkspacePath: () => this.workspaceService.getCurrentWorkspace()?.path ?? null,
       readAgentSettings: () => this.readAgentSettings(),
@@ -200,7 +205,7 @@ export class AgentService {
   async sendMessage(request: SendChatRequest): Promise<SendChatResponse> {
     this.syncWorkspaceScope()
     const messageText = typeof request.message === "string" ? request.message.trim() : ""
-    if (!messageText) throw new WorkspaceError("Chat message cannot be empty.", 400)
+    if (!messageText) throw new AppError("Chat message cannot be empty.", 400)
 
     const workspaceAtStart = this.activeWorkspacePath
     const article = await this.articleStore.getSidecar(request.path)
@@ -208,10 +213,7 @@ export class AgentService {
 
     // Synchronously reserve the per-article turn slot before further awaits to prevent concurrent-send races.
     if (this.activeTurns.has(posixPath) || this.pendingTurnPaths.has(posixPath)) {
-      throw new WorkspaceError(
-        "An agent turn is already active for this article. Cancel or wait for it to finish.",
-        409
-      )
+      throw new AppError("An agent turn is already active for this article. Cancel or wait for it to finish.", 409)
     }
     this.pendingTurnPaths.add(posixPath)
 
@@ -219,7 +221,7 @@ export class AgentService {
       await this.runtimeHost.ensureStarted()
       const runtime = this.runtimeHost.getRuntime()
       if (!runtime) {
-        throw new WorkspaceError(
+        throw new AppError(
           this.runtimeHost.getStatusReason() ??
             "OpenCode runtime is unavailable. Install and authenticate OpenCode to start chatting.",
           503
@@ -360,7 +362,7 @@ export class AgentService {
     const posixPath = article.sidecar.filePath
 
     if (this.activeTurns.has(posixPath) || this.pendingTurnPaths.has(posixPath)) {
-      throw new WorkspaceError(
+      throw new AppError(
         "Cannot reset chat session while an agent turn is active. Cancel or wait for it to finish.",
         409
       )
@@ -411,7 +413,7 @@ export class AgentService {
 
   private assertWorkspaceStable(workspaceAtStart: string | null): void {
     if (this.disposed || this.activeWorkspacePath !== workspaceAtStart) {
-      throw new WorkspaceError("Workspace changed before agent turn could start.", 409)
+      throw new AppError("Workspace changed before agent turn could start.", 409)
     }
   }
 
@@ -547,13 +549,13 @@ export class AgentService {
 
   private async createAndPersistSession(posixPath: string, workspacePath: string | null): Promise<string> {
     const runtime = this.runtimeHost.getRuntime()
-    if (!runtime) throw new WorkspaceError("OpenCode runtime is unavailable.", 503)
+    if (!runtime) throw new AppError("OpenCode runtime is unavailable.", 503)
     const created = await runtime
       .createSession({ title: `Loreloom: ${posixPath}`, ...(workspacePath ? { directory: workspacePath } : {}) })
       .catch(error => {
-        throw new WorkspaceError(`Failed to create OpenCode session: ${formatAgentErrorMessage(error)}`, 502)
+        throw new AppError(`Failed to create OpenCode session: ${formatAgentErrorMessage(error)}`, 502)
       })
-    if (!created.sessionId) throw new WorkspaceError("Failed to create OpenCode session: empty response", 502)
+    if (!created.sessionId) throw new AppError("Failed to create OpenCode session: empty response", 502)
     await this.articleStore.setOpencodeSessionId(posixPath, created.sessionId)
     return created.sessionId
   }

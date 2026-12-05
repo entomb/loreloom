@@ -1,4 +1,12 @@
-import type { AgentModelRef, AgentModelStatus, ChatMessage, ChatToolActivity } from "../shared/domain-types.js"
+import type {
+  AgentModelRef,
+  AgentModelStatus,
+  AgentSettings,
+  ChatMessage,
+  ChatToolActivity,
+} from "../shared/domain-types.js"
+import type { Logger } from "./lib/logger.js"
+import { defaultLogger } from "./lib/logger.js"
 
 const LOOPBACK_HOSTNAMES = new Set(["127.0.0.1", "localhost", "::1", "[::1]"])
 const MAX_ERROR_MESSAGE_LENGTH = 500
@@ -117,8 +125,44 @@ export interface AgentRuntimeStartParams {
   onRuntimeExited?: (detail: RuntimeExitDetail) => void
 }
 
-/** Factory signature creating an `AgentRuntime` (implemented by `OpencodeSupervisor` or test stubs). */
+/** Factory signature creating an `AgentRuntime` (implemented by an `AgentRuntimeProvider` or test stubs). */
 export type AgentRuntimeFactory = (params: AgentRuntimeStartParams) => Promise<AgentRuntime>
+
+/** Structured platform-aware setup instructions and terminal commands for an agent runtime provider. */
+export interface AgentSetupGuidance {
+  instructions: string
+  commands: string[]
+}
+
+/** Options used to tailor provider setup instructions to the active backend OS and discovered install. */
+export interface AgentSetupGuidanceOptions {
+  binaryPath?: string | null
+  reason?: string | null
+}
+
+/** Outcome of resolving a runtime URL or local binary launch target from settings and environment. */
+export type ResolvedLaunchTarget =
+  | { ok: true; binaryPath: string | null; opencodeUrl: string | null }
+  | { ok: false; state: "unavailable" | "error"; reason: string; binaryPath: string | null }
+
+/** Input accepted by `AgentRuntimeProvider.resolveLaunchTarget`. */
+export interface ResolveLaunchTargetOptions {
+  settings?: AgentSettings | null
+  urlOverride?: string | null
+  binaryOverride?: string | null
+  explicitUrl?: string | null
+  explicitOpencodeUrl?: string | null
+  validateBinaryOverride?: boolean
+}
+
+/** Narrow backend provider boundary decoupling `AgentRuntimeHost` from OpenCode process/discovery specifics. */
+export interface AgentRuntimeProvider {
+  readonly id: string
+  readonly displayName: string
+  resolveLaunchTarget: (options: ResolveLaunchTargetOptions) => Promise<ResolvedLaunchTarget>
+  startRuntime: (params: AgentRuntimeStartParams) => Promise<AgentRuntime>
+  getSetupGuidance: (options?: AgentSetupGuidanceOptions) => AgentSetupGuidance
+}
 
 /** Error signaling an expected missing or incompatible runtime so `AgentService` reports `state: "unavailable"`. */
 export class AgentRuntimeUnavailableError extends Error {
@@ -312,6 +356,7 @@ export interface RunRuntimeEventStreamOptions {
   onEvent: (event: AgentRuntimeEvent) => void
   onStreamDrop: (reason: string) => void
   onReconnectExhausted: (reason: string) => void
+  logger?: Logger
 }
 
 /**
@@ -320,6 +365,7 @@ export interface RunRuntimeEventStreamOptions {
  */
 export async function runRuntimeEventStream(options: RunRuntimeEventStreamOptions): Promise<void> {
   const { runtime, signal, reconnectDelaysMs, shouldContinue, onEvent, onStreamDrop, onReconnectExhausted } = options
+  const logger = options.logger ?? defaultLogger.child("agent")
   let consecutiveDrops = 0
 
   while (!signal.aborted && shouldContinue()) {
@@ -343,7 +389,7 @@ export async function runRuntimeEventStream(options: RunRuntimeEventStreamOption
     const dropReason = streamError
       ? `OpenCode event stream disconnected: ${formatAgentErrorMessage(streamError)}`
       : "OpenCode event stream closed unexpectedly."
-    console.warn(dropReason)
+    logger.warn(dropReason)
     onStreamDrop(dropReason)
 
     const delayIndex = consecutiveDrops

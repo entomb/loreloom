@@ -1,11 +1,43 @@
 import { Router as createExpressRouter } from "express"
 import type { Request, Response, Router } from "express"
+import { z } from "zod"
 import type { HealthResponse, ServerMode, UiStateResponse, UpdateCheckResponse } from "../../shared/api-contracts.js"
-import { asyncRoute, checkUpdatesBodySchema, updateUiStateBodySchema } from "../schemas/api-schemas.js"
+import { agentModelRefSchema, asyncRoute, nonEmptyTrimmedString } from "../schemas/api-schemas.js"
 import type { SettingsService } from "../settings-service.js"
 import type { SseHub } from "../sse-hub.js"
 import type { UiStateService } from "../ui-state-service.js"
 import type { UpdateService } from "../update-service.js"
+
+const checkUpdatesBodySchema = z
+  .object({
+    force: z.boolean().optional().default(false),
+    includePrereleases: z.boolean().optional(),
+    platform: z.string().trim().min(1).max(64).optional(),
+    arch: z.string().trim().min(1).max(64).optional(),
+  })
+  .default({ force: false })
+
+const workspaceUiStatePatchSchema = z.object({
+  openTabs: z.array(nonEmptyTrimmedString).max(100).optional(),
+  recentFilePaths: z.array(nonEmptyTrimmedString).max(100).optional(),
+  lastActiveFilePath: nonEmptyTrimmedString.nullable().optional(),
+})
+
+const diffReviewSplitLayoutSchema = z
+  .object({
+    "center-editor": z.number().finite().min(0).max(100),
+    "center-diff-review": z.number().finite().min(0).max(100),
+  })
+  .refine(value => value["center-editor"] + value["center-diff-review"] > 0, {
+    message: "Diff review split layout panel sizes must sum to a positive number.",
+  })
+
+const updateUiStateBodySchema = z.object({
+  lastWorkspacePath: nonEmptyTrimmedString.nullable().optional(),
+  workspaces: z.record(nonEmptyTrimmedString, workspaceUiStatePatchSchema.nullable()).optional(),
+  selectedAgentModel: agentModelRefSchema.nullable().optional(),
+  diffReviewSplitLayout: diffReviewSplitLayoutSchema.nullable().optional(),
+})
 
 export interface SystemRoutesDeps {
   mode: ServerMode

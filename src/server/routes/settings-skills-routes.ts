@@ -1,5 +1,6 @@
 import { Router as createExpressRouter } from "express"
 import type { Router } from "express"
+import { z } from "zod"
 import type {
   InstallSkillResponse,
   RemoveSkillResponse,
@@ -7,16 +8,25 @@ import type {
   SkillContentResponse,
   SkillsListResponse,
   SkillsSearchResponse,
+  UpdateSettingsRequest,
 } from "../../shared/api-contracts.js"
-import {
-  asyncRoute,
-  idParamSchema,
-  installSkillBodySchema,
-  skillsSearchQuerySchema,
-  updateSettingsBodySchema,
-} from "../schemas/api-schemas.js"
+import { asyncRoute, idParamSchema, nonEmptyTrimmedString } from "../schemas/api-schemas.js"
 import type { SettingsService } from "../settings-service.js"
+import { parseSettingsPatch } from "../settings-service.js"
 import type { SkillsService } from "../skills-service.js"
+
+const updateSettingsBodySchema = z
+  .record(z.string(), z.unknown())
+  .transform((raw): UpdateSettingsRequest => parseSettingsPatch(raw, { strict: true }))
+
+const skillsSearchQuerySchema = z.object({
+  q: z.string().optional().default(""),
+})
+
+const installSkillBodySchema = z.object({
+  packageRef: nonEmptyTrimmedString,
+  enable: z.boolean().optional().default(true),
+})
 
 export interface SettingsSkillsRoutesDeps {
   settingsService: SettingsService

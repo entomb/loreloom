@@ -1,5 +1,6 @@
 import { Router as createExpressRouter } from "express"
 import type { Router } from "express"
+import { z } from "zod"
 import type {
   CreateFolderResponse,
   DeleteEntryResponse,
@@ -13,16 +14,49 @@ import type { AgentService } from "../agent-service.js"
 import type { ArticleDocumentService } from "../article-document-service.js"
 import {
   asyncRoute,
-  browseDirectoryQuerySchema,
-  createFileBodySchema,
-  createFolderBodySchema,
+  booleanQueryFlag,
   filePathQuerySchema,
-  moveEntryBodySchema,
-  openWorkspaceBodySchema,
-  workspaceSearchQuerySchema,
-  writeFileBodySchema,
+  nonEmptyTrimmedString,
+  optionalPositiveIntQuery,
+  optionalQueryString,
 } from "../schemas/api-schemas.js"
 import type { WorkspaceService } from "../workspace-service.js"
+
+const browseDirectoryQuerySchema = z.object({
+  path: optionalQueryString,
+})
+
+const openWorkspaceBodySchema = z.object({
+  path: nonEmptyTrimmedString,
+})
+
+const workspaceSearchQuerySchema = z.object({
+  q: z.string().optional().default(""),
+  caseSensitive: booleanQueryFlag,
+  maxResults: optionalPositiveIntQuery,
+})
+
+const writeFileBodySchema = z.object({
+  path: nonEmptyTrimmedString,
+  content: z.string(),
+  expectedHash: z.string().optional(),
+  saveSource: z.enum(["manual", "autosave"]).optional(),
+  workspacePath: nonEmptyTrimmedString.optional(),
+})
+
+const createFileBodySchema = z.object({
+  path: nonEmptyTrimmedString,
+  content: z.string().optional().default(""),
+})
+
+const createFolderBodySchema = z.object({
+  path: nonEmptyTrimmedString,
+})
+
+const moveEntryBodySchema = z.object({
+  from: nonEmptyTrimmedString,
+  to: nonEmptyTrimmedString,
+})
 
 export interface WorkspaceRoutesDeps {
   workspaceService: WorkspaceService

@@ -1,5 +1,6 @@
 import { Router as createExpressRouter } from "express"
 import type { Router } from "express"
+import { z } from "zod"
 import type {
   AcceptProposalResponse,
   ArticleSidecarResponse,
@@ -11,22 +12,97 @@ import type {
   RejectProposalResponse,
   ReorderDraftResponse,
 } from "../../shared/api-contracts.js"
+import type { BlueprintNode, SectionAnchor } from "../../shared/domain-types.js"
 import type { ArticleDocumentService } from "../article-document-service.js"
 import {
-  acceptProposalBodySchema,
   asyncRoute,
   filePathQuerySchema,
-  historyCheckpointBodySchema,
-  historyDiffQuerySchema,
-  historyListQuerySchema,
-  historyRestoreBodySchema,
   idParamSchema,
-  listProposalsQuerySchema,
-  reconcileArticleBodySchema,
-  reorderDraftBodySchema,
-  updateArticleBlueprintBodySchema,
-  updateArticleContextBodySchema,
+  nonEmptyTrimmedString,
+  optionalPositiveIntQuery,
 } from "../schemas/api-schemas.js"
+
+const updateArticleContextBodySchema = z.object({
+  path: nonEmptyTrimmedString,
+  contextPaths: z.array(z.string()),
+  thesis: z.string().optional(),
+})
+
+const sectionAnchorSchema: z.ZodType<SectionAnchor> = z.object({
+  headingText: z.string(),
+  headingLevel: z.number().int().min(1).max(6),
+  headingPath: z.array(z.string()),
+  contentHash: z.string(),
+})
+
+const blueprintNodeSchema: z.ZodType<BlueprintNode> = z.object({
+  id: nonEmptyTrimmedString,
+  parentId: nonEmptyTrimmedString.nullable(),
+  order: z.number().int().min(0),
+  title: z.string(),
+  prompt: z.string(),
+  status: z.enum(["empty", "draft", "synced", "stale", "unlinked"]),
+  anchor: sectionAnchorSchema.nullable(),
+})
+
+const updateArticleBlueprintBodySchema = z.object({
+  path: nonEmptyTrimmedString,
+  nodes: z.array(blueprintNodeSchema),
+  thesis: z.string().optional(),
+  expectedRevision: nonEmptyTrimmedString.optional(),
+  workspacePath: nonEmptyTrimmedString.optional(),
+})
+
+const reorderDraftBodySchema = z.object({
+  path: nonEmptyTrimmedString,
+  expectedHash: z.string().optional(),
+  workspacePath: nonEmptyTrimmedString.optional(),
+})
+
+const reconcileArticleBodySchema = z.object({
+  path: nonEmptyTrimmedString,
+  adoptDraftOrder: z.boolean().optional(),
+})
+
+const historyListQuerySchema = z.object({
+  path: nonEmptyTrimmedString,
+  limit: optionalPositiveIntQuery,
+})
+
+const historyCheckpointBodySchema = z.object({
+  path: nonEmptyTrimmedString,
+  message: z.string().optional(),
+})
+
+const historyDiffQuerySchema = z.object({
+  path: nonEmptyTrimmedString,
+  sha: nonEmptyTrimmedString,
+  against: z.preprocess(
+    value => (value === "" || value === undefined ? undefined : value),
+    z.enum(["parent", "current"]).optional()
+  ),
+})
+
+const historyRestoreBodySchema = z.object({
+  path: nonEmptyTrimmedString,
+  sha: nonEmptyTrimmedString,
+  expectedHash: z.string().optional(),
+  workspacePath: nonEmptyTrimmedString.optional(),
+})
+
+const acceptProposalBodySchema = z
+  .object({
+    workspacePath: nonEmptyTrimmedString.optional(),
+  })
+  .default({})
+
+const listProposalsQuerySchema = z.object({
+  path: nonEmptyTrimmedString,
+  status: z.preprocess(
+    value => (value === "" || value === undefined ? undefined : value),
+    z.enum(["pending", "accepted", "rejected"]).optional()
+  ),
+})
 
 export interface ArticleRoutesDeps {
   articleDocumentService: ArticleDocumentService
