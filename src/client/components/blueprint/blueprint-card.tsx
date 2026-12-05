@@ -121,6 +121,8 @@ export interface BlueprintCardProps {
   sectionBody: string
   pendingProposal: EditProposal | null
   isActiveChatTarget: boolean
+  /** Passively focused (clicked, or focused input inside); only drives the subtle border cue. */
+  isFocused: boolean
   isTransientJump: boolean
   isBeingDragged: boolean
   isDropBefore: boolean
@@ -135,6 +137,10 @@ export interface BlueprintCardProps {
   hasGenerateSectionAction: boolean
   hasGenerateBranchAction: boolean
   hasTargetInChatAction: boolean
+  /** Reports this card as focused so the Draft can highlight and scroll to its section passively. */
+  onFocusNode?: (nodeId: string) => void
+  /** Keeps the footer "Open in Draft" link; hide it while the Draft is already visible side by side. */
+  showOpenInDraftAction?: boolean
   onRegisterCardRef: (nodeId: string, el: HTMLDivElement | null) => void
   onRegisterTitleInputRef: (nodeId: string, el: HTMLInputElement | null) => void
   onTitleChange: (nodeId: string, nextTitle: string) => void
@@ -181,6 +187,7 @@ function BlueprintCardInner({
   sectionBody,
   pendingProposal,
   isActiveChatTarget,
+  isFocused,
   isTransientJump,
   isBeingDragged,
   isDropBefore,
@@ -195,6 +202,8 @@ function BlueprintCardInner({
   hasGenerateSectionAction,
   hasGenerateBranchAction,
   hasTargetInChatAction,
+  onFocusNode,
+  showOpenInDraftAction = false,
   onRegisterCardRef,
   onRegisterTitleInputRef,
   onTitleChange,
@@ -237,8 +246,11 @@ function BlueprintCardInner({
       }}
       onClick={event => {
         itemProps.onClick?.(event)
-        onToggleChatTargetNode?.(node)
+        // Clicking or focusing a card only focuses its Draft section. Chat targeting stays explicit
+        // (target dot / "Chat about section") so editing a card never changes the AI chat scope.
+        onFocusNode?.(node.id)
       }}
+      onFocusCapture={() => onFocusNode?.(node.id)}
       onDragOver={event => onDragOver(event, node.id)}
       onDragLeave={event => onDragLeave(event, node.id)}
       onDrop={event => onDrop(event, node.id, item)}
@@ -253,6 +265,8 @@ function BlueprintCardInner({
               ? "elevation-card border-status-warn/55 bg-status-warn/[0.03] ring-1 ring-status-warn/20"
               : "elevation-card border-border/55 hover:border-border-strong",
         isTransientJump && !isActiveChatTarget && !isDropInside && "ring-1 ring-accent-warm/50",
+        // Pending-diff cards keep their warning border instead of the neutral focus cue.
+        isFocused && !isActiveChatTarget && !isDropInside && !hasPendingDiff && "border-border-strong bg-surface",
         isBeingDragged && "scale-[0.99] opacity-40"
       )}
     >
@@ -401,6 +415,7 @@ function BlueprintCardInner({
               aria-pressed={isActiveChatTarget}
               onClick={event => {
                 event.stopPropagation()
+                onFocusNode?.(node.id)
                 if (isActiveChatTarget) {
                   onResetChatTarget?.()
                 } else if (onToggleChatTargetNode) {
@@ -514,7 +529,10 @@ function BlueprintCardInner({
                 type="button"
                 aria-label={isActiveChatTarget ? `Clear ${node.title} as Chat target` : `Target ${node.title} in Chat`}
                 aria-pressed={isActiveChatTarget}
-                onClick={() => onTargetNodeInChat(node)}
+                onClick={() => {
+                  onFocusNode?.(node.id)
+                  onTargetNodeInChat(node)
+                }}
                 className={cn(
                   "rounded p-1 transition-colors",
                   isActiveChatTarget
@@ -540,19 +558,6 @@ function BlueprintCardInner({
               <MessageSquareText className="size-3.5" />
             </button>
           </Tooltip>
-
-          {isLinkedToDraft && gutterItem ? (
-            <Tooltip content={`Go to line ${gutterItem.startLine}`} side="top">
-              <button
-                type="button"
-                aria-label={`Jump to Draft section ${node.title}`}
-                onClick={() => onJumpToDraftSection(gutterItem)}
-                className="rounded p-1 text-muted-foreground/80 transition-colors hover:bg-surface-hover hover:text-accent-warm"
-              >
-                <ArrowUpRight className="size-3.5" />
-              </button>
-            </Tooltip>
-          ) : null}
 
           {canAddChild ? (
             <Tooltip content={`Add H${Math.min(6, headingLevel + 1)} subsection`} side="top">
@@ -709,7 +714,7 @@ function BlueprintCardInner({
             </button>
           ) : null}
 
-          {isLinkedToDraft && gutterItem ? (
+          {showOpenInDraftAction && isLinkedToDraft && gutterItem ? (
             <button
               type="button"
               onClick={() => onJumpToDraftSection(gutterItem)}

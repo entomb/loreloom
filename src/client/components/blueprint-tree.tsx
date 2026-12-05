@@ -6,6 +6,7 @@ import { BlueprintToolbar } from "@/components/blueprint/blueprint-toolbar"
 import { Button } from "@/components/ui/button"
 import type { UpdateBlueprintOptions } from "@/hooks/use-article"
 import { useBlueprintController } from "@/hooks/use-blueprint-controller"
+import type { BlueprintJumpTarget } from "@/hooks/use-blueprint-controller"
 import { MAX_BLUEPRINT_DEPTH, getBlueprintSubtreeHeight, isBlueprintDescendant } from "@/lib/blueprint-dnd"
 import type { BlueprintGenerationNode } from "@/lib/blueprint-prompts"
 import { cn } from "@/lib/utils"
@@ -18,11 +19,18 @@ export interface BlueprintTreeProps {
   isReordering: boolean
   isReconciling: boolean
   error: string | null
+  /** Card clicked or focused inside the Blueprint; only drives the subtle focus cue. */
   focusedNodeId?: string | null
+  /** Explicit Draft → Blueprint jump; centers the card and flashes its transient ring. */
+  jumpTarget?: BlueprintJumpTarget | null
   activeChatTarget?: ChatTarget
   pendingProposals?: EditProposal[]
   isAgentReady?: boolean
   isAgentBusy?: boolean
+  /** Reports the focused card so the Draft can highlight and scroll to its section passively. */
+  onFocusNode?: (nodeId: string) => void
+  /** Keeps the per-card "Open in Draft" footer link; hide it while the Draft is visible side by side. */
+  showOpenInDraftAction?: boolean
   onClearError: () => void
   onUpdateBlueprint: (
     nodes: BlueprintNode[],
@@ -55,11 +63,14 @@ export function BlueprintTree({
   isReordering,
   isReconciling,
   error,
-  focusedNodeId,
+  focusedNodeId = null,
+  jumpTarget = null,
   activeChatTarget,
   pendingProposals = [],
   isAgentReady = false,
   isAgentBusy = false,
+  onFocusNode,
+  showOpenInDraftAction = false,
   onClearError,
   onUpdateBlueprint,
   onReorderDraft,
@@ -79,7 +90,7 @@ export function BlueprintTree({
     article,
     workspacePath,
     activeFileHash,
-    focusedNodeId,
+    jumpTarget,
     pendingProposals,
     onClearError,
     onUpdateBlueprint,
@@ -313,8 +324,9 @@ export function BlueprintTree({
                       sectionBody={sectionBody}
                       pendingProposal={controller.pendingProposalByNodeId.get(node.id) ?? null}
                       isActiveChatTarget={activeTargetNodeId === node.id}
+                      isFocused={focusedNodeId === node.id}
                       isTransientJump={Boolean(
-                        focusedNodeId && focusedNodeId === node.id && controller.clearedJumpNodeId !== node.id
+                        jumpTarget && jumpTarget.nodeId === node.id && controller.clearedJumpNonce !== jumpTarget.nonce
                       )}
                       isBeingDragged={isBeingDragged}
                       isDropBefore={dropPosition === "before"}
@@ -333,6 +345,8 @@ export function BlueprintTree({
                       hasGenerateSectionAction={Boolean(onGenerateSection)}
                       hasGenerateBranchAction={Boolean(onGenerateBranch)}
                       hasTargetInChatAction={Boolean(onTargetNodeInChat)}
+                      onFocusNode={onFocusNode}
+                      showOpenInDraftAction={showOpenInDraftAction}
                       onRegisterCardRef={registerCardRef}
                       onRegisterTitleInputRef={registerTitleInputRef}
                       onTitleChange={controller.handleTitleChange}

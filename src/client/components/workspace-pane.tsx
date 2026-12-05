@@ -32,6 +32,7 @@ import { Tooltip } from "@/components/ui/tooltip"
 import { useArticleBlueprint, useArticleHistory, useArticleProposals } from "@/context/article-session-context"
 import { useStudioSettings } from "@/context/studio-settings-context"
 import { useDirtyFilePath, useWorkspaceContext } from "@/context/workspace-context"
+import type { BlueprintJumpTarget } from "@/hooks/use-blueprint-controller"
 import { useLoreloomApi } from "@/lib/api-context"
 import {
   CENTER_DIFF_REVIEW_PANEL_ID,
@@ -187,13 +188,17 @@ export function WorkspacePane({
 
   const api = useLoreloomApi()
   const [localJumpTarget, setLocalJumpTarget] = useState<DraftJumpTarget | null>(null)
+  // `focusedNodeId` is the section the writer is working on (card clicked or focused): it only highlights the
+  // Draft passively. Explicit Draft → Blueprint jumps are separate so they alone scroll the Blueprint pane.
   const [focusedNodeId, setFocusedNodeId] = useState<string | null>(null)
+  const [blueprintJumpTarget, setBlueprintJumpTarget] = useState<BlueprintJumpTarget | null>(null)
   const [diffSplitLayout, setDiffSplitLayout] = useState<DiffReviewSplitLayout>(() => loadDiffReviewSplitLayout())
   const diffSplitGroupRef = useGroupRef()
   const centerSplitGroupRef = useGroupRef()
   const lastResetNonceRef = useRef(resetLayoutNonce)
   const hasUserResizedDiffSplitRef = useRef(false)
   const jumpNonceRef = useRef(0)
+  const blueprintJumpNonceRef = useRef(0)
 
   const diffLayoutPatcher = useMemo(() => createDebouncedUiStatePatcher(api, 250), [api])
 
@@ -219,6 +224,19 @@ export function WorkspacePane({
   const showOverlayDiffDialog = hasPendingProposals && diffReviewOpen && diffReviewDisplay !== "bottom"
   const showBlueprint = activeTab !== "draft"
   const showDraft = activeTab !== "blueprint"
+  // Only node and branch chat scopes map to a Draft section; article and selection scopes do not.
+  const chatTargetNodeId =
+    activeChatTarget?.kind === "node" || activeChatTarget?.kind === "branch" ? activeChatTarget.nodeId : null
+
+  // A newly opened file starts with no focused section or pending Blueprint jump.
+  const prevActiveFilePathRef = useRef(activeFilePath)
+  useEffect(() => {
+    if (prevActiveFilePathRef.current !== activeFilePath) {
+      prevActiveFilePathRef.current = activeFilePath
+      setFocusedNodeId(null)
+      setBlueprintJumpTarget(null)
+    }
+  }, [activeFilePath])
 
   useEffect(() => {
     if (resetLayoutNonce === lastResetNonceRef.current) {
@@ -351,6 +369,7 @@ export function WorkspacePane({
   const handleJumpToDraftSection = useCallback(
     (item: SectionGutterItem): void => {
       jumpNonceRef.current += 1
+      setFocusedNodeId(item.nodeId)
       setLocalJumpTarget({
         nodeId: item.nodeId,
         title: item.title,
@@ -368,6 +387,8 @@ export function WorkspacePane({
 
   const handleJumpToBlueprintNode = useCallback(
     (nodeId: string): void => {
+      blueprintJumpNonceRef.current += 1
+      setBlueprintJumpTarget({ nodeId, nonce: blueprintJumpNonceRef.current })
       setFocusedNodeId(nodeId)
       if (activeTab === "draft") {
         onTabChange("blueprint")
@@ -422,10 +443,13 @@ export function WorkspacePane({
         isReconciling={isReconcilingArticle}
         error={articleError}
         focusedNodeId={focusedNodeId}
+        jumpTarget={blueprintJumpTarget}
         activeChatTarget={activeChatTarget}
         pendingProposals={pendingProposals}
         isAgentReady={isAgentReady}
         isAgentBusy={isAgentBusy}
+        onFocusNode={setFocusedNodeId}
+        showOpenInDraftAction={activeTab === "blueprint"}
         onClearError={clearArticleError}
         onUpdateBlueprint={updateBlueprint}
         onReorderDraft={reorderDraft}
@@ -478,6 +502,8 @@ export function WorkspacePane({
         autosaveEnabled={autosaveEnabled}
         autosaveDelayMs={autosaveDelayMs}
         showSourceLineNumbers={showSourceLineNumbers}
+        highlightedNodeId={focusedNodeId}
+        chatTargetNodeId={chatTargetNodeId}
         onJumpToBlueprintNode={handleJumpToBlueprintNode}
         onTargetSelection={targetSelection}
       />

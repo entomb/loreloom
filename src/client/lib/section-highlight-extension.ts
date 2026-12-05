@@ -1,0 +1,238 @@
+import type { Editor } from "@tiptap/core"
+import { Extension } from "@tiptap/core"
+import type { Node as ProseMirrorNode } from "@tiptap/pm/model"
+import { Plugin, PluginKey } from "@tiptap/pm/state"
+import { Decoration, DecorationSet } from "@tiptap/pm/view"
+import type { SectionGutterItem } from "@shared/domain-types"
+
+export const SECTION_HIGHLIGHT_FOCUS_CLASS = "loreloom-section-highlight-focus"
+export const SECTION_HIGHLIGHT_TARGET_CLASS = "loreloom-section-highlight-target"
+
+/** Heading node located inside the Draft document, in document order. */
+export interface SectionHeading {
+  /** Position directly before the heading node (valid input for `view.nodeDOM`). */
+  pos: number
+  text: string
+  level: number
+}
+
+/** Top-level Draft blocks covered by one Blueprint section. */
+export interface SectionBlockRange {
+  /** Position of the section's matched heading node. */
+  headingPos: number
+  /** Before/after positions of each top-level block in the section, in document order. */
+  blocks: Array<{ from: number; to: number }>
+}
+
+/** Highlight inputs pushed from React into the ProseMirror plugin. */
+export interface SectionHighlightInput {
+  focusedNodeId: string | null
+  chatTargetNodeId: string | null
+  sectionGutter: readonly SectionGutterItem[]
+}
+
+interface SectionHighlightState {
+  input: SectionHighlightInput
+  decorations: DecorationSet
+}
+
+const EMPTY_INPUT: SectionHighlightInput = { focusedNodeId: null, chatTargetNodeId: null, sectionGutter: [] }
+
+/** Plugin key, doubled as the transaction meta key that carries the next `SectionHighlightInput`. */
+export const SECTION_HIGHLIGHT_META_KEY = new PluginKey<SectionHighlightState>("loreloomSectionHighlight")
+
+/**
+ * Collects top-level heading nodes in document order, dropping a single leading `# H1` that acts as the article title.
+ * Mirrors the server-side `parseMarkdownSections` title rule (ignoring headings nested inside blockquotes/lists and
+ * keeping a lone `# H1` when prose precedes it) so heading indexes line up with `sectionIndex`.
+ */
+export function collectSectionHeadings(doc: ProseMirrorNode): SectionHeading[] {
+  const headings: SectionHeading[] = []
+  let firstNonEmptyBlockPos: number | null = null
+
+  doc.forEach((node, offset) => {
+    if (firstNonEmptyBlockPos === null && (node.type.name !== "paragraph" || node.textContent.trim().length > 0)) {
+      firstNonEmptyBlockPos = offset
+    }
+    if (node.type.name === "heading") {
+      const level = typeof node.attrs.level === "number" ? node.attrs.level : 2
+      headings.push({ pos: offset, text: node.textContent.trim(), level })
+    }
+  })
+
+  const h1Count = headings.filter(heading => heading.level === 1).length
+  const firstHeading = headings[0]
+  return h1Count === 1 && firstHeading?.level === 1 && firstHeading.pos === firstNonEmptyBlockPos
+    ? headings.slice(1)
+    : headings
+}
+
+/** Matches a section by outline index, falling back to a normalized title match when the index disagrees. */
+export function matchSectionHeading(
+  headings: readonly SectionHeading[],
+  target: { sectionIndex: number | null; title: string }
+): SectionHeading | null {
+  const title = target.title.trim().toLowerCase()
+  const byIndex =
+    target.sectionIndex !== null && target.sectionIndex >= 0 && target.sectionIndex < headings.length
+      ? headings[target.sectionIndex]
+      : undefined
+
+  if (!byIndex || byIndex.text.toLowerCase() !== title) {
+    const byTitle = headings.find(heading => heading.text.toLowerCase() === title)
+    if (byTitle) {
+      return byTitle
+    }
+  }
+  return byIndex ?? null
+}
+
+/**
+ * Maps every linked section in `sectionGutter` to the top-level Draft blocks it covers: from its heading up to
+ * (excluding) the next section heading, matching the server's `ParsedMarkdownSection` line range.
+ */
+export function resolveSectionBlockRanges(
+  doc: ProseMirrorNode,
+  sectionGutter: readonly SectionGutterItem[]
+): Map<string, SectionBlockRange> {
+  const ranges = new Map<string, SectionBlockRange>()
+  if (sectionGutter.length === 0) {
+    return ranges
+  }
+
+  const headings = collectSectionHeadings(doc)
+  const headingIndexByPos = new Map(headings.map((heading, index) => [heading.pos, index]))
+  const headingIndexByNodeId = new Map<string, number>()
+
+  for (const item of sectionGutter) {
+    if (item.sectionIndex === null) {
+      continue
+    }
+    const heading = matchSectionHeading(headings, item)
+    const headingIndex = heading ? headingIndexByPos.get(heading.pos) : undefined
+    if (headingIndex !== undefined) {
+      headingIndexByNodeId.set(item.nodeId, headingIndex)
+    }
+  }
+  if (headingIndexByNodeId.size === 0) {
+    return ranges
+  }
+
+  // Section N spans from its heading to the next heading in the document, whatever the gutter lists.
+  const blocksByHeading = headings.map(() => [] as SectionBlockRange["blocks"])
+  // Blocks are visited in order, so one forward cursor finds the only section each block can overlap.
+  let sectionIndex = 0
+  doc.forEach((node, offset) => {
+    while ((headings[sectionIndex + 1]?.pos ?? Infinity) <= offset) {
+      sectionIndex += 1
+    }
+    // Blocks before the first section heading (article title, preamble) belong to no section.
+    const sectionStart = headings[sectionIndex]?.pos
+    if (sectionStart !== undefined && offset + node.nodeSize > sectionStart) {
+      blocksByHeading[sectionIndex]?.push({ from: offset, to: offset + node.nodeSize })
+    }
+  })
+
+  for (const [nodeId, headingIndex] of headingIndexByNodeId) {
+    const heading = headings[headingIndex]
+    if (heading) {
+      ranges.set(nodeId, { headingPos: heading.pos, blocks: blocksByHeading[headingIndex] ?? [] })
+    }
+  }
+  return ranges
+}
+
+function buildSectionDecorations(doc: ProseMirrorNode, input: SectionHighlightInput): DecorationSet {
+  if ((input.focusedNodeId === null && input.chatTargetNodeId === null) || input.sectionGutter.length === 0) {
+    return DecorationSet.empty
+  }
+
+  const ranges = resolveSectionBlockRanges(doc, input.sectionGutter)
+  // Focus is written first so the deeper chat-target highlight wins when both resolve to the same block.
+  const highlightByPos = new Map<number, { to: number; className: string }>()
+  for (const [nodeId, className] of [
+    [input.focusedNodeId, SECTION_HIGHLIGHT_FOCUS_CLASS],
+    [input.chatTargetNodeId, SECTION_HIGHLIGHT_TARGET_CLASS],
+  ] as const) {
+    if (nodeId === null) {
+      continue
+    }
+    for (const block of ranges.get(nodeId)?.blocks ?? []) {
+      highlightByPos.set(block.from, { to: block.to, className })
+    }
+  }
+
+  const decorations = [...highlightByPos]
+    .toSorted(([left], [right]) => left - right)
+    .map(([from, highlight]) => Decoration.node(from, highlight.to, { class: highlight.className }))
+  return decorations.length === 0 ? DecorationSet.empty : DecorationSet.create(doc, decorations)
+}
+
+function createSectionHighlightPlugin(): Plugin<SectionHighlightState> {
+  return new Plugin<SectionHighlightState>({
+    key: SECTION_HIGHLIGHT_META_KEY,
+    state: {
+      init: () => ({ input: EMPTY_INPUT, decorations: DecorationSet.empty }),
+      // oxlint-disable-next-line eslint/max-params
+      apply(tr, value, _oldState, newState) {
+        const input = tr.getMeta(SECTION_HIGHLIGHT_META_KEY) as SectionHighlightInput | undefined
+        if (input === undefined && !tr.docChanged) {
+          return value
+        }
+        const nextInput = input ?? value.input
+        return { input: nextInput, decorations: buildSectionDecorations(newState.doc, nextInput) }
+      },
+    },
+    props: {
+      decorations: state => SECTION_HIGHLIGHT_META_KEY.getState(state)?.decorations,
+    },
+  })
+}
+
+/** Compares only the fields `resolveSectionBlockRanges` reads, so a re-fetched article with an equal outline is a no-op. */
+function isSameGutterForHighlight(left: readonly SectionGutterItem[], right: readonly SectionGutterItem[]): boolean {
+  return (
+    left === right ||
+    (left.length === right.length &&
+      left.every((item, index) => {
+        const other = right[index]
+        return (
+          other !== undefined &&
+          other.nodeId === item.nodeId &&
+          other.sectionIndex === item.sectionIndex &&
+          other.title === item.title
+        )
+      }))
+  )
+}
+
+function isSameSectionHighlightInput(left: SectionHighlightInput, right: SectionHighlightInput): boolean {
+  return (
+    left.focusedNodeId === right.focusedNodeId &&
+    left.chatTargetNodeId === right.chatTargetNodeId &&
+    isSameGutterForHighlight(left.sectionGutter, right.sectionGutter)
+  )
+}
+
+/** Pushes new highlight inputs into the Draft's plugin through a document-free, history-free transaction. */
+export function syncSectionHighlight(editor: Editor, input: SectionHighlightInput): void {
+  if (editor.isDestroyed) {
+    return
+  }
+  const current = SECTION_HIGHLIGHT_META_KEY.getState(editor.state)?.input
+  if (current && isSameSectionHighlightInput(current, input)) {
+    return
+  }
+  editor.view.dispatch(editor.state.tr.setMeta(SECTION_HIGHLIGHT_META_KEY, input).setMeta("addToHistory", false))
+}
+
+/**
+ * View-only Draft highlights for the focused and chat-targeted Blueprint sections. Registered only on the
+ * interactive `DraftEditor`, never on the headless `MarkdownEditorCodec`, so serialization stays untouched.
+ */
+export const SectionHighlightExtension = Extension.create({
+  name: "sectionHighlight",
+  addProseMirrorPlugins() {
+    return [createSectionHighlightPlugin()]
+  },
+})

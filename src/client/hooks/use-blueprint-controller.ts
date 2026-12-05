@@ -52,11 +52,19 @@ export interface BlueprintFilterPill {
   count: number
 }
 
+/** Explicit Draft → Blueprint navigation (for example "Open card in Blueprint" in the Draft outline). */
+export interface BlueprintJumpTarget {
+  nodeId: string
+  /** Changes on every jump so jumping to the same card again re-scrolls and re-flashes it. */
+  nonce: number
+}
+
 export interface UseBlueprintControllerOptions {
   article: ArticleSidecarResponse
   workspacePath?: string | null
   activeFileHash: string
-  focusedNodeId?: string | null
+  /** Explicit jump; centers the card and flashes its transient ring. */
+  jumpTarget?: BlueprintJumpTarget | null
   pendingProposals?: EditProposal[]
   onClearError: () => void
   onUpdateBlueprint: (
@@ -184,7 +192,7 @@ export function useBlueprintController({
   article,
   workspacePath = null,
   activeFileHash,
-  focusedNodeId,
+  jumpTarget = null,
   pendingProposals = [],
   onClearError,
   onUpdateBlueprint,
@@ -201,7 +209,7 @@ export function useBlueprintController({
   const [collapsedPrompts, setCollapsedPrompts] = useState<Set<string>>(() => new Set())
   const [expandedProsePreviews, setExpandedProsePreviews] = useState<Set<string>>(() => new Set())
   const [statusFilter, setStatusFilter] = useState<BlueprintStatusFilter>("all")
-  const [clearedJumpNodeId, setClearedJumpNodeId] = useState<string | null>(null)
+  const [clearedJumpNonce, setClearedJumpNonce] = useState<number | null>(null)
   const [draggingNodeId, setDraggingNodeId] = useState<string | null>(null)
   const [dropIntent, setDropIntent] = useState<BlueprintDropIntent | null>(null)
   const [isRootDropOver, setIsRootDropOver] = useState(false)
@@ -646,21 +654,23 @@ export function useBlueprintController({
     return items.filter(item => item.getItemData().node?.status === statusFilter)
   }, [isFiltered, items, statusFilter])
 
+  // Only explicit Draft → Blueprint jumps scroll the Blueprint pane.
+  // Passive card focus is tracked outside this hook so it can highlight the Draft without moving the pane.
   useEffect(() => {
-    if (!focusedNodeId) {
+    if (!jumpTarget) {
       return
     }
-    const card = cardRefs.current.get(focusedNodeId)
+    const card = cardRefs.current.get(jumpTarget.nodeId)
     if (card) {
       card.scrollIntoView({ behavior: "smooth", block: "center" })
     }
     const timer = window.setTimeout(() => {
-      setClearedJumpNodeId(focusedNodeId)
+      setClearedJumpNonce(jumpTarget.nonce)
     }, JUMP_HIGHLIGHT_MS)
     return () => {
       window.clearTimeout(timer)
     }
-  }, [focusedNodeId])
+  }, [jumpTarget])
 
   useEffect(() => {
     clearAutoExpandTimer()
@@ -1208,7 +1218,7 @@ export function useBlueprintController({
     activeFilterMeta,
     collapsedPrompts,
     expandedProsePreviews,
-    clearedJumpNodeId,
+    clearedJumpNonce,
     draggingNodeId,
     dropIntent,
     isRootDropOver,

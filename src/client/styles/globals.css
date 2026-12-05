@@ -676,6 +676,19 @@
   user-select: none;
 }
 
+/* Blueprint → Draft section highlights (ProseMirror node decorations; view-only, never serialized) */
+.loreloom-editor .tiptap .loreloom-section-highlight-focus {
+  background-color: color-mix(in srgb, var(--accent-warm) 5%, transparent);
+  box-shadow: inset 2px 0 0 color-mix(in srgb, var(--accent-warm) 35%, transparent);
+  border-radius: 2px;
+}
+
+.loreloom-editor .tiptap .loreloom-section-highlight-target {
+  background-color: var(--accent-warm-soft);
+  box-shadow: inset 3px 0 0 var(--accent-warm);
+  border-radius: 2px;
+}
+
 /* Read-only Markdown typography shared by chat messages and help articles */
 :is(.loreloom-chat-md, .loreloom-help-md) > * + * {
   margin-top: 0.55em;

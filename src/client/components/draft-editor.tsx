@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
-import type { FormEvent } from "react"
+import type { FormEvent, ReactElement } from "react"
 import type { Editor, JSONContent } from "@tiptap/core"
 import { EditorContent, useEditor, useEditorState } from "@tiptap/react"
 import { BubbleMenu } from "@tiptap/react/menus"
@@ -51,6 +51,13 @@ import {
   sanitizeMarkdownLinkUrl,
   splitFrontMatter,
 } from "@/lib/markdown-schema"
+import type { SectionHighlightInput } from "@/lib/section-highlight-extension"
+import {
+  SectionHighlightExtension,
+  collectSectionHeadings,
+  matchSectionHeading,
+  syncSectionHighlight,
+} from "@/lib/section-highlight-extension"
 import { cn } from "@/lib/utils"
 
 interface PendingRichSwitchState {
@@ -59,6 +66,7 @@ interface PendingRichSwitchState {
 }
 
 const DEFAULT_AUTOSAVE_DEBOUNCE_MS: AutosaveDelayMs = 1200
+const EMPTY_SOURCE_LINE_ROWS: readonly ReactElement[] = []
 
 const GUTTER_STATUS_DOT: Record<NodeStatus, { dotClass: string; label: string }> = {
   synced: { dotClass: "bg-status-ok", label: "Synced" },
@@ -96,8 +104,33 @@ export interface DraftEditorProps {
   autosaveDelayMs?: AutosaveDelayMs
   /** Displays synchronized line numbers alongside raw Markdown in Source mode. */
   showSourceLineNumbers?: boolean
+  /** Blueprint section focused in the Blueprint pane; gets a faint highlight and a passive scroll into view. */
+  highlightedNodeId?: string | null
+  /** Blueprint section targeted in AI chat; gets a deeper highlight that wins over `highlightedNodeId`. */
+  chatTargetNodeId?: string | null
   onJumpToBlueprintNode?: (nodeId: string) => void
   onTargetSelection?: (selectionText: string) => void
+}
+
+/** Inclusive 1-based Source line span of a linked gutter item, or null when it has no lines in the Draft. */
+function resolveSectionLineRange(item: SectionGutterItem | undefined): [number, number] | null {
+  return item && item.startLine !== null && item.endLine !== null ? [item.startLine, item.endLine] : null
+}
+
+function isLineInRange(line: number, range: [number, number] | null): boolean {
+  return range !== null && line >= range[0] && line <= range[1]
+}
+
+/** Gutter row styling for a Source line number; the chat target wins when both highlights cover the line. */
+function getSourceLineNumberClassName(
+  line: number,
+  focusRange: [number, number] | null,
+  targetRange: [number, number] | null
+): string | null {
+  if (isLineInRange(line, targetRange)) {
+    return "bg-accent-warm-soft text-accent-warm font-semibold"
+  }
+  return isLineInRange(line, focusRange) ? "bg-surface-hover/80 text-foreground" : null
 }
 
 function formatSerializedMarkdown(markdown: string): string {
@@ -153,6 +186,8 @@ export function DraftEditor({
   autosaveEnabled = true,
   autosaveDelayMs = DEFAULT_AUTOSAVE_DEBOUNCE_MS,
   showSourceLineNumbers = true,
+  highlightedNodeId = null,
+  chatTargetNodeId = null,
   onJumpToBlueprintNode,
   onTargetSelection,
 }: DraftEditorProps) {
@@ -212,7 +247,11 @@ export function DraftEditor({
     sessionRef.current = session
   }, [draftContent, mode, session])
 
-  const extensions = useMemo(() => createMarkdownEditorExtensions({ placeholder: "Start writing..." }), [])
+  // Section highlights stay out of the shared codec: they are view-only and must never reach serialization.
+  const extensions = useMemo(
+    () => [...createMarkdownEditorExtensions({ placeholder: "Start writing..." }), SectionHighlightExtension],
+    []
+  )
 
   const editor = useEditor({
     extensions,
@@ -306,6 +345,16 @@ export function DraftEditor({
       preservedFrontMatterRef.current = splitFrontMatter(doc.draftContent).frontMatter
     }
   }, [clearAutosaveTimer, doc.draftContent, doc.editorMode, doc.externalSyncVersion, doc.key, syncEditorMarkdown])
+
+  const sectionHighlightInput = useMemo<SectionHighlightInput>(
+    () => ({ focusedNodeId: highlightedNodeId, chatTargetNodeId, sectionGutter }),
+    [chatTargetNodeId, highlightedNodeId, sectionGutter]
+  )
+
+  // Rich-mode highlights live in ProseMirror plugin state, so they follow every edit without touching the document.
+  useEffect(() => {
+    syncSectionHighlight(editor, sectionHighlightInput)
+  }, [editor, sectionHighlightInput])
 
   const performSave = useCallback(
     async (options: { force?: boolean; saveSource?: "manual" | "autosave" } = {}): Promise<void> => {
@@ -645,31 +694,7 @@ export function DraftEditor({
       }
 
       // Rich mode: locate the matching heading node in ProseMirror by section index or normalized title.
-      const headings: Array<{ pos: number; text: string; level: number }> = []
-      editor.state.doc.descendants((node, pos) => {
-        if (node.type.name === "heading") {
-          const level = typeof node.attrs.level === "number" ? node.attrs.level : 2
-          headings.push({ pos, text: node.textContent.trim(), level })
-        }
-      })
-
-      const h1Count = headings.filter(heading => heading.level === 1).length
-      const sectionHeadings = h1Count === 1 && headings[0]?.level === 1 ? headings.slice(1) : headings
-
-      let matched =
-        target.sectionIndex !== null && target.sectionIndex >= 0 && target.sectionIndex < sectionHeadings.length
-          ? sectionHeadings[target.sectionIndex]
-          : undefined
-
-      if (!matched || matched.text.toLowerCase() !== target.title.trim().toLowerCase()) {
-        const byTitle = sectionHeadings.find(
-          heading => heading.text.toLowerCase() === target.title.trim().toLowerCase()
-        )
-        if (byTitle) {
-          matched = byTitle
-        }
-      }
-
+      const matched = matchSectionHeading(collectSectionHeadings(editor.state.doc), target)
       if (!matched) {
         return
       }
@@ -687,9 +712,71 @@ export function DraftEditor({
     [editor, mode]
   )
 
+  // Scrolls the Draft to a Blueprint section without moving the selection or focus, so Blueprint inputs keep typing.
+  const scrollSectionIntoViewPassive = (nodeId: string): void => {
+    const gutterItem = sectionGutter.find(item => item.nodeId === nodeId)
+    if (!gutterItem || gutterItem.startLine === null) {
+      return
+    }
+    setActiveGutterNodeId(nodeId)
+
+    if (mode === "source") {
+      const textarea = sourceTextareaRef.current
+      if (!textarea) {
+        return
+      }
+      const lineCount = draftContentRef.current.split("\n").length
+      const clampedLine = Math.max(1, Math.min(lineCount, gutterItem.startLine))
+      const lineTop = ((clampedLine - 1) / lineCount) * textarea.scrollHeight
+      const lineHeight = textarea.scrollHeight / lineCount
+      const isFullyVisible =
+        lineTop >= textarea.scrollTop && lineTop + lineHeight <= textarea.scrollTop + textarea.clientHeight
+      if (!isFullyVisible) {
+        const nextScrollTop = Math.max(0, lineTop - textarea.clientHeight * 0.25)
+        textarea.scrollTop = nextScrollTop
+        if (sourceLineNumbersRef.current) {
+          sourceLineNumbersRef.current.scrollTop = nextScrollTop
+        }
+      }
+      return
+    }
+
+    if (editor.isDestroyed) {
+      return
+    }
+    const heading = matchSectionHeading(collectSectionHeadings(editor.state.doc), gutterItem)
+    const domNode = heading ? editor.view.nodeDOM(heading.pos) : undefined
+    if (domNode instanceof HTMLElement) {
+      domNode.scrollIntoView({ behavior: "smooth", block: "nearest" })
+    }
+  }
+  const scrollSectionIntoViewPassiveRef = useRef(scrollSectionIntoViewPassive)
+  useEffect(() => {
+    scrollSectionIntoViewPassiveRef.current = scrollSectionIntoViewPassive
+  })
+
+  // Follow the focused Blueprint section when the node or editor mode changes (each mode starts at the top).
+  // An outline refresh, for example after saving Blueprint notes, is not a trigger and never yanks the Draft back.
+  const sectionFollowRequest = useMemo(
+    () => (highlightedNodeId === null ? null : { nodeId: highlightedNodeId, mode }),
+    [highlightedNodeId, mode]
+  )
+  useEffect(() => {
+    if (!sectionFollowRequest) {
+      return
+    }
+    // Defer slightly so the editor content finishes mounting after a tab, file, or mode switch.
+    const frame = window.requestAnimationFrame(() => {
+      scrollSectionIntoViewPassiveRef.current(sectionFollowRequest.nodeId)
+    })
+    return () => {
+      window.cancelAnimationFrame(frame)
+    }
+  }, [sectionFollowRequest])
+
   const lastHandledJumpNonceRef = useRef<number>(0)
 
-  // Memoize source line count and gutter text so typing on the same line never reallocates the gutter.
+  // Memoize source line count and gutter rows so typing on the same line never reallocates the gutter.
   const sourceLineCount = useMemo(() => {
     if (mode !== "source" || !showSourceLineNumbers) {
       return 1
@@ -703,13 +790,23 @@ export function DraftEditor({
     return count
   }, [draftContent, mode, showSourceLineNumbers])
 
-  const sourceLineNumbersText = useMemo(() => {
-    const lines: string[] = []
-    for (let line = 1; line <= sourceLineCount; line += 1) {
-      lines.push(String(line))
+  // One row per line so the focused and chat-targeted sections can tint their exact line range.
+  const sourceLineNumberRows = useMemo(() => {
+    if (mode !== "source" || !showSourceLineNumbers) {
+      return EMPTY_SOURCE_LINE_ROWS
     }
-    return lines.join("\n")
-  }, [sourceLineCount])
+    const focusRange = resolveSectionLineRange(sectionGutter.find(item => item.nodeId === highlightedNodeId))
+    const targetRange = resolveSectionLineRange(sectionGutter.find(item => item.nodeId === chatTargetNodeId))
+    // Rows are positional (line N is always row N), so index keys let React reuse rows when lines shift.
+    return Array.from({ length: sourceLineCount }, (_, index) => {
+      const line = index + 1
+      return (
+        <div key={index} className={cn("pr-2.5", getSourceLineNumberClassName(line, focusRange, targetRange))}>
+          {line}
+        </div>
+      )
+    })
+  }, [chatTargetNodeId, highlightedNodeId, mode, sectionGutter, showSourceLineNumbers, sourceLineCount])
 
   useEffect(() => {
     if (!jumpTarget) {
@@ -721,9 +818,10 @@ export function DraftEditor({
     if (lastHandledJumpNonceRef.current === jumpTarget.nonce) {
       return
     }
-    lastHandledJumpNonceRef.current = jumpTarget.nonce
     // Defer slightly so editor content finishes mounting after a tab or file switch.
+    // The jump is marked handled once its frame fires, so a cancelled frame (StrictMode replay) is rescheduled.
     const frame = window.requestAnimationFrame(() => {
+      lastHandledJumpNonceRef.current = jumpTarget.nonce
       focusHeadingInEditor(jumpTarget)
     })
     return () => {
@@ -1437,9 +1535,9 @@ export function DraftEditor({
                   <div
                     ref={sourceLineNumbersRef}
                     aria-hidden="true"
-                    className="w-11 shrink-0 select-none overflow-hidden whitespace-pre border-r border-border/70 bg-panel/60 py-3 pr-2.5 text-right loreloom-content-mono leading-relaxed text-muted-foreground/70"
+                    className="w-11 shrink-0 select-none overflow-hidden border-r border-border/70 bg-panel/60 py-3 text-right loreloom-content-mono leading-relaxed text-muted-foreground/70"
                   >
-                    {sourceLineNumbersText}
+                    {sourceLineNumberRows}
                   </div>
                 ) : null}
                 <textarea
