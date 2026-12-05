@@ -1,5 +1,5 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react"
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { afterEach, describe, expect, it } from "vitest"
 import type { EditProposal } from "@shared/domain-types"
 import { ProposalDiffReview } from "@/components/editor/proposal-diff-review"
 
@@ -73,7 +73,10 @@ describe("ProposalDiffReview accept-all batch action", () => {
   })
 
   it("opens a confirmation dialog and only invokes onAcceptAllProposals after confirming", async () => {
-    const onAcceptAllProposals = vi.fn<() => Promise<void>>(async () => {})
+    let acceptAllCalls = 0
+    const onAcceptAllProposals = async () => {
+      acceptAllCalls += 1
+    }
     renderReview([makeProposal({ id: "prop_a" }), makeProposal({ id: "prop_b" })], {
       onAcceptAllProposals,
     })
@@ -82,13 +85,13 @@ describe("ProposalDiffReview accept-all batch action", () => {
     await waitFor(() => {
       expect(screen.getByText("Accept all 2 pending edits?")).toBeDefined()
     })
-    expect(onAcceptAllProposals).not.toHaveBeenCalled()
+    expect(acceptAllCalls).toBe(0)
 
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }))
     await waitFor(() => {
       expect(screen.queryByText("Accept all 2 pending edits?")).toBeNull()
     })
-    expect(onAcceptAllProposals).not.toHaveBeenCalled()
+    expect(acceptAllCalls).toBe(0)
 
     fireEvent.click(screen.getByRole("button", { name: "Accept all (2)" }))
     await waitFor(() => {
@@ -98,7 +101,7 @@ describe("ProposalDiffReview accept-all batch action", () => {
     expect(confirmButtons.length).toBeGreaterThan(0)
     fireEvent.click(confirmButtons[confirmButtons.length - 1]!)
     await waitFor(() => {
-      expect(onAcceptAllProposals).toHaveBeenCalledTimes(1)
+      expect(acceptAllCalls).toBe(1)
     })
   })
 })

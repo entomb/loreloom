@@ -568,7 +568,8 @@ describe("DesktopShellController & FileDesktopStateStore", () => {
     "translates relative WSL folder paths in the Windows/WSL bin/loreloom POSIX shim",
     async () => {
       // Resolve symlinks (e.g., macOS /var -> /private/var) to match POSIX `pwd` inside the WSL shim.
-      const tmpDir = await fsp.realpath(await fsp.mkdtemp(path.join(os.tmpdir(), "loreloom-wsl-shim-")))
+      const rawTmpDir = await fsp.mkdtemp(path.join(os.tmpdir(), "loreloom-wsl-shim-"))
+      const tmpDir = await fsp.realpath(rawTmpDir)
       tempDirs.push(tmpDir)
 
       const binDir = path.join(tmpDir, "bin")

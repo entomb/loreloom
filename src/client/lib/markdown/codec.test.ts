@@ -445,7 +445,7 @@ describe("renderMarkdownToHtml & shared canonical schema", () => {
     expect(codec.serialize(codec.parse("# Title\n\nBody"))).toBe("# Title\n\nBody")
   })
 
-  it("renders headings, tables, images, task lists, footnotes, code, and safe links identically across markdown-schema and export-article", () => {
+  it("renders headings, tables, images, task lists, footnotes, code, and safe links identically across markdown codec and export-article", () => {
     const markdown = [
       "# Article Title",
       "",
