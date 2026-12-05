@@ -154,6 +154,7 @@ export function createFakeTransport(overrides: Partial<LoreloomTransport> = {}):
     resetAgentChat: unmockedMethod("resetAgentChat"),
     listProposals: unmockedMethod("listProposals"),
     acceptProposal: unmockedMethod("acceptProposal"),
+    acceptAllProposals: unmockedMethod("acceptAllProposals"),
     rejectProposal: unmockedMethod("rejectProposal"),
     openEventStream,
     subscribeEvents: handlers => sseDelegate.subscribeEvents(handlers),

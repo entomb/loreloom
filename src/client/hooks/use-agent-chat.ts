@@ -1,6 +1,7 @@
 import type { MutableRefObject } from "react"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import type {
+  AcceptAllProposalsResponse,
   AcceptProposalResponse,
   AgentChatResponse,
   AgentStatusResponse,
@@ -256,6 +257,7 @@ export interface UseAgentChatOptions {
   /** Lowercased provider IDs disabled in StudioSettings; excluded from selection and automatic fallback. */
   disabledProviders?: readonly string[]
   onProposalAccepted?: (response: AcceptProposalResponse) => void
+  onProposalBatchAccepted?: (response: AcceptAllProposalsResponse) => void
   onProposalCreated?: (proposal: EditProposal) => void
 }
 
@@ -274,6 +276,7 @@ export interface AgentChatController {
   isCancelling: boolean
   isResetting: boolean
   processingProposalId: string | null
+  isAcceptingAllProposals: boolean
   proposalError: string | null
   error: string | null
   target: ChatTarget
@@ -286,6 +289,7 @@ export interface AgentChatController {
   cancelTurn: () => Promise<void>
   resetSession: () => Promise<void>
   acceptProposal: (proposalId: string) => Promise<AcceptProposalResponse>
+  acceptAllProposals: () => Promise<AcceptAllProposalsResponse>
   rejectProposal: (proposalId: string) => Promise<RejectProposalResponse>
   reportProposalError: (message: string) => void
   clearError: () => void
@@ -319,6 +323,7 @@ export function useAgentChat(activeFilePath: string | null, options: UseAgentCha
   const [isCancelling, setIsCancelling] = useState(false)
   const [isResetting, setIsResetting] = useState(false)
   const [processingProposalId, setProcessingProposalId] = useState<string | null>(null)
+  const [isAcceptingAllProposals, setIsAcceptingAllProposals] = useState(false)
   const [proposalErrorState, setProposalErrorState] = useState<{ key: string | null; message: string } | null>(null)
   const [errorState, setErrorState] = useState<{ key: string | null; message: string } | null>(null)
   const [targetState, setTargetState] = useState<{ key: string | null; target: ChatTarget }>({
@@ -331,6 +336,7 @@ export function useAgentChat(activeFilePath: string | null, options: UseAgentCha
   const activeKeyRef = useRef<string | null>(activeKey)
   const loadedKeyRef = useRef<string | null>(loadedKey)
   const onProposalAcceptedRef = useRef(options.onProposalAccepted)
+  const onProposalBatchAcceptedRef = useRef(options.onProposalBatchAccepted)
   const onProposalCreatedRef = useRef(options.onProposalCreated)
   const statusSeqRef = useRef(0)
   const statusAbortRef = useRef<AbortController | null>(null)
@@ -364,8 +370,9 @@ export function useAgentChat(activeFilePath: string | null, options: UseAgentCha
 
   useEffect(() => {
     onProposalAcceptedRef.current = options.onProposalAccepted
+    onProposalBatchAcceptedRef.current = options.onProposalBatchAccepted
     onProposalCreatedRef.current = options.onProposalCreated
-  }, [options.onProposalAccepted, options.onProposalCreated])
+  }, [options.onProposalAccepted, options.onProposalBatchAccepted, options.onProposalCreated])
 
   const handleStatusSettled = useCallback((): void => {
     setIsLoadingStatus(false)
@@ -752,6 +759,68 @@ export function useAgentChat(activeFilePath: string | null, options: UseAgentCha
     [api]
   )
 
+  const acceptAllProposals = useCallback(async (): Promise<AcceptAllProposalsResponse> => {
+    const requestKey = activeKeyRef.current
+    const currentPath = activeFilePathRef.current
+    if (!currentPath || !requestKey) {
+      throw new Error("No active article to accept proposals for.")
+    }
+    setIsAcceptingAllProposals(true)
+    setProposalErrorState(prev => (prev?.key === requestKey ? null : prev))
+    try {
+      const response = await api.acceptAllProposals(currentPath)
+      const isStillActiveDocument =
+        isMountedRef.current && activeKeyRef.current === requestKey && activeFilePathRef.current === response.path
+      if (isStillActiveDocument) {
+        setLoadedChat(previous => {
+          if (!previous || previous.path !== response.path || loadedKeyRef.current !== requestKey) {
+            return previous
+          }
+          let nextProposals = previous.proposals
+          for (const acceptedProposal of response.accepted) {
+            nextProposals = upsertProposal(nextProposals, acceptedProposal)
+          }
+          return { ...previous, proposals: nextProposals }
+        })
+        if (response.accepted.length > 0) {
+          if (onProposalBatchAcceptedRef.current) {
+            onProposalBatchAcceptedRef.current(response)
+          } else if (onProposalAcceptedRef.current) {
+            const first = response.accepted[0]
+            if (first) {
+              onProposalAcceptedRef.current({
+                proposal: first,
+                file: response.file,
+                article: response.article,
+                historyEntry: response.historyEntry,
+                ...(response.historyWarning ? { historyWarning: response.historyWarning } : {}),
+              })
+            }
+          }
+        }
+        if (response.failed.length > 0) {
+          const acceptedCount = response.accepted.length
+          const failedCount = response.failed.length
+          setProposalErrorState({
+            key: requestKey,
+            message: `Accepted ${acceptedCount} ${acceptedCount === 1 ? "edit" : "edits"}. ${failedCount} could not be applied and remains pending.`,
+          })
+        }
+      }
+      return response
+    } catch (acceptAllError) {
+      const msg = acceptAllError instanceof Error ? acceptAllError.message : "Failed to accept edit proposals"
+      if (isMountedRef.current && activeKeyRef.current === requestKey) {
+        setProposalErrorState({ key: requestKey, message: msg })
+      }
+      throw new Error(msg, { cause: acceptAllError })
+    } finally {
+      if (isMountedRef.current) {
+        setIsAcceptingAllProposals(false)
+      }
+    }
+  }, [api])
+
   const rejectProposal = useCallback(
     async (proposalId: string): Promise<RejectProposalResponse> => {
       const requestKey = activeKeyRef.current
@@ -1086,6 +1155,7 @@ export function useAgentChat(activeFilePath: string | null, options: UseAgentCha
     isCancelling,
     isResetting,
     processingProposalId,
+    isAcceptingAllProposals,
     proposalError: visibleProposalError,
     error: visibleError,
     target,
@@ -1098,6 +1168,7 @@ export function useAgentChat(activeFilePath: string | null, options: UseAgentCha
     cancelTurn,
     resetSession,
     acceptProposal,
+    acceptAllProposals,
     rejectProposal,
     reportProposalError,
     clearError,

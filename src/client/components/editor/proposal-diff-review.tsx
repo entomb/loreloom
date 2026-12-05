@@ -4,6 +4,7 @@ import {
   AlertCircle,
   AppWindow,
   Check,
+  CheckCheck,
   ChevronDown,
   ChevronUp,
   Columns2,
@@ -19,6 +20,7 @@ import type { ArticleSidecarResponse } from "@shared/api-contracts"
 import type { DefaultDiffLayout, DiffReviewDisplay, EditProposal } from "@shared/domain-types"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog"
 import { Tooltip } from "@/components/ui/tooltip"
 import { buildDiffRows } from "@/lib/diff-rows"
 import { cn } from "@/lib/utils"
@@ -49,11 +51,13 @@ export interface ProposalDiffReviewProps {
   surface?: DiffReviewDisplay
   defaultLayout?: DefaultDiffLayout
   processingProposalId: string | null
+  isAcceptingAll?: boolean
   error: string | null
   onExpandedChange: (expanded: boolean) => void
   onChangeDisplayMode?: (display: DiffReviewDisplay) => void
   onSelectProposal: (proposalId: string) => void
   onAcceptProposal: (proposalId: string) => Promise<void>
+  onAcceptAllProposals?: () => Promise<void>
   onRejectProposal: (proposalId: string) => Promise<void>
   onReviseProposal: (proposal: EditProposal, targetLabel: string) => void
   onClearError: () => void
@@ -117,16 +121,19 @@ export function ProposalDiffReview({
   surface = "bottom",
   defaultLayout = "unified",
   processingProposalId,
+  isAcceptingAll = false,
   error,
   onExpandedChange,
   onChangeDisplayMode,
   onSelectProposal,
   onAcceptProposal,
+  onAcceptAllProposals,
   onRejectProposal,
   onReviseProposal,
   onClearError,
 }: ProposalDiffReviewProps) {
   const [viewMode, setViewMode] = useState<DiffViewMode>(defaultLayout)
+  const [confirmAcceptAllOpen, setConfirmAcceptAllOpen] = useState(false)
   const prevDefaultLayoutRef = useRef<DiffViewMode>(defaultLayout)
 
   useEffect(() => {
@@ -165,7 +172,7 @@ export function ProposalDiffReview({
   const targetLabel = resolveProposalTargetLabel(activeProposal, article)
   const isNewSection = activeProposal.kind === "section" && activeProposal.originalText.trim().length === 0
   const isProcessingActive = processingProposalId === activeProposal.id
-  const isAnyProcessing = processingProposalId !== null
+  const isAnyProcessing = processingProposalId !== null || isAcceptingAll
 
   const isOverlaySurface = expanded && surface !== "bottom"
   const surfaceIndex = DIFF_DISPLAY_CYCLE.indexOf(surface)
@@ -350,30 +357,82 @@ export function ProposalDiffReview({
 
       {expanded ? (
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-          {/* Multi-Proposal Switcher Strip */}
+          {/* Multi-Proposal Switcher Strip with batch Accept all */}
           {pendingProposals.length > 1 ? (
-            <div className="flex shrink-0 items-center gap-1 overflow-x-auto border-t border-border/70 bg-panel/60 px-3 py-1.5">
-              {pendingProposals.map((item, idx) => {
-                const isSelected = item.id === activeProposal.id
-                const label = resolveProposalTargetLabel(item, article)
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => onSelectProposal(item.id)}
-                    className={cn(
-                      "flex max-w-60 shrink-0 items-center gap-1.5 rounded border px-2 py-0.5 text-xs transition-colors",
-                      isSelected
-                        ? "border-accent-warm/50 bg-accent-warm-soft font-medium text-foreground"
-                        : "border-border bg-surface text-muted-foreground hover:border-border-strong hover:text-foreground"
-                    )}
+            <div className="flex shrink-0 items-center justify-between gap-2 border-t border-border/70 bg-panel/60 px-3 py-1.5">
+              <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
+                {pendingProposals.map((item, idx) => {
+                  const isSelected = item.id === activeProposal.id
+                  const label = resolveProposalTargetLabel(item, article)
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => onSelectProposal(item.id)}
+                      className={cn(
+                        "flex max-w-60 shrink-0 items-center gap-1.5 rounded border px-2 py-0.5 text-xs transition-colors",
+                        isSelected
+                          ? "border-accent-warm/50 bg-accent-warm-soft font-medium text-foreground"
+                          : "border-border bg-surface text-muted-foreground hover:border-border-strong hover:text-foreground"
+                      )}
+                    >
+                      <span className="font-mono text-xs text-accent-warm">#{idx + 1}</span>
+                      <span className="truncate">{label}</span>
+                    </button>
+                  )
+                })}
+              </div>
+              {onAcceptAllProposals ? (
+                <div className="flex shrink-0 items-center gap-1.5 pl-2 border-l border-border/60">
+                  <Button
+                    variant="outline"
+                    size="xs"
+                    disabled={isAnyProcessing}
+                    onClick={() => setConfirmAcceptAllOpen(true)}
+                    className="border-status-ok/40 text-status-ok hover:bg-status-ok/12"
                   >
-                    <span className="font-mono text-xs text-accent-warm">#{idx + 1}</span>
-                    <span className="truncate">{label}</span>
-                  </button>
-                )
-              })}
+                    {isAcceptingAll ? <Loader2 className="size-3 animate-spin" /> : <CheckCheck className="size-3" />}
+                    <span>Accept all ({pendingProposals.length})</span>
+                  </Button>
+                </div>
+              ) : null}
             </div>
+          ) : null}
+          {onAcceptAllProposals ? (
+            <Dialog open={confirmAcceptAllOpen} onOpenChange={setConfirmAcceptAllOpen}>
+              <DialogContent aria-label="Confirm accept all proposals">
+                <DialogTitle>Accept all {pendingProposals.length} pending edits?</DialogTitle>
+                <DialogDescription>
+                  All compatible edits will be applied in order. Loreloom saves a single history checkpoint first so you
+                  can undo the batch in one step.
+                </DialogDescription>
+                <ul className="mt-3 max-h-48 space-y-1 overflow-y-auto rounded-md border border-border/60 bg-panel/60 p-2 text-xs text-foreground-muted">
+                  {pendingProposals.map((item, idx) => (
+                    <li key={item.id} className="truncate font-mono">
+                      #{idx + 1} · {resolveProposalTargetLabel(item, article)}
+                    </li>
+                  ))}
+                </ul>
+                <div className="mt-4 flex justify-end gap-1.5">
+                  <Button variant="ghost" size="xs" onClick={() => setConfirmAcceptAllOpen(false)}>
+                    <span>Cancel</span>
+                  </Button>
+                  <Button
+                    variant="default"
+                    size="xs"
+                    disabled={isAnyProcessing}
+                    onClick={() => {
+                      setConfirmAcceptAllOpen(false)
+                      void onAcceptAllProposals()
+                    }}
+                    className={ACCEPT_PROPOSAL_BUTTON_CLASS}
+                  >
+                    {isAcceptingAll ? <Loader2 className="size-3 animate-spin" /> : <CheckCheck className="size-3" />}
+                    <span>Accept all {pendingProposals.length}</span>
+                  </Button>
+                </div>
+              </DialogContent>
+            </Dialog>
           ) : null}
 
           {/* Metadata & Full-Width Rationale Sub-Header */}

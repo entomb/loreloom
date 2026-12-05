@@ -164,6 +164,7 @@ export function WorkspacePane({
     diffReviewOpen,
     setDiffReviewOpen,
     processingProposalId,
+    isAcceptingAllProposals,
     proposalError,
     clearProposalError,
     activeChatTarget,
@@ -171,6 +172,7 @@ export function WorkspacePane({
     isAgentBusy,
     reviewProposal,
     acceptProposal,
+    acceptAllProposals,
     rejectProposal,
     reviseProposal,
     targetNodeInChat,
@@ -546,11 +548,13 @@ export function WorkspacePane({
       surface={surface}
       defaultLayout={defaultDiffLayout}
       processingProposalId={processingProposalId}
+      isAcceptingAll={isAcceptingAllProposals}
       error={proposalError}
       onExpandedChange={setDiffReviewOpen}
       onChangeDisplayMode={handleChangeDiffDisplay}
       onSelectProposal={setSelectedProposalId}
       onAcceptProposal={acceptProposal}
+      onAcceptAllProposals={acceptAllProposals}
       onRejectProposal={rejectProposal}
       onReviseProposal={handleReviseProposal}
       onClearError={clearProposalError}

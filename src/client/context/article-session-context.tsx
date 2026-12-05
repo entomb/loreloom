@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react"
 import type { ReactNode } from "react"
 import type {
+  AcceptAllProposalsResponse,
   AcceptProposalResponse,
   AgentStatusResponse,
   ArticleSidecarResponse,
@@ -66,6 +67,7 @@ export interface ArticleProposalsContextValue {
   diffReviewOpen: boolean
   setDiffReviewOpen: (open: boolean) => void
   processingProposalId: string | null
+  isAcceptingAllProposals: boolean
   proposalError: string | null
   clearProposalError: () => void
   activeChatTarget: ChatTarget
@@ -73,6 +75,7 @@ export interface ArticleProposalsContextValue {
   isAgentBusy: boolean
   reviewProposal: (proposalId: string) => void
   acceptProposal: (proposalId: string) => Promise<void>
+  acceptAllProposals: () => Promise<void>
   rejectProposal: (proposalId: string) => Promise<void>
   reviseProposal: (proposal: EditProposal, targetLabel: string) => void
   targetNodeInChat: (node: BlueprintNode) => void
@@ -279,6 +282,21 @@ function LiveArticleSessionProvider({ children }: { children: ReactNode }) {
     [acceptDiskFile, applyArticle, documentSession]
   )
 
+  const handleProposalBatchAccepted = useCallback(
+    (response: AcceptAllProposalsResponse): void => {
+      const wsPath = workspacePathRef.current
+      if (wsPath) {
+        documentSession.applyAuthoritativeReplace(
+          { workspacePath: wsPath, filePath: response.file.path },
+          response.file
+        )
+      }
+      acceptDiskFile(response.file)
+      applyArticle(response.article)
+    },
+    [acceptDiskFile, applyArticle, documentSession]
+  )
+
   const handleProposalCreatedNotice = useCallback((proposal: EditProposal): void => {
     setSelectedProposalId(proposal.id)
     setDiffReviewOpen(true)
@@ -316,6 +334,7 @@ function LiveArticleSessionProvider({ children }: { children: ReactNode }) {
     defaultModelOverride: settings.agent.defaultModel,
     disabledProviders: settings.agent.disabledProviders,
     onProposalAccepted: handleProposalAccepted,
+    onProposalBatchAccepted: handleProposalBatchAccepted,
     onProposalCreated: handleProposalCreatedNotice,
   })
   const {
@@ -333,6 +352,7 @@ function LiveArticleSessionProvider({ children }: { children: ReactNode }) {
     isCancelling,
     isResetting,
     processingProposalId,
+    isAcceptingAllProposals,
     proposalError,
     error: agentError,
     target: activeChatTarget,
@@ -344,6 +364,7 @@ function LiveArticleSessionProvider({ children }: { children: ReactNode }) {
     cancelTurn: cancelAgentTurn,
     resetSession: rawResetSession,
     acceptProposal: acceptProposalRequest,
+    acceptAllProposals: acceptAllProposalsRequest,
     rejectProposal: rejectProposalRequest,
     reportProposalError,
     clearError: clearAgentError,
@@ -572,6 +593,28 @@ function LiveArticleSessionProvider({ children }: { children: ReactNode }) {
     [rejectProposalRequest]
   )
 
+  const acceptAllProposals = useCallback(async (): Promise<void> => {
+    try {
+      // Flush unsaved local edits through ArticleDocumentSession first, mirroring single accept (H2).
+      const flushResult = await documentSession.flush({ saveSource: "manual" })
+      if (flushResult.status === "conflict") {
+        reportProposalError("File changed on disk — resolve the conflict in Draft before accepting these proposals.")
+        setDiffReviewOpen(true)
+        return
+      }
+      if (flushResult.status === "error") {
+        reportProposalError(
+          `Could not save unsaved draft edits before applying proposals: ${flushResult.error.message}`
+        )
+        setDiffReviewOpen(true)
+        return
+      }
+      await acceptAllProposalsRequest()
+    } catch {
+      setDiffReviewOpen(true)
+    }
+  }, [acceptAllProposalsRequest, documentSession, reportProposalError])
+
   const reviseProposal = useCallback(
     (proposal: EditProposal, targetLabel: string): void => {
       if (proposal.kind === "section" && proposal.nodeId) {
@@ -783,6 +826,7 @@ function LiveArticleSessionProvider({ children }: { children: ReactNode }) {
       diffReviewOpen,
       setDiffReviewOpen,
       processingProposalId,
+      isAcceptingAllProposals,
       proposalError,
       clearProposalError,
       activeChatTarget,
@@ -790,6 +834,7 @@ function LiveArticleSessionProvider({ children }: { children: ReactNode }) {
       isAgentBusy,
       reviewProposal,
       acceptProposal,
+      acceptAllProposals,
       rejectProposal,
       reviseProposal,
       targetNodeInChat,
@@ -802,6 +847,7 @@ function LiveArticleSessionProvider({ children }: { children: ReactNode }) {
       smoothTransitions,
     }),
     [
+      acceptAllProposals,
       acceptProposal,
       activeChatTarget,
       clearProposalError,
@@ -809,6 +855,7 @@ function LiveArticleSessionProvider({ children }: { children: ReactNode }) {
       generateAll,
       generateBranch,
       generateSection,
+      isAcceptingAllProposals,
       isAgentBusy,
       isAgentReady,
       pendingProposals,

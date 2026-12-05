@@ -1,4 +1,5 @@
 import type {
+  AcceptAllProposalsResponse,
   AcceptProposalResponse,
   AgentChatResponse,
   AgentStatusResponse,
@@ -235,6 +236,7 @@ export interface LoreloomTransport {
     signal?: AbortSignal
   ) => Promise<ProposalListResponse>
   acceptProposal: (proposalId: string) => Promise<AcceptProposalResponse>
+  acceptAllProposals: (path: string, proposalIds?: string[]) => Promise<AcceptAllProposalsResponse>
   rejectProposal: (proposalId: string) => Promise<RejectProposalResponse>
   openEventStream: () => EventSourceLike
   subscribeEvents: (handlers: EventSubscriptionHandlers) => () => void
@@ -608,6 +610,17 @@ export class LoreloomApiClient implements LoreloomTransport {
   async acceptProposal(proposalId: string): Promise<AcceptProposalResponse> {
     return this.requestJson<AcceptProposalResponse>(`/api/proposals/${encodeURIComponent(proposalId)}/accept`, {
       method: "POST",
+    })
+  }
+
+  /** Accepts all pending proposals for an article in one locked batch via POST /api/proposals/accept-all. */
+  async acceptAllProposals(path: string, proposalIds?: string[]): Promise<AcceptAllProposalsResponse> {
+    return this.requestJson<AcceptAllProposalsResponse>("/api/proposals/accept-all", {
+      method: "POST",
+      body: JSON.stringify({
+        path,
+        ...(proposalIds !== undefined ? { proposalIds } : {}),
+      }),
     })
   }
 
