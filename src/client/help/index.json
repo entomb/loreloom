@@ -62,7 +62,7 @@
           "id": "blueprint-basics",
           "title": "Blueprint basics",
           "summary": "Plan articles with a thesis, nested section cards, notes, word counts, and status filters.",
-          "keywords": "outline cards nodes thesis status synced draft empty stale unlinked filter"
+          "keywords": "outline cards nodes thesis status synced draft empty stale unlinked filter highlight follow scroll"
         },
         {
           "id": "editing-and-sync",

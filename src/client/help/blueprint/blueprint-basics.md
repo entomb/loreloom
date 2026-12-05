@@ -22,6 +22,12 @@ Every section card carries one of five status badges:
 
 Use **Filter by status** in the Blueprint toolbar (**All**, **Empty**, **Stale**, **Synced**, **Unlinked**, and **Draft** when present) to focus on sections that still need work.
 
+## Follow a section in the Draft
+
+Click a section card (or click into its title or notes) to highlight that section in the Draft and scroll it into view. In **Split** view the two stay in step while you keep typing in the Blueprint.
+
+In the Blueprint view alone, click **Open in Draft** at the bottom of a card to switch to the Draft with the cursor on that section.
+
 ## Target sections in chat
 
-Click a section card (or its chat target icon) to focus the chat panel on that section. You can also reference one or more sections in chat with `#`. See [Editing & syncing the Blueprint](editing-and-sync.md) and [Chat basics](../ai-chat/chat-basics.md).
+Click the chat target icon on a section card to focus the chat panel on that section. The targeted section gets a stronger highlight in the Draft. Clicking the card itself only highlights it and never changes what the chat is about. You can also reference one or more sections in chat with `#`. See [Editing & syncing the Blueprint](editing-and-sync.md) and [Chat basics](../ai-chat/chat-basics.md).
