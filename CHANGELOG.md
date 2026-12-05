@@ -6,6 +6,26 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-05
+
+### Added
+
+- **Source mode word wrap**: Added a **Wrap** toggle next to **Outline** in Source mode and a matching **Wrap Lines in Source Mode** setting under Settings → Appearance (on by default), with measured fractional line heights so gutter line numbers stay aligned across wrapped lines and viewport resizes.
+- **Blueprint-to-Draft section highlighting & passive scroll**: Focusing a Blueprint card subtly highlights its section in both Rich and Source Draft views and passively scrolls it into view without stealing focus; chat-targeted sections get a stronger highlight.
+- **Proposal "Accept all" batch flow**: Added `POST /api/proposals/accept-all` and an **Accept all (N)** button with a confirmation dialog in the expanded Pending Diff Review queue strip when two or more edits are pending, applying compatible edits sequentially under a single pre-batch Git checkpoint with partial-conflict tolerance.
+
+### Changed
+
+- Cleaned up Blueprint cards by removing the duplicate header "Go to line" button, keeping card clicks from retargeting chat scope, and showing **Open in Draft** only in Blueprint-only view.
+- Refactored server and client internals into domain folders (`src/server/{http,workspace,articles,agent,studio}/`, `src/client/components/{shell,workspace,blueprint,editor,chat,settings}/`, `src/client/lib/{markdown,themes}/`), extracted `AgentRuntimeProvider` / `AgentRuntimeHost` and `app.ts` / `error-handler.ts`, colocated route Zod schemas, and split `section-reconciler.ts` and `markdown-schema.ts`.
+- Updated the bundled Help wiki articles for Source mode wrapping, Blueprint section highlighting, and batch proposal review, and trimmed redundant settings and diff-review copy.
+
+### Fixed
+
+- Fixed Source mode outline/search jump selection offsets drifting on Windows CRLF files.
+- Fixed "Open in Draft" jumps being dropped on the first animation frame under React StrictMode.
+- Isolated `XDG_CONFIG_HOME` during Vitest runs so tests never write temporary workspace entries into `~/.config/loreloom/history-owners.json`.
+
 ## [0.5.1] - 2026-12-04
 
 ### Fixed
