@@ -29,6 +29,6 @@ If you click **Rich** on a guarded file, Loreloom asks you to confirm (**Stay in
 
 ## Source mode options
 
-In **Source** mode, line numbers are shown by default (and soft line wrapping is off so line numbers match file lines 1-to-1). Toggle them in **Settings → Appearance → Show Source Mode Line Numbers** (see [Appearance: themes, scale, and fonts](../settings-and-data/appearance.md)), and use the collapsible **Outline** gutter to jump between headings.
+In **Source** mode, line numbers are shown by default and long lines wrap inside the pane. Click **Wrap** in the editor toolbar to switch between wrapping and horizontal scrolling. With wrapping on, a line's number stays on its first row and the rows below it stay blank, so numbers still match file lines 1-to-1. Hide the numbers in **Settings → Appearance → Show Source Mode Line Numbers** (see [Appearance: themes, scale, and fonts](../settings-and-data/appearance.md)), and use the collapsible **Outline** gutter to jump between headings.
 
 > **Tip:** Both modes share the same document buffer and Blueprint sync. See [Saving & export](saving-and-export.md) and [Blueprint sync](../blueprint/editing-and-sync.md).

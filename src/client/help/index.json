@@ -38,7 +38,7 @@
           "id": "rich-and-source-mode",
           "title": "Rich & Source mode",
           "summary": "Switch between visual Rich editing and plain Source Markdown, and see how the lossless guard protects syntax.",
-          "keywords": "editor wysiwyg tiptap markdown tables footnotes task lists frontmatter front matter html lossless"
+          "keywords": "editor wysiwyg tiptap markdown tables footnotes task lists frontmatter front matter html lossless word wrap line numbers"
         },
         {
           "id": "saving-and-export",
@@ -139,7 +139,7 @@
         {
           "id": "appearance",
           "title": "Appearance: themes, scale, and fonts",
-          "summary": "Every Appearance option—24 themes, interface zoom, UI/Markdown/monospace fonts, content size, editor width, and Source line numbers.",
+          "summary": "Every Appearance option—24 themes, interface zoom, UI/Markdown/monospace fonts, content size, editor width, Source line numbers, and line wrapping.",
           "keywords": "theme dark light palette nord loreloom obsidian warm paper shiki quick picker font inter newsreader jetbrains serif mono size scale zoom width 72ch line numbers wrap reset"
         },
         {

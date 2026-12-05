@@ -26,7 +26,11 @@ Caps the Rich Draft line width: **Comfortable** (a centered `72ch` reading colum
 
 ## Show Source Mode Line Numbers
 
-On by default. Shows a line-number gutter in Source mode with wrapping off so numbers match file lines 1-to-1. Turn it off to hide the gutter and wrap long paragraphs instead. Rich mode is unaffected. See [Rich & Source mode](../writing/rich-and-source-mode.md).
+On by default. Shows a line-number gutter in Source mode where each number maps 1-to-1 to a real file line, even when a line wraps. Turn it off to hide the gutter. Rich mode is unaffected. See [Rich & Source mode](../writing/rich-and-source-mode.md).
+
+## Wrap Lines in Source Mode
+
+On by default. Wraps long lines inside the Source pane width instead of scrolling horizontally, keeping each line's number on its first wrapped row with blank rows below it. Toggle it here or click **Wrap** in the Source toolbar next to **Outline**. Rich mode is unaffected.
 
 ## Color Theme
 
