@@ -45,7 +45,7 @@ Useful targeted commands:
 
 ```bash
 # Run a single test file (server, electron, shared, or client)
-npx vitest run src/server/section-reconciler.test.ts
+npx vitest run src/server/articles/section-reconciler.test.ts
 
 # Watch tests during development
 npm run test:watch

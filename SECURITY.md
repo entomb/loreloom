@@ -6,8 +6,8 @@ Security fixes are applied to the latest minor release line on `main`.
 
 | Version   | Supported |
 | --------- | --------- |
-| `0.4.x`   | Yes       |
-| `< 0.4.0` | No        |
+| `0.6.x`   | Yes       |
+| `< 0.6.0` | No        |
 
 ## Reporting a Vulnerability
 
@@ -30,7 +30,7 @@ Loreloom is designed for local single-user authoring on plain Markdown folders.
 
 Opening an untrusted or downloaded Markdown folder must not execute code or alter agent configuration:
 
-- **Workspace settings allowlist**: `<workspace>/.loreloom/settings.json` can override only visual and editor preferences (`theme` and `editor.*`). All `agent.*` and `updates.*` keys are strictly global-only (`~/.config/loreloom/settings.json`) and are stripped or rejected from workspace settings.
+- **Global-only studio settings**: All studio settings live strictly in user-global `~/.config/loreloom/settings.json`. Any `.loreloom/settings.json` file inside an untrusted workspace is ignored.
 - **Workspace skills**: Skills discovered inside `<workspace>/.loreloom/skills/` default to disabled until explicitly enabled by the user, and symlink escapes outside the workspace are rejected.
 - **Filesystem containment**: All workspace file and article operations reject lexical path traversal, invalid article IDs, and symlink escapes outside the active workspace root.
 - **Isolated Git hardening**: `HistoryService` passes hardened Git flags and timeouts on every operation and verifies user-global ownership markers in `~/.config/loreloom/history-owners.json` before trusting a workspace `.loreloom/history.git` directory.
