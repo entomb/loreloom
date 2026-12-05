@@ -63,7 +63,7 @@ function createFakeRuntime(overrides: Partial<AgentRuntime> = {}): AgentRuntime 
 
 describe("AgentRuntimeHost with AgentRuntimeProvider boundary", () => {
   it("starts a fake provider, surfaces status and models, reconnects, and reports unexpected exits", async () => {
-    let onExitCallback: ((detail: RuntimeExitDetail) => void) | undefined = undefined
+    const exitHandlers: Array<(detail: RuntimeExitDetail) => void> = []
     let closeCount = 0
     let startCount = 0
     const provider: AgentRuntimeProvider = {
@@ -72,7 +72,9 @@ describe("AgentRuntimeHost with AgentRuntimeProvider boundary", () => {
       resolveLaunchTarget: async () => ({ ok: true, binaryPath: "/usr/bin/fake-agent", opencodeUrl: null }),
       startRuntime: async (params: AgentRuntimeStartParams) => {
         startCount += 1
-        onExitCallback = params.onRuntimeExited
+        if (params.onRuntimeExited) {
+          exitHandlers.push(params.onRuntimeExited)
+        }
         return createFakeRuntime({
           close: async () => {
             closeCount += 1
@@ -102,7 +104,8 @@ describe("AgentRuntimeHost with AgentRuntimeProvider boundary", () => {
     expect(startCount).toBe(1)
 
     // Unexpected child exit transitions to error with provider-supplied setup guidance.
-    onExitCallback?.({ code: 1, signal: null, reason: "Process crashed" })
+    expect(exitHandlers).toHaveLength(1)
+    exitHandlers[0]?.({ code: 1, signal: null, reason: "Process crashed" })
     expect(onExited).toHaveBeenCalledWith({ code: 1, signal: null, reason: "Process crashed" })
     const errored = await host.getStatus([])
     expect(errored.state).toBe("error")
