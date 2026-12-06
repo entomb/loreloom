@@ -2,13 +2,12 @@ Loreloom runs locally on `127.0.0.1` with zero accounts, zero telemetry, and zer
 
 ## Workspace-local files (`<workspace>/.loreloom/`)
 
-Your `.md` files stay clean standard Markdown with no required Loreloom front matter. Per-workspace metadata lives inside `.loreloom/` (with an auto-written `.gitignore` containing `*`):
+Your `.md` files stay clean standard Markdown with no required Loreloom front matter. Loreloom only creates `.loreloom/` (with an auto-written `.gitignore` containing `*`) after you initialize a folder as a Loreloom workspace:
 
 - `workspace.json`: article path-to-ID index
 - `articles/<article-id>.json`: Blueprint tree, thesis, attached context paths, section anchors, and OpenCode session ID
 - `proposals/<article-id>.json`: pending AI diff proposals
 - `skills/`: optional workspace-local `SKILL.md` files (disabled by default; `<workspace>/.agents/skills/` is also scanned)
-- `.trash/`: soft-deleted files and folders
 - `history.git/`: isolated Git repository for [Article history](../history/article-history.md)
 
 ## User-global files (`~/.config/loreloom/`)

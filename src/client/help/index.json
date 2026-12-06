@@ -19,8 +19,8 @@
         {
           "id": "workspaces-and-files",
           "title": "Workspaces & files",
-          "summary": "Open and switch folders, manage files and tabs, search your workspace, and understand workspace trash.",
-          "keywords": "folder open recent explorer create rename move drag drop delete trash recover search tabs"
+          "summary": "Open plain folders or initialize Loreloom workspaces, manage files and tabs, and search across Markdown files.",
+          "keywords": "folder open recent initialize plain markdown explorer create rename move drag drop delete search tabs"
         },
         {
           "id": "keyboard-shortcuts",
