@@ -286,6 +286,7 @@ describe("DesktopShellController & FileDesktopStateStore", () => {
       /Unauthorized/i
     )
     await expect(controller.handleSwitchBackend(validSender, { kind: "invalid" })).rejects.toThrow(/Invalid backend/i)
+    await expect(controller.handlePickFile("http://127.0.0.1:9999/")).rejects.toThrow(/Unauthorized/i)
 
     controller.handleSetZoomFactor(validSender, 1.25)
     controller.handleSetZoomFactor(validSender, 0.1)

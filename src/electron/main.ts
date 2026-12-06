@@ -71,8 +71,22 @@ if (!singleInstanceLock) {
       openExternal: url => shell.openExternal(url),
       showOpenDirectoryDialog: async () => {
         const options: Electron.OpenDialogOptions = {
-          title: "Open Workspace Folder",
+          title: "Open Folder",
           properties: ["openDirectory"],
+        }
+        const result = mainWindow
+          ? await dialog.showOpenDialog(mainWindow, options)
+          : await dialog.showOpenDialog(options)
+        if (result.canceled || result.filePaths.length === 0) {
+          return null
+        }
+        return result.filePaths[0] ?? null
+      },
+      showOpenFileDialog: async () => {
+        const options: Electron.OpenDialogOptions = {
+          title: "Open Markdown File",
+          properties: ["openFile"],
+          filters: [{ name: "Markdown", extensions: ["md", "markdown"] }],
         }
         const result = mainWindow
           ? await dialog.showOpenDialog(mainWindow, options)
@@ -163,6 +177,22 @@ if (!singleInstanceLock) {
       }
     })
 
+    // Confirm before discarding unsaved edits when the renderer cancels `beforeunload`.
+    win.webContents.on("will-prevent-unload", event => {
+      const choice = dialog.showMessageBoxSync(win, {
+        type: "warning",
+        buttons: ["Discard Changes", "Cancel"],
+        defaultId: 1,
+        cancelId: 1,
+        title: "Unsaved Changes",
+        message: "You have unsaved changes.",
+        detail: "Your latest edits have not been saved to disk. Close without saving?",
+      })
+      if (choice === 0) {
+        event.preventDefault()
+      }
+    })
+
     void win.loadURL(backendUrl)
     mainWindow = win
     return win
@@ -170,6 +200,7 @@ if (!singleInstanceLock) {
 
   const registerIpcHandlers = (): void => {
     ipcMain.handle(DESKTOP_IPC_CHANNELS.pickFolder, event => controller.handlePickFolder(event.senderFrame?.url))
+    ipcMain.handle(DESKTOP_IPC_CHANNELS.pickFile, event => controller.handlePickFile(event.senderFrame?.url))
     ipcMain.handle(DESKTOP_IPC_CHANNELS.getBackendState, event =>
       controller.handleGetBackendState(event.senderFrame?.url)
     )

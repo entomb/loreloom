@@ -33,6 +33,7 @@ export interface DesktopWindowHost {
   sendOpenFile: (target: DesktopOpenFileTarget) => void
   openExternal: (url: string) => Promise<void> | void
   showOpenDirectoryDialog: () => Promise<string | null>
+  showOpenFileDialog?: () => Promise<string | null>
   setZoomFactor: (factor: number) => void
 }
 
@@ -541,6 +542,18 @@ export class DesktopShellController {
   async handlePickFolder(senderUrl: string | null | undefined): Promise<string | null> {
     this.assertAllowedIpcSender(senderUrl)
     return this.windowHost.showOpenDirectoryDialog()
+  }
+
+  async handlePickFile(senderUrl: string | null | undefined): Promise<DesktopOpenFileTarget | null> {
+    this.assertAllowedIpcSender(senderUrl)
+    if (!this.windowHost.showOpenFileDialog) {
+      return null
+    }
+    const selectedPath = await this.windowHost.showOpenFileDialog()
+    if (!selectedPath) {
+      return null
+    }
+    return resolveOpenFileTarget(selectedPath, this.backendManager.getState().target)
   }
 
   handleGetBackendState(senderUrl: string | null | undefined): BackendState {
