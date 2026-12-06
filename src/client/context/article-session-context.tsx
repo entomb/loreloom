@@ -172,10 +172,13 @@ function LiveArticleSessionProvider({ children }: { children: ReactNode }) {
   const { settings, updateSettings } = settingsController
 
   const workspacePath = workspace?.path ?? null
+  const isWorkspaceInitialized = Boolean(workspace?.initialized)
   const workspacePathRef = useRef<string | null>(workspacePath)
+  const isWorkspaceInitializedRef = useRef<boolean>(isWorkspaceInitialized)
   const activeFileRef = useRef(activeFile)
 
-  const [historyOpen, setHistoryOpen] = useState(false)
+  const [rawHistoryOpen, setRawHistoryOpen] = useState(false)
+  const historyOpen = isWorkspaceInitialized && rawHistoryOpen
   const [diffReviewOpen, setDiffReviewOpen] = useState(true)
   const [selectedProposalId, setSelectedProposalId] = useState<string | null>(null)
   const [composerFocusNonce, setComposerFocusNonce] = useState(0)
@@ -194,9 +197,10 @@ function LiveArticleSessionProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     workspacePathRef.current = workspacePath
+    isWorkspaceInitializedRef.current = isWorkspaceInitialized
     activeFileRef.current = activeFile
     historyOpenRef.current = historyOpen
-  }, [activeFile, historyOpen, workspacePath])
+  }, [activeFile, historyOpen, isWorkspaceInitialized, workspacePath])
 
   const articleController = useArticle(activeFilePath, workspacePath)
   const {
@@ -303,9 +307,9 @@ function LiveArticleSessionProvider({ children }: { children: ReactNode }) {
   }, [])
 
   const historyController = useHistory({
-    activeFilePath,
+    activeFilePath: isWorkspaceInitialized ? activeFilePath : null,
     workspacePath,
-    isOpen: historyOpen,
+    isOpen: isWorkspaceInitialized && historyOpen,
     onRestored: handleHistoryRestored,
   })
   const {
@@ -446,6 +450,12 @@ function LiveArticleSessionProvider({ children }: { children: ReactNode }) {
 
   useSseReconnect(handleSseReconnect)
 
+  useEffect(() => {
+    if (!isWorkspaceInitialized && (activeChatTarget.kind === "node" || activeChatTarget.kind === "branch")) {
+      resetChatTarget()
+    }
+  }, [activeChatTarget.kind, isWorkspaceInitialized, resetChatTarget])
+
   const requestOpenChat = useCallback((): void => {
     setChatOpenRequestNonce(nonce => nonce + 1)
   }, [])
@@ -506,7 +516,10 @@ function LiveArticleSessionProvider({ children }: { children: ReactNode }) {
   )
 
   const toggleHistory = useCallback((): void => {
-    setHistoryOpen(open => !open)
+    if (!isWorkspaceInitializedRef.current) {
+      return
+    }
+    setRawHistoryOpen(open => !open)
   }, [])
 
   const togglePinModel = useCallback(
@@ -878,7 +891,7 @@ function LiveArticleSessionProvider({ children }: { children: ReactNode }) {
   const historyValue = useMemo<ArticleHistoryContextValue>(
     () => ({
       historyOpen,
-      setHistoryOpen,
+      setHistoryOpen: setRawHistoryOpen,
       toggleHistory,
       entries: historyEntries,
       selectedSha: historySelectedSha,

@@ -27,6 +27,7 @@ interface ComposerRuntimeContext {
   placeholder: string
   skills: readonly DiscoveredSkill[]
   sections: readonly SectionGutterItem[]
+  workspaceInitialized: boolean
 }
 
 const COMPOSER_CONTEXT = new WeakMap<Editor, ComposerRuntimeContext>()
@@ -58,6 +59,7 @@ export interface ChatComposerProps {
   placeholder: string
   skills: readonly DiscoveredSkill[]
   sections: readonly SectionGutterItem[]
+  workspaceInitialized?: boolean
   target: ChatTarget
   focusNonce?: number
   prefill?: ComposerPrefillRequest | null
@@ -170,6 +172,7 @@ export function ChatComposer({
   placeholder,
   skills,
   sections,
+  workspaceInitialized = true,
   target,
   focusNonce = 0,
   prefill = null,
@@ -182,6 +185,7 @@ export function ChatComposer({
 
   const activeFilePathRef = useRef(activeFilePath)
   const targetRef = useRef(target)
+  const workspaceInitializedRef = useRef(workspaceInitialized)
   const disabledRef = useRef(disabled)
   const isSubmitBlockedRef = useRef(isSubmitBlocked)
   const onCanSubmitChangeRef = useRef(onCanSubmitChange)
@@ -196,11 +200,12 @@ export function ChatComposer({
   useEffect(() => {
     activeFilePathRef.current = activeFilePath
     targetRef.current = target
+    workspaceInitializedRef.current = workspaceInitialized
     disabledRef.current = disabled
     isSubmitBlockedRef.current = isSubmitBlocked
     onCanSubmitChangeRef.current = onCanSubmitChange
     onSubmitRef.current = onSubmit
-  }, [activeFilePath, disabled, isSubmitBlocked, onCanSubmitChange, onSubmit, target])
+  }, [activeFilePath, disabled, isSubmitBlocked, onCanSubmitChange, onSubmit, target, workspaceInitialized])
 
   const updateSuggestionState = useCallback((next: ActiveSuggestionState | null): void => {
     activeSuggestionRef.current = next
@@ -339,7 +344,10 @@ export function ChatComposer({
               const $from = state.doc.resolve(range.from)
               return $from.parentOffset === 0 || $from.nodeBefore?.type.name === "hardBreak"
             },
-            items: ({ query }) => filterChatCommands(query),
+            items: ({ editor: currentEditor, query }) =>
+              filterChatCommands(query, {
+                workspaceInitialized: COMPOSER_CONTEXT.get(currentEditor)?.workspaceInitialized ?? true,
+              }),
             command: ({ editor: tiptapEditor, range, props }) => {
               const nodeAfter = tiptapEditor.view.state.selection.$to.nodeAfter
               const adjustedRange = nodeAfter?.text?.startsWith(" ") ? { from: range.from, to: range.to + 1 } : range
@@ -402,6 +410,7 @@ export function ChatComposer({
           {
             pluginKey: SECTION_PLUGIN_KEY,
             char: "#",
+            allow: ({ editor: currentEditor }) => COMPOSER_CONTEXT.get(currentEditor)?.workspaceInitialized ?? true,
             items: ({ editor: currentEditor, query }) =>
               filterSectionsForQuery(COMPOSER_CONTEXT.get(currentEditor)?.sections ?? [], query),
             command: ({ editor: tiptapEditor, range, props }) => {
@@ -487,7 +496,9 @@ export function ChatComposer({
     if (!editor || disabledRef.current || isSubmitBlockedRef.current) {
       return
     }
-    const payload = extractComposerSubmission(editor.state.doc, targetRef.current)
+    const payload = extractComposerSubmission(editor.state.doc, targetRef.current, {
+      workspaceInitialized: workspaceInitializedRef.current,
+    })
     if (!payload) {
       return
     }
@@ -549,12 +560,12 @@ export function ChatComposer({
       return
     }
     const previousPlaceholder = COMPOSER_CONTEXT.get(editor)?.placeholder
-    COMPOSER_CONTEXT.set(editor, { placeholder, skills: enabledSkills, sections })
+    COMPOSER_CONTEXT.set(editor, { placeholder, skills: enabledSkills, sections, workspaceInitialized })
     // Dispatch a ProseMirror refresh transaction only when the placeholder string actually changed.
     if (previousPlaceholder !== placeholder) {
       editor.view.dispatch(editor.state.tr)
     }
-  }, [editor, enabledSkills, placeholder, sections])
+  }, [editor, enabledSkills, placeholder, sections, workspaceInitialized])
 
   useEffect(() => {
     if (!editor || !prefill || prefill.nonce === lastPrefillNonceRef.current) {

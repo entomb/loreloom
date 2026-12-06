@@ -62,6 +62,7 @@ function makeWorkspaceState(workspacePath: string, filePaths: string[]): Workspa
       path: workspacePath,
       name,
       openedAt: "2026-01-01T00:00:00.000Z",
+      initialized: true,
     },
     tree: filePaths.map(filePath => ({
       path: filePath,

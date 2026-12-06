@@ -56,6 +56,7 @@ function makeWorkspaceState(workspacePath: string, filePaths: string[]): Workspa
       path: workspacePath,
       name,
       openedAt: "2026-01-01T00:00:00.000Z",
+      initialized: true,
     },
     tree: filePaths.map(filePath => ({
       path: filePath,
@@ -274,7 +275,7 @@ describe("WorkspacePickerModal directory navigation sequencing (NEW-7)", () => {
       createElement(WorkspacePickerModal, {
         open: true,
         onOpenChange: noop,
-        currentWorkspace: { path: "/root", name: "root", openedAt: "2026-01-01T00:00:00.000Z" },
+        currentWorkspace: { path: "/root", name: "root", openedAt: "2026-01-01T00:00:00.000Z", initialized: true },
         recents: [],
         onOpenWorkspace: async () => {},
       }),

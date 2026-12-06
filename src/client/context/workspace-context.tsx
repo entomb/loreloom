@@ -106,6 +106,7 @@ function LiveWorkspaceProvider({ children }: { children: ReactNode }) {
   })
 
   useSseEvent("workspace:changed", workspaceController.handleWorkspaceChanged)
+  useSseEvent("workspace:initialized", workspaceController.handleWorkspaceInitialized)
 
   const registerDocumentLifecycleCallbacks = useCallback((callbacks: WorkspaceDocumentLifecycleCallbacks) => {
     lifecycleCallbacksRef.current = callbacks
@@ -129,9 +130,11 @@ function LiveWorkspaceProvider({ children }: { children: ReactNode }) {
       documentSession: workspaceController.documentSession,
       lastSyncedAt: workspaceController.lastSyncedAt,
       isLoadingWorkspace: workspaceController.isLoadingWorkspace,
+      isInitializingWorkspace: workspaceController.isInitializingWorkspace,
       isLoadingFile: workspaceController.isLoadingFile,
       error: workspaceController.error,
       openWorkspace: workspaceController.openWorkspace,
+      initializeWorkspace: workspaceController.initializeWorkspace,
       refreshWorkspace: workspaceController.refreshWorkspace,
       selectFile: workspaceController.selectFile,
       closeTab: workspaceController.closeTab,
@@ -145,6 +148,7 @@ function LiveWorkspaceProvider({ children }: { children: ReactNode }) {
       moveEntry: workspaceController.moveEntry,
       deleteEntry: workspaceController.deleteEntry,
       handleWorkspaceChanged: workspaceController.handleWorkspaceChanged,
+      handleWorkspaceInitialized: workspaceController.handleWorkspaceInitialized,
       clearError: workspaceController.clearError,
       registerDocumentLifecycleCallbacks,
       showToast: toastStore.show,
@@ -166,6 +170,9 @@ function LiveWorkspaceProvider({ children }: { children: ReactNode }) {
       workspaceController.documentSession,
       workspaceController.error,
       workspaceController.handleWorkspaceChanged,
+      workspaceController.handleWorkspaceInitialized,
+      workspaceController.initializeWorkspace,
+      workspaceController.isInitializingWorkspace,
       workspaceController.isLoadingFile,
       workspaceController.isLoadingWorkspace,
       workspaceController.lastSyncedAt,

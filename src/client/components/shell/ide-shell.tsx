@@ -18,6 +18,7 @@ import {
   Plus,
   RefreshCw,
   Settings,
+  Sparkles,
   Sun,
   Terminal,
   X,
@@ -78,21 +79,26 @@ const DEFAULT_LAYOUT = {
 type PendingTabCloseAction = { kind: "single"; path: string } | { kind: "others"; keepPath: string } | { kind: "all" }
 
 /** Leaf status-bar counters isolated from `IdeShell` so debounced draft typing only updates this span. */
-function StatusBarDocumentMetrics() {
+function StatusBarDocumentMetrics({ isWorkspaceInitialized }: { isWorkspaceInitialized: boolean }) {
   const { wordCount, charCount, readingMinutes } = useDraftMetrics()
   const { article } = useArticleBlueprint()
   const sectionCount = article?.sidecar.nodes.length ?? 0
   const headingCount = article?.sections.length ?? 0
 
+  const tooltipText = isWorkspaceInitialized
+    ? `${sectionCount} blueprint ${sectionCount === 1 ? "section" : "sections"} · ${headingCount} Markdown ${headingCount === 1 ? "heading" : "headings"} · ${charCount.toLocaleString()} ${charCount === 1 ? "char" : "chars"}`
+    : `${headingCount} Markdown ${headingCount === 1 ? "heading" : "headings"} · ${charCount.toLocaleString()} ${charCount === 1 ? "char" : "chars"}`
+
   return (
     <>
-      <Tooltip
-        content={`${sectionCount} blueprint ${sectionCount === 1 ? "section" : "sections"} · ${headingCount} Markdown ${headingCount === 1 ? "heading" : "headings"} · ${charCount.toLocaleString()} ${charCount === 1 ? "char" : "chars"}`}
-        side="top"
-      >
+      <Tooltip content={tooltipText} side="top">
         <span className="hidden px-1 text-foreground/85 sm:inline">
-          {sectionCount} {sectionCount === 1 ? "section" : "sections"} · {wordCount}{" "}
-          {wordCount === 1 ? "word" : "words"} · {readingMinutes} min read
+          {isWorkspaceInitialized ? (
+            <>
+              {sectionCount} {sectionCount === 1 ? "section" : "sections"} ·{" "}
+            </>
+          ) : null}
+          {wordCount} {wordCount === 1 ? "word" : "words"} · {readingMinutes} min read
         </span>
       </Tooltip>
       <span className="hidden text-border-strong sm:inline">|</span>
@@ -164,7 +170,9 @@ export function IdeShell() {
     activeFile,
     documentSession,
     isLoadingWorkspace,
+    isInitializingWorkspace,
     openWorkspace,
+    initializeWorkspace,
     selectFile,
     createFile,
     closeTab: closeWorkspaceTab,
@@ -191,10 +199,15 @@ export function IdeShell() {
 
   const activeThemeDef = getThemeDefinition(settings.theme)
 
+  const isWorkspaceInitialized = Boolean(workspace?.initialized)
   const [manualTab, setManualTab] = useState<WorkspaceTab | null>(null)
-  const activeTab: WorkspaceTab = manualTab ?? settings.editor.defaultView
+  const rawActiveTab: WorkspaceTab = manualTab ?? settings.editor.defaultView
+  const activeTab: WorkspaceTab = isWorkspaceInitialized ? rawActiveTab : "draft"
   const setActiveTab = useCallback(
     (next: WorkspaceTab | ((current: WorkspaceTab) => WorkspaceTab)): void => {
+      if (!isWorkspaceInitialized) {
+        return
+      }
       setManualTab(prev => {
         const current = prev ?? settings.editor.defaultView
         const resolved = typeof next === "function" ? next(current) : next
@@ -207,8 +220,19 @@ export function IdeShell() {
         return resolved
       })
     },
-    [documentSession, settings.editor.autosaveEnabled, settings.editor.defaultView]
+    [documentSession, isWorkspaceInitialized, settings.editor.autosaveEnabled, settings.editor.defaultView]
   )
+
+  const handleInitializeWorkspace = useCallback((): void => {
+    void initializeWorkspace()
+      .then(() => {
+        showToast("Initialized Loreloom workspace")
+      })
+      .catch(initError => {
+        const message = initError instanceof Error ? initError.message : "Unable to initialize workspace"
+        showToast(message)
+      })
+  }, [initializeWorkspace, showToast])
 
   const [sidebarView, setSidebarView] = useState<SidebarView>("explorer")
   const [searchFocusNonce, setSearchFocusNonce] = useState(0)
@@ -880,6 +904,34 @@ export function IdeShell() {
           </div>
         ) : null}
 
+        {/* Non-blocking Plain Markdown Mode Banner (uninitialized folder) */}
+        {workspace && !workspace.initialized && !isZenMode ? (
+          <div
+            role="status"
+            aria-live="polite"
+            className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-accent-warm/30 bg-accent-warm-soft/60 px-3 py-1.5 text-sm text-foreground"
+          >
+            <div className="flex min-w-0 items-center gap-2">
+              <Sparkles className="size-3.5 shrink-0 text-accent-warm" />
+              <span className="truncate font-medium">
+                This folder is not a Loreloom workspace. Editing in plain Markdown mode.
+              </span>
+              <span className="hidden truncate text-xs text-muted-foreground lg:inline">
+                Initialize to create .loreloom/ and enable Blueprints, Context, and History.
+              </span>
+            </div>
+            <Button
+              variant="accent"
+              size="xs"
+              disabled={isInitializingWorkspace}
+              onClick={handleInitializeWorkspace}
+              className="shrink-0"
+            >
+              {isInitializingWorkspace ? "Initializing..." : "Initialize workspace"}
+            </Button>
+          </div>
+        ) : null}
+
         {/* Main IDE Area: Activity Rail + 3-Pane Resizable Workspace */}
         <div className="flex min-h-0 flex-1 overflow-hidden">
           {!isZenMode ? (
@@ -887,6 +939,7 @@ export function IdeShell() {
               sidebarView={sidebarView}
               isSidebarCollapsed={isExplorerCollapsed}
               isHistoryOpen={historyOpen}
+              isWorkspaceInitialized={isWorkspaceInitialized}
               hasActiveFile={Boolean(activeFilePath)}
               isZenMode={isZenMode}
               activeTheme={settings.theme}
@@ -1075,12 +1128,12 @@ export function IdeShell() {
                 </>
               ) : null}
 
-              {activeFile ? <StatusBarHistoryButton activeTab={activeTab} /> : null}
+              {activeFile && isWorkspaceInitialized ? <StatusBarHistoryButton activeTab={activeTab} /> : null}
             </div>
 
             {/* Right Group: Document Counters, Skills, Providers, Version/Updates & About */}
             <div className="flex shrink-0 items-center gap-1.5">
-              {activeFile ? <StatusBarDocumentMetrics /> : null}
+              {activeFile ? <StatusBarDocumentMetrics isWorkspaceInitialized={isWorkspaceInitialized} /> : null}
 
               <Tooltip content={skillCountTooltip} side="top">
                 <button
@@ -1287,6 +1340,8 @@ export function IdeShell() {
           isExplorerCollapsed={isExplorerCollapsed}
           isChatCollapsed={isChatCollapsed}
           isHistoryOpen={historyOpen}
+          isWorkspaceInitialized={isWorkspaceInitialized}
+          canInitializeWorkspace={Boolean(workspace && !workspace.initialized)}
           isZenMode={isZenMode}
           hasActiveFile={Boolean(activeFilePath)}
           activeFilePath={activeFilePath}
@@ -1318,6 +1373,7 @@ export function IdeShell() {
           onSelectTheme={handleSelectTheme}
           onToggleThemeMode={handleToggleThemeMode}
           onOpenWorkspacePicker={handleOpenWorkspacePicker}
+          onInitializeWorkspace={handleInitializeWorkspace}
           onOpenRecentWorkspace={openWorkspace}
           onSelectFile={handleSelectFile}
         />

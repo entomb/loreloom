@@ -2,6 +2,7 @@ import { Schema } from "@tiptap/pm/model"
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model"
 import { describe, expect, it } from "vitest"
 import type { ChatTarget, DiscoveredSkill } from "@shared/domain-types"
+import { filterChatCommands } from "@/lib/chat-commands"
 import {
   collapseInlineWhitespace,
   docHasSubmittableContent,
@@ -283,5 +284,27 @@ describe("chat-composer submission serialization", () => {
         '- "Benchmarks" (nodeId: sec-2)',
       ].join("\n\n")
     )
+  })
+
+  it("hides Blueprint slash commands and uses plain-file tool guidance when workspaceInitialized is false", () => {
+    const plainCommands = filterChatCommands("", { workspaceInitialized: false }).map(cmd => cmd.id)
+    expect(plainCommands).toEqual(["de-slop", "analyze", "tighten", "help"])
+    expect(plainCommands).not.toContain("outline")
+    expect(plainCommands).not.toContain("generate-all")
+    expect(plainCommands).not.toContain("smooth-transitions")
+
+    const outlineText = extractComposerSubmission(makeDoc([[textNode("/outline")]]), articleTarget, {
+      workspaceInitialized: false,
+    })
+    expect(outlineText?.action).toBeUndefined()
+    expect(outlineText?.message).toBe("/outline")
+
+    const tighten = extractComposerSubmission(makeDoc([[textNode("/tighten")]]), articleTarget, {
+      workspaceInitialized: false,
+    })
+    expect(tighten?.action).toEqual({ kind: "tighten", label: "/tighten", subject: "Full file" })
+    expect(tighten?.message).toContain("propose_selection_edit")
+    expect(tighten?.message).not.toContain("get_blueprint")
+    expect(tighten?.message).not.toContain("propose_section_edit")
   })
 })

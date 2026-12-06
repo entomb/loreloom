@@ -75,7 +75,7 @@ interface WorkspaceEditorTabsProps {
   onCloseOtherTabs: (keepPath: string) => void
   onCloseAllTabs: () => void
   onCopyRelativePath: (filePath: string) => void
-  onAttachAsContext: (filePath: string) => void
+  onAttachAsContext?: (filePath: string) => void
 }
 
 /** Isolates dirty-path subscription to the tab strip so typing clean/dirty flips do not re-render `WorkspacePane`. */
@@ -226,15 +226,19 @@ export function WorkspacePane({
   }, [api])
 
   const workspacePath = workspace?.path ?? null
+  const isWorkspaceInitialized = Boolean(workspace?.initialized)
+  const effectiveTab: WorkspaceTab = isWorkspaceInitialized ? activeTab : "draft"
   const activeFilePath = activeFile?.path ?? null
   const hasPendingProposals = Boolean(activeFile && pendingProposals.length > 0)
   const showExpandedDiffPanel = hasPendingProposals && diffReviewOpen && diffReviewDisplay === "bottom"
   const showOverlayDiffDialog = hasPendingProposals && diffReviewOpen && diffReviewDisplay !== "bottom"
-  const showBlueprint = activeTab !== "draft"
-  const showDraft = activeTab !== "blueprint"
+  const showBlueprint = isWorkspaceInitialized && effectiveTab !== "draft"
+  const showDraft = !isWorkspaceInitialized || effectiveTab !== "blueprint"
   // Only node and branch chat scopes map to a Draft section; article and selection scopes do not.
   const chatTargetNodeId =
-    activeChatTarget?.kind === "node" || activeChatTarget?.kind === "branch" ? activeChatTarget.nodeId : null
+    isWorkspaceInitialized && (activeChatTarget?.kind === "node" || activeChatTarget?.kind === "branch")
+      ? activeChatTarget.nodeId
+      : null
 
   // A newly opened file starts with no focused section or pending Blueprint jump.
   const prevActiveFilePathRef = useRef(activeFilePath)
@@ -289,9 +293,9 @@ export function WorkspacePane({
       return
     }
     try {
-      if (activeTab === "split") {
+      if (effectiveTab === "split") {
         group.setLayout({ "split-blueprint": 44, "split-draft": 56 })
-      } else if (activeTab === "blueprint") {
+      } else if (effectiveTab === "blueprint") {
         group.setLayout({ "split-blueprint": 100 })
       } else {
         group.setLayout({ "split-draft": 100 })
@@ -299,7 +303,7 @@ export function WorkspacePane({
     } catch {
       // Panels may still be registering on initial mount.
     }
-  }, [activeTab, centerSplitGroupRef])
+  }, [centerSplitGroupRef, effectiveTab])
 
   const handleDiffSplitLayoutChanged = useCallback(
     (layout: Layout, meta: LayoutChangedMeta): void => {
@@ -506,17 +510,18 @@ export function WorkspacePane({
         session={documentSession}
         sectionGutter={article?.sectionGutter ?? []}
         jumpTarget={activeJumpTarget}
-        defaultGutterOpen={activeTab !== "split"}
+        defaultGutterOpen={isWorkspaceInitialized && effectiveTab !== "split"}
+        showBlueprintStatuses={isWorkspaceInitialized}
         autosaveEnabled={autosaveEnabled}
         autosaveDelayMs={autosaveDelayMs}
         showSourceLineNumbers={showSourceLineNumbers}
-        highlightedNodeId={focusedNodeId}
+        highlightedNodeId={isWorkspaceInitialized ? focusedNodeId : null}
         chatTargetNodeId={chatTargetNodeId}
         sourceWordWrap={sourceWordWrap}
         onToggleSourceWordWrap={() =>
           void settingsController.updateSettings({ editor: { sourceWordWrap: !sourceWordWrap } })
         }
-        onJumpToBlueprintNode={handleJumpToBlueprintNode}
+        onJumpToBlueprintNode={isWorkspaceInitialized ? handleJumpToBlueprintNode : undefined}
         onTargetSelection={targetSelection}
       />
     )
@@ -568,18 +573,21 @@ export function WorkspacePane({
         openTabs={openTabs}
         activeFilePath={activeFilePath}
         pendingProposalsByPath={pendingProposalsByPath}
-        attachedContextPaths={article?.sidecar.contextPaths ?? []}
+        attachedContextPaths={isWorkspaceInitialized ? (article?.sidecar.contextPaths ?? []) : []}
         onSelectTab={onSelectTab}
         onCloseTab={onCloseTab}
         onCloseOtherTabs={onCloseOtherTabs}
         onCloseAllTabs={onCloseAllTabs}
         onCopyRelativePath={handleCopyRelativePath}
-        onAttachAsContext={handleAttachContextPath}
+        onAttachAsContext={isWorkspaceInitialized ? handleAttachContextPath : undefined}
       />
 
       <Tabs
-        value={activeTab}
+        value={effectiveTab}
         onValueChange={value => {
+          if (!isWorkspaceInitialized) {
+            return
+          }
           if (value === "blueprint" || value === "draft" || value === "split") {
             onTabChange(value)
           }
@@ -588,20 +596,27 @@ export function WorkspacePane({
       >
         <div className="flex shrink-0 items-center justify-between gap-3 border-b border-border/60 bg-background p-3">
           <div className="flex min-w-0 items-center">
-            <TabsList aria-label="Workspace view">
-              <TabsTrigger value="blueprint">
-                <GitBranch className="size-3.5" />
-                <span>Blueprint</span>
-              </TabsTrigger>
-              <TabsTrigger value="split">
-                <Columns2 className="size-3.5" />
-                <span>Split</span>
-              </TabsTrigger>
-              <TabsTrigger value="draft">
-                <FileText className="size-3.5" />
-                <span>Draft</span>
-              </TabsTrigger>
-            </TabsList>
+            {isWorkspaceInitialized ? (
+              <TabsList aria-label="Workspace view">
+                <TabsTrigger value="blueprint">
+                  <GitBranch className="size-3.5" />
+                  <span>Blueprint</span>
+                </TabsTrigger>
+                <TabsTrigger value="split">
+                  <Columns2 className="size-3.5" />
+                  <span>Split</span>
+                </TabsTrigger>
+                <TabsTrigger value="draft">
+                  <FileText className="size-3.5" />
+                  <span>Draft</span>
+                </TabsTrigger>
+              </TabsList>
+            ) : (
+              <span className="inline-flex items-center gap-1.5 px-1 text-sm font-medium text-muted-foreground">
+                <FileText className="size-3.5 text-accent-warm" />
+                <span>Markdown</span>
+              </span>
+            )}
           </div>
 
           <div className="flex shrink-0 items-center gap-1.5">
@@ -622,13 +637,17 @@ export function WorkspacePane({
               </Tooltip>
             ) : null}
 
-            {activeFile && activeTab === "draft" && article && !article.orderMatchesDraft ? (
+            {isWorkspaceInitialized &&
+            activeFile &&
+            effectiveTab === "draft" &&
+            article &&
+            !article.orderMatchesDraft ? (
               <Badge variant="warm" className="hidden font-mono text-xs md:inline-flex">
                 Order out of sync
               </Badge>
             ) : null}
 
-            {activeFile && activeTab === "draft" && lastSyncedAt ? (
+            {activeFile && effectiveTab === "draft" && lastSyncedAt ? (
               <span className="hidden items-center gap-1 font-mono text-xs text-status-ok lg:inline-flex">
                 <RefreshCw className="size-2.5" />
                 <span>Synced</span>
@@ -672,11 +691,11 @@ export function WorkspacePane({
                   </MenuContent>
                 </Menu>
 
-                <WorkspaceHistoryToggleButton />
+                {isWorkspaceInitialized ? <WorkspaceHistoryToggleButton /> : null}
               </>
             ) : (
               <Badge variant="muted" className="font-mono text-xs">
-                Workspace
+                {isWorkspaceInitialized ? "Workspace" : "Folder"}
               </Badge>
             )}
           </div>

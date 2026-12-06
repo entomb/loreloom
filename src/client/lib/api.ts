@@ -56,6 +56,7 @@ import type {
   SseSettingsUpdatedPayload,
   SseSkillsUpdatedPayload,
   SseWorkspaceChangedPayload,
+  SseWorkspaceInitializedPayload,
   UiStateResponse,
   UpdateArticleBlueprintRequest,
   UpdateArticleContextRequest,
@@ -124,6 +125,7 @@ export interface EventSubscriptionHandlers {
   onConnected?: (payload: SseConnectedPayload) => void
   onHeartbeat?: (payload: SseHeartbeatPayload) => void
   onWorkspaceChanged?: (payload: SseWorkspaceChangedPayload) => void
+  onWorkspaceInitialized?: (payload: SseWorkspaceInitializedPayload) => void
   onArticleUpdated?: (payload: SseArticleUpdatedPayload) => void
   onHistoryUpdated?: (payload: SseHistoryUpdatedPayload) => void
   onSettingsUpdated?: (payload: SseSettingsUpdatedPayload) => void
@@ -142,6 +144,7 @@ export const SSE_EVENT_NAMES = [
   "connected",
   "heartbeat",
   "workspace:changed",
+  "workspace:initialized",
   "article:updated",
   "history:updated",
   "settings:updated",
@@ -158,6 +161,7 @@ const SSE_HANDLER_KEY_BY_EVENT: Record<SseEventName, keyof Omit<EventSubscriptio
   connected: "onConnected",
   heartbeat: "onHeartbeat",
   "workspace:changed": "onWorkspaceChanged",
+  "workspace:initialized": "onWorkspaceInitialized",
   "article:updated": "onArticleUpdated",
   "history:updated": "onHistoryUpdated",
   "settings:updated": "onSettingsUpdated",
@@ -193,6 +197,7 @@ export interface LoreloomTransport {
   browseDirectory: (dirPath?: string, signal?: AbortSignal) => Promise<DirectoryBrowseResponse>
   getWorkspace: (signal?: AbortSignal) => Promise<WorkspaceStateResponse>
   openWorkspace: (dirPath: string) => Promise<WorkspaceStateResponse>
+  initializeWorkspace: () => Promise<WorkspaceStateResponse>
   readFile: (filePath: string, signal?: AbortSignal) => Promise<WorkspaceFileResponse>
   searchWorkspace: (
     query: string,
@@ -316,6 +321,13 @@ export class LoreloomApiClient implements LoreloomTransport {
     })
   }
 
+  /** Initializes the currently open plain folder as a Loreloom workspace via POST /api/workspace/initialize. */
+  async initializeWorkspace(): Promise<WorkspaceStateResponse> {
+    return this.requestJson<WorkspaceStateResponse>("/api/workspace/initialize", {
+      method: "POST",
+    })
+  }
+
   /** Reads a workspace Markdown file via GET /api/workspace/file. */
   async readFile(filePath: string, signal?: AbortSignal): Promise<WorkspaceFileResponse> {
     return this.requestJson<WorkspaceFileResponse>(`/api/workspace/file?path=${encodeURIComponent(filePath)}`, {
@@ -429,7 +441,7 @@ export class LoreloomApiClient implements LoreloomTransport {
     })
   }
 
-  /** Safely deletes a file or folder into .loreloom/.trash/ via DELETE /api/workspace/entry. */
+  /** Permanently deletes a file or folder inside the active workspace via DELETE /api/workspace/entry. */
   async deleteEntry(entryPath: string): Promise<DeleteEntryResponse> {
     return this.requestJson<DeleteEntryResponse>(`/api/workspace/entry?path=${encodeURIComponent(entryPath)}`, {
       method: "DELETE",

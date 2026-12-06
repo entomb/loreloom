@@ -13,6 +13,13 @@ export interface ChatCommandDefinition {
   label: string
   description: string
   actionKind: ChatUserActionKind
+  /** When true, command depends on Blueprint/Context features and is hidden in plain Markdown mode. */
+  requiresWorkspace?: boolean
+}
+
+export interface ChatCommandFilterOptions {
+  /** False when the open folder is not initialized as a Loreloom workspace (hides Blueprint commands). */
+  workspaceInitialized?: boolean
 }
 
 /** Compact anti-AI-slop editorial rubric embedded into native `/de-slop` prompts. */
@@ -47,6 +54,7 @@ export const CHAT_COMMANDS: readonly ChatCommandDefinition[] = [
     label: "Smooth transitions",
     description: "Bridge abrupt jumps between Blueprint sections",
     actionKind: "smooth-transitions",
+    requiresWorkspace: true,
   },
   {
     id: "generate-all",
@@ -54,6 +62,7 @@ export const CHAT_COMMANDS: readonly ChatCommandDefinition[] = [
     label: "Generate all sections",
     description: "Draft remaining empty, stale, or unlinked sections",
     actionKind: "generate-all",
+    requiresWorkspace: true,
   },
   {
     id: "analyze",
@@ -68,6 +77,7 @@ export const CHAT_COMMANDS: readonly ChatCommandDefinition[] = [
     label: "Propose outline",
     description: "Refine the Blueprint from thesis and context",
     actionKind: "outline",
+    requiresWorkspace: true,
   },
   {
     id: "tighten",
@@ -85,18 +95,23 @@ export const CHAT_COMMANDS: readonly ChatCommandDefinition[] = [
   },
 ]
 
-/** Returns all built-in `/` chat commands in display order. */
-export function listChatCommands(): readonly ChatCommandDefinition[] {
-  return CHAT_COMMANDS
+/** Returns built-in `/` chat commands in display order, filtering workspace-only commands in plain Markdown mode. */
+export function listChatCommands(options: ChatCommandFilterOptions = {}): readonly ChatCommandDefinition[] {
+  const workspaceInitialized = options.workspaceInitialized ?? true
+  if (workspaceInitialized) {
+    return CHAT_COMMANDS
+  }
+  return CHAT_COMMANDS.filter(cmd => !cmd.requiresWorkspace)
 }
 
 /** Filters built-in `/` chat commands by partial command name, label, or description. */
-export function filterChatCommands(query: string): ChatCommandDefinition[] {
+export function filterChatCommands(query: string, options: ChatCommandFilterOptions = {}): ChatCommandDefinition[] {
+  const available = listChatCommands(options)
   const normalized = query.trim().replace(/^\/+/, "").toLowerCase()
   if (!normalized) {
-    return [...CHAT_COMMANDS]
+    return [...available]
   }
-  return CHAT_COMMANDS.filter(
+  return available.filter(
     cmd =>
       cmd.id.toLowerCase().includes(normalized) ||
       cmd.label.toLowerCase().includes(normalized) ||
@@ -105,17 +120,21 @@ export function filterChatCommands(query: string): ChatCommandDefinition[] {
 }
 
 /** Looks up a built-in `/` chat command by id or slash token (case-insensitive). */
-export function findChatCommand(nameOrSlash: string): ChatCommandDefinition | undefined {
+export function findChatCommand(
+  nameOrSlash: string,
+  options: ChatCommandFilterOptions = {}
+): ChatCommandDefinition | undefined {
   const normalized = nameOrSlash.trim().replace(/^\/+/, "").toLowerCase()
   if (!normalized) {
     return undefined
   }
-  return CHAT_COMMANDS.find(cmd => cmd.id.toLowerCase() === normalized)
+  return listChatCommands(options).find(cmd => cmd.id.toLowerCase() === normalized)
 }
 
 /** Parses a leading `/command` token from plain text when no command chip was inserted. */
 export function parseLeadingSlashCommand(
-  rawText: string
+  rawText: string,
+  options: ChatCommandFilterOptions = {}
 ): { command: ChatCommandDefinition; remainder: string } | null {
   const trimmedStart = rawText.trimStart()
   if (!trimmedStart.startsWith("/")) {
@@ -125,7 +144,7 @@ export function parseLeadingSlashCommand(
   if (!match?.[1]) {
     return null
   }
-  const command = findChatCommand(match[1])
+  const command = findChatCommand(match[1], options)
   if (!command) {
     return null
   }
@@ -157,7 +176,8 @@ function dedupeSectionRefs(refs: readonly ChatCommandSectionRef[] | undefined): 
 
 function formatScopeSummary(
   target: ChatTarget | undefined,
-  sectionRefs: readonly ChatCommandSectionRef[]
+  sectionRefs: readonly ChatCommandSectionRef[],
+  workspaceInitialized: boolean
 ): {
   promptScope: string
   subjectLabel: string
@@ -166,7 +186,7 @@ function formatScopeSummary(
 } {
   if (target?.kind === "selection") {
     const refSuffix =
-      sectionRefs.length > 0
+      workspaceInitialized && sectionRefs.length > 0
         ? ` Also consider referenced section${sectionRefs.length === 1 ? "" : "s"}: ${sectionRefs
             .map(item => `"${item.title}" (nodeId: ${item.nodeId})`)
             .join(", ")}.`
@@ -175,11 +195,11 @@ function formatScopeSummary(
       promptScope: `Target the highlighted selection in the active turn context.${refSuffix}`,
       subjectLabel: "Selection",
       isSelection: true,
-      isMultiSection: sectionRefs.length > 1,
+      isMultiSection: workspaceInitialized && sectionRefs.length > 1,
     }
   }
 
-  if (target?.kind === "node") {
+  if (workspaceInitialized && target?.kind === "node") {
     return {
       promptScope: `Target ONLY Blueprint section "${target.title}" (nodeId: ${target.nodeId}). Inspect it with \`get_blueprint\` or \`get_section\`.`,
       subjectLabel: target.title || "Section",
@@ -188,7 +208,7 @@ function formatScopeSummary(
     }
   }
 
-  if (target?.kind === "branch") {
+  if (workspaceInitialized && target?.kind === "branch") {
     return {
       promptScope: `Target the Blueprint branch rooted at "${target.title}" (nodeId: ${target.nodeId}) and its child subsections. Inspect via \`get_blueprint\`.`,
       subjectLabel: `Branch: ${target.title || "Branch"}`,
@@ -197,7 +217,7 @@ function formatScopeSummary(
     }
   }
 
-  if (sectionRefs.length === 1 && sectionRefs[0]) {
+  if (workspaceInitialized && sectionRefs.length === 1 && sectionRefs[0]) {
     const single = sectionRefs[0]
     return {
       promptScope: `Target ONLY Blueprint section "${single.title}" (nodeId: ${single.nodeId}). Inspect it with \`get_blueprint\` or \`get_section\`.`,
@@ -207,13 +227,22 @@ function formatScopeSummary(
     }
   }
 
-  if (sectionRefs.length > 1) {
+  if (workspaceInitialized && sectionRefs.length > 1) {
     const list = sectionRefs.map(item => `- "${item.title}" (nodeId: ${item.nodeId})`).join("\n")
     return {
       promptScope: `Target these referenced Blueprint sections:\n${list}\nInspect via \`get_blueprint\` (or \`get_section\`).`,
       subjectLabel: `${sectionRefs.length} sections`,
       isSelection: false,
       isMultiSection: true,
+    }
+  }
+
+  if (!workspaceInitialized) {
+    return {
+      promptScope: "Target the full active Markdown file. Read it with OpenCode's native file-read tool first.",
+      subjectLabel: "Full file",
+      isSelection: false,
+      isMultiSection: false,
     }
   }
 
@@ -233,12 +262,18 @@ function truncateInline(value: string, maxLength = 48): string {
   return `${singleLine.slice(0, maxLength - 1)}…`
 }
 
-function buildCommandPromptBody(command: ChatCommandDefinition, scope: ReturnType<typeof formatScopeSummary>): string {
+function buildCommandPromptBody(
+  command: ChatCommandDefinition,
+  scope: ReturnType<typeof formatScopeSummary>,
+  workspaceInitialized: boolean
+): string {
   switch (command.id) {
     case "de-slop": {
-      const toolHint = scope.isSelection
-        ? "Inspect surrounding context with `get_blueprint` or `get_section` if needed, then propose targeted fixes using `propose_selection_edit` (or `propose_section_edit` if a wider section rewrite is cleaner)."
-        : "Inspect the target prose via `get_blueprint` or `get_section`, then propose targeted diffs using `propose_section_edit` (or `propose_selection_edit` for localized fixes)."
+      const toolHint = !workspaceInitialized
+        ? "Read the active file with OpenCode's native file-read tool, then propose targeted fixes using `propose_selection_edit`."
+        : scope.isSelection
+          ? "Inspect surrounding context with `get_blueprint` or `get_section` if needed, then propose targeted fixes using `propose_selection_edit` (or `propose_section_edit` if a wider section rewrite is cleaner)."
+          : "Inspect the target prose via `get_blueprint` or `get_section`, then propose targeted diffs using `propose_section_edit` (or `propose_selection_edit` for localized fixes)."
       return [`Run a native \`/de-slop\` pass on the active article.`, scope.promptScope, toolHint, DESLOP_RUBRIC].join(
         "\n\n"
       )
@@ -258,6 +293,13 @@ function buildCommandPromptBody(command: ChatCommandDefinition, scope: ReturnTyp
       ].join("\n\n")
     }
     case "analyze": {
+      if (!workspaceInitialized) {
+        return [
+          "Critique the active Markdown file's argument flow, gaps, weak claims, unsupported assertions, and redundancy.",
+          scope.promptScope,
+          "Provide structured editorial feedback in chat ONLY — do NOT call `propose_selection_edit` unless the writer explicitly asked for edits.",
+        ].join("\n\n")
+      }
       return [
         "Critique the active article's argument flow, gaps, weak claims, unsupported assertions, and redundancy against its thesis and attached context files.",
         scope.promptScope,
@@ -272,6 +314,13 @@ function buildCommandPromptBody(command: ChatCommandDefinition, scope: ReturnTyp
       ].join("\n\n")
     }
     case "tighten": {
+      if (!workspaceInitialized) {
+        return [
+          "Tighten the target prose by roughly 20–30% by trimming filler, repetition, and throat-clearing while preserving the writer's voice, facts, technical precision, and Markdown structure.",
+          scope.promptScope,
+          "Read the active file with OpenCode's native file-read tool, then propose concise diff edits via `propose_selection_edit`. If a passage is already lean, leave it untouched.",
+        ].join("\n\n")
+      }
       const editTool = scope.isSelection
         ? "`propose_selection_edit` (or `propose_section_edit` if a full section rewrite is cleaner)"
         : "`propose_section_edit` or `propose_selection_edit`"
@@ -320,8 +369,10 @@ export function buildChatCommandSubmission(params: {
   userNote?: string
   target?: ChatTarget
   sectionTargets?: readonly ChatCommandSectionRef[]
+  workspaceInitialized?: boolean
 }): ChatCommandSubmission {
   const { command, userNote, target, sectionTargets } = params
+  const workspaceInitialized = params.workspaceInitialized ?? true
   const cleanNote = userNote?.trim() ?? ""
 
   // Resolve before scope formatting so `/help` never inherits "Target the full article" instructions.
@@ -329,9 +380,9 @@ export function buildChatCommandSubmission(params: {
     return buildHelpCommandSubmission(cleanNote)
   }
 
-  const uniqueSections = dedupeSectionRefs(sectionTargets)
-  const scope = formatScopeSummary(target, uniqueSections)
-  const body = buildCommandPromptBody(command, scope)
+  const uniqueSections = workspaceInitialized ? dedupeSectionRefs(sectionTargets) : []
+  const scope = formatScopeSummary(target, uniqueSections, workspaceInitialized)
+  const body = buildCommandPromptBody(command, scope, workspaceInitialized)
 
   const prompt = cleanNote ? `${body}\n\nWriter note:\n${cleanNote}` : body
   const subject = cleanNote ? `${scope.subjectLabel} · ${truncateInline(cleanNote)}` : scope.subjectLabel

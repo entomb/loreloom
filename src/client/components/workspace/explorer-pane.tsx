@@ -210,17 +210,19 @@ export function ExplorerPane({ onCollapse, onOpenWorkspacePicker, onSelectFile, 
           </div>
         )}
 
-        {/* Attached Context Panel */}
-        <ContextPanel
-          activeFilePath={workspace ? activeFilePath : null}
-          tree={tree}
-          article={article}
-          isLoading={isLoadingArticle}
-          isSaving={isSavingArticle}
-          error={articleError}
-          onClearError={clearArticleError}
-          onUpdateContextPaths={updateContextPaths}
-        />
+        {/* Attached Context Panel (initialized workspaces only) */}
+        {workspace?.initialized ? (
+          <ContextPanel
+            activeFilePath={activeFilePath}
+            tree={tree}
+            article={article}
+            isLoading={isLoadingArticle}
+            isSaving={isSavingArticle}
+            error={articleError}
+            onClearError={clearArticleError}
+            onUpdateContextPaths={updateContextPaths}
+          />
+        ) : null}
       </div>
     </aside>
   )

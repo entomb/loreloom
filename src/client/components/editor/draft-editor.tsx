@@ -219,6 +219,8 @@ export interface DraftEditorProps {
   jumpTarget?: DraftJumpTarget | null
   /** Controls the initial/auto-synced state of the Section Outline gutter (collapsed by default in Split view). */
   defaultGutterOpen?: boolean
+  /** Shows Blueprint sync status dots and Blueprint labels in the outline gutter (false in plain Markdown mode). */
+  showBlueprintStatuses?: boolean
   /** Enables debounced autosave while dirty and conflict-free. */
   autosaveEnabled?: boolean
   /** Debounce interval in milliseconds before autosaving. */
@@ -334,6 +336,7 @@ export function DraftEditor({
   sectionGutter = [],
   jumpTarget = null,
   defaultGutterOpen = true,
+  showBlueprintStatuses = true,
   autosaveEnabled = true,
   autosaveDelayMs = DEFAULT_AUTOSAVE_DEBOUNCE_MS,
   showSourceLineNumbers = true,
@@ -1700,7 +1703,7 @@ export function DraftEditor({
           >
             <div className="flex h-8 shrink-0 items-center justify-between border-b border-border/70 px-2.5">
               <span className="font-mono text-xs font-semibold uppercase tracking-[0.08em] text-muted-foreground">
-                Sections
+                {showBlueprintStatuses ? "Sections" : "Outline"}
               </span>
               <span className="font-mono text-xs text-muted-foreground">{sectionGutter.length}</span>
             </div>
@@ -1733,9 +1736,11 @@ export function DraftEditor({
                           }}
                           style={{ paddingLeft: `${Math.min(item.depth, 3) * 10 + 6}px` }}
                           title={
-                            isLinked
-                              ? `${item.title} (${statusDot.label} · line ${item.startLine})`
-                              : `${item.title} (${statusDot.label} · open in Blueprint)`
+                            showBlueprintStatuses
+                              ? isLinked
+                                ? `${item.title} (${statusDot.label} · line ${item.startLine})`
+                                : `${item.title} (${statusDot.label} · open in Blueprint)`
+                              : `${item.title} (line ${item.startLine})`
                           }
                           className={cn(
                             "flex min-w-0 flex-1 items-center gap-1.5 rounded-sm py-1 pr-1.5 text-left text-xs transition-colors",
@@ -1745,10 +1750,12 @@ export function DraftEditor({
                             !isLinked && "italic text-muted-foreground"
                           )}
                         >
-                          <span
-                            aria-label={statusDot.label}
-                            className={cn("size-1.5 shrink-0 rounded-full", statusDot.dotClass)}
-                          />
+                          {showBlueprintStatuses ? (
+                            <span
+                              aria-label={statusDot.label}
+                              className={cn("size-1.5 shrink-0 rounded-full", statusDot.dotClass)}
+                            />
+                          ) : null}
                           <span className="shrink-0 font-mono text-xs text-muted-foreground">H{item.headingLevel}</span>
                           <span className="truncate">{item.title || "Untitled"}</span>
                         </button>

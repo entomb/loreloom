@@ -60,6 +60,8 @@ export interface CommandPaletteProps {
   isExplorerCollapsed: boolean
   isChatCollapsed: boolean
   isHistoryOpen: boolean
+  isWorkspaceInitialized?: boolean
+  canInitializeWorkspace?: boolean
   isZenMode: boolean
   hasActiveFile: boolean
   activeFilePath: string | null
@@ -87,6 +89,7 @@ export interface CommandPaletteProps {
   onSelectTheme: (themeId: ThemeId) => void
   onToggleThemeMode: () => void
   onOpenWorkspacePicker: () => void
+  onInitializeWorkspace?: () => void
   onOpenRecentWorkspace: (dirPath: string) => Promise<void>
   onSelectFile: (filePath: string) => Promise<void>
 }
@@ -122,6 +125,8 @@ function CommandPaletteBody({
   isExplorerCollapsed,
   isChatCollapsed,
   isHistoryOpen,
+  isWorkspaceInitialized = true,
+  canInitializeWorkspace = false,
   isZenMode,
   hasActiveFile,
   activeFilePath,
@@ -149,6 +154,7 @@ function CommandPaletteBody({
   onSelectTheme,
   onToggleThemeMode,
   onOpenWorkspacePicker,
+  onInitializeWorkspace,
   onOpenRecentWorkspace,
   onSelectFile,
 }: Omit<CommandPaletteProps, "open">) {
@@ -447,6 +453,19 @@ function CommandPaletteBody({
                 </kbd>
               </Command.Item>
 
+              {canInitializeWorkspace && onInitializeWorkspace ? (
+                <Command.Item
+                  value="initialize loreloom workspace enable blueprint history context"
+                  onSelect={() => runAndClose(onInitializeWorkspace)}
+                  className={ITEM_CLASS}
+                >
+                  <span className="flex items-center gap-2">
+                    <Sparkles className="size-3.5 text-accent-warm" />
+                    <span>Initialize Loreloom Workspace</span>
+                  </span>
+                </Command.Item>
+              ) : null}
+
               {recents.slice(0, 4).map(recent => (
                 <Command.Item
                   key={recent.path}
@@ -521,73 +540,81 @@ function CommandPaletteBody({
             </Command.Group>
 
             <Command.Group heading="Views" className={GROUP_CLASS}>
-              <Command.Item
-                value="blueprint view outline tree"
-                onSelect={() => runAndClose(() => onSelectTab("blueprint"))}
-                className={ITEM_CLASS}
-              >
-                <span className="flex items-center gap-2">
-                  <GitBranch className="size-3.5 text-accent-warm" />
-                  <span>Switch to Blueprint View</span>
-                </span>
-                <span className="flex items-center gap-1.5">
-                  {activeTab === "blueprint" ? (
-                    <span className="font-mono text-xs text-accent-warm">Active</span>
-                  ) : null}
-                  <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-xs text-muted-foreground">
-                    ⌘1
-                  </kbd>
-                </span>
-              </Command.Item>
+              {isWorkspaceInitialized ? (
+                <>
+                  <Command.Item
+                    value="blueprint view outline tree"
+                    onSelect={() => runAndClose(() => onSelectTab("blueprint"))}
+                    className={ITEM_CLASS}
+                  >
+                    <span className="flex items-center gap-2">
+                      <GitBranch className="size-3.5 text-accent-warm" />
+                      <span>Switch to Blueprint View</span>
+                    </span>
+                    <span className="flex items-center gap-1.5">
+                      {activeTab === "blueprint" ? (
+                        <span className="font-mono text-xs text-accent-warm">Active</span>
+                      ) : null}
+                      <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-xs text-muted-foreground">
+                        ⌘1
+                      </kbd>
+                    </span>
+                  </Command.Item>
 
-              <Command.Item
-                value="split view blueprint draft side by side"
-                onSelect={() => runAndClose(() => onSelectTab("split"))}
-                className={ITEM_CLASS}
-              >
-                <span className="flex items-center gap-2">
-                  <Columns2 className="size-3.5 text-accent-warm" />
-                  <span>Switch to Split View (Blueprint + Draft)</span>
-                </span>
-                <span className="flex items-center gap-1.5">
-                  {activeTab === "split" ? <span className="font-mono text-xs text-accent-warm">Active</span> : null}
-                  <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-xs text-muted-foreground">
-                    ⌘2
-                  </kbd>
-                </span>
-              </Command.Item>
+                  <Command.Item
+                    value="split view blueprint draft side by side"
+                    onSelect={() => runAndClose(() => onSelectTab("split"))}
+                    className={ITEM_CLASS}
+                  >
+                    <span className="flex items-center gap-2">
+                      <Columns2 className="size-3.5 text-accent-warm" />
+                      <span>Switch to Split View (Blueprint + Draft)</span>
+                    </span>
+                    <span className="flex items-center gap-1.5">
+                      {activeTab === "split" ? (
+                        <span className="font-mono text-xs text-accent-warm">Active</span>
+                      ) : null}
+                      <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-xs text-muted-foreground">
+                        ⌘2
+                      </kbd>
+                    </span>
+                  </Command.Item>
 
-              <Command.Item
-                value="draft view markdown editor"
-                onSelect={() => runAndClose(() => onSelectTab("draft"))}
-                className={ITEM_CLASS}
-              >
-                <span className="flex items-center gap-2">
-                  <FileText className="size-3.5 text-muted-foreground" />
-                  <span>Switch to Draft View</span>
-                </span>
-                <span className="flex items-center gap-1.5">
-                  {activeTab === "draft" ? <span className="font-mono text-xs text-accent-warm">Active</span> : null}
-                  <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-xs text-muted-foreground">
-                    ⌘3
-                  </kbd>
-                </span>
-              </Command.Item>
+                  <Command.Item
+                    value="draft view markdown editor"
+                    onSelect={() => runAndClose(() => onSelectTab("draft"))}
+                    className={ITEM_CLASS}
+                  >
+                    <span className="flex items-center gap-2">
+                      <FileText className="size-3.5 text-muted-foreground" />
+                      <span>Switch to Draft View</span>
+                    </span>
+                    <span className="flex items-center gap-1.5">
+                      {activeTab === "draft" ? (
+                        <span className="font-mono text-xs text-accent-warm">Active</span>
+                      ) : null}
+                      <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-xs text-muted-foreground">
+                        ⌘3
+                      </kbd>
+                    </span>
+                  </Command.Item>
 
-              <Command.Item
-                value="toggle article history timeline snapshots versions diff restore"
-                disabled={!hasActiveFile}
-                onSelect={() => runAndClose(onToggleHistory)}
-                className={ITEM_CLASS}
-              >
-                <span className="flex items-center gap-2">
-                  <History className="size-3.5 text-accent-warm" />
-                  <span>{isHistoryOpen ? "Close Article History" : "Toggle Article History"}</span>
-                </span>
-                <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-xs text-muted-foreground">
-                  ⌘H
-                </kbd>
-              </Command.Item>
+                  <Command.Item
+                    value="toggle article history timeline snapshots versions diff restore"
+                    disabled={!hasActiveFile}
+                    onSelect={() => runAndClose(onToggleHistory)}
+                    className={ITEM_CLASS}
+                  >
+                    <span className="flex items-center gap-2">
+                      <History className="size-3.5 text-accent-warm" />
+                      <span>{isHistoryOpen ? "Close Article History" : "Toggle Article History"}</span>
+                    </span>
+                    <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-xs text-muted-foreground">
+                      ⌘H
+                    </kbd>
+                  </Command.Item>
+                </>
+              ) : null}
 
               <Command.Item
                 value="close active tab editor file"

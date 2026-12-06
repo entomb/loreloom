@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import type {
   SseWorkspaceChangedPayload,
+  SseWorkspaceInitializedPayload,
   WorkspaceChangeItem,
   WorkspaceFileResponse,
   WorkspaceStateResponse,
@@ -125,9 +126,11 @@ export interface WorkspaceController {
   documentSession: ArticleDocumentSession
   lastSyncedAt: string | null
   isLoadingWorkspace: boolean
+  isInitializingWorkspace: boolean
   isLoadingFile: boolean
   error: string | null
   openWorkspace: (dirPath: string, options?: OpenWorkspaceOptions) => Promise<void>
+  initializeWorkspace: () => Promise<void>
   refreshWorkspace: () => Promise<void>
   selectFile: (filePath: string) => Promise<void>
   closeTab: (filePath: string) => Promise<void>
@@ -141,6 +144,7 @@ export interface WorkspaceController {
   moveEntry: (fromPath: string, targetFolderPath: string | null) => Promise<void>
   deleteEntry: (entryPath: string) => Promise<void>
   handleWorkspaceChanged: (payload: SseWorkspaceChangedPayload) => void
+  handleWorkspaceInitialized: (payload: SseWorkspaceInitializedPayload) => void
   clearError: () => void
 }
 
@@ -162,6 +166,7 @@ export function useWorkspace(options: UseWorkspaceOptions = {}): WorkspaceContro
   const [activeFile, setActiveFile] = useState<WorkspaceFileResponse | null>(null)
   const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null)
   const [isLoadingWorkspace, setIsLoadingWorkspace] = useState(true)
+  const [isInitializingWorkspace, setIsInitializingWorkspace] = useState(false)
   const [isLoadingFile, setIsLoadingFile] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -416,7 +421,8 @@ export function useWorkspace(options: UseWorkspaceOptions = {}): WorkspaceContro
       setTree(state.tree)
       setRecents(state.recents)
       setWorkspaceVersion(version => version + 1)
-      if (state.workspace && applyOptions.persistLastWorkspace !== false) {
+      // Only persist initialized Loreloom workspaces as the auto-reopen default so ad-hoc plain files don't hijack startup.
+      if (state.workspace?.initialized && applyOptions.persistLastWorkspace !== false) {
         persistLastWorkspacePath(state.workspace.path)
       }
     },
@@ -603,6 +609,29 @@ export function useWorkspace(options: UseWorkspaceOptions = {}): WorkspaceContro
     },
     [api, applyWorkspaceState, beginWorkspaceRequest, clearActiveDocument, documentSession, restoreLastFileForWorkspace]
   )
+
+  const initializeWorkspace = useCallback(async (): Promise<void> => {
+    setError(null)
+    setIsInitializingWorkspace(true)
+    const expectedWorkspacePath = workspacePathRef.current
+    try {
+      const initializedState = await api.initializeWorkspace()
+      if (!isMountedRef.current || workspacePathRef.current !== expectedWorkspacePath) {
+        return
+      }
+      applyWorkspaceState(initializedState)
+    } catch (initError) {
+      if (isMountedRef.current) {
+        const message = initError instanceof Error ? initError.message : "Unable to initialize workspace"
+        setError(message)
+        throw new Error(message, { cause: initError })
+      }
+    } finally {
+      if (isMountedRef.current) {
+        setIsInitializingWorkspace(false)
+      }
+    }
+  }, [api, applyWorkspaceState])
 
   const refreshWorkspaceInternal = useCallback(
     async (externalEvents?: readonly WorkspaceChangeItem[]): Promise<void> => {
@@ -1068,6 +1097,13 @@ export function useWorkspace(options: UseWorkspaceOptions = {}): WorkspaceContro
     [documentSession, loadFile, refreshWorkspaceInternal]
   )
 
+  const handleWorkspaceInitialized = useCallback((payload: SseWorkspaceInitializedPayload): void => {
+    if (!workspacePathRef.current || payload.workspace.path !== workspacePathRef.current) {
+      return
+    }
+    setWorkspace(payload.workspace)
+  }, [])
+
   const clearError = useCallback(() => {
     setError(null)
   }, [])
@@ -1084,9 +1120,11 @@ export function useWorkspace(options: UseWorkspaceOptions = {}): WorkspaceContro
     documentSession,
     lastSyncedAt,
     isLoadingWorkspace,
+    isInitializingWorkspace,
     isLoadingFile,
     error,
     openWorkspace,
+    initializeWorkspace,
     refreshWorkspace,
     selectFile,
     closeTab,
@@ -1100,6 +1138,7 @@ export function useWorkspace(options: UseWorkspaceOptions = {}): WorkspaceContro
     moveEntry,
     deleteEntry,
     handleWorkspaceChanged,
+    handleWorkspaceInitialized,
     clearError,
   }
 }

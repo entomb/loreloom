@@ -526,7 +526,7 @@ export function WorkspaceTree({
         </div>
       </div>
 
-      {/* Safe Delete Confirmation Dialog */}
+      {/* Permanent Delete Confirmation Dialog */}
       <Dialog
         open={deleteTarget !== null}
         onOpenChange={open => {
@@ -536,11 +536,10 @@ export function WorkspaceTree({
         }}
       >
         <DialogContent className="max-w-sm p-4" aria-label="Confirm delete">
-          <DialogTitle>Move to workspace trash?</DialogTitle>
+          <DialogTitle>Delete permanently?</DialogTitle>
           <DialogDescription className="mt-1.5 leading-relaxed">
             <code className="rounded bg-muted px-1 py-0.5 font-mono text-xs text-foreground">{deleteTarget?.id}</code>{" "}
-            will be moved to{" "}
-            <code className="rounded bg-muted px-1 py-0.5 font-mono text-xs text-foreground">.loreloom/.trash/</code>.
+            will be permanently deleted from disk.
           </DialogDescription>
           <div className="mt-4 flex items-center justify-end gap-2">
             <Button type="button" variant="ghost" size="sm" onClick={() => setDeleteTarget(null)}>
@@ -554,7 +553,7 @@ export function WorkspaceTree({
               onClick={() => void handleConfirmDelete()}
               className="bg-destructive text-destructive-foreground hover:opacity-90"
             >
-              {isDeleting ? "Moving..." : "Move to Trash"}
+              {isDeleting ? "Deleting..." : "Delete"}
             </Button>
           </div>
         </DialogContent>

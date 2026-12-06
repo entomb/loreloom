@@ -12,6 +12,7 @@ export interface ActivityRailProps {
   sidebarView: SidebarView
   isSidebarCollapsed: boolean
   isHistoryOpen: boolean
+  isWorkspaceInitialized?: boolean
   hasActiveFile: boolean
   isZenMode: boolean
   activeTheme: ThemeId
@@ -66,6 +67,7 @@ export function ActivityRail({
   sidebarView,
   isSidebarCollapsed,
   isHistoryOpen,
+  isWorkspaceInitialized = true,
   hasActiveFile,
   isZenMode,
   activeTheme,
@@ -105,15 +107,17 @@ export function ActivityRail({
           <Search className={cn("size-[17px]", searchActive && "text-accent-warm")} />
         </RailIconButton>
 
-        <RailIconButton
-          label="Article History"
-          tooltip={hasActiveFile ? "Article History (⌘H)" : "Article History — open a file first"}
-          active={isHistoryOpen && hasActiveFile}
-          disabled={!hasActiveFile}
-          onClick={onToggleHistory}
-        >
-          <History className={cn("size-[17px]", isHistoryOpen && hasActiveFile && "text-accent-warm")} />
-        </RailIconButton>
+        {isWorkspaceInitialized ? (
+          <RailIconButton
+            label="Article History"
+            tooltip={hasActiveFile ? "Article History (⌘H)" : "Article History — open a file first"}
+            active={isHistoryOpen && hasActiveFile}
+            disabled={!hasActiveFile}
+            onClick={onToggleHistory}
+          >
+            <History className={cn("size-[17px]", isHistoryOpen && hasActiveFile && "text-accent-warm")} />
+          </RailIconButton>
+        ) : null}
       </div>
 
       {/* Bottom Focus, Theme Quick-Picker & Settings Controls */}

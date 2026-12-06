@@ -71,6 +71,7 @@ import { cn } from "@/lib/utils"
 export interface ChatPaneViewProps {
   activeFilePath: string | null
   article: ArticleSidecarResponse | null
+  workspaceInitialized?: boolean
   agentStatus: AgentStatusResponse | null
   isLoadingStatus: boolean
   selectedModel: AgentModelRef | null
@@ -128,6 +129,21 @@ const QUICK_PROMPTS = [
   {
     label: "Tighten the opening",
     prompt: "Read the opening section and propose a tighter, sharper rewrite using propose_section_edit.",
+  },
+]
+
+const PLAIN_MARKDOWN_QUICK_PROMPTS = [
+  {
+    label: "Tighten the opening",
+    prompt: "Read this file and propose a tighter, sharper opening using propose_selection_edit.",
+  },
+  {
+    label: "Find gaps & unclear spots",
+    prompt: "Read this file and point out unclear passages, missing context, or weak structure.",
+  },
+  {
+    label: "Strip filler & AI tells",
+    prompt: "Read this file and propose targeted cleanup edits using propose_selection_edit.",
   },
 ]
 
@@ -670,6 +686,7 @@ function AgentSetupCard({
 export function ChatPaneView({
   activeFilePath,
   article,
+  workspaceInitialized = true,
   agentStatus,
   isLoadingStatus,
   selectedModel,
@@ -906,7 +923,7 @@ export function ChatPaneView({
       <div className="flex h-9 shrink-0 items-center justify-between border-b border-border/60 px-3">
         <div className="flex min-w-0 items-center gap-2">
           <span className="text-xs font-semibold tracking-[0.08em] text-muted-foreground/85 uppercase">
-            Article Chat
+            {workspaceInitialized ? "Article Chat" : "Chat"}
           </span>
           <Tooltip content={statusTitle} side="bottom">
             <span className="flex items-center gap-1 rounded border border-border/60 bg-background/55 px-1.5 py-0.5 font-mono text-xs text-muted-foreground">
@@ -1009,12 +1026,14 @@ export function ChatPaneView({
                 <Sparkles className="mb-2 size-4 text-accent-warm/70" />
                 <h2 className="text-sm font-medium text-foreground-muted">{fileName}</h2>
                 <p className="mt-1 max-w-[26ch] text-sm leading-relaxed text-foreground-subtle/65">
-                  Ask to outline, draft, or edit this file.
+                  {workspaceInitialized
+                    ? "Ask to outline, draft, or edit this file."
+                    : "Ask to review, tighten, or suggest edits to this file."}
                 </p>
               </div>
 
               <div className="flex flex-col gap-1.5">
-                {QUICK_PROMPTS.map(item => (
+                {(workspaceInitialized ? QUICK_PROMPTS : PLAIN_MARKDOWN_QUICK_PROMPTS).map(item => (
                   <button
                     key={item.label}
                     type="button"
@@ -1196,10 +1215,13 @@ export function ChatPaneView({
                   ? "Connect OpenCode to chat..."
                   : allProvidersDisabled
                     ? "Enable a provider in Settings..."
-                    : "Ask about this file... (/ commands, # sections, $ skills)"
+                    : workspaceInitialized
+                      ? "Ask about this file... (/ commands, # sections, $ skills)"
+                      : "Ask about this file... (/ commands, $ skills)"
             }
             skills={skills}
-            sections={composerSections}
+            sections={workspaceInitialized ? composerSections : []}
+            workspaceInitialized={workspaceInitialized}
             target={target}
             focusNonce={composerFocusNonce}
             prefill={composerPrefill}
@@ -1267,7 +1289,8 @@ export function ChatPaneView({
 
 /** Context-connected ChatPane isolating high-frequency `useStreamingChat()` updates from the surrounding IDE shell. */
 export function ChatPane({ onOpenAiSettings, onOpenHelp, onCollapse }: ChatPaneProps) {
-  const { activeFilePath } = useWorkspaceContext()
+  const { workspace, activeFilePath } = useWorkspaceContext()
+  const workspaceInitialized = workspace ? workspace.initialized : true
   const { settingsController, skillsController } = useStudioSettings()
   const { article } = useArticleBlueprint()
   const { proposals, processingProposalId, reviewProposal, acceptProposal, rejectProposal } = useArticleProposals()
@@ -1298,6 +1321,7 @@ export function ChatPane({ onOpenAiSettings, onOpenHelp, onCollapse }: ChatPaneP
     <ChatPaneView
       activeFilePath={activeFilePath}
       article={article}
+      workspaceInitialized={workspaceInitialized}
       agentStatus={agentStatus}
       isLoadingStatus={isLoadingStatus}
       selectedModel={selectedModel}

@@ -124,7 +124,7 @@ function makeAcceptResponse(proposal: EditProposal): AcceptProposalResponse {
   const article: ArticleSidecarResponse = {
     sidecar: {
       version: 1,
-      articleId: proposal.articleId,
+      articleId: proposal.articleId ?? "",
       filePath: proposal.filePath,
       thesis: "",
       contextPaths: [],

@@ -43,8 +43,10 @@ export function docHasSubmittableContent(doc: ProseMirrorNode): boolean {
  */
 export function extractComposerSubmission(
   doc: ProseMirrorNode,
-  currentTarget: ChatTarget
+  currentTarget: ChatTarget,
+  options: { workspaceInitialized?: boolean } = {}
 ): ChatComposerSubmission | null {
+  const workspaceInitialized = options.workspaceInitialized ?? true
   let commandFromChip: ChatCommandDefinition | null = null
   const skillIds: string[] = []
   const seenSkillIds = new Set<string>()
@@ -76,7 +78,7 @@ export function extractComposerSubmission(
         const label = String(child.attrs.label ?? id).trim()
 
         if (char === "/") {
-          const matchedCommand = findChatCommand(id || label)
+          const matchedCommand = findChatCommand(id || label, { workspaceInitialized })
           if (matchedCommand && !commandFromChip) {
             commandFromChip = matchedCommand
             return
@@ -96,7 +98,7 @@ export function extractComposerSubmission(
         }
 
         if (char === "#") {
-          if (id && !seenSectionIds.has(id)) {
+          if (workspaceInitialized && id && !seenSectionIds.has(id)) {
             seenSectionIds.add(id)
             sectionRefs.push({
               nodeId: id,
@@ -136,11 +138,12 @@ export function extractComposerSubmission(
   let commandUserNote = proseWithoutDirectives.length > 0 ? proseWithRefs : ""
 
   if (!activeCommand) {
-    const parsed = parseLeadingSlashCommand(proseWithRefs)
+    const parsed = parseLeadingSlashCommand(proseWithRefs, { workspaceInitialized })
     if (parsed) {
       activeCommand = parsed.command
       // If remaining prose only consists of `$skill` or `#section` chips, keep userNote clean.
-      const remainderHasWords = parseLeadingSlashCommand(proseWithoutDirectives)?.remainder.trim().length ?? 0
+      const remainderHasWords =
+        parseLeadingSlashCommand(proseWithoutDirectives, { workspaceInitialized })?.remainder.trim().length ?? 0
       commandUserNote = remainderHasWords > 0 ? parsed.remainder : ""
     }
   }
@@ -151,6 +154,7 @@ export function extractComposerSubmission(
       userNote: commandUserNote,
       target: effectiveTarget,
       sectionTargets: sectionRefs,
+      workspaceInitialized,
     })
     // `/help` is independent of article targeting and editorial skills.
     if (activeCommand.actionKind === "help") {
