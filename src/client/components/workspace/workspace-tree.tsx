@@ -13,6 +13,7 @@ import { useTree } from "@headless-tree/react"
 import {
   ChevronDown,
   ChevronRight,
+  Copy,
   FilePlus,
   FileText,
   Folder,
@@ -54,6 +55,7 @@ export interface WorkspaceTreeProps {
   onRenameEntry: (oldPath: string, newName: string) => Promise<void>
   onMoveEntry: (fromPath: string, targetFolderPath: string | null) => Promise<void>
   onDeleteEntry: (entryPath: string) => Promise<void>
+  onDuplicateFile?: (filePath: string) => Promise<void>
   onSelectedFolderChange?: (folderPath: string | null) => void
 }
 
@@ -207,6 +209,7 @@ export function WorkspaceTree({
   onRenameEntry,
   onMoveEntry,
   onDeleteEntry,
+  onDuplicateFile,
   onSelectedFolderChange,
 }: WorkspaceTreeProps) {
   const indexMap = useMemo(() => buildTreeIndex(nodes), [nodes])
@@ -483,6 +486,16 @@ export function WorkspaceTree({
                         className="rounded p-0.5 text-muted-foreground hover:bg-surface hover:text-foreground"
                       >
                         <FilePlus className="size-3" />
+                      </button>
+                    ) : onDuplicateFile ? (
+                      <button
+                        type="button"
+                        title={`Duplicate ${data.name}`}
+                        aria-label={`Duplicate ${data.name}`}
+                        onClick={() => void onDuplicateFile(data.id)}
+                        className="rounded p-0.5 text-muted-foreground hover:bg-surface hover:text-foreground"
+                      >
+                        <Copy className="size-3" />
                       </button>
                     ) : null}
 

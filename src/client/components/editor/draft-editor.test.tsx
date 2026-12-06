@@ -1,4 +1,5 @@
 import { cleanup, fireEvent, render } from "@testing-library/react"
+import { createDocument, getSchema } from "@tiptap/core"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import type { SectionGutterItem, StudioSettingsPatch } from "@shared/domain-types"
 import { DraftEditor } from "@/components/editor/draft-editor"
@@ -6,6 +7,8 @@ import type { DraftEditorProps } from "@/components/editor/draft-editor"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { WorkspacePane } from "@/components/workspace/workspace-pane"
 import { ArticleDocumentSession } from "@/lib/article-document-session"
+import { findMatchesInProseMirrorDoc, findTextMatchesInString } from "@/lib/find-highlight-extension"
+import { getHeadlessMarkdownExtensions } from "@/lib/markdown/codec"
 import {
   StudioTestProviders,
   makeTestStudioSettingsContext,
@@ -410,5 +413,66 @@ describe("DraftEditor Source mode word wrap", () => {
     expect(getByRole("button", { name: "Toggle word wrap" }).getAttribute("aria-pressed")).toBe("true")
     fireEvent.click(getByRole("button", { name: "Toggle word wrap" }))
     expect(updateSettings).toHaveBeenCalledExactlyOnceWith({ editor: { sourceWordWrap: false } })
+  })
+
+  it("supports in-file Find and Replace in Source mode and finds formatted matches in ProseMirror docs", () => {
+    expect(findTextMatchesInString("Alpha beta alpha", "alpha", false)).toEqual([
+      { start: 0, end: 5 },
+      { start: 11, end: 16 },
+    ])
+    expect(findTextMatchesInString("Alpha beta alpha", "alpha", true)).toEqual([{ start: 11, end: 16 }])
+
+    const schema = getSchema(getHeadlessMarkdownExtensions())
+    const doc = createDocument(
+      {
+        type: "doc",
+        content: [
+          {
+            type: "paragraph",
+            content: [
+              { type: "text", text: "Hello " },
+              { type: "text", marks: [{ type: "bold" }], text: "world" },
+              { type: "text", text: " and hello world!" },
+            ],
+          },
+        ],
+      },
+      schema
+    )
+    expect(findMatchesInProseMirrorDoc(doc, "hello world", false)).toHaveLength(2)
+
+    const session = makeSession("foo bar foo\n")
+    const { getByLabelText, getByRole, getByText } = renderSourceEditor(session)
+
+    fireEvent.click(getByRole("button", { name: "Find and replace" }))
+    fireEvent.change(getByLabelText("Find in file"), { target: { value: "foo" } })
+    expect(getByText("1 / 2")).not.toBeNull()
+
+    fireEvent.click(getByRole("button", { name: "Show replace" }))
+    fireEvent.change(getByLabelText("Replace text"), { target: { value: "baz" } })
+    fireEvent.click(getByRole("button", { name: "Replace all" }))
+
+    expect(session.getSnapshot().draftContent).toBe("baz bar baz\n")
+  })
+
+  it("resolves local relative images through /api/workspace/asset while keeping relative Markdown src intact", () => {
+    const session = new ArticleDocumentSession({
+      writeFile: async (path, content) => ({ path, content, mtimeMs: 1, hash: "h2" }),
+    })
+    session.open(
+      { workspacePath: "/tmp/ws", filePath: "posts/guide.md" },
+      { path: "posts/guide.md", content: "![Diagram](./img/arch.png)\n", mtimeMs: 1, hash: "h1" }
+    )
+
+    const { container } = render(
+      <TooltipProvider>
+        <DraftEditor session={session} />
+      </TooltipProvider>
+    )
+
+    const img = container.querySelector("img.loreloom-image")
+    expect(img).not.toBeNull()
+    expect(img?.getAttribute("src")).toBe("/api/workspace/asset?src=.%2Fimg%2Farch.png&from=posts%2Fguide.md")
+    expect(img?.getAttribute("data-loreloom-src")).toBe("./img/arch.png")
   })
 })

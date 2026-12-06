@@ -35,6 +35,8 @@ import type {
   ReorderDraftResponse,
   ResetChatRequest,
   ResetChatResponse,
+  ResolveTargetRequest,
+  ResolveTargetResponse,
   SendChatRequest,
   SendChatResponse,
   SettingsResponse,
@@ -195,6 +197,7 @@ export interface LoreloomTransport {
     signal?: AbortSignal
   ) => Promise<UpdateCheckResponse>
   browseDirectory: (dirPath?: string, signal?: AbortSignal) => Promise<DirectoryBrowseResponse>
+  resolveTarget: (targetPath: string) => Promise<ResolveTargetResponse>
   getWorkspace: (signal?: AbortSignal) => Promise<WorkspaceStateResponse>
   openWorkspace: (dirPath: string) => Promise<WorkspaceStateResponse>
   initializeWorkspace: () => Promise<WorkspaceStateResponse>
@@ -301,10 +304,19 @@ export class LoreloomApiClient implements LoreloomTransport {
     })
   }
 
-  /** Lists local directories for the Workspace Picker via GET /api/fs/browse. */
+  /** Lists local directories and Markdown files for the picker via GET /api/fs/browse. */
   async browseDirectory(dirPath?: string, signal?: AbortSignal): Promise<DirectoryBrowseResponse> {
     const query = dirPath && dirPath.trim().length > 0 ? `?path=${encodeURIComponent(dirPath)}` : ""
     return this.requestJson<DirectoryBrowseResponse>(`/api/fs/browse${query}`, { method: "GET", signal })
+  }
+
+  /** Resolves a local folder or Markdown file path into a workspace root + optional relative file path. */
+  async resolveTarget(targetPath: string): Promise<ResolveTargetResponse> {
+    const body: ResolveTargetRequest = { path: targetPath }
+    return this.requestJson<ResolveTargetResponse>("/api/workspace/resolve-target", {
+      method: "POST",
+      body: JSON.stringify(body),
+    })
   }
 
   /** Fetches current workspace info, recursive tree, and recent workspaces. */

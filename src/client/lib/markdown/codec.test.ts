@@ -588,7 +588,9 @@ describe("DraftEditor integration — YAML front matter, tables, task lists, and
     await waitFor(() => {
       expect(container.querySelector("table")).not.toBeNull()
       expect(container.querySelector('ul[data-type="taskList"]')).not.toBeNull()
-      expect(container.querySelector('img[src="./img/arch.png"]')).not.toBeNull()
+      const localImg = container.querySelector('img[data-loreloom-src="./img/arch.png"]')
+      expect(localImg).not.toBeNull()
+      expect(localImg?.getAttribute("src")).toContain("/api/workspace/asset?src=.%2Fimg%2Farch.png")
     })
     expect(container.querySelector('img[src^="https://"]')).toBeNull()
     expect(container.querySelector('[data-remote-src="https://example.com/chart.png"]')).not.toBeNull()

@@ -120,6 +120,7 @@ export function createFakeTransport(overrides: Partial<LoreloomTransport> = {}):
     updateUiState: unmockedMethod("updateUiState"),
     checkForUpdates: unmockedMethod("checkForUpdates"),
     browseDirectory: unmockedMethod("browseDirectory"),
+    resolveTarget: unmockedMethod("resolveTarget"),
     getWorkspace: unmockedMethod("getWorkspace"),
     openWorkspace: unmockedMethod("openWorkspace"),
     initializeWorkspace: unmockedMethod("initializeWorkspace"),

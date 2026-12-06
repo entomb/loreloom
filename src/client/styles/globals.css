@@ -912,6 +912,18 @@
   font-weight: 500;
 }
 
+/* Inline Find & Replace match decorations inside TipTap Rich mode */
+.loreloom-find-match {
+  background-color: color-mix(in srgb, var(--accent-warm) 28%, transparent);
+  border-radius: 2px;
+}
+
+.loreloom-find-match-active {
+  background-color: color-mix(in srgb, var(--accent-warm) 62%, transparent);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent-warm) 85%, transparent);
+  color: var(--foreground);
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

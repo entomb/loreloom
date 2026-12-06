@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react"
-import type { BackendState, BackendTarget } from "@shared/desktop-types"
+import type { BackendState, BackendTarget, DesktopOpenFileTarget } from "@shared/desktop-types"
 import { getDesktopBridge, isSameBackendTarget } from "@/lib/desktop-bridge"
 
 export interface DesktopBackendController {
@@ -16,6 +16,7 @@ export interface DesktopBackendController {
   switchBackend: (target: BackendTarget) => Promise<void>
   restartBackend: () => Promise<void>
   pickFolder: () => Promise<string | null>
+  pickFile: () => Promise<DesktopOpenFileTarget | null>
   clearSwitchError: () => void
 }
 
@@ -128,6 +129,14 @@ export function useDesktopBackend(): DesktopBackendController {
     return activeBridge.pickFolder()
   }, [])
 
+  const pickFile = useCallback(async (): Promise<DesktopOpenFileTarget | null> => {
+    const activeBridge = getDesktopBridge()
+    if (!activeBridge || typeof activeBridge.pickFile !== "function") {
+      return null
+    }
+    return activeBridge.pickFile()
+  }, [])
+
   const clearSwitchError = useCallback((): void => {
     setSwitchError(null)
   }, [])
@@ -149,6 +158,7 @@ export function useDesktopBackend(): DesktopBackendController {
     switchBackend,
     restartBackend,
     pickFolder,
+    pickFile,
     clearSwitchError,
   }
 }

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import type { FormEvent } from "react"
 import {
   AlertTriangle,
   BookOpen,
@@ -45,6 +46,7 @@ import { ThemeQuickPicker } from "@/components/shell/theme-quick-picker"
 import { WorkspacePane } from "@/components/workspace/workspace-pane"
 import type { WorkspaceTab } from "@/components/workspace/workspace-pane"
 import { WorkspacePickerModal } from "@/components/workspace/workspace-picker-modal"
+import type { OpenTargetSelection } from "@/components/workspace/workspace-picker-modal"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog"
 import { Tooltip, TooltipProvider } from "@/components/ui/tooltip"
@@ -248,6 +250,11 @@ export function IdeShell() {
   const [isChatCollapsed, setIsChatCollapsed] = useState(false)
   const [pendingCloseAction, setPendingCloseAction] = useState<PendingTabCloseAction | null>(null)
   const [isSavingBeforeClose, setIsSavingBeforeClose] = useState(false)
+  const [dismissedLargeFolderPath, setDismissedLargeFolderPath] = useState<string | null>(null)
+  const [saveAsOpen, setSaveAsOpen] = useState(false)
+  const [saveAsPath, setSaveAsPath] = useState("")
+  const [saveAsError, setSaveAsError] = useState<string | null>(null)
+  const [isSavingAs, setIsSavingAs] = useState(false)
 
   const jumpNonceRef = useRef(0)
   const consumedPendingOpenFileRef = useRef(false)
@@ -584,6 +591,21 @@ export function IdeShell() {
     [selectFile, setActiveTab, showToast]
   )
 
+  // Guard against silently discarding unsaved edits when closing the browser tab or Electron window.
+  useEffect(() => {
+    const handleBeforeUnload = (event: BeforeUnloadEvent): void => {
+      if (!documentSession.getSnapshot().isDirty) {
+        return
+      }
+      event.preventDefault()
+      event.returnValue = ""
+    }
+    window.addEventListener("beforeunload", handleBeforeUnload)
+    return () => {
+      window.removeEventListener("beforeunload", handleBeforeUnload)
+    }
+  }, [documentSession])
+
   const handleDesktopOpenFile = useCallback(
     async (target: DesktopOpenFileTarget): Promise<void> => {
       const resolved = resolveBestWorkspaceForOpenFile(target, workspace?.path ?? null, recents)
@@ -661,6 +683,76 @@ export function IdeShell() {
     [createFile, setActiveTab, showToast]
   )
 
+  const handleOpenPickerTarget = useCallback(
+    async (selection: OpenTargetSelection): Promise<void> => {
+      if (selection.relativeFilePath === null) {
+        await openWorkspace(selection.workspacePath)
+        return
+      }
+      await handleDesktopOpenFile({
+        absoluteFilePath: `${selection.workspacePath}/${selection.relativeFilePath}`,
+        workspacePath: selection.workspacePath,
+        relativeFilePath: selection.relativeFilePath,
+      })
+    },
+    [handleDesktopOpenFile, openWorkspace]
+  )
+
+  const handleOpenFileDialog = useCallback((): void => {
+    if (desktopBackend.isElectron && desktopBackend.backendState?.target.kind === "local") {
+      void desktopBackend
+        .pickFile()
+        .then(target => {
+          if (target) {
+            return handleDesktopOpenFile(target)
+          }
+          return undefined
+        })
+        .catch(openError => {
+          showToast(openError instanceof Error ? openError.message : "Could not open file picker")
+        })
+      return
+    }
+    setPickerOpen(true)
+  }, [desktopBackend, handleDesktopOpenFile, showToast])
+
+  const handleOpenSaveAs = useCallback((): void => {
+    if (!activeFile) {
+      return
+    }
+    const extMatch = /\.(md|markdown)$/i.exec(activeFile.path)
+    const ext = extMatch?.[0] ?? ".md"
+    const stem = extMatch ? activeFile.path.slice(0, -ext.length) : activeFile.path
+    setSaveAsPath(`${stem}-copy${ext}`)
+    setSaveAsError(null)
+    setSaveAsOpen(true)
+  }, [activeFile])
+
+  const handleConfirmSaveAs = useCallback(
+    async (event: FormEvent<HTMLFormElement>): Promise<void> => {
+      event.preventDefault()
+      const trimmed = saveAsPath.trim().replace(/^\/+/, "")
+      if (!trimmed) {
+        setSaveAsError("Enter a file path ending in .md or .markdown.")
+        return
+      }
+      const targetPath = /\.(md|markdown)$/i.test(trimmed) ? trimmed : `${trimmed}.md`
+      setIsSavingAs(true)
+      setSaveAsError(null)
+      try {
+        await createFile(targetPath, readCurrentDraftContent())
+        setSaveAsOpen(false)
+        setActiveTab("draft")
+        showToast(`Saved copy to ${targetPath}`)
+      } catch (saveError) {
+        setSaveAsError(saveError instanceof Error ? saveError.message : "Could not save file copy")
+      } finally {
+        setIsSavingAs(false)
+      }
+    },
+    [createFile, readCurrentDraftContent, saveAsPath, setActiveTab, showToast]
+  )
+
   const handleOpenWorkspacePicker = useCallback((): void => {
     setPickerOpen(true)
   }, [])
@@ -682,7 +774,8 @@ export function IdeShell() {
     paletteOpen,
     paletteMode,
     settingsOpen,
-    isAnyModalOpen: settingsOpen || pickerOpen || paletteOpen || historyOpen || pendingCloseAction !== null,
+    isAnyModalOpen:
+      settingsOpen || pickerOpen || paletteOpen || historyOpen || pendingCloseAction !== null || saveAsOpen,
     onOpenCommandPalette: openCommandPalette,
     onCloseCommandPalette: closeCommandPalette,
     onToggleSettings: handleToggleSettings,
@@ -766,9 +859,7 @@ export function IdeShell() {
               </div>
               <span className="text-border-strong/70">/</span>
 
-              <Tooltip
-                content={workspace ? `${workspace.path} (Click to switch)` : "Open a local workspace folder (⌘O)"}
-              >
+              <Tooltip content={workspace ? `${workspace.path} (Click to switch)` : "Open a local file or folder (⌘O)"}>
                 <button
                   type="button"
                   onClick={handleOpenWorkspacePicker}
@@ -932,6 +1023,30 @@ export function IdeShell() {
           </div>
         ) : null}
 
+        {/* Large Folder Watcher Warning Banner */}
+        {!isZenMode && workspace?.watcherPaused && dismissedLargeFolderPath !== workspace.path ? (
+          <div
+            role="status"
+            className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border/70 bg-panel/75 px-3.5 py-1.5 text-sm text-foreground"
+          >
+            <div className="flex min-w-0 items-center gap-2">
+              <AlertTriangle className="size-3.5 shrink-0 text-status-warn" />
+              <span className="truncate">
+                Large folder — live folder watching is paused to stay fast
+                {workspace.treeTruncated ? " and the Explorer tree was capped" : ""}. Open files still sync on disk.
+              </span>
+            </div>
+            <button
+              type="button"
+              aria-label="Dismiss large folder warning"
+              onClick={() => setDismissedLargeFolderPath(workspace.path)}
+              className="shrink-0 rounded p-0.5 text-muted-foreground hover:bg-surface-hover hover:text-foreground"
+            >
+              <X className="size-3.5" />
+            </button>
+          </div>
+        ) : null}
+
         {/* Main IDE Area: Activity Rail + 3-Pane Resizable Workspace */}
         <div className="flex min-h-0 flex-1 overflow-hidden">
           {!isZenMode ? (
@@ -1001,6 +1116,7 @@ export function IdeShell() {
                   onCloseTab={handleCloseTab}
                   onCloseOtherTabs={handleCloseOtherTabs}
                   onCloseAllTabs={handleCloseAllTabs}
+                  onSaveAs={handleOpenSaveAs}
                 />
               </Panel>
 
@@ -1321,12 +1437,65 @@ export function IdeShell() {
           </DialogContent>
         </Dialog>
 
+        {/* Save As Dialog */}
+        <Dialog
+          open={saveAsOpen}
+          onOpenChange={open => {
+            if (!open && !isSavingAs) {
+              setSaveAsOpen(false)
+            }
+          }}
+        >
+          <DialogContent className="max-w-md p-5" aria-label="Save file copy">
+            <DialogTitle className="text-base font-semibold text-foreground">Save As</DialogTitle>
+            <DialogDescription className="mt-1 text-sm text-foreground-subtle/75">
+              Save a copy of the current document inside this folder.
+            </DialogDescription>
+            <form onSubmit={event => void handleConfirmSaveAs(event)} className="mt-4 space-y-3">
+              <input
+                type="text"
+                autoFocus
+                value={saveAsPath}
+                onChange={event => {
+                  setSaveAsPath(event.target.value)
+                  if (saveAsError) {
+                    setSaveAsError(null)
+                  }
+                }}
+                placeholder="notes-copy.md"
+                aria-label="Destination Markdown path"
+                className="h-8 w-full rounded-md border border-border-strong bg-background px-2.5 font-mono text-sm text-foreground placeholder:text-foreground-subtle/50 focus:border-accent-warm focus:outline-none"
+              />
+              {saveAsError ? (
+                <p role="alert" className="text-xs text-destructive">
+                  {saveAsError}
+                </p>
+              ) : null}
+              <div className="flex items-center justify-end gap-2">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  disabled={isSavingAs}
+                  onClick={() => setSaveAsOpen(false)}
+                >
+                  Cancel
+                </Button>
+                <Button type="submit" variant="default" size="sm" disabled={isSavingAs || !saveAsPath.trim()}>
+                  {isSavingAs ? "Saving..." : "Save Copy"}
+                </Button>
+              </div>
+            </form>
+          </DialogContent>
+        </Dialog>
+
         <WorkspacePickerModal
           open={pickerOpen}
           onOpenChange={setPickerOpen}
           currentWorkspace={workspace}
           recents={recents}
           onOpenWorkspace={openWorkspace}
+          onOpenTarget={handleOpenPickerTarget}
           desktopBackend={desktopBackend}
         />
 
@@ -1364,6 +1533,7 @@ export function IdeShell() {
           onExportMarkdown={handleExportMarkdown}
           onExportHtml={handleExportHtml}
           onDownloadMarkdown={handleDownloadMarkdown}
+          onSaveAs={handleOpenSaveAs}
           onOpenSettings={handleOpenSettings}
           onCheckForUpdates={handleCheckForUpdates}
           onResetLayout={resetLayout}
@@ -1373,6 +1543,7 @@ export function IdeShell() {
           onSelectTheme={handleSelectTheme}
           onToggleThemeMode={handleToggleThemeMode}
           onOpenWorkspacePicker={handleOpenWorkspacePicker}
+          onOpenFile={handleOpenFileDialog}
           onInitializeWorkspace={handleInitializeWorkspace}
           onOpenRecentWorkspace={openWorkspace}
           onSelectFile={handleSelectFile}

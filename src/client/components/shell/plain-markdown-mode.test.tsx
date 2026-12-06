@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { cleanup, fireEvent, render, screen } from "@testing-library/react"
+import { ArticleDocumentSession } from "@/lib/article-document-session"
 import { IdeShell } from "@/components/shell/ide-shell"
+import { WorkspacePickerModal } from "@/components/workspace/workspace-picker-modal"
 import { ArticleSessionProvider } from "@/context/article-session-context"
 import { StudioSettingsProvider } from "@/context/studio-settings-context"
 import { WorkspaceProvider } from "@/context/workspace-context"
@@ -117,7 +119,109 @@ describe("Plain Markdown mode (uninitialized folder)", () => {
     expect(screen.queryByTitle("Jump to Blueprint card")).toBeNull()
 
     fireEvent.click(initButton)
-    expect(initializeWorkspace).toHaveBeenCalled()
+    expect(initializeWorkspace).toHaveBeenCalledExactlyOnceWith()
+  })
+
+  it("shows a dismissible large-folder warning banner and guards beforeunload when dirty", () => {
+    const session = new ArticleDocumentSession({
+      writeFile: async (path, content) => ({ path, content, mtimeMs: 1, hash: "h2" }),
+    })
+    session.open(
+      { workspacePath: "/tmp/huge-folder", filePath: "notes.md" },
+      { path: "notes.md", content: "# Notes\n\nBody.\n", mtimeMs: 1, hash: "h1" }
+    )
+
+    const Wrapper = createClientTestWrapper({ autoStartSse: false })
+    render(
+      <Wrapper>
+        <StudioSettingsProvider value={makeTestStudioSettingsContext()}>
+          <WorkspaceProvider
+            value={makeTestWorkspaceContext({
+              workspace: {
+                path: "/tmp/huge-folder",
+                name: "huge-folder",
+                openedAt: "2026-01-01T00:00:00.000Z",
+                initialized: false,
+                watcherPaused: true,
+                treeTruncated: true,
+              },
+              activeFilePath: "notes.md",
+              activeFile: { path: "notes.md", content: "# Notes\n\nBody.\n", mtimeMs: 1, hash: "h1" },
+              documentSession: session,
+            })}
+          >
+            <ArticleSessionProvider
+              blueprintValue={makeTestBlueprintContext()}
+              proposalsValue={makeTestProposalsContext()}
+              historyValue={makeTestHistoryContext()}
+              runtimeValue={makeTestAgentRuntimeContext()}
+              streamingChatValue={makeTestStreamingChatContext()}
+            >
+              <IdeShell />
+            </ArticleSessionProvider>
+          </WorkspaceProvider>
+        </StudioSettingsProvider>
+      </Wrapper>
+    )
+
+    expect(screen.getByText(/Large folder — live folder watching is paused/i)).not.toBeNull()
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss large folder warning" }))
+    expect(screen.queryByText(/Large folder — live folder watching is paused/i)).toBeNull()
+
+    // Clean buffer should not block unload; dirty buffer must call preventDefault().
+    expect(session.getSnapshot().isDirty).toBe(false)
+    const cleanEvent = new Event("beforeunload", { cancelable: true })
+    window.dispatchEvent(cleanEvent)
+    expect(cleanEvent.defaultPrevented).toBe(false)
+
+    session.applyLocalEdit("# Notes\n\nUnsaved line.\n")
+    expect(session.getSnapshot().isDirty).toBeTruthy()
+    const dirtyEvent = new Event("beforeunload", { cancelable: true })
+    window.dispatchEvent(dirtyEvent)
+    expect(dirtyEvent.defaultPrevented).toBeTruthy()
+  })
+
+  it("shows native Open File and Open Folder actions in Electron Local mode inside WorkspacePickerModal", async () => {
+    const pickFile = vi.fn<() => Promise<null>>(async () => null)
+    const pickFolder = vi.fn<() => Promise<null>>(async () => null)
+    const Wrapper = createClientTestWrapper({ autoStartSse: false })
+    const desktopBackend = makeTestStudioSettingsContext().desktopBackend
+
+    render(
+      <Wrapper>
+        <WorkspacePickerModal
+          open
+          onOpenChange={() => {}}
+          currentWorkspace={null}
+          recents={[]}
+          onOpenWorkspace={async () => {}}
+          desktopBackend={{
+            ...desktopBackend,
+            isElectron: true,
+            backendState: {
+              target: { kind: "local" },
+              url: "http://127.0.0.1:41001",
+              port: 41001,
+              platform: "linux",
+              wslSupported: false,
+              switching: false,
+              status: "running",
+              crashError: null,
+            },
+            pickFile,
+            pickFolder,
+          }}
+        />
+      </Wrapper>
+    )
+
+    fireEvent.click(screen.getByRole("button", { name: "Open File…" }))
+    expect(pickFile).toHaveBeenCalledExactlyOnceWith()
+    await vi.waitFor(() => {
+      expect(screen.getByRole("button", { name: "Open Folder…" }).hasAttribute("disabled")).toBe(false)
+    })
+    fireEvent.click(screen.getByRole("button", { name: "Open Folder…" }))
+    expect(pickFolder).toHaveBeenCalledExactlyOnceWith()
   })
 
   it("hides the initialization banner and restores Blueprint/History controls when initialized", () => {

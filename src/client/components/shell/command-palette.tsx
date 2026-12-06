@@ -80,6 +80,7 @@ export interface CommandPaletteProps {
   onExportMarkdown: () => void
   onExportHtml: () => void
   onDownloadMarkdown: () => void
+  onSaveAs?: () => void
   onOpenSettings: (section?: SettingsSection) => void
   onCheckForUpdates: () => void
   onResetLayout: () => void
@@ -89,6 +90,7 @@ export interface CommandPaletteProps {
   onSelectTheme: (themeId: ThemeId) => void
   onToggleThemeMode: () => void
   onOpenWorkspacePicker: () => void
+  onOpenFile?: () => void
   onInitializeWorkspace?: () => void
   onOpenRecentWorkspace: (dirPath: string) => Promise<void>
   onSelectFile: (filePath: string) => Promise<void>
@@ -145,6 +147,7 @@ function CommandPaletteBody({
   onExportMarkdown,
   onExportHtml,
   onDownloadMarkdown,
+  onSaveAs,
   onOpenSettings,
   onCheckForUpdates,
   onResetLayout,
@@ -154,6 +157,7 @@ function CommandPaletteBody({
   onSelectTheme,
   onToggleThemeMode,
   onOpenWorkspacePicker,
+  onOpenFile,
   onInitializeWorkspace,
   onOpenRecentWorkspace,
   onSelectFile,
@@ -440,18 +444,31 @@ function CommandPaletteBody({
               </Command.Item>
 
               <Command.Item
-                value="open local workspace folder picker switch"
+                value="open local workspace folder file picker switch"
                 onSelect={() => runAndClose(onOpenWorkspacePicker)}
                 className={ITEM_CLASS}
               >
                 <span className="flex items-center gap-2">
                   <FolderOpen className="size-3.5 text-accent-warm" />
-                  <span>Open Workspace Folder...</span>
+                  <span>Open File or Folder…</span>
                 </span>
                 <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-xs text-muted-foreground">
                   ⌘O
                 </kbd>
               </Command.Item>
+
+              {onOpenFile ? (
+                <Command.Item
+                  value="open markdown file native dialog"
+                  onSelect={() => runAndClose(onOpenFile)}
+                  className={ITEM_CLASS}
+                >
+                  <span className="flex items-center gap-2">
+                    <FileText className="size-3.5 text-accent-warm" />
+                    <span>Open Markdown File…</span>
+                  </span>
+                </Command.Item>
+              ) : null}
 
               {canInitializeWorkspace && onInitializeWorkspace ? (
                 <Command.Item
@@ -525,6 +542,20 @@ function CommandPaletteBody({
                   <span>Copy HTML</span>
                 </span>
               </Command.Item>
+
+              {onSaveAs ? (
+                <Command.Item
+                  value="save as duplicate copy markdown file"
+                  disabled={!hasActiveFile}
+                  onSelect={() => runAndClose(onSaveAs)}
+                  className={ITEM_CLASS}
+                >
+                  <span className="flex items-center gap-2">
+                    <FileText className="size-3.5 text-accent-warm" />
+                    <span>Save As…</span>
+                  </span>
+                </Command.Item>
+              ) : null}
 
               <Command.Item
                 value="export download markdown file .md"

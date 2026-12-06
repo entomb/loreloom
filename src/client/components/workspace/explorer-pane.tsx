@@ -17,6 +17,35 @@ import { WorkspaceTree } from "@/components/workspace/workspace-tree"
 import type { PendingCreateRequest } from "@/components/workspace/workspace-tree"
 import { useArticleBlueprint } from "@/context/article-session-context"
 import { useWorkspaceContext } from "@/context/workspace-context"
+import { useLoreloomApi } from "@/lib/api-context"
+import type { WorkspaceTreeNode } from "@shared/domain-types"
+
+function collectTreePaths(nodes: WorkspaceTreeNode[], out = new Set<string>()): Set<string> {
+  for (const node of nodes) {
+    out.add(node.path.toLowerCase())
+    if (node.children) {
+      collectTreePaths(node.children, out)
+    }
+  }
+  return out
+}
+
+function suggestDuplicateFilePath(filePath: string, existingLowerPaths: ReadonlySet<string>): string {
+  const slashIdx = filePath.lastIndexOf("/")
+  const dir = slashIdx === -1 ? "" : filePath.slice(0, slashIdx + 1)
+  const fileName = slashIdx === -1 ? filePath : filePath.slice(slashIdx + 1)
+  const extMatch = /\.(md|markdown)$/i.exec(fileName)
+  const ext = extMatch?.[0] ?? ".md"
+  const stem = extMatch ? fileName.slice(0, -ext.length) : fileName
+
+  let candidate = `${dir}${stem}-copy${ext}`
+  let counter = 2
+  while (existingLowerPaths.has(candidate.toLowerCase())) {
+    candidate = `${dir}${stem}-copy-${counter}${ext}`
+    counter += 1
+  }
+  return candidate
+}
 
 export interface ExplorerPaneProps {
   onCollapse: () => void
@@ -27,19 +56,23 @@ export interface ExplorerPaneProps {
 
 /** Left IDE sidebar housing the local folder explorer and per-article attached context. */
 export function ExplorerPane({ onCollapse, onOpenWorkspacePicker, onSelectFile, onCreateFile }: ExplorerPaneProps) {
+  const api = useLoreloomApi()
   const {
     workspace,
     tree,
     recents,
     activeFilePath,
+    documentSession,
     isLoadingWorkspace,
     error,
     clearError,
     openWorkspace,
+    createFile,
     createFolder,
     renameEntry,
     moveEntry,
     deleteEntry,
+    showToast,
   } = useWorkspaceContext()
   const {
     article,
@@ -57,6 +90,24 @@ export function ExplorerPane({ onCollapse, onOpenWorkspacePicker, onSelectFile, 
   const handleRequestCreate = (kind: "file" | "folder", folderPath?: string | null): void => {
     const targetParent = folderPath !== undefined ? folderPath : selectedFolder
     setPendingCreate({ kind, parentPath: targetParent })
+  }
+
+  const handleDuplicateFile = async (filePath: string): Promise<void> => {
+    try {
+      const snap = documentSession.getSnapshot()
+      let content = ""
+      if (snap.key && activeFilePath === filePath) {
+        content = snap.draftContent
+      } else {
+        const loaded = await api.readFile(filePath)
+        content = loaded.content
+      }
+      const copyPath = suggestDuplicateFilePath(filePath, collectTreePaths(tree))
+      await createFile(copyPath, content)
+      showToast(`Created ${copyPath}`)
+    } catch (duplicateError) {
+      showToast(duplicateError instanceof Error ? duplicateError.message : "Could not duplicate file")
+    }
   }
 
   return (
@@ -166,6 +217,7 @@ export function ExplorerPane({ onCollapse, onOpenWorkspacePicker, onSelectFile, 
             onRenameEntry={renameEntry}
             onMoveEntry={moveEntry}
             onDeleteEntry={deleteEntry}
+            onDuplicateFile={handleDuplicateFile}
             onSelectedFolderChange={setSelectedFolder}
           />
         ) : (

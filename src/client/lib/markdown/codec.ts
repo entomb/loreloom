@@ -33,6 +33,10 @@ export interface MarkdownCompatibilityResult {
 export interface MarkdownExtensionOptions {
   /** Optional placeholder text for interactive DraftEditor instances; omitted in headless mode. */
   placeholder?: string
+  /** Optional resolver mapping safe relative image paths to local asset URLs for Rich-mode display only. */
+  resolveLocalImageSrc?: (rawSrc: string, fromFilePath: string | null) => string
+  /** Initial active Markdown file path for resolving relative local images on first render. */
+  initialFromFilePath?: string | null
 }
 
 const MARKDOWN_INDENTATION = { style: "space", size: 2 } as const
@@ -181,7 +185,36 @@ const LoreloomParagraph = Node.create({
  * - Rejects unsafe protocols (`javascript:`, `vbscript:`, `data:`, `file:`) on render, paste, and insertion.
  * - Renders remote `http:`/`https:` images as non-fetching placeholders in Rich mode so zero unsolicited network calls leak.
  */
-const SafeImage = Image.extend({
+interface SafeImageOptions {
+  inline: boolean
+  allowBase64: boolean
+  HTMLAttributes: Record<string, unknown>
+  resolveLocalImageSrc?: (rawSrc: string, fromFilePath: string | null) => string
+  initialFromFilePath?: string | null
+}
+
+interface SafeImageStorage {
+  fromFilePath: string | null
+}
+
+const SafeImage = Image.extend<SafeImageOptions, SafeImageStorage>({
+  addOptions() {
+    return {
+      ...this.parent?.(),
+      inline: true,
+      allowBase64: false,
+      HTMLAttributes: {},
+      resolveLocalImageSrc: undefined,
+      initialFromFilePath: null,
+    }
+  },
+
+  addStorage() {
+    return {
+      fromFilePath: this.options.initialFromFilePath ?? null,
+    }
+  },
+
   parseHTML() {
     return [
       {
@@ -190,7 +223,8 @@ const SafeImage = Image.extend({
           if (typeof element === "string") {
             return false
           }
-          const rawSrc = element.getAttribute("src") ?? ""
+          // Prefer the preserved relative Markdown path when pasting/parsing an already-resolved local `<img>`.
+          const rawSrc = element.getAttribute("data-loreloom-src") ?? element.getAttribute("src") ?? ""
           const safeSrc = sanitizeMarkdownImageUrl(rawSrc)
           if (!safeSrc) {
             return false
@@ -261,10 +295,16 @@ const SafeImage = Image.extend({
       ]
     }
 
+    const fromFilePath = this.storage?.fromFilePath ?? this.options.initialFromFilePath ?? null
+    const displaySrc = this.options.resolveLocalImageSrc
+      ? this.options.resolveLocalImageSrc(safeSrc, fromFilePath)
+      : safeSrc
+
     return [
       "img",
       mergeAttributes(this.options.HTMLAttributes, HTMLAttributes, {
-        src: safeSrc,
+        src: displaySrc,
+        "data-loreloom-src": safeSrc,
         alt,
         ...(title ? { title } : {}),
         loading: "lazy",
@@ -463,7 +503,9 @@ function createCanonicalStarterKit(): AnyExtension {
 }
 
 /** Returns the headless TipTap schema extensions shared by MarkdownManager, DraftEditor, and HTML export. */
-export function getHeadlessMarkdownExtensions(): AnyExtension[] {
+export function getHeadlessMarkdownExtensions(
+  options: Pick<MarkdownExtensionOptions, "resolveLocalImageSrc" | "initialFromFilePath"> = {}
+): AnyExtension[] {
   return [
     createCanonicalStarterKit(),
     LoreloomParagraph,
@@ -479,6 +521,8 @@ export function getHeadlessMarkdownExtensions(): AnyExtension[] {
     SafeImage.configure({
       inline: true,
       allowBase64: false,
+      resolveLocalImageSrc: options.resolveLocalImageSrc,
+      initialFromFilePath: options.initialFromFilePath,
     }),
     FootnoteRef,
     FootnoteDef,
@@ -487,7 +531,12 @@ export function getHeadlessMarkdownExtensions(): AnyExtension[] {
 
 /** Builds the canonical TipTap extension list for interactive DraftEditor instances. */
 export function createMarkdownEditorExtensions(options: MarkdownExtensionOptions = {}): AnyExtension[] {
-  const extensions: AnyExtension[] = [...getHeadlessMarkdownExtensions()]
+  const extensions: AnyExtension[] = [
+    ...getHeadlessMarkdownExtensions({
+      resolveLocalImageSrc: options.resolveLocalImageSrc,
+      initialFromFilePath: options.initialFromFilePath,
+    }),
+  ]
   if (options.placeholder !== undefined) {
     extensions.push(
       Placeholder.configure({

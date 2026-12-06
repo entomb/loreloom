@@ -63,6 +63,7 @@ export interface WorkspacePaneProps {
   onCloseTab: (filePath: string) => void
   onCloseOtherTabs: (keepPath: string) => void
   onCloseAllTabs: () => void
+  onSaveAs?: () => void
 }
 
 interface WorkspaceEditorTabsProps {
@@ -139,6 +140,7 @@ export function WorkspacePane({
   onCloseTab,
   onCloseOtherTabs,
   onCloseAllTabs,
+  onSaveAs,
 }: WorkspacePaneProps) {
   const { workspace, openTabs, activeFile, documentSession, isLoadingFile, lastSyncedAt, acceptDiskFile, showToast } =
     useWorkspaceContext()
@@ -682,6 +684,14 @@ export function WorkspacePane({
                       </span>
                     </MenuItem>
                     <MenuSeparator />
+                    {onSaveAs ? (
+                      <MenuItem onClick={onSaveAs}>
+                        <span className="flex items-center gap-2">
+                          <FileText className="size-3.5 text-muted-foreground" />
+                          <span>Save As…</span>
+                        </span>
+                      </MenuItem>
+                    ) : null}
                     <MenuItem onClick={handleDownloadMarkdown}>
                       <span className="flex items-center gap-2">
                         <Download className="size-3.5 text-accent-warm" />

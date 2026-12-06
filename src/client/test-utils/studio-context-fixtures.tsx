@@ -204,6 +204,7 @@ export function makeTestStudioSettingsContext(
       switchBackend: noopAsync,
       restartBackend: noopAsync,
       pickFolder: async () => null,
+      pickFile: async () => null,
       clearSwitchError: noop,
     },
     connection: "connected",

@@ -5,6 +5,8 @@ import { EditorContent, useEditor, useEditorState } from "@tiptap/react"
 import { BubbleMenu } from "@tiptap/react/menus"
 import {
   AlertTriangle,
+  ArrowDown,
+  ArrowUp,
   Bold,
   Check,
   ChevronDown,
@@ -30,7 +32,10 @@ import {
   Quote,
   Redo2,
   RefreshCw,
+  Replace,
+  ReplaceAll,
   Save,
+  Search,
   Sparkles,
   Table2,
   Undo2,
@@ -43,6 +48,12 @@ import { Button } from "@/components/ui/button"
 import { Tooltip } from "@/components/ui/tooltip"
 import type { ArticleDocumentSession, DocumentKey, EditorMode } from "@/lib/article-document-session"
 import { isSameDocumentKey } from "@/lib/article-document-session"
+import {
+  FindHighlightExtension,
+  dispatchFindHighlight,
+  findMatchesInProseMirrorDoc,
+  findTextMatchesInString,
+} from "@/lib/find-highlight-extension"
 import type { UnsupportedMarkdownConstruct } from "@/lib/markdown/codec"
 import { createMarkdownEditorExtensions, formatUnsupportedConstructList } from "@/lib/markdown/codec"
 import { joinFrontMatter, splitFrontMatter } from "@/lib/markdown/front-matter"
@@ -59,6 +70,21 @@ import { cn } from "@/lib/utils"
 interface PendingRichSwitchState {
   filePath: string
   reasons: UnsupportedMarkdownConstruct[]
+}
+
+function resolveWorkspaceLocalImageUrl(rawSrc: string, fromFilePath: string | null): string {
+  const params = new URLSearchParams({ src: rawSrc })
+  if (fromFilePath) {
+    params.set("from", fromFilePath)
+  }
+  return `/api/workspace/asset?${params.toString()}`
+}
+
+function setEditorImageFromFilePath(editor: Editor, fromFilePath: string): void {
+  const imageStorage = (editor.storage as { image?: { fromFilePath: string | null } }).image
+  if (imageStorage) {
+    imageStorage.fromFilePath = fromFilePath
+  }
 }
 
 const NO_LINES: string[] = []
@@ -369,6 +395,12 @@ export function DraftEditor({
   const [gutterOpen, setGutterOpen] = useState(defaultGutterOpen)
   const [activeGutterNodeId, setActiveGutterNodeId] = useState<string | null>(null)
   const [sourceSelection, setSourceSelection] = useState("")
+  const [findOpen, setFindOpen] = useState(false)
+  const [replaceOpen, setReplaceOpen] = useState(false)
+  const [findQuery, setFindQuery] = useState("")
+  const [replaceQuery, setReplaceQuery] = useState("")
+  const [findCaseSensitive, setFindCaseSensitive] = useState(false)
+  const [findActiveIndex, setFindActiveIndex] = useState(0)
 
   // Uncontrolled Word Wrap fallback (no `onToggleSourceWordWrap`): follows the prop until toggled locally.
   const [localSourceWordWrap, setLocalSourceWordWrap] = useState({
@@ -405,6 +437,7 @@ export function DraftEditor({
   const autosaveTimerRef = useRef<number | null>(null)
   const linkInputRef = useRef<HTMLInputElement | null>(null)
   const imageInputRef = useRef<HTMLInputElement | null>(null)
+  const findInputRef = useRef<HTMLInputElement | null>(null)
   const sourceTextareaRef = useRef<HTMLTextAreaElement | null>(null)
   const sourceLineNumbersRef = useRef<HTMLDivElement | null>(null)
   const sourceWrapMirrorRef = useRef<HTMLDivElement | null>(null)
@@ -418,10 +451,18 @@ export function DraftEditor({
     sessionRef.current = session
   }, [draftContent, mode, session])
 
-  // Section highlights stay out of the shared codec: they are view-only and must never reach serialization.
+  // Section and find highlights stay out of the shared codec: they are view-only and must never reach serialization.
   const extensions = useMemo(
-    () => [...createMarkdownEditorExtensions({ placeholder: "Start writing..." }), SectionHighlightExtension],
-    []
+    () => [
+      ...createMarkdownEditorExtensions({
+        placeholder: "Start writing...",
+        resolveLocalImageSrc: resolveWorkspaceLocalImageUrl,
+        initialFromFilePath: filePath,
+      }),
+      SectionHighlightExtension,
+      FindHighlightExtension,
+    ],
+    [filePath]
   )
 
   const editor = useEditor({
@@ -511,11 +552,25 @@ export function DraftEditor({
     }
 
     if (doc.editorMode === "rich") {
+      setEditorImageFromFilePath(editor, filePath)
       syncEditorMarkdown(doc.draftContent)
     } else {
       preservedFrontMatterRef.current = splitFrontMatter(doc.draftContent).frontMatter
     }
-  }, [clearAutosaveTimer, doc.draftContent, doc.editorMode, doc.externalSyncVersion, doc.key, syncEditorMarkdown])
+  }, [
+    clearAutosaveTimer,
+    doc.draftContent,
+    doc.editorMode,
+    doc.externalSyncVersion,
+    doc.key,
+    editor,
+    filePath,
+    syncEditorMarkdown,
+  ])
+
+  useEffect(() => {
+    setEditorImageFromFilePath(editor, filePath)
+  }, [editor, filePath])
 
   const sectionHighlightInput = useMemo<SectionHighlightInput>(
     () => ({ focusedNodeId: highlightedNodeId, chatTargetNodeId, sectionGutter }),
@@ -526,6 +581,212 @@ export function DraftEditor({
   useEffect(() => {
     syncSectionHighlight(editor, sectionHighlightInput)
   }, [editor, sectionHighlightInput])
+
+  // Compute in-file Find matches for the active mode; Rich mode matches also drive ProseMirror decorations.
+  const sourceFindMatches = useMemo(
+    () => (findOpen && mode === "source" ? findTextMatchesInString(draftContent, findQuery, findCaseSensitive) : []),
+    [draftContent, findCaseSensitive, findOpen, findQuery, mode]
+  )
+
+  const richDoc = mode === "rich" && !editor.isDestroyed ? editor.state.doc : null
+  const richFindMatches = useMemo(() => {
+    if (!findOpen || !richDoc) {
+      return []
+    }
+    return findMatchesInProseMirrorDoc(richDoc, findQuery, findCaseSensitive)
+  }, [findCaseSensitive, findOpen, findQuery, richDoc])
+
+  const findMatchCount = mode === "rich" ? richFindMatches.length : sourceFindMatches.length
+  const clampedFindIndex =
+    findMatchCount > 0 ? ((findActiveIndex % findMatchCount) + findMatchCount) % findMatchCount : 0
+
+  useEffect(() => {
+    if (editor.isDestroyed) {
+      return
+    }
+    if (findOpen && mode === "rich" && findQuery.length > 0) {
+      dispatchFindHighlight(editor, {
+        query: findQuery,
+        caseSensitive: findCaseSensitive,
+        activeIndex: clampedFindIndex,
+      })
+    } else {
+      dispatchFindHighlight(editor, { query: "", caseSensitive: false, activeIndex: 0 })
+    }
+  }, [clampedFindIndex, editor, findCaseSensitive, findOpen, findQuery, mode])
+
+  const revealFindMatchAtIndex = useCallback(
+    (index: number): void => {
+      if (mode === "rich") {
+        if (editor.isDestroyed || richFindMatches.length === 0) {
+          return
+        }
+        const safeIdx = ((index % richFindMatches.length) + richFindMatches.length) % richFindMatches.length
+        const target = richFindMatches[safeIdx]
+        if (!target) {
+          return
+        }
+        dispatchFindHighlight(editor, {
+          query: findQuery,
+          caseSensitive: findCaseSensitive,
+          activeIndex: safeIdx,
+        })
+        try {
+          const domPos = editor.view.domAtPos(target.from)
+          const el = domPos.node instanceof HTMLElement ? domPos.node : domPos.node.parentElement
+          el?.scrollIntoView({ behavior: "smooth", block: "center" })
+        } catch {
+          // Ignore stale position if the doc mutated concurrently.
+        }
+        return
+      }
+
+      const textarea = sourceTextareaRef.current
+      if (!textarea || sourceFindMatches.length === 0) {
+        return
+      }
+      const safeIdx = ((index % sourceFindMatches.length) + sourceFindMatches.length) % sourceFindMatches.length
+      // Compute match index against `textarea.value` (LF-normalized) so selection aligns on CRLF files too.
+      const normalizedMatches = findTextMatchesInString(textarea.value, findQuery, findCaseSensitive)
+      const target = normalizedMatches[safeIdx]
+      if (!target) {
+        return
+      }
+      const linesBefore = textarea.value.slice(0, target.start).split("\n").length - 1
+      const computedLineHeight = Number.parseFloat(window.getComputedStyle(textarea).lineHeight)
+      const lineHeight = Number.isFinite(computedLineHeight) && computedLineHeight > 0 ? computedLineHeight : 22
+      const nextScrollTop = Math.max(0, linesBefore * lineHeight - textarea.clientHeight * 0.35)
+      textarea.scrollTop = nextScrollTop
+      if (sourceLineNumbersRef.current) {
+        sourceLineNumbersRef.current.scrollTop = nextScrollTop
+      }
+      textarea.setSelectionRange(target.start, target.end)
+    },
+    [editor, findCaseSensitive, findQuery, mode, richFindMatches, sourceFindMatches]
+  )
+
+  const openFindBar = useCallback(
+    (withReplace: boolean): void => {
+      // Pre-fill Find with a short single-line editor selection when available.
+      let selected = ""
+      if (mode === "source") {
+        const textarea = sourceTextareaRef.current
+        if (textarea) {
+          selected = textarea.value.slice(textarea.selectionStart, textarea.selectionEnd)
+        }
+      } else if (!editor.isDestroyed) {
+        const { from, to } = editor.state.selection
+        if (to > from) {
+          selected = editor.state.doc.textBetween(from, to, "\n")
+        }
+      }
+      if (selected.length > 0 && selected.length <= 120 && !selected.includes("\n")) {
+        setFindQuery(selected)
+        setFindActiveIndex(0)
+      }
+      setFindOpen(true)
+      if (withReplace) {
+        setReplaceOpen(true)
+      }
+      window.requestAnimationFrame(() => {
+        findInputRef.current?.focus()
+        findInputRef.current?.select()
+      })
+    },
+    [editor, mode]
+  )
+
+  const closeFindBar = useCallback((): void => {
+    setFindOpen(false)
+    if (mode === "source") {
+      sourceTextareaRef.current?.focus()
+    } else if (!editor.isDestroyed) {
+      editor.commands.focus()
+    }
+  }, [editor, mode])
+
+  const stepFindMatch = useCallback(
+    (delta: 1 | -1): void => {
+      if (findMatchCount === 0) {
+        return
+      }
+      const nextIndex = (clampedFindIndex + delta + findMatchCount) % findMatchCount
+      setFindActiveIndex(nextIndex)
+      revealFindMatchAtIndex(nextIndex)
+    },
+    [clampedFindIndex, findMatchCount, revealFindMatchAtIndex]
+  )
+
+  const handleReplaceCurrent = useCallback((): void => {
+    if (!findQuery || findMatchCount === 0) {
+      return
+    }
+    if (mode === "rich") {
+      const target = richFindMatches[clampedFindIndex]
+      if (!target || editor.isDestroyed) {
+        return
+      }
+      editor.chain().insertContentAt({ from: target.from, to: target.to }, replaceQuery).run()
+      return
+    }
+
+    const target = sourceFindMatches[clampedFindIndex]
+    if (!target) {
+      return
+    }
+    const nextContent = draftContent.slice(0, target.start) + replaceQuery + draftContent.slice(target.end)
+    draftContentRef.current = nextContent
+    setPendingRichSwitch(null)
+    session.applyLocalEdit(nextContent)
+  }, [
+    clampedFindIndex,
+    draftContent,
+    editor,
+    findMatchCount,
+    findQuery,
+    mode,
+    replaceQuery,
+    richFindMatches,
+    session,
+    sourceFindMatches,
+  ])
+
+  const handleReplaceAll = useCallback((): void => {
+    if (!findQuery || findMatchCount === 0) {
+      return
+    }
+    if (mode === "rich") {
+      if (editor.isDestroyed || richFindMatches.length === 0) {
+        return
+      }
+      // Apply replacements from back to front in one transaction so a single Undo reverts Replace All.
+      const tr = editor.state.tr
+      for (let i = richFindMatches.length - 1; i >= 0; i -= 1) {
+        const match = richFindMatches[i]
+        if (match) {
+          tr.insertText(replaceQuery, match.from, match.to)
+        }
+      }
+      editor.view.dispatch(tr)
+      setFindActiveIndex(0)
+      return
+    }
+
+    if (sourceFindMatches.length === 0) {
+      return
+    }
+    let nextContent = ""
+    let cursor = 0
+    for (const match of sourceFindMatches) {
+      nextContent += draftContent.slice(cursor, match.start) + replaceQuery
+      cursor = match.end
+    }
+    nextContent += draftContent.slice(cursor)
+    draftContentRef.current = nextContent
+    setPendingRichSwitch(null)
+    session.applyLocalEdit(nextContent)
+    setFindActiveIndex(0)
+  }, [draftContent, editor, findMatchCount, findQuery, mode, replaceQuery, richFindMatches, session, sourceFindMatches])
 
   const performSave = useCallback(
     async (options: { force?: boolean; saveSource?: "manual" | "autosave" } = {}): Promise<void> => {
@@ -571,16 +832,38 @@ export function DraftEditor({
     session,
   ])
 
-  // Manual Cmd/Ctrl+S save shortcut and Cmd/Ctrl+Shift+L highlight-to-comment shortcut.
+  // Manual Cmd/Ctrl+S save, Cmd/Ctrl+F find, Alt+Cmd/Ctrl+F or Ctrl+H replace, and Cmd/Ctrl+Shift+L selection shortcuts.
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent): void => {
-      if (!(event.metaKey || event.ctrlKey) || event.altKey) {
+      if (!(event.metaKey || event.ctrlKey)) {
         return
       }
       const key = event.key.toLowerCase()
-      if (key === "s" && !event.shiftKey) {
+      if (event.altKey && key !== "f") {
+        return
+      }
+      if (key === "s" && !event.shiftKey && !event.altKey) {
         event.preventDefault()
         void performSave({ saveSource: "manual" })
+        return
+      }
+
+      if (key === "f" && !event.shiftKey) {
+        // Ignore when a modal dialog (Command Palette, Settings, Picker) is open above the editor.
+        if (document.querySelector('[role="dialog"]') !== null) {
+          return
+        }
+        event.preventDefault()
+        openFindBar(event.altKey)
+        return
+      }
+
+      if (key === "h" && !event.shiftKey && !event.altKey && !event.metaKey) {
+        if (document.querySelector('[role="dialog"]') !== null) {
+          return
+        }
+        event.preventDefault()
+        openFindBar(true)
         return
       }
 
@@ -610,7 +893,7 @@ export function DraftEditor({
     return () => {
       window.removeEventListener("keydown", handleKeyDown)
     }
-  }, [editor, mode, onTargetSelection, performSave])
+  }, [editor, mode, onTargetSelection, openFindBar, performSave])
 
   useEffect(() => {
     if (linkBarOpen) {
@@ -1371,8 +1654,22 @@ export function DraftEditor({
           )}
         </div>
 
-        {/* Save Status, Word Wrap (Source), Outline Toggle & Manual Save Control */}
+        {/* Find, Word Wrap (Source), Outline Toggle & Save Status */}
         <div className="flex shrink-0 items-center gap-2">
+          <Tooltip content="Find & Replace (⌘F)" side="bottom">
+            <Button
+              variant="ghost"
+              size="xs"
+              aria-label="Find and replace"
+              aria-pressed={findOpen}
+              onClick={() => (findOpen ? closeFindBar() : openFindBar(false))}
+              className={cn(findOpen && "bg-surface-hover text-foreground")}
+            >
+              <Search className="size-3" />
+              <span className="hidden md:inline">Find</span>
+            </Button>
+          </Tooltip>
+
           {mode === "source" ? (
             <Tooltip content={sourceWordWrap ? "Disable Word Wrap" : "Enable Word Wrap"} side="bottom">
               <Button
@@ -1439,6 +1736,158 @@ export function DraftEditor({
           )}
         </div>
       </div>
+
+      {/* Inline Find & Replace Strip (works in both Rich and Source views) */}
+      {findOpen ? (
+        <div
+          role="search"
+          aria-label="Find and replace in file"
+          className="flex shrink-0 flex-col gap-1.5 border-b border-border bg-surface/95 px-3 py-1.5"
+        >
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              aria-label={replaceOpen ? "Hide replace" : "Show replace"}
+              aria-expanded={replaceOpen}
+              onClick={() => setReplaceOpen(open => !open)}
+              className="size-6"
+            >
+              {replaceOpen ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
+            </Button>
+
+            <div className="flex min-w-44 flex-1 items-center gap-1 rounded border border-border bg-background px-2 py-0.5 focus-within:border-accent-warm/70">
+              <Search className="size-3 shrink-0 text-muted-foreground" />
+              <input
+                ref={findInputRef}
+                type="text"
+                value={findQuery}
+                onChange={event => {
+                  setFindQuery(event.target.value)
+                  setFindActiveIndex(0)
+                }}
+                onKeyDown={event => {
+                  if (event.key === "Escape") {
+                    event.preventDefault()
+                    closeFindBar()
+                    return
+                  }
+                  if (event.key === "Enter") {
+                    event.preventDefault()
+                    stepFindMatch(event.shiftKey ? -1 : 1)
+                  }
+                }}
+                placeholder="Find in file…"
+                aria-label="Find in file"
+                className="h-5 min-w-0 flex-1 bg-transparent text-sm text-foreground placeholder:text-foreground-subtle/50 outline-none"
+              />
+              <button
+                type="button"
+                aria-label="Match case"
+                aria-pressed={findCaseSensitive}
+                onClick={() => {
+                  setFindCaseSensitive(current => !current)
+                  setFindActiveIndex(0)
+                }}
+                className={cn(
+                  "rounded px-1 py-0.5 font-mono text-xs font-semibold transition-colors",
+                  findCaseSensitive
+                    ? "border border-accent-warm/40 bg-accent-warm-soft text-accent-warm"
+                    : "border border-transparent text-muted-foreground hover:bg-surface-hover hover:text-foreground"
+                )}
+              >
+                Aa
+              </button>
+            </div>
+
+            <span className="min-w-16 text-right font-mono text-xs text-muted-foreground tabular-nums">
+              {findQuery.length === 0
+                ? ""
+                : findMatchCount === 0
+                  ? "No results"
+                  : `${clampedFindIndex + 1} / ${findMatchCount}`}
+            </span>
+
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              aria-label="Previous match"
+              disabled={findMatchCount === 0}
+              onClick={() => stepFindMatch(-1)}
+              className="size-6"
+            >
+              <ArrowUp className="size-3.5" />
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              aria-label="Next match"
+              disabled={findMatchCount === 0}
+              onClick={() => stepFindMatch(1)}
+              className="size-6"
+            >
+              <ArrowDown className="size-3.5" />
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              aria-label="Close find bar"
+              onClick={closeFindBar}
+              className="size-6"
+            >
+              <X className="size-3.5" />
+            </Button>
+          </div>
+
+          {replaceOpen ? (
+            <div className="flex flex-wrap items-center gap-1.5 pl-7">
+              <input
+                type="text"
+                value={replaceQuery}
+                onChange={event => setReplaceQuery(event.target.value)}
+                onKeyDown={event => {
+                  if (event.key === "Escape") {
+                    event.preventDefault()
+                    closeFindBar()
+                    return
+                  }
+                  if (event.key === "Enter") {
+                    event.preventDefault()
+                    handleReplaceCurrent()
+                  }
+                }}
+                placeholder="Replace with…"
+                aria-label="Replace text"
+                className="h-6 min-w-44 flex-1 rounded border border-border bg-background px-2 text-sm text-foreground placeholder:text-foreground-subtle/50 outline-none focus:border-accent-warm/70"
+              />
+              <Button
+                type="button"
+                variant="outline"
+                size="xs"
+                disabled={findMatchCount === 0}
+                onClick={handleReplaceCurrent}
+              >
+                <Replace className="size-3" />
+                <span>Replace</span>
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="xs"
+                disabled={findMatchCount === 0}
+                onClick={handleReplaceAll}
+              >
+                <ReplaceAll className="size-3" />
+                <span>Replace all</span>
+              </Button>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
 
       {/* Inline Link Input Strip */}
       {mode === "rich" && linkBarOpen ? (
