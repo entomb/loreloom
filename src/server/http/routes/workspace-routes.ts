@@ -99,6 +99,14 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): Router {
     })
   )
 
+  router.post(
+    "/api/workspace/initialize",
+    asyncRoute<WorkspaceStateResponse>(async (_req, res) => {
+      const state = await deps.workspaceService.initializeWorkspace()
+      res.status(200).json(state)
+    })
+  )
+
   router.get(
     "/api/workspace/file",
     asyncRoute<WorkspaceFileResponse>(async (req, res) => {

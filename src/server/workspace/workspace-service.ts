@@ -46,7 +46,6 @@ const LORE_META_DIR = ".loreloom"
 const WORKSPACE_CONFIG_REL = ".loreloom/workspace.json"
 const LORE_GITIGNORE_REL = ".loreloom/.gitignore"
 const LORE_GITIGNORE_CONTENT = "*\n"
-const TRASH_DIR_REL = ".loreloom/.trash"
 
 /** Strict validation pattern for durable Loreloom article sidecar IDs (`art_<12 lowercase hex>`). */
 export const SAFE_ARTICLE_ID_RE = /^art_[0-9a-f]{12}$/
@@ -110,6 +109,11 @@ export type WorkspaceLifecycleEvent =
     }
   | {
       type: "workspace:opened"
+      workspace: WorkspaceInfo
+      realRoot: string
+    }
+  | {
+      type: "workspace:initialized"
       workspace: WorkspaceInfo
       realRoot: string
     }
@@ -255,6 +259,23 @@ export class WorkspaceService {
     return this.currentWorkspace
   }
 
+  /** Returns true when an active folder is open and initialized as a Loreloom workspace. */
+  isInitialized(): boolean {
+    return Boolean(this.currentWorkspace?.initialized)
+  }
+
+  /** Throws HTTP 409 `WORKSPACE_NOT_INITIALIZED` if the open folder has not been initialized as a Loreloom workspace. */
+  requireInitialized(featureLabel = "This feature"): void {
+    this.requireActiveRoot()
+    if (!this.currentWorkspace?.initialized) {
+      throw new WorkspaceError(
+        `${featureLabel} requires an initialized Loreloom workspace. Initialize this folder first.`,
+        409,
+        "WORKSPACE_NOT_INITIALIZED"
+      )
+    }
+  }
+
   /** Returns the canonical (realpath) root of the active workspace, or null if none is open. */
   getRealRoot(): string | null {
     return this.realRoot
@@ -321,10 +342,7 @@ export class WorkspaceService {
         continue
       }
 
-      const isWorkspace = await fs
-        .stat(path.join(entryPath, LORE_META_DIR))
-        .then(metaStats => metaStats.isDirectory())
-        .catch(() => false)
+      const isWorkspace = await this.hasWorkspaceConfigFile(entryPath)
 
       directories.push({
         name: entry.name,
@@ -347,8 +365,9 @@ export class WorkspaceService {
   }
 
   /**
-   * Opens or switches to a local workspace folder, initializes `.loreloom/workspace.json`
-   * without touching existing Markdown files, starts filesystem watching, and records recents.
+   * Opens or switches to a local folder. Only initialized Loreloom workspaces (folders containing
+   * `.loreloom/workspace.json`) receive metadata maintenance and recent-workspace recording; plain
+   * folders open in lightweight Markdown mode without creating `.loreloom/`.
    * Serialized via `lifecycleQueue` so overlapping opens/closes never interleave or hang.
    */
   async openWorkspace(dirPath: string): Promise<WorkspaceStateResponse> {
@@ -384,23 +403,66 @@ export class WorkspaceService {
       this.recentSelfWrites.clear()
       await this.stopWatcher()
 
+      const initialized = await this.hasWorkspaceConfigFile(realRoot)
       this.root = resolvedRoot
       this.realRoot = realRoot
       const openedWorkspace: WorkspaceInfo = {
         path: resolvedRoot,
         name: path.basename(resolvedRoot) || resolvedRoot,
         openedAt: new Date().toISOString(),
+        initialized,
       }
       this.currentWorkspace = openedWorkspace
 
-      await this.ensureWorkspaceMetadata()
+      if (initialized) {
+        await this.ensureWorkspaceMetadata()
+      }
       await this.startWatcher(realRoot, resolvedRoot)
-      await this.recordRecentWorkspace(openedWorkspace)
+      if (initialized) {
+        await this.recordRecentWorkspace(openedWorkspace)
+      }
       await this.emitLifecycleEvent({
         type: "workspace:opened",
         workspace: openedWorkspace,
         realRoot,
       })
+
+      return this.getState()
+    })
+  }
+
+  /**
+   * Initializes the currently open plain folder as a Loreloom workspace by writing
+   * `.loreloom/workspace.json` and `.loreloom/.gitignore`, recording it in recents,
+   * and notifying subscribers without disrupting open editor tabs.
+   */
+  async initializeWorkspace(): Promise<WorkspaceStateResponse> {
+    return this.lifecycleQueue.enqueue(async () => {
+      const { realRoot } = this.requireActiveRoot()
+      if (!this.currentWorkspace) {
+        throw new WorkspaceError("No workspace is currently open.", 400)
+      }
+
+      await this.ensureWorkspaceMetadata()
+      const wasInitialized = this.currentWorkspace.initialized
+      const initializedWorkspace: WorkspaceInfo = {
+        ...this.currentWorkspace,
+        initialized: true,
+      }
+      this.currentWorkspace = initializedWorkspace
+      await this.recordRecentWorkspace(initializedWorkspace)
+
+      if (!wasInitialized) {
+        this.sseHub?.broadcast("workspace:initialized", {
+          workspace: initializedWorkspace,
+          timestamp: new Date().toISOString(),
+        })
+        await this.emitLifecycleEvent({
+          type: "workspace:initialized",
+          workspace: initializedWorkspace,
+          realRoot,
+        })
+      }
 
       return this.getState()
     })
@@ -795,8 +857,9 @@ export class WorkspaceService {
     }
   }
 
-  /** Atomically persists `.loreloom/workspace.json` inside the active workspace. */
+  /** Atomically persists `.loreloom/workspace.json` inside an initialized workspace. */
   async writeWorkspaceConfig(config: WorkspaceConfigFile): Promise<void> {
+    this.requireInitialized("Workspace metadata")
     for (const articleId of Object.values(config.articles)) {
       assertValidArticleId(articleId)
     }
@@ -1041,7 +1104,7 @@ export class WorkspaceService {
     return { from: result.from, to: result.to }
   }
 
-  /** Safely moves a file or folder into `.loreloom/.trash/` (never deleting the workspace root). */
+  /** Permanently deletes a file or folder inside the active workspace (never deleting the workspace root). */
   async deleteEntry(relPath: string): Promise<DeleteEntryResponse> {
     const initialTarget = await this.resolveSafePath(relPath)
     const initialPosix = this.toWorkspaceRelativePosix(initialTarget)
@@ -1056,15 +1119,11 @@ export class WorkspaceService {
 
       const isDirectory = sourceStats.isDirectory()
       const sourcePosix = this.toWorkspaceRelativePosix(sourceTarget)
-      const trashRel = `${TRASH_DIR_REL}/${Date.now()}-${crypto.randomUUID().slice(0, 8)}-${path.basename(sourceTarget)}`
-      const trashTarget = await this.resolveSafePath(trashRel, { allowInternal: true })
 
-      await fs.mkdir(path.dirname(trashTarget), { recursive: true })
-      await fs.rename(sourceTarget, trashTarget)
+      await fs.rm(sourceTarget, { recursive: isDirectory })
 
       return {
         path: sourcePosix,
-        trashedPath: toPosixPath(trashRel),
         isDirectory,
       }
     })
@@ -1078,7 +1137,6 @@ export class WorkspaceService {
 
     return {
       path: deleted.path,
-      trashedPath: deleted.trashedPath,
     }
   }
 
@@ -1181,6 +1239,13 @@ export class WorkspaceService {
   private toWorkspaceRelativePosix(absoluteTarget: string): string {
     const { root } = this.requireActiveRoot()
     return toPosixPath(path.relative(root, absoluteTarget))
+  }
+
+  private async hasWorkspaceConfigFile(dirPath: string): Promise<boolean> {
+    return fs
+      .stat(path.join(dirPath, WORKSPACE_CONFIG_REL))
+      .then(metaStats => metaStats.isFile())
+      .catch(() => false)
   }
 
   private async ensureWorkspaceMetadata(): Promise<void> {

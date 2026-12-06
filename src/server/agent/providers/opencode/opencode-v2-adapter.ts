@@ -432,6 +432,11 @@ export class OpencodeV2Adapter implements AgentRuntime {
     return this.registeredMcpDirs.size > 0
   }
 
+  /** Clears cached MCP registrations so the next prompt re-registers tools (e.g., after initializing a workspace). */
+  invalidateMcpRegistration(): void {
+    this.registeredMcpDirs.clear()
+  }
+
   /** Returns true if `sessionId` was created by this adapter with Loreloom's hardened permission policy. */
   isOwnedSession(sessionId: string): boolean {
     return this.ownedSessionIds.has(sessionId)

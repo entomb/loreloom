@@ -94,6 +94,7 @@ export interface AgentRuntime {
   readonly serverUrl: string
   readonly runtimeVersion: string | null
   isMcpRegistered: () => boolean
+  invalidateMcpRegistration?: () => void
   isOwnedSession?: (sessionId: string) => boolean
   unregisterOwnedSession?: (sessionId: string) => void
   clearOwnedSessions?: () => void

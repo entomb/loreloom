@@ -339,6 +339,7 @@ describe("ArticleStore sidecar persistence, context resolution, and optimistic c
     const harnessB = await createTempWorkspaceHarness({
       prefix: "loreloom-switch-b-",
       openWorkspace: false,
+      initializeWorkspace: true,
       files: {
         "README.md": `# Workspace B\n\n## Beta\n\nBeta body.\n\n## Completely Unrelated\n\n${sharedProse}\n`,
       },

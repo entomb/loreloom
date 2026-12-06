@@ -22,7 +22,7 @@ export interface ProposalStoreOptions {
 }
 
 export interface CreateProposalInput {
-  articleId: string
+  articleId: string | null
   filePath: string
   kind: EditProposal["kind"]
   nodeId: string | null
@@ -120,9 +120,9 @@ export class ProposalStore {
     this.unsubscribeWorkspace?.()
   }
 
-  /** Creates a new pending EditProposal, persists it atomically when a workspace is open, and broadcasts SSE. */
+  /** Creates a new pending EditProposal, persists it atomically when in an initialized workspace, and broadcasts SSE. */
   async createProposal(input: CreateProposalInput): Promise<EditProposal> {
-    const safeArticleId = assertValidArticleId(input.articleId)
+    const safeArticleId = input.articleId === null ? null : assertValidArticleId(input.articleId)
     const trimmedFilePath = input.filePath.trim()
     if (!trimmedFilePath) {
       throw new AppError("filePath is required to create an edit proposal.", 400)
@@ -133,7 +133,9 @@ export class ProposalStore {
 
     return this.writeQueue.enqueue(async () => {
       this.syncWorkspaceScope()
-      await this.hydrateArticle(safeArticleId)
+      if (safeArticleId !== null) {
+        await this.hydrateArticle(safeArticleId)
+      }
 
       const now = new Date().toISOString()
       const proposal: EditProposal = {
@@ -198,20 +200,28 @@ export class ProposalStore {
     }
 
     const articleId = await this.resolveArticleId(trimmed)
+    const seenIds = new Set<string>()
+    const matches: EditProposal[] = []
+
     if (articleId) {
       await this.hydrateArticle(articleId)
       const ids = this.proposalIdsByArticle.get(articleId) ?? []
-      return ids
-        .map(id => this.proposalsById.get(id))
-        .filter((item): item is EditProposal => item !== undefined)
-        .filter(item => (options.status ? item.status === options.status : true))
-        .map(item => ({ ...item }))
+      for (const id of ids) {
+        const item = this.proposalsById.get(id)
+        if (!item) {
+          continue
+        }
+        seenIds.add(item.id)
+        if (options.status && item.status !== options.status) {
+          continue
+        }
+        matches.push({ ...item })
+      }
     }
 
-    // Fallback when matching by filePath for in-memory proposals created without workspace config lookup.
-    const matches: EditProposal[] = []
+    // Also include in-memory plain-folder proposals (articleId === null) matching the filePath.
     for (const proposal of this.proposalsById.values()) {
-      if (proposal.filePath !== trimmed) {
+      if (seenIds.has(proposal.id) || proposal.filePath !== trimmed) {
         continue
       }
       if (options.status && proposal.status !== options.status) {
@@ -319,7 +329,9 @@ export class ProposalStore {
           filePath: nextFilePath,
         }
         this.proposalsById.set(id, remapped)
-        affectedArticleIds.add(remapped.articleId)
+        if (remapped.articleId !== null) {
+          affectedArticleIds.add(remapped.articleId)
+        }
         updatedProposals.push(remapped)
       }
 
@@ -344,7 +356,9 @@ export class ProposalStore {
           continue
         }
         removedIds.push(id)
-        affectedArticleIds.add(proposal.articleId)
+        if (proposal.articleId !== null) {
+          affectedArticleIds.add(proposal.articleId)
+        }
       }
       for (const id of removedIds) {
         this.proposalsById.delete(id)
@@ -354,7 +368,7 @@ export class ProposalStore {
         const remainingIds = (this.proposalIdsByArticle.get(articleId) ?? []).filter(id => this.proposalsById.has(id))
         if (remainingIds.length === 0) {
           this.proposalIdsByArticle.delete(articleId)
-          if (this.workspaceService?.getCurrentWorkspace()) {
+          if (this.workspaceService?.isInitialized()) {
             await this.workspaceService.deleteInternalFile(proposalsRelPath(articleId))
           }
         } else {
@@ -386,7 +400,7 @@ export class ProposalStore {
   }
 
   private async hydrateAllPersistedArticlesLocked(): Promise<void> {
-    if (!this.workspaceService?.getCurrentWorkspace()) {
+    if (!this.workspaceService?.isInitialized()) {
       return
     }
     const files = await this.workspaceService.listInternalDir(PROPOSALS_DIR_REL)
@@ -419,7 +433,7 @@ export class ProposalStore {
     if (isValidArticleId(articlePathOrId)) {
       return articlePathOrId
     }
-    if (!this.workspaceService?.getCurrentWorkspace()) {
+    if (!this.workspaceService?.isInitialized()) {
       return null
     }
     try {
@@ -440,7 +454,7 @@ export class ProposalStore {
     }
     this.hydratedArticleIds.add(articleId)
 
-    if (!this.workspaceService?.getCurrentWorkspace()) {
+    if (!this.workspaceService?.isInitialized()) {
       return
     }
 
@@ -468,15 +482,17 @@ export class ProposalStore {
 
   private storeInMemory(proposal: EditProposal): void {
     this.proposalsById.set(proposal.id, proposal)
-    const existingIds = this.proposalIdsByArticle.get(proposal.articleId) ?? []
-    if (!existingIds.includes(proposal.id)) {
-      existingIds.push(proposal.id)
-      this.proposalIdsByArticle.set(proposal.articleId, existingIds)
+    if (proposal.articleId !== null) {
+      const existingIds = this.proposalIdsByArticle.get(proposal.articleId) ?? []
+      if (!existingIds.includes(proposal.id)) {
+        existingIds.push(proposal.id)
+        this.proposalIdsByArticle.set(proposal.articleId, existingIds)
+      }
     }
   }
 
-  private async persistArticleProposals(articleId: string): Promise<void> {
-    if (!this.workspaceService?.getCurrentWorkspace()) {
+  private async persistArticleProposals(articleId: string | null): Promise<void> {
+    if (!articleId || !this.workspaceService?.isInitialized()) {
       return
     }
     const ids = this.proposalIdsByArticle.get(articleId) ?? []

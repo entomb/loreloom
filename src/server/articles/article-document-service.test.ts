@@ -87,6 +87,7 @@ async function createEngineFixture(
   })
 
   await workspaceService.openWorkspace(workspaceDir)
+  await workspaceService.initializeWorkspace()
 
   const { app } = createApp({
     mode: "production",
@@ -612,6 +613,101 @@ describe("ArticleDocumentService unified coordinator", () => {
       ])
     } finally {
       unsub()
+    }
+  })
+
+  it("supports plain-folder Markdown editing and in-memory selection proposals without creating .loreloom/", async () => {
+    const plainDir = await fs.mkdtemp(path.join(os.tmpdir(), "loreloom-plain-doc-"))
+    const configDir = await fs.mkdtemp(path.join(os.tmpdir(), "loreloom-plain-cfg-"))
+    await fs.writeFile(path.join(plainDir, "notes.md"), "# Notes\n\nOriginal plain line.\n", "utf8")
+
+    const sseHub = new SseHub({ heartbeatIntervalMs: 0 })
+    const workspaceService = new WorkspaceService({
+      sseHub,
+      recentsPath: path.join(configDir, "recents.json"),
+      watchDebounceMs: 20,
+      watchAwaitWriteFinishMs: 0,
+    })
+    const articleStore = new ArticleStore({ workspaceService, sseHub })
+    const historyService = new HistoryService({
+      workspaceService,
+      sseHub,
+      historyOwnersPath: path.join(configDir, "history-owners.json"),
+    })
+    const proposalStore = new ProposalStore({ workspaceService, sseHub })
+    const articleDocumentService = new ArticleDocumentService({
+      workspaceService,
+      articleStore,
+      proposalStore,
+      historyService,
+      sseHub,
+    })
+
+    try {
+      const opened = await workspaceService.openWorkspace(plainDir)
+      expect(opened.workspace).toMatchObject({ initialized: false })
+
+      // Saving a draft must not create `.loreloom/` or `.loreloom/history.git`.
+      const saved = await articleDocumentService.saveDraft({
+        path: "notes.md",
+        content: "# Notes\n\nManually edited line.\n",
+        saveSource: "manual",
+      })
+      expect(saved.content).toBe("# Notes\n\nManually edited line.\n")
+      await expect(fs.access(path.join(plainDir, ".loreloom"))).rejects.toMatchObject({ code: "ENOENT" })
+
+      // Workspace-only features reject with 409 WORKSPACE_NOT_INITIALIZED without creating `.loreloom/`.
+      await expect(articleDocumentService.updateBlueprint({ path: "notes.md", nodes: [] })).rejects.toMatchObject({
+        statusCode: 409,
+        code: "WORKSPACE_NOT_INITIALIZED",
+      })
+      await expect(articleDocumentService.updateContext("notes.md", [])).rejects.toMatchObject({
+        statusCode: 409,
+        code: "WORKSPACE_NOT_INITIALIZED",
+      })
+      await expect(articleDocumentService.checkpointHistory("notes.md", "Save")).rejects.toMatchObject({
+        statusCode: 409,
+        code: "WORKSPACE_NOT_INITIALIZED",
+      })
+      await expect(articleDocumentService.getBlueprintView("notes.md")).rejects.toMatchObject({
+        statusCode: 409,
+        code: "WORKSPACE_NOT_INITIALIZED",
+      })
+      expect(await articleDocumentService.listHistory("notes.md")).toEqual({ path: "notes.md", entries: [] })
+
+      // Selection proposals work purely in memory and apply cleanly without creating `.loreloom/`.
+      const proposed = await articleDocumentService.proposeSelectionEdit({
+        articlePath: "notes.md",
+        originalText: "Manually edited line.",
+        replacementText: "Tightened prose line.",
+        rationale: "Tighten phrasing",
+      })
+      expect(proposed.articleId).toBeNull()
+      expect(proposed.status).toBe("pending")
+      await expect(fs.access(path.join(plainDir, ".loreloom"))).rejects.toMatchObject({ code: "ENOENT" })
+
+      const listed = await articleDocumentService.listProposals("notes.md", "pending")
+      expect(listed.proposals).toHaveLength(1)
+
+      const accepted = await articleDocumentService.acceptProposal(proposed.proposalId)
+      expect(accepted.file.content).toBe("# Notes\n\nTightened prose line.\n")
+      expect(accepted.historyEntry).toBeNull()
+      expect(accepted.article.persisted).toBe(false)
+      await expect(fs.access(path.join(plainDir, ".loreloom"))).rejects.toMatchObject({ code: "ENOENT" })
+
+      // Initializing unlocks Blueprint and History in place.
+      const initialized = await workspaceService.initializeWorkspace()
+      expect(initialized.workspace).toMatchObject({ initialized: true })
+      const checkpoint = await articleDocumentService.checkpointHistory("notes.md", "Initial workspace checkpoint")
+      expect(checkpoint).toMatchObject({ committed: true })
+    } finally {
+      proposalStore.dispose()
+      historyService.dispose()
+      articleStore.dispose()
+      await workspaceService.close()
+      sseHub.closeAll()
+      await fs.rm(plainDir, { recursive: true, force: true })
+      await fs.rm(configDir, { recursive: true, force: true })
     }
   })
 })

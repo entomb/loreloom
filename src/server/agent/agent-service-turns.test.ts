@@ -1042,4 +1042,90 @@ describe("AgentService runtime boundaries, turns, reset, skills, and reliability
       expect(stub.abortedSessions.length).toBeGreaterThan(abortsBeforeSwitch)
     })
   })
+
+  it("reuses an in-memory OpenCode session in plain-folder mode without creating .loreloom/, rejects node targets, and invalidates MCP cache on initialize", async () => {
+    const harness = await createTempWorkspaceHarness({
+      prefix: "loreloom-agent-plain-",
+      initializeWorkspace: false,
+      files: {
+        "notes.md": "# Quick Note\n\nPlain Markdown body.\n",
+      },
+    })
+    cleanups.add(harness.cleanup)
+
+    const queue = new MockEventQueue<AgentRuntimeEvent>()
+    const invalidateMcpRegistration = vi.fn<() => void>()
+    const stub = createStubAgentRuntime({
+      sessionIdPrefix: "ses_plain",
+      subscribeEvents: signal => queue.stream(signal),
+      sendPrompt: async input => {
+        const msgId = `m_${stub.capturedPrompts.length}`
+        queue.push({ type: "message.started", sessionId: input.sessionId, messageId: msgId, role: "assistant" })
+        queue.push({
+          type: "text.completed",
+          sessionId: input.sessionId,
+          messageId: msgId,
+          partId: "p1",
+          text: "Looks good.",
+        })
+        queue.push({ type: "session.idle", sessionId: input.sessionId })
+      },
+      onClose: () => queue.close(),
+    })
+    stub.runtime.invalidateMcpRegistration = invalidateMcpRegistration
+
+    const agentService = new AgentService({
+      workspaceService: harness.workspaceService,
+      articleStore: harness.articleStore,
+      proposalStore: harness.proposalStore,
+      sseHub: harness.sseHub,
+      getMcpEndpoint: () => ({ url: "http://127.0.0.1:3141/api/mcp", token: "tok" }),
+      binaryResolver: async () => "/mock/bin/opencode",
+      opencodeUrl: null,
+      runtimeFactory: async () => stub.runtime,
+    })
+    cleanups.add(() => agentService.close())
+
+    await expect(
+      agentService.sendMessage({
+        path: "notes.md",
+        message: "Draft section",
+        target: { kind: "node", nodeId: "sec_1", title: "Intro" },
+      })
+    ).rejects.toMatchObject({ statusCode: 409, code: "WORKSPACE_NOT_INITIALIZED" })
+
+    const first = await agentService.sendMessage({ path: "notes.md", message: "Review this note." })
+    await vi.waitFor(() => {
+      expect(stub.capturedPrompts).toHaveLength(1)
+    })
+    await vi.waitFor(async () => {
+      const chatState = await agentService.getChatState("notes.md")
+      expect(chatState.isBusy).toBe(false)
+    })
+
+    const second = await agentService.sendMessage({ path: "notes.md", message: "Tighten the opening." })
+    await vi.waitFor(async () => {
+      const chatState = await agentService.getChatState("notes.md")
+      expect(chatState.isBusy).toBe(false)
+    })
+
+    expect(second.sessionId).toBe(first.sessionId)
+    expect(stub.capturedPrompts[0]?.system).toContain("plain Markdown mode")
+    expect(stub.capturedPrompts[0]?.system).not.toContain("`get_blueprint`")
+    await expect(fs.access(path.join(harness.workspaceDir, ".loreloom"))).rejects.toMatchObject({ code: "ENOENT" })
+
+    // Initializing the workspace invalidates cached MCP registration and persists the active session on the next turn.
+    await harness.workspaceService.initializeWorkspace()
+    expect(invalidateMcpRegistration).toHaveBeenCalled()
+
+    const third = await agentService.sendMessage({ path: "notes.md", message: "Now build an outline." })
+    expect(third.sessionId).toBe(first.sessionId)
+    await vi.waitFor(async () => {
+      const chatState = await agentService.getChatState("notes.md")
+      expect(chatState.isBusy).toBe(false)
+    })
+    const persisted = await harness.articleStore.getSidecar("notes.md")
+    expect(persisted).toMatchObject({ persisted: true })
+    expect(persisted.sidecar.opencodeSessionId).toBe(first.sessionId)
+  })
 })

@@ -38,7 +38,7 @@ describe("WorkspaceService filesystem and API operations", () => {
     await cleanups.run()
   })
 
-  it("initializes .loreloom/workspace.json without modifying existing .md files and persists recents", async () => {
+  it("opens a plain folder without creating .loreloom/, then initializes metadata and persists recents on demand", async () => {
     const workspaceDir = await makeTempDir("loreloom-init-")
     const configDir = await makeTempDir("loreloom-config-")
     const recentsPath = path.join(configDir, "recents.json")
@@ -49,13 +49,19 @@ describe("WorkspaceService filesystem and API operations", () => {
     const beforeStat = await fs.stat(existingMd)
 
     const service = createTrackedService({ recentsPath })
-    const state = await service.openWorkspace(workspaceDir)
+    const plainState = await service.openWorkspace(workspaceDir)
 
-    expect(state.workspace?.path).toBe(path.resolve(workspaceDir))
-    expect(state.workspace?.name).toBe(path.basename(workspaceDir))
-    expect(state.recents).toHaveLength(1)
-    expect(state.recents[0]?.path).toBe(path.resolve(workspaceDir))
-    expect(state.tree).toEqual([{ path: "launch.md", name: "launch.md", kind: "file", parentPath: null }])
+    expect(plainState.workspace?.path).toBe(path.resolve(workspaceDir))
+    expect(plainState.workspace?.name).toBe(path.basename(workspaceDir))
+    expect(plainState.workspace?.initialized).toBe(false)
+    expect(plainState.recents).toEqual([])
+    expect(plainState.tree).toEqual([{ path: "launch.md", name: "launch.md", kind: "file", parentPath: null }])
+    await expect(fs.access(path.join(workspaceDir, ".loreloom"))).rejects.toMatchObject({ code: "ENOENT" })
+
+    const initializedState = await service.initializeWorkspace()
+    expect(initializedState.workspace).toMatchObject({ initialized: true })
+    expect(initializedState.recents).toHaveLength(1)
+    expect(initializedState.recents[0]?.path).toBe(path.resolve(workspaceDir))
 
     const config = JSON.parse(
       await fs.readFile(path.join(workspaceDir, ".loreloom", "workspace.json"), "utf8")
@@ -99,6 +105,7 @@ describe("WorkspaceService filesystem and API operations", () => {
 
     const service = createTrackedService({ recentsPath: path.join(configDir, "recents.json") })
     await service.openWorkspace(workspaceDir)
+    await service.initializeWorkspace()
 
     const metaGitignore = await fs.readFile(path.join(workspaceDir, ".loreloom", ".gitignore"), "utf8")
     expect(metaGitignore.trim()).toBe("*")
@@ -132,6 +139,7 @@ describe("WorkspaceService filesystem and API operations", () => {
 
     const service = createTrackedService({ recentsPath: path.join(configDir, "recents.json") })
     await service.openWorkspace(workspaceDir)
+    await service.initializeWorkspace()
 
     await expect(service.readFile("linked-secret.md")).rejects.toThrow(WorkspaceError)
     await expect(service.writeFile("linked-secret.md", "# Overwrite")).rejects.toThrow(WorkspaceError)
@@ -179,6 +187,7 @@ describe("WorkspaceService filesystem and API operations", () => {
 
     const service = createTrackedService({ recentsPath: path.join(configDir, "recents.json") })
     await service.openWorkspace(workspaceDir)
+    await service.initializeWorkspace()
 
     expect(await service.listTree()).toEqual([
       {
@@ -202,7 +211,7 @@ describe("WorkspaceService filesystem and API operations", () => {
     ])
   })
 
-  it("supports file and folder CRUD with safe trash deletion and root protection", async () => {
+  it("supports file and folder CRUD with permanent deletion and root protection", async () => {
     const harness = await createTempWorkspaceHarness({ prefix: "loreloom-crud-" })
     cleanups.add(harness.cleanup)
     const { workspaceService: service, workspaceDir } = harness
@@ -232,16 +241,17 @@ describe("WorkspaceService filesystem and API operations", () => {
     await expect(service.deleteEntry(".")).rejects.toMatchObject({ statusCode: 400 })
 
     const deleted = await service.deleteEntry("published/launch.md")
-    expect(deleted.path).toBe("published/launch.md")
-    expect(deleted.trashedPath).toMatch(/^\.loreloom\/\.trash\//)
+    expect(deleted).toEqual({ path: "published/launch.md" })
     await expect(service.readFile("published/launch.md")).rejects.toMatchObject({ statusCode: 404 })
-    expect(await fs.readFile(path.join(workspaceDir, deleted.trashedPath), "utf8")).toBe("# Updated\n")
+    await expect(fs.access(path.join(workspaceDir, "published", "launch.md"))).rejects.toMatchObject({ code: "ENOENT" })
+    await expect(fs.access(path.join(workspaceDir, ".loreloom", ".trash"))).rejects.toMatchObject({ code: "ENOENT" })
   })
 
-  it("browses local directories and flags folders containing .loreloom metadata", async () => {
+  it("browses local directories and flags folders containing .loreloom/workspace.json", async () => {
     const parentDir = await makeTempDir("loreloom-browse-")
     await fs.mkdir(path.join(parentDir, "alpha-workspace", ".loreloom"), { recursive: true })
-    await fs.mkdir(path.join(parentDir, "beta-notes"), { recursive: true })
+    await fs.writeFile(path.join(parentDir, "alpha-workspace", ".loreloom", "workspace.json"), "{}\n", "utf8")
+    await fs.mkdir(path.join(parentDir, "beta-notes", ".loreloom"), { recursive: true })
     await fs.mkdir(path.join(parentDir, ".hidden-dir"), { recursive: true })
     await fs.writeFile(path.join(parentDir, "file.md"), "not a dir", "utf8")
 
@@ -276,6 +286,7 @@ describe("WorkspaceService filesystem and API operations", () => {
     })
 
     await service.openWorkspace(workspaceDir)
+    await service.initializeWorkspace()
 
     await fs.writeFile(path.join(workspaceDir, ".loreloom", "scratch.md"), "ignored", "utf8")
     await fs.writeFile(path.join(workspaceDir, "external.md"), "# Created externally\n", "utf8")
@@ -316,7 +327,16 @@ describe("WorkspaceService filesystem and API operations", () => {
       body: JSON.stringify({ path: harness.workspaceDir }),
     })
     expect(openRes.status).toBe(200)
-    expect(((await openRes.json()) as WorkspaceStateResponse).workspace?.path).toBe(path.resolve(harness.workspaceDir))
+    const openedState = (await openRes.json()) as WorkspaceStateResponse
+    expect(openedState.workspace?.path).toBe(path.resolve(harness.workspaceDir))
+    expect(openedState.workspace?.initialized).toBe(false)
+
+    const initRes = await httpHandle.fetchApi("/api/workspace/initialize", {
+      method: "POST",
+    })
+    expect(initRes.status).toBe(200)
+    const initState = (await initRes.json()) as WorkspaceStateResponse
+    expect(initState.workspace).toMatchObject({ initialized: true })
 
     const createFolderRes = await httpHandle.fetchApi("/api/workspace/folders", {
       method: "POST",
@@ -346,8 +366,7 @@ describe("WorkspaceService filesystem and API operations", () => {
     )
     expect(deleteRes.status).toBe(200)
     const deleteBody = (await deleteRes.json()) as DeleteEntryResponse
-    expect(deleteBody.path).toBe("articles/intro.md")
-    expect(deleteBody.trashedPath).toMatch(/^\.loreloom\/\.trash\//)
+    expect(deleteBody).toEqual({ path: "articles/intro.md" })
 
     const createSecondRes = await httpHandle.fetchApi("/api/workspace/files", {
       method: "POST",
@@ -401,6 +420,7 @@ describe("WorkspaceService filesystem and API operations", () => {
 
     const service = createTrackedService({ recentsPath: path.join(configDir, "recents.json") })
     await service.openWorkspace(workspaceDir)
+    await service.initializeWorkspace()
     await fs.writeFile(path.join(workspaceDir, ".loreloom", "internal.md"), "loreloom .*+?(\n", "utf8")
 
     expect(await service.searchWorkspace("   ")).toEqual({

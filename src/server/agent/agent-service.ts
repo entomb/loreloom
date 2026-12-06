@@ -238,6 +238,10 @@ export class AgentService {
       this.assertWorkspaceStable(workspaceAtStart)
 
       const target: ChatTarget = request.target ?? { kind: "article" }
+      const workspaceInitialized = this.workspaceService.isInitialized()
+      if (!workspaceInitialized && (target.kind === "node" || target.kind === "branch")) {
+        this.workspaceService.requireInitialized("Blueprint section targeting")
+      }
       const action = normalizeChatUserAction(request.action)
       const modelPool = this.runtimeHost.getModelPool()
       const selectedModel = resolveTurnModel({
@@ -250,12 +254,16 @@ export class AgentService {
       })
       const workspacePath = this.workspaceService.getCurrentWorkspace()?.path ?? null
 
-      // Rotate persisted sessions not created by this runtime so static deny permissions always apply.
-      let sessionId = article.sidecar.opencodeSessionId
+      // Reuse an in-memory session in plain-folder mode, or rotate persisted sessions not created by this runtime.
+      const existingThreadSessionId = this.threads.get(posixPath)?.sessionId ?? null
+      let sessionId = article.sidecar.opencodeSessionId ?? existingThreadSessionId
       const requiresHardenedRotation =
         sessionId !== null && Boolean(runtime.isOwnedSession && !runtime.isOwnedSession(sessionId))
       if (!sessionId || requiresHardenedRotation) {
         sessionId = await this.createAndPersistSession(posixPath, workspacePath)
+      } else if (workspaceInitialized && article.sidecar.opencodeSessionId === null) {
+        // Persist a previously in-memory plain-folder session once the workspace is initialized.
+        await this.articleStore.setOpencodeSessionId(posixPath, sessionId)
       }
 
       const turnSkillIds = normalizeTurnSkillIds(request.skillIds)
@@ -319,6 +327,7 @@ export class AgentService {
 
       const { system, prompt } = buildAgentTurnPrompts({
         workspacePath,
+        workspaceInitialized,
         article,
         target,
         userMessage: messageText,
@@ -376,7 +385,7 @@ export class AgentService {
 
     const existingThread = this.threads.get(posixPath)
     const previousSessionId = article.sidecar.opencodeSessionId ?? existingThread?.sessionId ?? null
-    if (article.persisted || article.sidecar.opencodeSessionId !== null) {
+    if (this.workspaceService.isInitialized() && (article.persisted || article.sidecar.opencodeSessionId !== null)) {
       await this.articleStore.setOpencodeSessionId(posixPath, null)
     }
 
@@ -439,6 +448,10 @@ export class AgentService {
       if (prev !== event.nextPath) await this.switchWorkspaceScope(event.nextPath, prev)
     } else if (event.type === "workspace:opened") {
       this.activeWorkspacePath = event.workspace.path
+    } else if (event.type === "workspace:initialized") {
+      this.activeWorkspacePath = event.workspace.path
+      // Refresh OpenCode's MCP tool catalog on the next turn so Blueprint tools become available immediately.
+      this.runtimeHost.getRuntime()?.invalidateMcpRegistration?.()
     } else if (event.type === "workspace:closed") {
       await this.switchWorkspaceScope(null, event.previousWorkspace?.path ?? this.activeWorkspacePath)
     } else if (event.type === "entry:moved") {
@@ -562,7 +575,9 @@ export class AgentService {
         throw new AppError(`Failed to create OpenCode session: ${formatAgentErrorMessage(error)}`, 502)
       })
     if (!created.sessionId) throw new AppError("Failed to create OpenCode session: empty response", 502)
-    await this.articleStore.setOpencodeSessionId(posixPath, created.sessionId)
+    if (this.workspaceService.isInitialized()) {
+      await this.articleStore.setOpencodeSessionId(posixPath, created.sessionId)
+    }
     return created.sessionId
   }
 

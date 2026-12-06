@@ -312,7 +312,7 @@ export class ArticleStore {
     const previousContent = this.lastKnownContent.get(posixPath)
     this.lastKnownContent.set(posixPath, file.content)
 
-    const loaded = await this.loadPersistedSidecar(posixPath)
+    const loaded = this.workspaceService.isInitialized() ? await this.loadPersistedSidecar(posixPath) : null
     if (loaded === null) {
       const reconciled = this.sectionReconciler.reconcile([], file.content, { previousMarkdown: previousContent })
       const virtualSidecar: ArticleSidecar = {
@@ -383,6 +383,7 @@ export class ArticleStore {
 
   /** Lazily persists attached context paths (and optional thesis) for an article. */
   async updateContext(filePath: string, contextPaths: string[], thesis?: string): Promise<ArticleSidecarResponse> {
+    this.workspaceService.requireInitialized("Context attachments")
     if (!Array.isArray(contextPaths) || !contextPaths.every(item => typeof item === "string")) {
       throw new WorkspaceError("contextPaths must be an array of workspace-relative paths.", 400)
     }
@@ -398,6 +399,7 @@ export class ArticleStore {
 
   /** Lazily persists the per-article OpenCode session ID in `.loreloom/articles/<id>.json`. */
   async setOpencodeSessionId(filePath: string, sessionId: string | null): Promise<ArticleSidecarResponse> {
+    this.workspaceService.requireInitialized("Persistent chat sessions")
     if (sessionId !== null && (typeof sessionId !== "string" || sessionId.trim().length === 0)) {
       throw new WorkspaceError("sessionId must be a non-empty string or null.", 400)
     }
@@ -408,6 +410,7 @@ export class ArticleStore {
 
   /** Ensures an article has a persisted sidecar and durable `articleId` on disk. */
   async ensureSidecar(filePath: string): Promise<ArticleSidecarResponse> {
+    this.workspaceService.requireInitialized("Article metadata")
     const existing = await this.getSidecar(filePath)
     if (existing.persisted && existing.sidecar.articleId) {
       return existing
@@ -425,6 +428,7 @@ export class ArticleStore {
     nodes: BlueprintNode[],
     thesisOrOptions?: string | UpdateBlueprintOptions
   ): Promise<ArticleSidecarResponse> {
+    this.workspaceService.requireInitialized("Blueprints")
     const validatedNodes = validateBlueprintNodes(nodes)
     const options: UpdateBlueprintOptions =
       typeof thesisOrOptions === "string" ? { thesis: thesisOrOptions } : (thesisOrOptions ?? {})
@@ -472,6 +476,7 @@ export class ArticleStore {
     operations: readonly BlueprintOperation[],
     thesis?: string
   ): Promise<ArticleSidecarResponse> {
+    this.workspaceService.requireInitialized("Blueprints")
     if (thesis !== undefined && typeof thesis !== "string") {
       throw new WorkspaceError("thesis must be a string.", 400)
     }
@@ -524,6 +529,18 @@ export class ArticleStore {
       const effectiveClearIds = [...(clearStaleNodeIds ?? []), ...(clearStaleNodeId ? [clearStaleNodeId] : [])]
       const effectivePrevious = previousContent ?? this.lastKnownContent.get(posixPath)
       this.lastKnownContent.set(posixPath, content)
+
+      if (!this.workspaceService.isInitialized()) {
+        const virtualReconciled = this.sectionReconciler.reconcile([], content, {
+          previousMarkdown: effectivePrevious,
+          adoptDraftOrder: false,
+        })
+        return this.buildArticleResponse(
+          { ...createVirtualSidecar(posixPath), nodes: virtualReconciled.nodes },
+          false,
+          virtualReconciled
+        )
+      }
 
       const config = await this.workspaceService.readWorkspaceConfig()
       const existing = await this.loadPersistedSidecarFromConfig(posixPath, config.articles)
@@ -611,6 +628,18 @@ export class ArticleStore {
       const previousContent = this.lastKnownContent.get(posixPath)
       this.lastKnownContent.set(posixPath, file.content)
 
+      if (!this.workspaceService.isInitialized()) {
+        const virtualReconciled = this.sectionReconciler.reconcile([], file.content, {
+          previousMarkdown: previousContent,
+          adoptDraftOrder: options.adoptDraftOrder ?? false,
+        })
+        return this.buildArticleResponse(
+          { ...createVirtualSidecar(posixPath), nodes: virtualReconciled.nodes },
+          false,
+          virtualReconciled
+        )
+      }
+
       const config = await this.workspaceService.readWorkspaceConfig()
       const existing = await this.loadPersistedSidecarFromConfig(posixPath, config.articles)
 
@@ -636,6 +665,7 @@ export class ArticleStore {
 
   /** Lazily creates or updates a per-article sidecar atomically and indexes it in `.loreloom/workspace.json`. */
   async updateSidecar(filePath: string, patch: ArticleSidecarPatch): Promise<ArticleSidecarResponse> {
+    this.workspaceService.requireInitialized("Article metadata")
     return this.writeQueue.enqueue(async () => {
       const posixPath = await this.requireExistingArticlePath(filePath)
       const file = await this.workspaceService.readFile(posixPath)
@@ -748,6 +778,10 @@ export class ArticleStore {
       this.lastKnownContent.set(nextPath, cachedContent)
     }
 
+    if (!this.workspaceService.isInitialized()) {
+      return
+    }
+
     await this.writeQueue.enqueue(async () => {
       const config = await this.workspaceService.readWorkspaceConfig()
       const now = nextMonotonicTimestamp(config.updatedAt)
@@ -834,13 +868,17 @@ export class ArticleStore {
 
   /**
    * Cleans up article index entries, orphaned sidecars, and dangling `contextPaths` references
-   * when a file or folder is deleted into `.loreloom/.trash/`.
+   * when a file or folder is deleted.
    */
   async handleEntryDeleted(event: WorkspaceEntryDeleteEvent): Promise<void> {
     for (const cachedPath of this.lastKnownContent.keys()) {
       if (matchesDeletedPath(cachedPath, event.path, event.isDirectory)) {
         this.lastKnownContent.delete(cachedPath)
       }
+    }
+
+    if (!this.workspaceService.isInitialized()) {
+      return
     }
 
     await this.writeQueue.enqueue(async () => {
@@ -982,7 +1020,7 @@ export class ArticleStore {
     previousMarkdown?: string
   ): Promise<void> {
     await this.writeQueue.enqueue(async () => {
-      if (!this.workspaceService.getCurrentWorkspace()) {
+      if (!this.workspaceService.isInitialized()) {
         return
       }
       const config = await this.workspaceService.readWorkspaceConfig()
@@ -1073,6 +1111,7 @@ export class ArticleStore {
     existing: ArticleSidecar | null
     patch: ArticleSidecarPatch
   }): Promise<ArticleSidecar> {
+    this.workspaceService.requireInitialized("Article metadata")
     const { posixPath, config, existing, patch } = params
     const now = nextMonotonicTimestamp(existing?.updatedAt)
     const existingId = existing?.articleId || config.articles[posixPath]

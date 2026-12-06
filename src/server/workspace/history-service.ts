@@ -316,6 +316,7 @@ export class HistoryService {
 
   /** Lazily and idempotently initializes `.loreloom/history.git` with strict exclude rules. */
   async ensureInitialized(): Promise<void> {
+    this.workspaceService.requireInitialized("Article history")
     await this.writeQueue.enqueue(async () => {
       await this.ensureInitializedLocked()
     })
@@ -324,10 +325,18 @@ export class HistoryService {
   /**
    * Captures a pre-overwrite snapshot of the current on-disk Markdown file whenever it differs
    * from the latest commit in `.loreloom/history.git` (or has never been committed yet).
-   * Returns a no-op response when the file is missing or already matches `HEAD`.
+   * Returns a no-op response when the folder is uninitialized, the file is missing, or it already matches `HEAD`.
    */
   async snapshotIfDirty(relPath: string, message: string): Promise<HistoryCheckpointResponse> {
     const posixPath = await this.validateArticlePath(relPath)
+    if (!this.workspaceService.isInitialized()) {
+      return {
+        path: posixPath,
+        committed: false,
+        sha: null,
+        entry: null,
+      }
+    }
     const entry = await this.workspaceService.statEntry(posixPath)
     if (entry.kind !== "file") {
       return {
@@ -346,6 +355,7 @@ export class HistoryService {
    * when staged changes exist. Safe for concurrent callers via the internal write queue.
    */
   async commitFile(relPath: string, message?: string): Promise<HistoryCheckpointResponse> {
+    this.workspaceService.requireInitialized("Article history")
     const posixPath = await this.validateArticlePath(relPath)
     // Verify the file exists and is readable before acquiring the git write lock.
     await this.workspaceService.readFile(posixPath)
@@ -366,6 +376,9 @@ export class HistoryService {
   /** Lists chronological history entries (newest first) for a single workspace Markdown file across renames. */
   async listHistory(relPath: string, limit = DEFAULT_HISTORY_LIMIT): Promise<HistoryListResponse> {
     const posixPath = await this.validateArticlePath(relPath)
+    if (!this.workspaceService.isInitialized()) {
+      return { path: posixPath, entries: [] }
+    }
     const realRoot = this.requireRealRoot()
 
     // Never run git on a missing or untrusted history repository during read paths.
@@ -410,6 +423,7 @@ export class HistoryService {
     sha: string,
     against: HistoryDiffAgainst = "parent"
   ): Promise<HistoryDiffResponse> {
+    this.workspaceService.requireInitialized("Article history")
     const posixPath = await this.validateArticlePath(relPath)
     const cleanSha = validateSha(sha)
     const compareTarget = validateDiffAgainst(against)
@@ -480,6 +494,7 @@ export class HistoryService {
    * without mutating disk or invoking other stores.
    */
   async readRevisionSnapshot(relPath: string, sha: string): Promise<RevisionSnapshot> {
+    this.workspaceService.requireInitialized("Article history")
     const posixPath = await this.validateArticlePath(relPath)
     const cleanSha = validateSha(sha)
     const realRoot = this.requireRealRoot()
@@ -518,6 +533,9 @@ export class HistoryService {
     toPosix: string,
     isDirectory: boolean
   ): Promise<HistoryCheckpointResponse> {
+    if (!this.workspaceService.isInitialized()) {
+      return { path: toPosix, committed: false, sha: null, entry: null }
+    }
     const realRoot = this.workspaceService.getRealRoot()
     if (!realRoot) {
       return { path: toPosix, committed: false, sha: null, entry: null }
@@ -613,6 +631,7 @@ export class HistoryService {
   }
 
   private async ensureInitializedLocked(): Promise<string> {
+    this.workspaceService.requireInitialized("Article history")
     const realRoot = this.requireRealRoot()
     const metaDir = path.join(realRoot, LORE_META_DIR)
     const gitDir = this.getHistoryGitDir(realRoot)

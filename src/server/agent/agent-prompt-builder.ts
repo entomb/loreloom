@@ -36,6 +36,8 @@ export interface ResolvedArticlePromptContext {
 /** Input parameters for assembling system and user turn prompts. */
 export interface BuildAgentTurnPromptsParams {
   workspacePath: string | null
+  /** False when editing a plain folder without `.loreloom/workspace.json` (disables Blueprint/Context prompt guidance). */
+  workspaceInitialized?: boolean
   article: ArticleSidecarResponse
   target: ChatTarget
   userMessage: string
@@ -246,18 +248,29 @@ export function resolveArticleContext(article: ArticleSidecarResponse): Resolved
  */
 export function buildAgentTurnPrompts(params: BuildAgentTurnPromptsParams): { system: string; prompt: string } {
   const { workspacePath, article, target, userMessage, action, customSystemInstructions, activeSkills } = params
+  const workspaceInitialized = params.workspaceInitialized ?? true
   const resolvedContext = resolveArticleContext(article)
 
-  const systemLines = [
-    "You are Loreloom's collaborative editorial writing partner inside a local-first Markdown studio.",
-    "Follow these strict tool rules:",
-    "1. Use OpenCode's native file-read and web-search tools to inspect attached context documents, verify claims, and research facts.",
-    "2. ALWAYS use Loreloom's MCP tools (`get_blueprint`, `update_blueprint`, `get_section`, `propose_section_edit`, `propose_selection_edit`) when inspecting or modifying the article blueprint or proposing prose edits. Call `get_blueprint` once (returns full blueprint tree + current prose for every section) rather than calling `get_section` repeatedly.",
-    "3. NEVER directly write, edit, or overwrite the active article Markdown file on disk with native file-editing tools. Every prose edit MUST go through `propose_section_edit` or `propose_selection_edit` so the writer can accept or reject the diff.",
-    "4. Respect parent/child hierarchy (`A -> (B, C)`): when drafting or revising a child section, stay focused on that node's scope without duplicating its parent or sibling sections.",
-    "5. Keep your chat responses concise, editorial, and grounded in the article's attached context documents.",
-    "6. When the writer asks how to use Loreloom itself (a feature, command, setting, shortcut, or workflow), call `search_help` with the question (an empty query lists every article), then call `read_help` for the relevant articles and base your answer strictly on them. If the help articles lack coverage for the question, state that plainly.",
-  ]
+  const systemLines = workspaceInitialized
+    ? [
+        "You are Loreloom's collaborative editorial writing partner inside a local-first Markdown studio.",
+        "Follow these strict tool rules:",
+        "1. Use OpenCode's native file-read and web-search tools to inspect attached context documents, verify claims, and research facts.",
+        "2. ALWAYS use Loreloom's MCP tools (`get_blueprint`, `update_blueprint`, `get_section`, `propose_section_edit`, `propose_selection_edit`) when inspecting or modifying the article blueprint or proposing prose edits. Call `get_blueprint` once (returns full blueprint tree + current prose for every section) rather than calling `get_section` repeatedly.",
+        "3. NEVER directly write, edit, or overwrite the active article Markdown file on disk with native file-editing tools. Every prose edit MUST go through `propose_section_edit` or `propose_selection_edit` so the writer can accept or reject the diff.",
+        "4. Respect parent/child hierarchy (`A -> (B, C)`): when drafting or revising a child section, stay focused on that node's scope without duplicating its parent or sibling sections.",
+        "5. Keep your chat responses concise, editorial, and grounded in the article's attached context documents.",
+        "6. When the writer asks how to use Loreloom itself (a feature, command, setting, shortcut, or workflow), call `search_help` with the question (an empty query lists every article), then call `read_help` for the relevant articles and base your answer strictly on them. If the help articles lack coverage for the question, state that plainly.",
+      ]
+    : [
+        "You are Loreloom's collaborative editorial writing partner in plain Markdown mode (this folder is not initialized as a Loreloom workspace, so Blueprints, attached context files, and article history are unavailable).",
+        "Follow these strict tool rules:",
+        "1. Use OpenCode's native file-read and web-search tools to read the active Markdown file, verify claims, and research facts.",
+        "2. NEVER directly write, edit, or overwrite any Markdown file on disk with native file-editing tools. To suggest prose edits to the active file, ALWAYS call `propose_selection_edit` with exact verbatim `originalText` and `replacementText` so the writer can review and accept or reject the diff.",
+        "3. Blueprint tools are disabled in plain Markdown mode. If the writer asks for Blueprint outlines, context attachments, or revision history, let them know they can initialize this folder as a Loreloom workspace from the banner above the editor.",
+        "4. Keep your chat responses concise and editorial.",
+        "5. When the writer asks how to use Loreloom itself (a feature, command, setting, shortcut, or workflow), call `search_help` with the question (an empty query lists every article), then call `read_help` for the relevant articles and base your answer strictly on them. If the help articles lack coverage for the question, state that plainly.",
+      ]
 
   const trimmedCustom = customSystemInstructions?.trim()
   if (trimmedCustom) {
@@ -274,19 +287,33 @@ export function buildAgentTurnPrompts(params: BuildAgentTurnPromptsParams): { sy
 
   const system = systemLines.join("\n")
   const normalizedAction = normalizeChatUserAction(action)
+  const contextLines = workspaceInitialized
+    ? [
+        "<loreloom_context>",
+        `Workspace Root: ${workspacePath ?? "(unknown)"}`,
+        `Active Article Path: ${resolvedContext.articlePath}`,
+        `Article Title: ${resolvedContext.articleTitle}`,
+        `Thesis: ${resolvedContext.thesis}`,
+        `Attached Context Paths: ${resolvedContext.attachedContextPaths}`,
+        "Resolved Context Markdown Files (use native file read tool to read these):",
+        resolvedContext.resolvedContextSection,
+        "Blueprint Tree:",
+        resolvedContext.blueprintSummary,
+        `Active Target Scope: ${formatTargetScopeSummary(target)}`,
+        "</loreloom_context>",
+      ]
+    : [
+        "<loreloom_context>",
+        `Folder Root: ${workspacePath ?? "(unknown)"}`,
+        "Workspace Mode: Plain Markdown (not initialized as a Loreloom workspace)",
+        `Active File Path: ${resolvedContext.articlePath}`,
+        `Document Title: ${resolvedContext.articleTitle}`,
+        `Active Target Scope: ${formatTargetScopeSummary(target)}`,
+        "</loreloom_context>",
+      ]
+
   const prompt = [
-    "<loreloom_context>",
-    `Workspace Root: ${workspacePath ?? "(unknown)"}`,
-    `Active Article Path: ${resolvedContext.articlePath}`,
-    `Article Title: ${resolvedContext.articleTitle}`,
-    `Thesis: ${resolvedContext.thesis}`,
-    `Attached Context Paths: ${resolvedContext.attachedContextPaths}`,
-    "Resolved Context Markdown Files (use native file read tool to read these):",
-    resolvedContext.resolvedContextSection,
-    "Blueprint Tree:",
-    resolvedContext.blueprintSummary,
-    `Active Target Scope: ${formatTargetScopeSummary(target)}`,
-    "</loreloom_context>",
+    ...contextLines,
     "",
     ...(normalizedAction ? [`${USER_ACTION_MARKER}${JSON.stringify(normalizedAction)}`] : []),
     `${USER_MESSAGE_MARKER}${userMessage.trim()}`,

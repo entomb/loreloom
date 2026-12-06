@@ -74,7 +74,8 @@ export interface ArticleSidecar {
 /** Pending or resolved AI edit proposal awaiting writer accept/reject review. */
 export interface EditProposal {
   id: string
-  articleId: string
+  /** Durable article sidecar ID when in an initialized workspace, or null for in-memory plain-folder proposals. */
+  articleId: string | null
   /** Workspace-relative POSIX article path for convenience in UI and SSE consumers. */
   filePath: string
   kind: "section" | "selection"
@@ -120,6 +121,8 @@ export interface WorkspaceInfo {
   path: string
   name: string
   openedAt: string
+  /** True when the open folder is an initialized Loreloom workspace (`.loreloom/workspace.json` exists). */
+  initialized: boolean
 }
 
 /** Entry stored in the local recent-workspaces list. */

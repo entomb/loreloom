@@ -302,6 +302,7 @@ export class ArticleDocumentService {
 
   /** Updates attached context paths and optional thesis under the per-article lock. */
   async updateContext(filePath: string, contextPaths: string[], thesis?: string): Promise<ArticleSidecarResponse> {
+    this.workspaceService.requireInitialized("Context attachments")
     const posixPath = await this.workspaceService.normalizeRelativePath(filePath)
     return this.articleLock.enqueue(this.lockKey(posixPath), () =>
       this.articleStore.updateContext(posixPath, contextPaths, thesis)
@@ -314,6 +315,7 @@ export class ArticleDocumentService {
    */
   async updateBlueprint(params: UpdateBlueprintParams): Promise<ArticleSidecarResponse> {
     await this.assertWorkspaceMatch(params.workspacePath)
+    this.workspaceService.requireInitialized("Blueprints")
     const posixPath = await this.workspaceService.normalizeRelativePath(params.path)
     return this.articleLock.enqueue(this.lockKey(posixPath), () =>
       this.articleStore.updateBlueprint(posixPath, params.nodes, {
@@ -332,6 +334,7 @@ export class ArticleDocumentService {
     operations: readonly BlueprintOperation[],
     thesis?: string
   ): Promise<ArticleSidecarResponse> {
+    this.workspaceService.requireInitialized("Blueprints")
     const posixPath = await this.workspaceService.normalizeRelativePath(filePath)
     return this.articleLock.enqueue(this.lockKey(posixPath), () =>
       this.articleStore.applyBlueprintOperations(posixPath, operations, thesis)
@@ -356,7 +359,7 @@ export class ArticleDocumentService {
     const posixPath = await this.workspaceService.normalizeRelativePath(params.path)
 
     let shouldAutoCheckpoint = false
-    if (params.saveSource !== "autosave" && this.settingsService) {
+    if (this.workspaceService.isInitialized() && params.saveSource !== "autosave" && this.settingsService) {
       const currentSettings = await this.settingsService.getSettings().catch(() => null)
       shouldAutoCheckpoint = Boolean(currentSettings?.settings.editor.autoCheckpointOnSave)
     }
@@ -396,6 +399,7 @@ export class ArticleDocumentService {
    */
   async reorderDraft(params: ReorderDraftParams): Promise<ReorderDraftResponse> {
     await this.assertWorkspaceMatch(params.workspacePath)
+    this.workspaceService.requireInitialized("Blueprint draft reordering")
     const posixPath = await this.workspaceService.normalizeRelativePath(params.path)
 
     let unchangedArticle: ArticleSidecarResponse | null = null
@@ -446,6 +450,7 @@ export class ArticleDocumentService {
    */
   async restoreRevision(params: RestoreRevisionParams): Promise<HistoryRestoreResponse> {
     await this.assertWorkspaceMatch(params.workspacePath)
+    this.workspaceService.requireInitialized("Article history")
     const historyService = this.requireHistoryService()
     const posixPath = await this.workspaceService.normalizeRelativePath(params.path)
 
@@ -510,6 +515,10 @@ export class ArticleDocumentService {
         throw new AppError(`Edit proposal ${trimmedId} is already ${proposal.status}.`, 409, "PROPOSAL_CONFLICT")
       }
 
+      if (proposal.kind === "section" && !this.workspaceService.isInitialized()) {
+        this.workspaceService.requireInitialized("Blueprint section edits")
+      }
+
       const currentFile = await this.workspaceService.readFile(posixPath)
       const beforeArticle = await this.articleStore.getSidecar(currentFile.path)
 
@@ -522,6 +531,7 @@ export class ArticleDocumentService {
         filePath: currentFile.path,
       })
 
+      const isInitialized = this.workspaceService.isInitialized()
       const mutation = await this.executeLockedMarkdownMutation({
         posixPath: currentFile.path,
         currentFile,
@@ -531,8 +541,8 @@ export class ArticleDocumentService {
         reconcileOnWrite: true,
         alignNodeTitle: applied.alignNodeTitle,
         clearStaleNodeId: applied.clearStaleNodeId,
-        ensurePersisted: true,
-        alwaysBroadcast: true,
+        ensurePersisted: isInitialized,
+        alwaysBroadcast: isInitialized,
       })
 
       // L1: Always transition the proposal to `accepted` once disk write succeeds; never strand it `pending`.
@@ -663,6 +673,7 @@ export class ArticleDocumentService {
         }
       }
 
+      const isInitialized = this.workspaceService.isInitialized()
       const mutation = await this.executeLockedMarkdownMutation({
         posixPath: currentFile.path,
         currentFile,
@@ -672,8 +683,8 @@ export class ArticleDocumentService {
         reconcileOnWrite: true,
         alignNodeTitles: alignedTitles,
         clearStaleNodeIds: [...clearStaleNodeIds],
-        ensurePersisted: true,
-        alwaysBroadcast: true,
+        ensurePersisted: isInitialized,
+        alwaysBroadcast: isInitialized,
       })
 
       const accepted: EditProposal[] = []
@@ -726,6 +737,7 @@ export class ArticleDocumentService {
 
   /** Builds the MCP `get_blueprint` payload in a single file read without duplicating parsing logic. */
   async getBlueprintView(articlePath: string, includeProse = true) {
+    this.workspaceService.requireInitialized("Blueprints")
     const { article, preamble } = await this.articleStore.getSidecarWithPreamble(articlePath)
     const gutterByNodeId = new Map(article.sectionGutter.map(item => [item.nodeId, item]))
     const orderedNodes = orderBlueprintNodesPreOrder(article.sidecar.nodes)
@@ -774,6 +786,7 @@ export class ArticleDocumentService {
 
   /** Builds the MCP `get_section` payload directly from the reconciled article snapshot without re-reading disk. */
   async getSectionView(articlePath: string, nodeId: string) {
+    this.workspaceService.requireInitialized("Blueprints")
     const article = await this.articleStore.getSidecar(articlePath)
     const node = article.sidecar.nodes.find(item => item.id === nodeId)
     if (!node) {
@@ -825,6 +838,7 @@ export class ArticleDocumentService {
 
   /** Creates a pending section EditProposal without modifying disk. */
   async proposeSectionEdit(params: ProposeSectionEditParams) {
+    this.workspaceService.requireInitialized("Blueprint section edits")
     const { articlePath, nodeId, markdown, rationale } = params
     const article = await this.articleStore.ensureSidecar(articlePath)
     const node = article.sidecar.nodes.find(item => item.id === nodeId)
@@ -928,10 +942,12 @@ export class ArticleDocumentService {
       )
     }
 
-    const article = await this.articleStore.ensureSidecar(file.path)
+    const isInitialized = this.workspaceService.isInitialized()
+    const article = isInitialized ? await this.articleStore.ensureSidecar(file.path) : null
+    const targetFilePath = article ? article.sidecar.filePath : file.path
     const proposal = await this.proposalStore.createProposal({
-      articleId: article.sidecar.articleId,
-      filePath: article.sidecar.filePath,
+      articleId: article ? article.sidecar.articleId : null,
+      filePath: targetFilePath,
       kind: "selection",
       nodeId: null,
       originalText,
@@ -946,11 +962,11 @@ export class ArticleDocumentService {
       status: proposal.status,
       kind: proposal.kind,
       articleId: proposal.articleId,
-      articlePath: article.sidecar.filePath,
+      articlePath: targetFilePath,
       matchCount: matches.length,
       occurrenceIndex: resolvedOccurrenceIndex,
       rationale: proposal.rationale,
-      summary: `Created pending selection proposal ${proposal.id} (${matches.length} match${matches.length === 1 ? "" : "es"} in ${article.sidecar.filePath}, targeting occurrence ${resolvedOccurrenceIndex}). Awaiting writer review — disk file was not modified.`,
+      summary: `Created pending selection proposal ${proposal.id} (${matches.length} match${matches.length === 1 ? "" : "es"} in ${targetFilePath}, targeting occurrence ${resolvedOccurrenceIndex}). Awaiting writer review — disk file was not modified.`,
     }
   }
 
@@ -1028,9 +1044,10 @@ export class ArticleDocumentService {
     const effectiveClearIds: string[] = [...(clearStaleNodeIds ?? []), ...(clearStaleNodeId ? [clearStaleNodeId] : [])]
 
     let historyWarning: string | undefined = undefined
+    const isInitialized = this.workspaceService.isInitialized()
 
-    // C1#2 / H8: Snapshot dirty un-checkpointed on-disk content BEFORE overwriting disk.
-    if (this.historyService) {
+    // C1#2 / H8: Snapshot dirty un-checkpointed on-disk content BEFORE overwriting disk in initialized workspaces.
+    if (this.historyService && isInitialized) {
       try {
         await this.historyService.snapshotIfDirty(posixPath, preSnapshotMessage)
       } catch (error) {
@@ -1053,13 +1070,13 @@ export class ArticleDocumentService {
           previousContent: currentFile.content,
           ...(effectiveAlignTitles.length > 0 ? { alignNodeTitles: effectiveAlignTitles } : {}),
           ...(effectiveClearIds.length > 0 ? { clearStaleNodeIds: effectiveClearIds } : {}),
-          ensurePersisted,
-          alwaysBroadcast,
+          ensurePersisted: isInitialized ? ensurePersisted : false,
+          alwaysBroadcast: isInitialized ? alwaysBroadcast : false,
         })
       : null
 
     let historyEntry: HistoryEntry | null = null
-    if (postCommitMessage && this.historyService) {
+    if (postCommitMessage && this.historyService && isInitialized) {
       try {
         const commitResult = await this.historyService.commitFile(writtenFile.path, postCommitMessage)
         historyEntry = commitResult.entry
@@ -1099,6 +1116,9 @@ export class ArticleDocumentService {
   } {
     const { workingContent, workingNodes, workingSections, workingGutter, proposal, filePath } = params
     if (proposal.kind === "section") {
+      if (!this.workspaceService.isInitialized()) {
+        this.workspaceService.requireInitialized("Blueprint section edits")
+      }
       if (!proposal.nodeId) {
         throw new AppError(`Section proposal ${proposal.id} is missing nodeId.`, 400, "VALIDATION_ERROR")
       }
@@ -1246,7 +1266,7 @@ export class ArticleDocumentService {
     if (proposal.filePath.trim().length > 0) {
       return proposal.filePath
     }
-    if (this.workspaceService.getCurrentWorkspace()) {
+    if (proposal.articleId && this.workspaceService.isInitialized()) {
       const config = await this.workspaceService.readWorkspaceConfig()
       for (const [articlePath, articleId] of Object.entries(config.articles)) {
         if (articleId === proposal.articleId) {

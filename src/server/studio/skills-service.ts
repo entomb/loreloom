@@ -684,20 +684,20 @@ export class SkillsService {
 
     const activeWorkspace = this.workspaceService.getCurrentWorkspace()
     if (activeWorkspace) {
-      scanRoots.push(
-        {
+      if (activeWorkspace.initialized) {
+        scanRoots.push({
           dir: path.join(activeWorkspace.path, ".loreloom", "skills"),
           source: "workspace",
           sourceLabel: "Workspace (.loreloom)",
           removable: false,
-        },
-        {
-          dir: path.join(activeWorkspace.path, ".agents", "skills"),
-          source: "workspace",
-          sourceLabel: "Workspace (.agents)",
-          removable: false,
-        }
-      )
+        })
+      }
+      scanRoots.push({
+        dir: path.join(activeWorkspace.path, ".agents", "skills"),
+        source: "workspace",
+        sourceLabel: "Workspace (.agents)",
+        removable: false,
+      })
     }
 
     for (const localRoot of this.localSkillRoots) {

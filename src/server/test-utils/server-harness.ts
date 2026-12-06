@@ -45,6 +45,8 @@ export interface TempWorkspaceHarnessOptions {
   prefix?: string
   /** Whether to call `workspaceService.openWorkspace(workspaceDir)` immediately (defaults to true). */
   openWorkspace?: boolean
+  /** Whether to initialize `.loreloom/workspace.json` inside `workspaceDir` (defaults to true when `openWorkspace !== false`). */
+  initializeWorkspace?: boolean
   /** Relative workspace files written before opening the workspace. */
   files?: Record<string, string>
   watchDebounceMs?: number
@@ -175,6 +177,17 @@ export async function createTempWorkspaceHarness(
 
   if (options.openWorkspace !== false) {
     await workspaceService.openWorkspace(workspaceDir)
+    if (options.initializeWorkspace !== false) {
+      await workspaceService.initializeWorkspace()
+    }
+  } else if (options.initializeWorkspace === true) {
+    await fs.mkdir(path.join(workspaceDir, ".loreloom"), { recursive: true })
+    const now = new Date().toISOString()
+    await fs.writeFile(
+      path.join(workspaceDir, ".loreloom", "workspace.json"),
+      `${JSON.stringify({ version: 1, createdAt: now, updatedAt: now, articles: {} }, null, 2)}\n`,
+      "utf8"
+    )
   }
 
   const articleStore = new ArticleStore({ workspaceService, sseHub })

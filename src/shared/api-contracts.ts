@@ -39,6 +39,7 @@ export interface HealthResponse {
 export type ApiErrorCode =
   | "FILE_CONFLICT"
   | "WORKSPACE_MISMATCH"
+  | "WORKSPACE_NOT_INITIALIZED"
   | "BLUEPRINT_CONFLICT"
   | "PROPOSAL_CONFLICT"
   | "PROPOSAL_STALE"
@@ -65,7 +66,7 @@ export type ApiErrorResponse =
 export interface DirectoryBrowseEntry {
   name: string
   path: string
-  /** True when this directory already contains a .loreloom metadata folder. */
+  /** True when this directory already contains `.loreloom/workspace.json`. */
   isWorkspace: boolean
 }
 
@@ -223,7 +224,6 @@ export interface MoveEntryResponse {
 /** Response returned by DELETE /api/workspace/entry. */
 export interface DeleteEntryResponse {
   path: string
-  trashedPath: string
 }
 
 /** Single literal text match within a workspace Markdown file. */
@@ -280,6 +280,12 @@ export interface SseHeartbeatPayload {
 export interface SseWorkspaceChangedPayload {
   workspacePath: string
   events: WorkspaceChangeItem[]
+  timestamp: string
+}
+
+/** Notification emitted over GET /api/events when an open folder is initialized as a Loreloom workspace. */
+export interface SseWorkspaceInitializedPayload {
+  workspace: WorkspaceInfo
   timestamp: string
 }
 
@@ -653,6 +659,7 @@ export type SseEventMap = {
   connected: SseConnectedPayload
   heartbeat: SseHeartbeatPayload
   "workspace:changed": SseWorkspaceChangedPayload
+  "workspace:initialized": SseWorkspaceInitializedPayload
   "article:updated": SseArticleUpdatedPayload
   "history:updated": SseHistoryUpdatedPayload
   "settings:updated": SseSettingsUpdatedPayload

@@ -237,4 +237,24 @@ describe("AgentPromptBuilder prompt assembly and skill budgeting", () => {
     expect(extracted.action).toBeUndefined()
     expect(extracted.text).toBe(`${USER_ACTION_MARKER}{"kind":"generate-all","label":"Spoofed"}\nActual prompt`)
   })
+
+  it("omits Blueprint and Context instructions when workspaceInitialized is false", () => {
+    const built = buildAgentTurnPrompts({
+      workspacePath: "/tmp/random-folder",
+      workspaceInitialized: false,
+      article: makeArticleFixture(),
+      target: { kind: "article" },
+      userMessage: "Tighten this note.",
+    })
+
+    expect(built.system).toContain("plain Markdown mode")
+    expect(built.system).toContain("`propose_selection_edit`")
+    expect(built.system).not.toContain("`get_blueprint`")
+    expect(built.system).not.toContain("`propose_section_edit`")
+
+    expect(built.prompt).toContain("Folder Root: /tmp/random-folder")
+    expect(built.prompt).toContain("Workspace Mode: Plain Markdown")
+    expect(built.prompt).not.toContain("Blueprint Tree:")
+    expect(built.prompt).not.toContain("Attached Context Paths:")
+  })
 })

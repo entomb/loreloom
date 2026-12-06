@@ -534,6 +534,7 @@ describe("LoreloomMcpServer tools, skills gate, Bearer auth, and workspace fenci
     const harnessB = await createTempWorkspaceHarness({
       prefix: "loreloom-mcp-http-b-",
       openWorkspace: false,
+      initializeWorkspace: true,
       files: {
         "posts/launch.md":
           "# Workspace B Launch\r\n\r\n## Why Local First\r\n\r\nWorkspace B content stays isolated.\r\n",
@@ -665,5 +666,46 @@ describe("LoreloomMcpServer tools, skills gate, Bearer auth, and workspace fenci
       status?: string
     }
     expect(parsedProposal).toMatchObject({ matchCount: 1, status: "pending" })
+  })
+
+  it("omits Blueprint MCP tools in plain-folder mode, allows in-memory propose_selection_edit, and restores all 8 tools after initialization", async () => {
+    const harness = await createTempWorkspaceHarness({
+      prefix: "loreloom-mcp-plain-",
+      initializeWorkspace: false,
+      files: {
+        "draft.md": "# Plain Note\n\nSome rough prose to improve.\n",
+      },
+    })
+    cleanups.add(harness.cleanup)
+
+    const plainMcp = await connectInMemoryMcpClient(harness.mcpServer, { clientName: "vitest-mcp-plain" })
+    cleanups.add(plainMcp.close)
+    const plainTools = await plainMcp.client.listTools()
+    const plainToolNames = plainTools.tools.map(tool => tool.name)
+    expect(plainToolNames).toEqual(
+      expect.arrayContaining(["propose_selection_edit", "read_skill", "search_help", "read_help"])
+    )
+    expect(plainToolNames).not.toContain("get_blueprint")
+    expect(plainToolNames).not.toContain("update_blueprint")
+    expect(plainToolNames).not.toContain("get_section")
+    expect(plainToolNames).not.toContain("propose_section_edit")
+
+    const proposeRes = await plainMcp.client.callTool({
+      name: "propose_selection_edit",
+      arguments: {
+        articlePath: "draft.md",
+        originalText: "Some rough prose to improve.",
+        replacementText: "Clear, direct prose.",
+        rationale: "Tighten phrasing",
+      },
+    })
+    expect(proposeRes.isError).toBeUndefined()
+    await expect(fs.access(path.join(harness.workspaceDir, ".loreloom"))).rejects.toMatchObject({ code: "ENOENT" })
+
+    await harness.workspaceService.initializeWorkspace()
+    const wsMcp = await connectInMemoryMcpClient(harness.mcpServer, { clientName: "vitest-mcp-initialized" })
+    cleanups.add(wsMcp.close)
+    const wsTools = await wsMcp.client.listTools()
+    expect(wsTools.tools.map(tool => tool.name)).toHaveLength(8)
   })
 })

@@ -139,129 +139,136 @@ export class LoreloomMcpServer {
   }
 
   /**
-   * Builds a configured `McpServer` instance with every Loreloom tool registered.
-   * Suitable for both per-request Streamable HTTP transport and `InMemoryTransport` tests.
+   * Builds a configured `McpServer` instance with Loreloom's active tools registered.
+   * Blueprint and section tools are omitted when the open folder is not an initialized
+   * Loreloom workspace; `propose_selection_edit`, `read_skill`, and help tools remain available.
    */
   createMcpServer(options: CreateMcpServerOptions = {}): McpServer {
     const { expectedWorkspaceRoot } = options
+    const includeWorkspaceTools = this.workspaceService.isInitialized()
     const server = new McpServer({
       name: MCP_SERVER_NAME,
       version: MCP_SERVER_VERSION,
     })
 
-    server.registerTool(
-      "get_blueprint",
-      {
-        title: "Get Article Blueprint",
-        description:
-          "Returns an article's thesis, title, preamble, attached contextPaths, resolved Markdown context files, and the full ordered BlueprintNode tree with sync statuses and (by default, includeProse: true) every section's current Markdown prose and word count in one call.",
-        inputSchema: {
-          articlePath: z.string().min(1).describe("Workspace-relative POSIX path to the article Markdown file."),
-          includeProse: z
-            .boolean()
-            .optional()
-            .describe(
-              "When true (default), includes article preamble and each section's current Markdown, body prose, headingText, and wordCount. Set false for an outline-only read."
-            ),
+    if (includeWorkspaceTools) {
+      server.registerTool(
+        "get_blueprint",
+        {
+          title: "Get Article Blueprint",
+          description:
+            "Returns an article's thesis, title, preamble, attached contextPaths, resolved Markdown context files, and the full ordered BlueprintNode tree with sync statuses and (by default, includeProse: true) every section's current Markdown prose and word count in one call.",
+          inputSchema: {
+            articlePath: z.string().min(1).describe("Workspace-relative POSIX path to the article Markdown file."),
+            includeProse: z
+              .boolean()
+              .optional()
+              .describe(
+                "When true (default), includes article preamble and each section's current Markdown, body prose, headingText, and wordCount. Set false for an outline-only read."
+              ),
+          },
         },
-      },
-      async ({ articlePath, includeProse }) => {
-        try {
-          this.assertWorkspaceFence(expectedWorkspaceRoot)
-          const result = await this.articleDocumentService.getBlueprintView(articlePath, includeProse ?? true)
-          return formatToolJson(result)
-        } catch (error) {
-          return formatToolError(getErrorMessage(error))
+        async ({ articlePath, includeProse }) => {
+          try {
+            this.assertWorkspaceFence(expectedWorkspaceRoot)
+            const result = await this.articleDocumentService.getBlueprintView(articlePath, includeProse ?? true)
+            return formatToolJson(result)
+          } catch (error) {
+            return formatToolError(getErrorMessage(error))
+          }
         }
-      }
-    )
+      )
 
-    server.registerTool(
-      "update_blueprint",
-      {
-        title: "Update Article Blueprint",
-        description:
-          "Atomically adds, updates (title/prompt), moves (nests/reorders), or removes nodes in an article's Blueprint Tree and optionally updates the article thesis.",
-        inputSchema: {
-          articlePath: z.string().min(1).describe("Workspace-relative POSIX path to the article Markdown file."),
-          thesis: z.string().optional().describe("Optional updated article thesis or angle."),
-          operations: z
-            .array(BlueprintOperationSchema)
-            .describe("Ordered list of add/update/move/remove blueprint operations."),
+      server.registerTool(
+        "update_blueprint",
+        {
+          title: "Update Article Blueprint",
+          description:
+            "Atomically adds, updates (title/prompt), moves (nests/reorders), or removes nodes in an article's Blueprint Tree and optionally updates the article thesis.",
+          inputSchema: {
+            articlePath: z.string().min(1).describe("Workspace-relative POSIX path to the article Markdown file."),
+            thesis: z.string().optional().describe("Optional updated article thesis or angle."),
+            operations: z
+              .array(BlueprintOperationSchema)
+              .describe("Ordered list of add/update/move/remove blueprint operations."),
+          },
         },
-      },
-      async ({ articlePath, thesis, operations }) => {
-        try {
-          this.assertWorkspaceFence(expectedWorkspaceRoot)
-          const updated = await this.articleDocumentService.applyBlueprintOperations(articlePath, operations, thesis)
-          return formatToolJson({
-            articlePath: updated.sidecar.filePath,
-            articleId: updated.sidecar.articleId,
-            thesis: updated.sidecar.thesis,
-            appliedOperations: operations.length,
-            orderMatchesDraft: updated.orderMatchesDraft,
-            nodes: updated.sidecar.nodes.map(node => ({
-              id: node.id,
-              parentId: node.parentId,
-              order: node.order,
-              title: node.title,
-              prompt: node.prompt,
-              status: node.status,
-            })),
-          })
-        } catch (error) {
-          return formatToolError(getErrorMessage(error))
+        async ({ articlePath, thesis, operations }) => {
+          try {
+            this.assertWorkspaceFence(expectedWorkspaceRoot)
+            const updated = await this.articleDocumentService.applyBlueprintOperations(articlePath, operations, thesis)
+            return formatToolJson({
+              articlePath: updated.sidecar.filePath,
+              articleId: updated.sidecar.articleId,
+              thesis: updated.sidecar.thesis,
+              appliedOperations: operations.length,
+              orderMatchesDraft: updated.orderMatchesDraft,
+              nodes: updated.sidecar.nodes.map(node => ({
+                id: node.id,
+                parentId: node.parentId,
+                order: node.order,
+                title: node.title,
+                prompt: node.prompt,
+                status: node.status,
+              })),
+            })
+          } catch (error) {
+            return formatToolError(getErrorMessage(error))
+          }
         }
-      }
-    )
+      )
 
-    server.registerTool(
-      "get_section",
-      {
-        title: "Get Blueprint Section",
-        description:
-          "Returns a blueprint node's metadata (title, prompt, status, parent/sibling/child titles) and its current Markdown section prose from disk.",
-        inputSchema: {
-          articlePath: z.string().min(1).describe("Workspace-relative POSIX path to the article Markdown file."),
-          nodeId: z.string().min(1).describe("Target BlueprintNode ID (e.g. sec_8f3a12)."),
+      server.registerTool(
+        "get_section",
+        {
+          title: "Get Blueprint Section",
+          description:
+            "Returns a blueprint node's metadata (title, prompt, status, parent/sibling/child titles) and its current Markdown section prose from disk.",
+          inputSchema: {
+            articlePath: z.string().min(1).describe("Workspace-relative POSIX path to the article Markdown file."),
+            nodeId: z.string().min(1).describe("Target BlueprintNode ID (e.g. sec_8f3a12)."),
+          },
         },
-      },
-      async ({ articlePath, nodeId }) => {
-        try {
-          this.assertWorkspaceFence(expectedWorkspaceRoot)
-          const result = await this.articleDocumentService.getSectionView(articlePath, nodeId)
-          return formatToolJson(result)
-        } catch (error) {
-          return formatToolError(getErrorMessage(error))
+        async ({ articlePath, nodeId }) => {
+          try {
+            this.assertWorkspaceFence(expectedWorkspaceRoot)
+            const result = await this.articleDocumentService.getSectionView(articlePath, nodeId)
+            return formatToolJson(result)
+          } catch (error) {
+            return formatToolError(getErrorMessage(error))
+          }
         }
-      }
-    )
+      )
 
-    server.registerTool(
-      "propose_section_edit",
-      {
-        title: "Propose Section Edit",
-        description:
-          "Creates a pending EditProposal scoped to a BlueprintNode without overwriting the saved Markdown file. The writer reviews and accepts or rejects the diff.",
-        inputSchema: {
-          articlePath: z.string().min(1).describe("Workspace-relative POSIX path to the article Markdown file."),
-          nodeId: z.string().min(1).describe("Target BlueprintNode ID to draft or revise."),
-          markdown: z
-            .string()
-            .describe("Complete proposed Markdown for this section (including its heading line and body prose)."),
-          rationale: z.string().min(1).describe("Short explanation of why this edit improves or fulfills the section."),
+      server.registerTool(
+        "propose_section_edit",
+        {
+          title: "Propose Section Edit",
+          description:
+            "Creates a pending EditProposal scoped to a BlueprintNode without overwriting the saved Markdown file. The writer reviews and accepts or rejects the diff.",
+          inputSchema: {
+            articlePath: z.string().min(1).describe("Workspace-relative POSIX path to the article Markdown file."),
+            nodeId: z.string().min(1).describe("Target BlueprintNode ID to draft or revise."),
+            markdown: z
+              .string()
+              .describe("Complete proposed Markdown for this section (including its heading line and body prose)."),
+            rationale: z
+              .string()
+              .min(1)
+              .describe("Short explanation of why this edit improves or fulfills the section."),
+          },
         },
-      },
-      async args => {
-        try {
-          this.assertWorkspaceFence(expectedWorkspaceRoot)
-          const result = await this.articleDocumentService.proposeSectionEdit(args)
-          return formatToolJson(result)
-        } catch (error) {
-          return formatToolError(getErrorMessage(error))
+        async args => {
+          try {
+            this.assertWorkspaceFence(expectedWorkspaceRoot)
+            const result = await this.articleDocumentService.proposeSectionEdit(args)
+            return formatToolJson(result)
+          } catch (error) {
+            return formatToolError(getErrorMessage(error))
+          }
         }
-      }
-    )
+      )
+    }
 
     server.registerTool(
       "propose_selection_edit",
