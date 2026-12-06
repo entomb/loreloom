@@ -70,12 +70,31 @@ export interface DirectoryBrowseEntry {
   isWorkspace: boolean
 }
 
-/** Response returned by GET /api/fs/browse for localhost folder picking. */
+/** Markdown file entry returned by GET /api/fs/browse for opening individual files. */
+export interface DirectoryBrowseFileEntry {
+  name: string
+  path: string
+}
+
+/** Response returned by GET /api/fs/browse for localhost folder and file picking. */
 export interface DirectoryBrowseResponse {
   currentPath: string
   parentPath: string | null
   homePath: string
   directories: DirectoryBrowseEntry[]
+  /** Supported Markdown files directly inside `currentPath`. */
+  files?: DirectoryBrowseFileEntry[]
+}
+
+/** Request payload for POST /api/workspace/resolve-target. */
+export interface ResolveTargetRequest {
+  path: string
+}
+
+/** Response returned by POST /api/workspace/resolve-target for a folder or Markdown file path. */
+export interface ResolveTargetResponse {
+  workspacePath: string
+  relativeFilePath: string | null
 }
 
 /** Response returned by GET /api/workspace and POST /api/workspace/open. */

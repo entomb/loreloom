@@ -9,8 +9,10 @@ import type {
   CreateFolderResponse,
   DeleteEntryResponse,
   DirectoryBrowseEntry,
+  DirectoryBrowseFileEntry,
   DirectoryBrowseResponse,
   MoveEntryResponse,
+  ResolveTargetResponse,
   SseWorkspaceChangedPayload,
   WorkspaceChangeEventType,
   WorkspaceChangeItem,
@@ -40,12 +42,30 @@ const DEFAULT_AWAIT_WRITE_FINISH_MS = 100
 const WATCHER_READY_TIMEOUT_MS = 5000
 const DEFAULT_SELF_WRITE_SUPPRESSION_TTL_MS = 2500
 const DEFAULT_MAX_MARKDOWN_FILE_BYTES = 10 * 1024 * 1024
+const DEFAULT_MAX_IMAGE_ASSET_BYTES = 20 * 1024 * 1024
 const DEFAULT_MAX_TREE_DEPTH = 32
 const DEFAULT_MAX_TREE_NODES = 10_000
+const DEFAULT_LARGE_FOLDER_MAX_DIRS = 300
+const DEFAULT_LARGE_FOLDER_MAX_ENTRIES = 2_000
+const DEFAULT_MAX_SCANNED_ENTRIES = 25_000
 const LORE_META_DIR = ".loreloom"
 const WORKSPACE_CONFIG_REL = ".loreloom/workspace.json"
 const LORE_GITIGNORE_REL = ".loreloom/.gitignore"
 const LORE_GITIGNORE_CONTENT = "*\n"
+
+const IMAGE_MIME_TYPES: Record<string, string> = {
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".gif": "image/gif",
+  ".webp": "image/webp",
+  ".avif": "image/avif",
+  ".bmp": "image/bmp",
+  ".ico": "image/x-icon",
+  ".svg": "image/svg+xml",
+}
+
+const URI_SCHEME_RE = /^[a-zA-Z][a-zA-Z0-9+.-]*:/
 
 /** Strict validation pattern for durable Loreloom article sidecar IDs (`art_<12 lowercase hex>`). */
 export const SAFE_ARTICLE_ID_RE = /^art_[0-9a-f]{12}$/
@@ -147,6 +167,16 @@ export interface WorkspaceServiceOptions {
   maxFileBytes?: number
   maxTreeDepth?: number
   maxTreeNodes?: number
+  largeFolderMaxDirs?: number
+  largeFolderMaxEntries?: number
+}
+
+export interface ResolvedImageAsset {
+  absolutePath: string
+  contentType: string
+  isSvg: boolean
+  size: number
+  mtimeMs: number
 }
 
 interface SelfWriteEntry {
@@ -209,11 +239,15 @@ export class WorkspaceService {
   private readonly maxFileBytes: number
   private readonly maxTreeDepth: number
   private readonly maxTreeNodes: number
+  private readonly largeFolderMaxDirs: number
+  private readonly largeFolderMaxEntries: number
 
   private root: string | null = null
   private realRoot: string | null = null
   private currentWorkspace: WorkspaceInfo | null = null
   private watcher: FSWatcher | null = null
+  private watcherFileOnly = false
+  private readonly watchedSingleFiles = new Set<string>()
   private abortWatcherReady: (() => void) | null = null
   private debounceTimer: NodeJS.Timeout | null = null
   private readonly pendingChanges = new Map<string, WorkspaceChangeEventType>()
@@ -233,6 +267,8 @@ export class WorkspaceService {
     this.maxFileBytes = options.maxFileBytes ?? DEFAULT_MAX_MARKDOWN_FILE_BYTES
     this.maxTreeDepth = options.maxTreeDepth ?? DEFAULT_MAX_TREE_DEPTH
     this.maxTreeNodes = options.maxTreeNodes ?? DEFAULT_MAX_TREE_NODES
+    this.largeFolderMaxDirs = options.largeFolderMaxDirs ?? DEFAULT_LARGE_FOLDER_MAX_DIRS
+    this.largeFolderMaxEntries = options.largeFolderMaxEntries ?? DEFAULT_LARGE_FOLDER_MAX_ENTRIES
   }
 
   /** Subscribes to the unified typed workspace lifecycle and filesystem event stream. */
@@ -328,30 +364,36 @@ export class WorkspaceService {
     }
 
     const directories: DirectoryBrowseEntry[] = []
+    const files: DirectoryBrowseFileEntry[] = []
     for (const entry of entries) {
       if (isIgnoredSegment(entry.name)) {
         continue
       }
       const entryPath = path.join(resolvedTarget, entry.name)
       let isDir = entry.isDirectory()
-      if (!isDir && entry.isSymbolicLink()) {
+      let isFile = entry.isFile()
+      if (!isDir && !isFile && entry.isSymbolicLink()) {
         const targetStats = await fs.stat(entryPath).catch(() => null)
         isDir = Boolean(targetStats?.isDirectory())
+        isFile = Boolean(targetStats?.isFile())
       }
-      if (!isDir) {
-        continue
+      if (isDir) {
+        const isWorkspace = await this.hasWorkspaceConfigFile(entryPath)
+        directories.push({
+          name: entry.name,
+          path: entryPath,
+          isWorkspace,
+        })
+      } else if (isFile && isMarkdownFile(entry.name)) {
+        files.push({
+          name: entry.name,
+          path: entryPath,
+        })
       }
-
-      const isWorkspace = await this.hasWorkspaceConfigFile(entryPath)
-
-      directories.push({
-        name: entry.name,
-        path: entryPath,
-        isWorkspace,
-      })
     }
 
     directories.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" }))
+    files.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" }))
 
     const parentCandidate = path.dirname(resolvedTarget)
     const parentPath = parentCandidate === resolvedTarget ? null : parentCandidate
@@ -361,6 +403,62 @@ export class WorkspaceService {
       parentPath,
       homePath,
       directories,
+      files,
+    }
+  }
+
+  /**
+   * Resolves a user-supplied folder or Markdown file path into the workspace root to open
+   * (nearest ancestor containing `.loreloom/workspace.json`, or the file's parent folder)
+   * plus an optional workspace-relative POSIX file path.
+   */
+  async resolveTargetPath(rawPath: string): Promise<ResolveTargetResponse> {
+    if (typeof rawPath !== "string" || rawPath.trim().length === 0) {
+      throw new WorkspaceError("Path is required.", 400)
+    }
+
+    const resolvedTarget = path.resolve(expandHomeDir(rawPath))
+    let stats: Stats | null = null
+    try {
+      stats = await fs.stat(resolvedTarget)
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code
+      if (code === "ENOENT") {
+        throw new WorkspaceError(`Path does not exist: ${resolvedTarget}`, 404)
+      }
+      throw new WorkspaceError(`Unable to access path: ${resolvedTarget}`, 400)
+    }
+
+    if (stats.isDirectory()) {
+      return {
+        workspacePath: resolvedTarget,
+        relativeFilePath: null,
+      }
+    }
+
+    if (!stats.isFile() || !isMarkdownFile(resolvedTarget)) {
+      throw new WorkspaceError("Select a folder or a Markdown (.md / .markdown) file.", 400)
+    }
+
+    const parentDir = path.dirname(resolvedTarget)
+    let current = parentDir
+    let workspacePath = parentDir
+    for (let depth = 0; depth < this.maxTreeDepth; depth += 1) {
+      if (await this.hasWorkspaceConfigFile(current)) {
+        workspacePath = current
+        break
+      }
+      const nextParent = path.dirname(current)
+      if (nextParent === current) {
+        break
+      }
+      current = nextParent
+    }
+
+    const relativeFilePath = toPosixPath(path.relative(workspacePath, resolvedTarget))
+    return {
+      workspacePath,
+      relativeFilePath,
     }
   }
 
@@ -406,18 +504,25 @@ export class WorkspaceService {
       const initialized = await this.hasWorkspaceConfigFile(realRoot)
       this.root = resolvedRoot
       this.realRoot = realRoot
+
+      const scan = await this.scanTreeWithStats(realRoot)
+      const isLargeFolder =
+        scan.dirCount > this.largeFolderMaxDirs || scan.scannedEntries > this.largeFolderMaxEntries || scan.truncated
+
       const openedWorkspace: WorkspaceInfo = {
         path: resolvedRoot,
         name: path.basename(resolvedRoot) || resolvedRoot,
         openedAt: new Date().toISOString(),
         initialized,
+        ...(isLargeFolder ? { watcherPaused: true } : {}),
+        ...(scan.truncated ? { treeTruncated: true } : {}),
       }
       this.currentWorkspace = openedWorkspace
 
       if (initialized) {
         await this.ensureWorkspaceMetadata()
       }
-      await this.startWatcher(realRoot, resolvedRoot)
+      await this.startWatcher(realRoot, resolvedRoot, { fileOnly: isLargeFolder })
       if (initialized) {
         await this.recordRecentWorkspace(openedWorkspace)
       }
@@ -427,7 +532,12 @@ export class WorkspaceService {
         realRoot,
       })
 
-      return this.getState()
+      const recents = await this.listRecents()
+      return {
+        workspace: openedWorkspace,
+        tree: scan.tree,
+        recents,
+      }
     })
   }
 
@@ -573,15 +683,37 @@ export class WorkspaceService {
     if (!this.realRoot) {
       return []
     }
-    const visitedRealDirs = new Set<string>([this.realRoot])
-    return this.walkDirectory({
-      dirPath: this.realRoot,
+    const scan = await this.scanTreeWithStats(this.realRoot)
+    return scan.tree
+  }
+
+  private async scanTreeWithStats(realRoot: string): Promise<{
+    tree: WorkspaceTreeNode[]
+    dirCount: number
+    scannedEntries: number
+    truncated: boolean
+  }> {
+    const visitedRealDirs = new Set<string>([realRoot])
+    const counters = {
+      nodes: 0,
+      dirs: 0,
+      scannedEntries: 0,
+      truncated: false,
+    }
+    const tree = await this.walkDirectory({
+      dirPath: realRoot,
       parentPosix: null,
-      realRoot: this.realRoot,
+      realRoot,
       visitedRealDirs,
       depth: 0,
-      nodeCounter: { count: 0 },
+      counters,
     })
+    return {
+      tree,
+      dirCount: counters.dirs,
+      scannedEntries: counters.scannedEntries,
+      truncated: counters.truncated,
+    }
   }
 
   /**
@@ -743,11 +875,97 @@ export class WorkspaceService {
       throw error
     }
 
+    this.watchSingleFileIfPaused(target)
+
     return {
       path: this.toWorkspaceRelativePosix(target),
       content,
       mtimeMs: stats.mtimeMs,
       hash: hashContent(content),
+    }
+  }
+
+  /**
+   * Resolves a relative Markdown image path against the opened file's directory (or workspace root
+   * for leading `/`), enforcing workspace containment, symlink safety, size limits, and an image MIME allowlist.
+   */
+  async resolveImageAsset(rawSrc: string, fromFilePath?: string): Promise<ResolvedImageAsset> {
+    this.requireActiveRoot()
+
+    const trimmed = typeof rawSrc === "string" ? rawSrc.trim() : ""
+    if (!trimmed || trimmed.includes("\0") || trimmed.includes("\\") || trimmed.startsWith("//")) {
+      throw new WorkspaceError("Invalid local image path.", 400)
+    }
+    if (URI_SCHEME_RE.test(trimmed)) {
+      throw new WorkspaceError("Remote or scheme-prefixed image URLs are not served by the workspace asset route.", 400)
+    }
+
+    // Strip query strings and fragments before resolving against the local filesystem.
+    const cleanPath = trimmed.split(/[?#]/, 1)[0] ?? ""
+    if (!cleanPath) {
+      throw new WorkspaceError("Invalid local image path.", 400)
+    }
+
+    let decodedPath = cleanPath
+    try {
+      decodedPath = decodeURIComponent(cleanPath)
+    } catch {
+      decodedPath = cleanPath
+    }
+
+    let candidateRelPosix = ""
+    if (decodedPath.startsWith("/")) {
+      candidateRelPosix = path.posix.normalize(decodedPath.slice(1))
+    } else {
+      let baseDirPosix = ""
+      if (fromFilePath && fromFilePath.trim().length > 0) {
+        const safeFrom = await this.normalizeRelativePath(fromFilePath)
+        const dir = path.posix.dirname(safeFrom)
+        baseDirPosix = dir === "." ? "" : dir
+      }
+      candidateRelPosix = path.posix.normalize(baseDirPosix ? `${baseDirPosix}/${decodedPath}` : decodedPath)
+    }
+
+    if (
+      !candidateRelPosix ||
+      candidateRelPosix === "." ||
+      candidateRelPosix === ".." ||
+      candidateRelPosix.startsWith("../") ||
+      candidateRelPosix.startsWith("/")
+    ) {
+      throw new WorkspaceError("Image path escapes the active workspace.", 400)
+    }
+
+    const ext = path.extname(candidateRelPosix).toLowerCase()
+    const contentType = IMAGE_MIME_TYPES[ext]
+    if (!contentType) {
+      throw new WorkspaceError("Unsupported local image type.", 415)
+    }
+
+    const absolutePath = await this.resolveSafePath(candidateRelPosix)
+    let stats: Stats | null = null
+    try {
+      stats = await fs.stat(absolutePath)
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+        throw new WorkspaceError(`Image not found: ${candidateRelPosix}`, 404)
+      }
+      throw error
+    }
+
+    if (!stats.isFile()) {
+      throw new WorkspaceError(`Image path is not a file: ${candidateRelPosix}`, 400)
+    }
+    if (stats.size > DEFAULT_MAX_IMAGE_ASSET_BYTES) {
+      throw new WorkspaceError("Image exceeds maximum supported size of 20 MB.", 413, "PAYLOAD_TOO_LARGE")
+    }
+
+    return {
+      absolutePath,
+      contentType,
+      isSvg: ext === ".svg",
+      size: stats.size,
+      mtimeMs: stats.mtimeMs,
     }
   }
 
@@ -804,7 +1022,7 @@ export class WorkspaceService {
       realRoot,
       visitedRealDirs,
       depth: 0,
-      nodeCounter: { count: 0 },
+      counters: { nodes: 0, dirs: 0, scannedEntries: 0, truncated: false },
     })
 
     const collected: string[] = []
@@ -1288,22 +1506,34 @@ export class WorkspaceService {
     realRoot: string
     visitedRealDirs: Set<string>
     depth: number
-    nodeCounter: { count: number }
+    counters: { nodes: number; dirs: number; scannedEntries: number; truncated: boolean }
   }): Promise<WorkspaceTreeNode[]> {
-    const { dirPath, parentPosix, realRoot, visitedRealDirs, depth, nodeCounter } = context
-    if (depth >= this.maxTreeDepth || nodeCounter.count >= this.maxTreeNodes) {
+    const { dirPath, parentPosix, realRoot, visitedRealDirs, depth, counters } = context
+    if (depth >= this.maxTreeDepth) {
+      counters.truncated = true
       return []
     }
-    const entries = await fs.readdir(dirPath, { withFileTypes: true })
+    if (counters.nodes >= this.maxTreeNodes || counters.scannedEntries >= DEFAULT_MAX_SCANNED_ENTRIES) {
+      counters.truncated = true
+      return []
+    }
+    let entries: Dirent[] = []
+    try {
+      entries = await fs.readdir(dirPath, { withFileTypes: true })
+    } catch {
+      return []
+    }
     const nodes: WorkspaceTreeNode[] = []
 
     for (const entry of entries) {
-      if (nodeCounter.count >= this.maxTreeNodes) {
+      if (counters.nodes >= this.maxTreeNodes || counters.scannedEntries >= DEFAULT_MAX_SCANNED_ENTRIES) {
+        counters.truncated = true
         break
       }
       if (isIgnoredSegment(entry.name)) {
         continue
       }
+      counters.scannedEntries += 1
 
       const fullPath = path.join(dirPath, entry.name)
       const relPosix = parentPosix ? `${parentPosix}/${entry.name}` : entry.name
@@ -1327,14 +1557,15 @@ export class WorkspaceService {
             continue
           }
           visitedRealDirs.add(canonical)
-          nodeCounter.count += 1
+          counters.nodes += 1
+          counters.dirs += 1
           const children = await this.walkDirectory({
             dirPath: canonical,
             parentPosix: relPosix,
             realRoot,
             visitedRealDirs,
             depth: depth + 1,
-            nodeCounter,
+            counters,
           })
           nodes.push({
             path: relPosix,
@@ -1344,7 +1575,7 @@ export class WorkspaceService {
             children,
           })
         } else if (targetStats.isFile() && isMarkdownFile(entry.name)) {
-          nodeCounter.count += 1
+          counters.nodes += 1
           nodes.push({
             path: relPosix,
             name: entry.name,
@@ -1361,14 +1592,15 @@ export class WorkspaceService {
           continue
         }
         visitedRealDirs.add(canonicalDir)
-        nodeCounter.count += 1
+        counters.nodes += 1
+        counters.dirs += 1
         const children = await this.walkDirectory({
           dirPath: fullPath,
           parentPosix: relPosix,
           realRoot,
           visitedRealDirs,
           depth: depth + 1,
-          nodeCounter,
+          counters,
         })
         nodes.push({
           path: relPosix,
@@ -1378,7 +1610,7 @@ export class WorkspaceService {
           children,
         })
       } else if (entry.isFile() && isMarkdownFile(entry.name)) {
-        nodeCounter.count += 1
+        counters.nodes += 1
         nodes.push({
           path: relPosix,
           name: entry.name,
@@ -1392,12 +1624,32 @@ export class WorkspaceService {
     return nodes
   }
 
-  private async startWatcher(realRoot: string, workspacePath: string): Promise<void> {
+  private watchSingleFileIfPaused(absoluteTarget: string): void {
+    if (!this.watcherFileOnly || !this.watcher) {
+      return
+    }
+    if (this.watchedSingleFiles.has(absoluteTarget)) {
+      return
+    }
+    this.watchedSingleFiles.add(absoluteTarget)
+    this.watcher.add(absoluteTarget)
+  }
+
+  private async startWatcher(
+    realRoot: string,
+    workspacePath: string,
+    options: { fileOnly?: boolean } = {}
+  ): Promise<void> {
+    const fileOnly = Boolean(options.fileOnly)
+    this.watcherFileOnly = fileOnly
+    this.watchedSingleFiles.clear()
+
     /*
      * Evaluate ignore rules strictly against workspace-relative segments so workspaces living
      * inside dot-prefixed parent folders (e.g. `.local/worktrees/...`) are watched normally.
+     * In large folders, start with an empty watch list and attach only opened files on demand.
      */
-    const watcher = watch(realRoot, {
+    const watcher = watch(fileOnly ? [] : realRoot, {
       ignoreInitial: true,
       followSymlinks: false,
       awaitWriteFinish:
@@ -1463,6 +1715,10 @@ export class WorkspaceService {
     })
 
     this.watcher = watcher
+
+    if (fileOnly) {
+      return
+    }
 
     // Guard readiness against error, early stopWatcher(), or timeout so concurrent workspace opens never hang.
     await new Promise<void>(resolve => {
@@ -1582,6 +1838,8 @@ export class WorkspaceService {
       this.watcher = null
       await currentWatcher.close()
     }
+    this.watcherFileOnly = false
+    this.watchedSingleFiles.clear()
   }
 
   private async recordRecentWorkspace(workspace: WorkspaceInfo): Promise<void> {

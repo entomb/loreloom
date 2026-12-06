@@ -48,6 +48,7 @@ export interface CliPathStatus {
 /** Canonical IPC channel names shared between Electron main and preload. */
 export const DESKTOP_IPC_CHANNELS = {
   pickFolder: "loreloom:pick-folder",
+  pickFile: "loreloom:pick-file",
   getBackendState: "loreloom:backend-state",
   listWslDistros: "loreloom:list-wsl-distros",
   switchBackend: "loreloom:switch-backend",
@@ -66,6 +67,7 @@ export interface DesktopBridge {
   readonly isElectron: true
   readonly platform: string
   pickFolder: () => Promise<string | null>
+  pickFile?: () => Promise<DesktopOpenFileTarget | null>
   getBackendState: () => Promise<BackendState>
   listWslDistros: () => Promise<WslDistroListResult>
   switchBackend: (target: BackendTarget) => Promise<BackendState>

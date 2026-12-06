@@ -123,6 +123,10 @@ export interface WorkspaceInfo {
   openedAt: string
   /** True when the open folder is an initialized Loreloom workspace (`.loreloom/workspace.json` exists). */
   initialized: boolean
+  /** True when recursive folder watching was paused because the folder exceeded the large-folder threshold. */
+  watcherPaused?: boolean
+  /** True when the Explorer tree scan hit the maximum node or entry limit for a large folder. */
+  treeTruncated?: boolean
 }
 
 /** Entry stored in the local recent-workspaces list. */

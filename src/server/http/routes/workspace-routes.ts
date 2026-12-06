@@ -6,6 +6,7 @@ import type {
   DeleteEntryResponse,
   DirectoryBrowseResponse,
   MoveEntryResponse,
+  ResolveTargetResponse,
   WorkspaceFileResponse,
   WorkspaceSearchResponse,
   WorkspaceStateResponse,
@@ -28,6 +29,11 @@ const browseDirectoryQuerySchema = z.object({
 
 const openWorkspaceBodySchema = z.object({
   path: nonEmptyTrimmedString,
+})
+
+const workspaceAssetQuerySchema = z.object({
+  src: nonEmptyTrimmedString,
+  from: optionalQueryString,
 })
 
 const workspaceSearchQuerySchema = z.object({
@@ -82,6 +88,37 @@ export function createWorkspaceRoutes(deps: WorkspaceRoutesDeps): Router {
     asyncRoute<WorkspaceStateResponse>(async (_req, res) => {
       const state = await deps.workspaceService.getState()
       res.status(200).json(state)
+    })
+  )
+
+  router.post(
+    "/api/workspace/resolve-target",
+    asyncRoute<ResolveTargetResponse>(async (req, res) => {
+      const body = openWorkspaceBodySchema.parse(req.body ?? {})
+      const resolved = await deps.workspaceService.resolveTargetPath(body.path)
+      res.status(200).json(resolved)
+    })
+  )
+
+  router.get(
+    "/api/workspace/asset",
+    asyncRoute(async (req, res) => {
+      const query = workspaceAssetQuerySchema.parse(req.query)
+      const asset = await deps.workspaceService.resolveImageAsset(query.src, query.from)
+      res.setHeader("Content-Type", asset.contentType)
+      res.setHeader("Cache-Control", "no-cache")
+      if (asset.isSvg) {
+        res.setHeader("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox")
+      }
+      await new Promise<void>((resolve, reject) => {
+        res.sendFile(asset.absolutePath, err => {
+          if (err) {
+            reject(err)
+          } else {
+            resolve()
+          }
+        })
+      })
     })
   )
 

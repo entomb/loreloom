@@ -996,7 +996,7 @@ export class ArticleStore {
       if (item.type !== "change" && item.type !== "add") {
         continue
       }
-      if (!item.path.toLowerCase().endsWith(".md")) {
+      if (!/\.(md|markdown)$/i.test(item.path)) {
         continue
       }
 

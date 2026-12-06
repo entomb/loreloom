@@ -1116,7 +1116,7 @@ describe("AgentService runtime boundaries, turns, reset, skills, and reliability
 
     // Initializing the workspace invalidates cached MCP registration and persists the active session on the next turn.
     await harness.workspaceService.initializeWorkspace()
-    expect(invalidateMcpRegistration).toHaveBeenCalled()
+    expect(invalidateMcpRegistration).toHaveBeenCalledExactlyOnceWith()
 
     const third = await agentService.sendMessage({ path: "notes.md", message: "Now build an outline." })
     expect(third.sessionId).toBe(first.sessionId)

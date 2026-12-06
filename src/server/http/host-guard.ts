@@ -115,6 +115,9 @@ export class HostGuard {
     if ((upperMethod === "GET" || upperMethod === "HEAD") && reqPath === "/api/health") {
       return true
     }
+    if ((upperMethod === "GET" || upperMethod === "HEAD") && reqPath === "/api/workspace/asset") {
+      return true
+    }
     if (upperMethod === "GET" && reqPath === "/api/events") {
       return true
     }

@@ -584,4 +584,112 @@ describe("WorkspaceService filesystem and API operations", () => {
     expect(searchResult.files.map(file => file.path)).toEqual(["small.md"])
     expect(JSON.stringify(await harness.workspaceService.listTree())).not.toContain("too-deep.md")
   })
+
+  it("resolves local relative images against the active file and enforces containment and MIME allowlists", async () => {
+    const harness = await createTempWorkspaceHarness({ prefix: "loreloom-assets-" })
+    cleanups.add(harness.cleanup)
+    const server = await startTestHttpServer({ workspaceService: harness.workspaceService })
+    cleanups.add(server.close)
+
+    await fs.mkdir(path.join(harness.workspaceDir, "posts/img"), { recursive: true })
+    const pngBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+    await fs.writeFile(path.join(harness.workspaceDir, "posts/img/arch.png"), pngBytes)
+    await fs.writeFile(path.join(harness.workspaceDir, "banner.svg"), "<svg xmlns='http://www.w3.org/2000/svg'></svg>")
+    await fs.writeFile(path.join(harness.workspaceDir, "posts/notes.txt"), "plain text")
+
+    const relAsset = await harness.workspaceService.resolveImageAsset("./img/arch.png", "posts/draft.md")
+    expect(relAsset.contentType).toBe("image/png")
+    expect(relAsset.isSvg).toBe(false)
+
+    const rootAsset = await harness.workspaceService.resolveImageAsset("/banner.svg", "posts/draft.md")
+    expect(rootAsset.contentType).toBe("image/svg+xml")
+    expect(rootAsset.isSvg).toBeTruthy()
+
+    await expect(
+      harness.workspaceService.resolveImageAsset("../../etc/passwd", "posts/draft.md")
+    ).rejects.toMatchObject({ statusCode: 400 })
+    await expect(harness.workspaceService.resolveImageAsset("./notes.txt", "posts/draft.md")).rejects.toMatchObject({
+      statusCode: 415,
+    })
+    await expect(
+      harness.workspaceService.resolveImageAsset("https://example.com/a.png", "posts/draft.md")
+    ).rejects.toMatchObject({ statusCode: 400 })
+
+    // GET /api/workspace/asset must work directly from browser `<img>` tags without X-Loreloom-Client.
+    const pngRes = await fetch(
+      `${server.baseUrl}/api/workspace/asset?src=${encodeURIComponent("./img/arch.png")}&from=${encodeURIComponent("posts/draft.md")}`
+    )
+    expect(pngRes.status).toBe(200)
+    expect(pngRes.headers.get("content-type")).toContain("image/png")
+
+    const svgRes = await fetch(`${server.baseUrl}/api/workspace/asset?src=${encodeURIComponent("/banner.svg")}`)
+    expect(svgRes.status).toBe(200)
+    expect(svgRes.headers.get("content-type")).toContain("image/svg+xml")
+    expect(svgRes.headers.get("content-security-policy")).toContain("sandbox")
+  })
+
+  it("lists Markdown files in browseDirectory and resolves folder or file targets", async () => {
+    const tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), "loreloom-resolve-target-"))
+    const wsDir = path.join(tmpRoot, "my-workspace")
+    const plainDir = path.join(tmpRoot, "plain-notes")
+    await fs.mkdir(path.join(wsDir, ".loreloom"), { recursive: true })
+    await fs.mkdir(path.join(wsDir, "posts"), { recursive: true })
+    await fs.mkdir(plainDir, { recursive: true })
+    await fs.writeFile(
+      path.join(wsDir, ".loreloom/workspace.json"),
+      JSON.stringify({
+        version: 1,
+        createdAt: "2026-01-01T00:00:00.000Z",
+        updatedAt: "2026-01-01T00:00:00.000Z",
+        articles: {},
+      })
+    )
+    await fs.writeFile(path.join(wsDir, "posts/article.md"), "# Article\n")
+    await fs.writeFile(path.join(plainDir, "readme.markdown"), "# Plain\n")
+    await fs.writeFile(path.join(plainDir, "ignore.txt"), "not markdown\n")
+
+    const service = new WorkspaceService({ recentsPath: path.join(tmpRoot, "recents.json") })
+    cleanups.add(async () => {
+      await service.close()
+      await fs.rm(tmpRoot, { recursive: true, force: true })
+    })
+
+    const browsed = await service.browseDirectory(plainDir)
+    expect(browsed.files?.map(f => f.name)).toEqual(["readme.markdown"])
+
+    expect(await service.resolveTargetPath(path.join(wsDir, "posts/article.md"))).toEqual({
+      workspacePath: wsDir,
+      relativeFilePath: "posts/article.md",
+    })
+    expect(await service.resolveTargetPath(path.join(plainDir, "readme.markdown"))).toEqual({
+      workspacePath: plainDir,
+      relativeFilePath: "readme.markdown",
+    })
+    expect(await service.resolveTargetPath(plainDir)).toEqual({
+      workspacePath: plainDir,
+      relativeFilePath: null,
+    })
+  })
+
+  it("pauses recursive folder watching when opening a large folder", async () => {
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "loreloom-large-folder-"))
+    for (let i = 0; i < 8; i += 1) {
+      await fs.writeFile(path.join(tmpDir, `item-${i}.txt`), "x\n")
+    }
+    await fs.writeFile(path.join(tmpDir, "notes.md"), "# Notes\n")
+
+    const service = new WorkspaceService({
+      recentsPath: path.join(tmpDir, "recents.json"),
+      largeFolderMaxEntries: 5,
+    })
+    cleanups.add(async () => {
+      await service.close()
+      await fs.rm(tmpDir, { recursive: true, force: true })
+    })
+
+    const state = await service.openWorkspace(tmpDir)
+    expect(state.workspace?.watcherPaused).toBeTruthy()
+    const file = await service.readFile("notes.md")
+    expect(file.content).toBe("# Notes\n")
+  })
 })
