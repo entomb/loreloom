@@ -548,13 +548,15 @@ export function WorkspaceTree({
           }
         }}
       >
-        <DialogContent className="max-w-sm p-4" aria-label="Confirm delete">
-          <DialogTitle>Delete permanently?</DialogTitle>
-          <DialogDescription className="mt-1.5 leading-relaxed">
-            <code className="rounded bg-muted px-1 py-0.5 font-mono text-xs text-foreground">{deleteTarget?.id}</code>{" "}
-            will be permanently deleted from disk.
-          </DialogDescription>
-          <div className="mt-4 flex items-center justify-end gap-2">
+        <DialogContent className="max-w-sm p-0" aria-label="Confirm delete">
+          <div className="px-5 pt-5 pb-4">
+            <DialogTitle className="text-base font-semibold text-foreground">Delete permanently?</DialogTitle>
+            <DialogDescription className="mt-1.5 text-sm leading-relaxed text-muted-foreground">
+              <code className="rounded bg-muted px-1 py-0.5 font-mono text-xs text-foreground">{deleteTarget?.id}</code>{" "}
+              will be permanently deleted from disk.
+            </DialogDescription>
+          </div>
+          <div className="flex items-center justify-between gap-2 border-t border-border bg-panel/50 px-5 py-3">
             <Button type="button" variant="ghost" size="sm" onClick={() => setDeleteTarget(null)}>
               Cancel
             </Button>

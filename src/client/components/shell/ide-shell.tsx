@@ -1396,16 +1396,20 @@ export function IdeShell() {
             }
           }}
         >
-          <DialogContent className="max-w-md p-5" aria-label="Unsaved changes confirmation">
-            <DialogTitle className="text-base font-semibold text-foreground">Save changes before closing?</DialogTitle>
-            <DialogDescription className="mt-1.5 text-sm leading-relaxed text-foreground-subtle/75">
-              <span className="font-mono text-foreground">
-                {activeFile ? getBasename(activeFile.path) : "This file"}
-              </span>{" "}
-              has unsaved changes.
-            </DialogDescription>
+          <DialogContent className="max-w-md p-0" aria-label="Unsaved changes confirmation">
+            <div className="px-5 pt-5 pb-4">
+              <DialogTitle className="text-base font-semibold text-foreground">
+                Save changes before closing?
+              </DialogTitle>
+              <DialogDescription className="mt-1.5 text-sm leading-relaxed text-muted-foreground">
+                <span className="font-mono text-foreground">
+                  {activeFile ? getBasename(activeFile.path) : "This file"}
+                </span>{" "}
+                has unsaved changes.
+              </DialogDescription>
+            </div>
 
-            <div className="mt-5 flex items-center justify-end gap-2">
+            <div className="flex items-center justify-between gap-2 border-t border-border bg-panel/50 px-5 py-3">
               <Button
                 variant="ghost"
                 size="sm"
@@ -1414,22 +1418,24 @@ export function IdeShell() {
               >
                 Cancel
               </Button>
-              <Button
-                variant="destructive"
-                size="sm"
-                disabled={isSavingBeforeClose}
-                onClick={handleConfirmDiscardAndClose}
-              >
-                Discard Changes
-              </Button>
-              <Button
-                variant="default"
-                size="sm"
-                disabled={isSavingBeforeClose}
-                onClick={() => void handleConfirmSaveAndClose()}
-              >
-                {isSavingBeforeClose ? "Saving..." : "Save & Close"}
-              </Button>
+              <div className="flex items-center gap-2">
+                <Button
+                  variant="destructive"
+                  size="sm"
+                  disabled={isSavingBeforeClose}
+                  onClick={handleConfirmDiscardAndClose}
+                >
+                  Discard Changes
+                </Button>
+                <Button
+                  variant="default"
+                  size="sm"
+                  disabled={isSavingBeforeClose}
+                  onClick={() => void handleConfirmSaveAndClose()}
+                >
+                  {isSavingBeforeClose ? "Saving..." : "Save & Close"}
+                </Button>
+              </div>
             </div>
           </DialogContent>
         </Dialog>
@@ -1443,32 +1449,36 @@ export function IdeShell() {
             }
           }}
         >
-          <DialogContent className="max-w-md p-5" aria-label="Save file copy">
-            <DialogTitle className="text-base font-semibold text-foreground">Save As</DialogTitle>
-            <DialogDescription className="mt-1 text-sm text-foreground-subtle/75">
-              Save a copy of the current document inside this folder.
-            </DialogDescription>
-            <form onSubmit={event => void handleConfirmSaveAs(event)} className="mt-4 space-y-3">
-              <input
-                type="text"
-                autoFocus
-                value={saveAsPath}
-                onChange={event => {
-                  setSaveAsPath(event.target.value)
-                  if (saveAsError) {
-                    setSaveAsError(null)
-                  }
-                }}
-                placeholder="notes-copy.md"
-                aria-label="Destination Markdown path"
-                className="h-8 w-full rounded-md border border-border-strong bg-background px-2.5 font-mono text-sm text-foreground placeholder:text-foreground-subtle/50 focus:border-accent-warm focus:outline-none"
-              />
-              {saveAsError ? (
-                <p role="alert" className="text-xs text-destructive">
-                  {saveAsError}
-                </p>
-              ) : null}
-              <div className="flex items-center justify-end gap-2">
+          <DialogContent className="max-w-md p-0" aria-label="Save file copy">
+            <form onSubmit={event => void handleConfirmSaveAs(event)}>
+              <div className="px-5 pt-5 pb-3.5">
+                <DialogTitle className="text-base font-semibold text-foreground">Save As</DialogTitle>
+                <DialogDescription className="mt-1.5 text-sm leading-relaxed text-muted-foreground">
+                  Save a copy of the current document inside this folder.
+                </DialogDescription>
+              </div>
+              <div className="space-y-2 px-5 pb-4">
+                <input
+                  type="text"
+                  autoFocus
+                  value={saveAsPath}
+                  onChange={event => {
+                    setSaveAsPath(event.target.value)
+                    if (saveAsError) {
+                      setSaveAsError(null)
+                    }
+                  }}
+                  placeholder="notes-copy.md"
+                  aria-label="Destination Markdown path"
+                  className="h-8 w-full rounded-md border border-border-strong bg-background px-2.5 font-mono text-sm text-foreground placeholder:text-foreground-subtle/50 focus:border-accent-warm focus:outline-none"
+                />
+                {saveAsError ? (
+                  <p role="alert" className="text-xs text-destructive">
+                    {saveAsError}
+                  </p>
+                ) : null}
+              </div>
+              <div className="flex items-center justify-between gap-2 border-t border-border bg-panel/50 px-5 py-3">
                 <Button
                   type="button"
                   variant="ghost"
