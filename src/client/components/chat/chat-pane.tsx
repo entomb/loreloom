@@ -156,6 +156,69 @@ const PLAIN_MARKDOWN_QUICK_PROMPTS = [
 
 const COPY_FEEDBACK_MS = 1800
 const STICKY_SCROLL_THRESHOLD_PX = 48
+const LONG_THREAD_USER_TURNS = 20
+const LONG_THREAD_ESTIMATED_TOKENS = 120_000
+const HIGH_CONTEXT_PERCENT = 75
+const MIN_DISPLAYED_CONTEXT_TOKENS = 1_000
+
+interface ChatContextSummary {
+  tokens: number
+  limit: number | null
+  percent: number | null
+  isEstimated: boolean
+  isHigh: boolean
+  userTurnCount: number
+}
+
+function formatCompactTokenCount(tokens: number): string {
+  if (tokens >= 1_000_000) {
+    return `${(tokens / 1_000_000).toFixed(1)}M`
+  }
+  if (tokens >= 10_000) {
+    return `${Math.round(tokens / 1_000)}k`
+  }
+  if (tokens >= 1_000) {
+    return `${(tokens / 1_000).toFixed(1)}k`
+  }
+  return String(tokens)
+}
+
+function computeChatContextSummary(messages: readonly ChatMessage[], contextLimit: number | null): ChatContextSummary {
+  let userTurnCount = 0
+  let latestReportedTokens: number | null = null
+  let totalChars = 0
+
+  for (const msg of messages) {
+    if (msg.role === "user") {
+      userTurnCount += 1
+    }
+    totalChars += msg.text.length
+    for (const tool of msg.tools) {
+      totalChars += (tool.inputSummary?.length ?? 0) + (tool.outputSummary?.length ?? 0)
+    }
+    if (msg.role === "assistant" && msg.tokenUsage) {
+      const promptTokens =
+        msg.tokenUsage.input +
+        (msg.tokenUsage.cacheRead ?? 0) +
+        (msg.tokenUsage.cacheWrite ?? 0) +
+        msg.tokenUsage.output
+      if (promptTokens > 0) {
+        latestReportedTokens = promptTokens
+      }
+    }
+  }
+
+  const isEstimated = latestReportedTokens === null
+  const tokens = latestReportedTokens ?? Math.round(totalChars / 4)
+  const limit = contextLimit && contextLimit > 0 ? contextLimit : null
+  const percent = limit ? Math.min(100, Math.round((tokens / limit) * 100)) : null
+  const isHigh =
+    (percent !== null && percent >= HIGH_CONTEXT_PERCENT) ||
+    tokens >= LONG_THREAD_ESTIMATED_TOKENS ||
+    userTurnCount >= LONG_THREAD_USER_TURNS
+
+  return { tokens, limit, percent, isEstimated, isHigh, userTurnCount }
+}
 
 function formatTargetChipLabel(target: ChatTarget): string {
   switch (target.kind) {
@@ -763,6 +826,7 @@ export function ChatPaneView({
 }: ChatPaneViewProps) {
   const [hasComposerContent, setHasComposerContent] = useState(false)
   const [sessionChooserForPath, setSessionChooserForPath] = useState<string | null>(null)
+  const [dismissedContextNudgeKey, setDismissedContextNudgeKey] = useState<string | null>(null)
   const [scrolledUpFilePath, setScrolledUpFilePath] = useState<string | null>(null)
   const scrollContainerRef = useRef<HTMLDivElement | null>(null)
   const isNearBottomRef = useRef(true)
@@ -858,6 +922,18 @@ export function ChatPaneView({
     [agentStatus?.models, disabledProviderSet]
   )
 
+  const activeModelOption = useMemo(() => {
+    const models = agentStatus?.models ?? []
+    const fallbackModel = agentStatus?.defaultModel ?? null
+    const targetModel = selectedModel ?? fallbackModel
+    if (!targetModel) {
+      return null
+    }
+    return (
+      models.find(model => model.providerID === targetModel.providerID && model.modelID === targetModel.modelID) ?? null
+    )
+  }, [agentStatus, selectedModel])
+
   const isRuntimeReady = agentStatus?.state === "ready"
   const allProvidersDisabled = Boolean(
     isRuntimeReady && (agentStatus?.models.length ?? 0) > 0 && enabledModelCount === 0
@@ -871,6 +947,16 @@ export function ChatPaneView({
   const isSessionChooserOpen = Boolean(
     activeFilePath && sessionChooserForPath === activeFilePath && sessions.length > 0
   )
+
+  const contextSummary = useMemo(
+    () => computeChatContextSummary(messages, activeModelOption?.contextLimit ?? null),
+    [activeModelOption?.contextLimit, messages]
+  )
+  const contextNudgeKey = `${activeFilePath ?? ""}:${sessionId ?? "draft"}`
+  const showLongThreadNudge = Boolean(
+    activeFilePath && !isBusy && canResetChat && contextSummary.isHigh && dismissedContextNudgeKey !== contextNudgeKey
+  )
+  const showContextIndicator = messages.length > 0 && contextSummary.tokens >= MIN_DISPLAYED_CONTEXT_TOKENS
 
   useEffect(() => {
     if (!isSessionChooserOpen) {
@@ -1292,6 +1378,39 @@ export function ChatPaneView({
       ) : null}
 
       {/* Unified Composer Card */}
+      {showLongThreadNudge ? (
+        <div
+          role="status"
+          aria-label="Long chat context notice"
+          className="flex shrink-0 items-center justify-between gap-2 border-t border-status-warn/30 bg-status-warn/[0.06] px-3 py-1.5 text-xs text-status-warn"
+        >
+          <span className="min-w-0 truncate">
+            Long thread
+            {contextSummary.percent !== null
+              ? ` (${contextSummary.isEstimated ? "~" : ""}${contextSummary.percent}% context)`
+              : ` (${contextSummary.userTurnCount} turns)`}
+            {" · OpenCode compacts automatically, or start fresh."}
+          </span>
+          <div className="flex shrink-0 items-center gap-1">
+            <button
+              type="button"
+              onClick={() => void handleStartNewChat()}
+              className="rounded border border-status-warn/40 bg-status-warn/12 px-1.5 py-0.5 font-medium text-status-warn transition-colors hover:bg-status-warn/20"
+            >
+              New session
+            </button>
+            <button
+              type="button"
+              aria-label="Dismiss long thread notice"
+              onClick={() => setDismissedContextNudgeKey(contextNudgeKey)}
+              className="rounded p-0.5 text-status-warn/80 transition-colors hover:bg-status-warn/15 hover:text-status-warn"
+            >
+              <X className="size-3" />
+            </button>
+          </div>
+        </div>
+      ) : null}
+
       <div className="shrink-0 px-3 pt-1 pb-3">
         <div className="elevation-card rounded-md border border-border/70 bg-surface p-2.5 transition-shadow focus-within:border-accent-warm/70 focus-within:shadow-sm">
           {target.kind !== "article" ? (
@@ -1358,6 +1477,29 @@ export function ChatPaneView({
             </div>
 
             <div className="flex shrink-0 items-center gap-1.5">
+              {showContextIndicator ? (
+                <Tooltip
+                  content={
+                    contextSummary.limit
+                      ? `${contextSummary.isEstimated ? "~" : ""}${contextSummary.tokens.toLocaleString()} / ${contextSummary.limit.toLocaleString()} tokens · OpenCode auto-compacts long sessions`
+                      : `${contextSummary.isEstimated ? "~" : ""}${contextSummary.tokens.toLocaleString()} tokens · OpenCode auto-compacts long sessions`
+                  }
+                  side="top"
+                >
+                  <span
+                    aria-label="Chat context usage"
+                    className={cn(
+                      "px-1 font-mono text-[11px] tabular-nums select-none",
+                      contextSummary.isHigh ? "text-status-warn" : "text-muted-foreground/70"
+                    )}
+                  >
+                    {contextSummary.percent !== null
+                      ? `${contextSummary.isEstimated ? "~" : ""}${contextSummary.percent}%`
+                      : `${contextSummary.isEstimated ? "~" : ""}${formatCompactTokenCount(contextSummary.tokens)}`}
+                  </span>
+                </Tooltip>
+              ) : null}
+
               {isBusy ? (
                 <Tooltip content="Stop current turn" side="top">
                   <Button

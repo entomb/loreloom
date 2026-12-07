@@ -455,6 +455,15 @@ export interface ChatUserAction {
   subject?: string
 }
 
+/** Token accounting reported by the model runtime for an assistant message. */
+export interface ChatTokenUsage {
+  input: number
+  output: number
+  cacheRead?: number
+  cacheWrite?: number
+  reasoning?: number
+}
+
 /** Single user or assistant turn in a per-article chat session. */
 export interface ChatMessage {
   id: string
@@ -467,5 +476,6 @@ export interface ChatMessage {
   model?: AgentModelRef
   target?: ChatTarget
   action?: ChatUserAction
+  tokenUsage?: ChatTokenUsage
   tools: ChatToolActivity[]
 }

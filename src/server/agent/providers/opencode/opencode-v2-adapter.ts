@@ -1,6 +1,12 @@
 import fs from "node:fs/promises"
 import path from "node:path"
-import type { AgentModelRef, AgentModelStatus, ChatMessage, ChatToolActivity } from "../../../../shared/domain-types.js"
+import type {
+  AgentModelRef,
+  AgentModelStatus,
+  ChatMessage,
+  ChatTokenUsage,
+  ChatToolActivity,
+} from "../../../../shared/domain-types.js"
 import { extractUserPromptAndAction } from "../../agent-prompt-builder.js"
 import type {
   AgentRuntime,
@@ -172,6 +178,8 @@ interface V2AssistantMessage {
   model: { id: string; providerID: string }
   content: V2AssistantContentPart[]
   time: { created: number; completed?: number }
+  tokens?: Record<string, unknown>
+  usage?: Record<string, unknown>
   error?: V2StructuredError
 }
 
@@ -252,6 +260,37 @@ function formatToolTitle(toolName: string, stateTitle?: string): string {
     default: {
       return cleanName.replace(/[_-]+/g, " ")
     }
+  }
+}
+
+function readNonNegativeTokenCount(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? Math.round(value) : undefined
+}
+
+/** Extracts normalized token accounting from an OpenCode v2 `tokens` or `usage` payload. */
+export function extractV2TokenUsage(raw: unknown): ChatTokenUsage | undefined {
+  if (typeof raw !== "object" || raw === null) {
+    return undefined
+  }
+  const source = raw as Record<string, unknown>
+  const input = readNonNegativeTokenCount(source.input ?? source.inputTokens ?? source.promptTokens)
+  const output = readNonNegativeTokenCount(source.output ?? source.outputTokens ?? source.completionTokens)
+  const cacheObj =
+    typeof source.cache === "object" && source.cache !== null ? (source.cache as Record<string, unknown>) : null
+  const cacheRead = readNonNegativeTokenCount(cacheObj?.read ?? source.cacheRead ?? source.cache_read)
+  const cacheWrite = readNonNegativeTokenCount(cacheObj?.write ?? source.cacheWrite ?? source.cache_write)
+  const reasoning = readNonNegativeTokenCount(source.reasoning ?? source.reasoningTokens)
+
+  if (input === undefined && output === undefined && cacheRead === undefined && cacheWrite === undefined) {
+    return undefined
+  }
+
+  return {
+    input: input ?? 0,
+    output: output ?? 0,
+    ...(cacheRead !== undefined ? { cacheRead } : {}),
+    ...(cacheWrite !== undefined ? { cacheWrite } : {}),
+    ...(reasoning !== undefined ? { reasoning } : {}),
   }
 }
 
@@ -741,6 +780,7 @@ export class OpencodeV2Adapter implements AgentRuntime {
         }
 
         const errorMessage = assistantMsg.error ? formatAgentErrorMessage(assistantMsg.error) : undefined
+        const tokenUsage = extractV2TokenUsage(assistantMsg.tokens ?? assistantMsg.usage)
         hydrated.push({
           id: assistantMsg.id,
           role: "assistant",
@@ -753,6 +793,7 @@ export class OpencodeV2Adapter implements AgentRuntime {
             providerID: assistantMsg.model?.providerID ?? "",
             modelID: assistantMsg.model?.id ?? "",
           },
+          ...(tokenUsage ? { tokenUsage } : {}),
           tools,
         })
       }
@@ -1277,13 +1318,46 @@ export class OpencodeV2Adapter implements AgentRuntime {
       ]
     }
 
+    if (envelope.type === "session.step.ended" || envelope.type === "session.usage") {
+      const tokenUsage = extractV2TokenUsage(data.tokens ?? data.usage ?? data)
+      if (!tokenUsage) {
+        return []
+      }
+      const assistantMessageId =
+        typeof data.assistantMessageID === "string"
+          ? data.assistantMessageID
+          : typeof data.messageID === "string"
+            ? data.messageID
+            : undefined
+      return [
+        {
+          type: "message.usage",
+          sessionId,
+          ...(assistantMessageId ? { messageId: assistantMessageId } : {}),
+          tokenUsage,
+        },
+      ]
+    }
+
     if (
       envelope.type === "session.idle" ||
       envelope.type === "session.execution.succeeded" ||
       envelope.type === "session.execution.interrupted"
     ) {
+      const events: AgentRuntimeEvent[] = []
+      const tokenUsage = extractV2TokenUsage(data.tokens ?? data.usage)
+      if (tokenUsage) {
+        const assistantMessageId = typeof data.assistantMessageID === "string" ? data.assistantMessageID : undefined
+        events.push({
+          type: "message.usage",
+          sessionId,
+          ...(assistantMessageId ? { messageId: assistantMessageId } : {}),
+          tokenUsage,
+        })
+      }
       cleanupSessionState(sessionId)
-      return [{ type: "session.idle", sessionId }]
+      events.push({ type: "session.idle", sessionId })
+      return events
     }
 
     if (envelope.type === "session.status") {

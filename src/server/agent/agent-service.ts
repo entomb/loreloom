@@ -999,6 +999,20 @@ export class AgentService {
         })
         return
       }
+      case "message.usage": {
+        const turn = this.findActiveTurnBySession(event.sessionId)
+        if (!turn) return
+        const message = this.threads.get(turn.articlePath)?.messages.find(msg => msg.id === turn.assistantMessageId)
+        if (!message) return
+        message.tokenUsage = event.tokenUsage
+        this.broadcastMessage({
+          path: turn.articlePath,
+          sessionId: turn.sessionId,
+          message,
+          timestamp: new Date().toISOString(),
+        })
+        return
+      }
       case "session.idle":
       case "session.error": {
         const turn = this.findActiveTurnBySession(event.sessionId)

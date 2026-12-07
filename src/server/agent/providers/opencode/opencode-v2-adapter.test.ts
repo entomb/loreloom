@@ -3,7 +3,7 @@ import http from "node:http"
 import type { AddressInfo } from "node:net"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import type { AgentRuntimeEvent } from "../../agent-runtime.js"
-import { OpencodeV2Adapter, STATIC_DENIED_ACTIONS } from "./opencode-v2-adapter.js"
+import { OpencodeV2Adapter, STATIC_DENIED_ACTIONS, extractV2TokenUsage } from "./opencode-v2-adapter.js"
 import { createFakeOpencodeV2Server } from "../../../test-utils/opencode-v2-harness.js"
 import { createCleanupStack, createTempWorkspaceHarness } from "../../../test-utils/server-harness.js"
 
@@ -437,5 +437,50 @@ describe("OpencodeV2Adapter HTTP, MCP registration, permission allowlist, SSE, a
     })
 
     await expect(adapter.listProvidersAndModels()).rejects.toThrow(/timed out after 60ms/i)
+  })
+
+  it("extracts token usage from OpenCode v2 tokens/usage payloads and session.step.ended SSE events", async () => {
+    expect(
+      extractV2TokenUsage({ input: 12_000, output: 850, cache: { read: 4_000, write: 500 }, reasoning: 200 })
+    ).toEqual({
+      input: 12_000,
+      output: 850,
+      cacheRead: 4_000,
+      cacheWrite: 500,
+      reasoning: 200,
+    })
+    expect(extractV2TokenUsage(null)).toBeUndefined()
+
+    const fakeServer = await createFakeOpencodeV2Server()
+    cleanups.add(fakeServer.close)
+
+    const adapter = new OpencodeV2Adapter({ baseUrl: fakeServer.baseUrl })
+    const abortController = new AbortController()
+    const received: AgentRuntimeEvent[] = []
+    const readerDone = (async () => {
+      for await (const event of adapter.subscribeEvents(abortController.signal)) {
+        received.push(event)
+      }
+    })()
+
+    await fakeServer.waitForSseClient()
+    fakeServer.emitSse({
+      type: "session.step.ended",
+      data: {
+        sessionID: "ses_usage",
+        assistantMessageID: "msg_u",
+        tokens: { input: 24_000, output: 1_100, cache: { read: 6_000 } },
+      },
+    })
+    fakeServer.emitSse({ type: "session.idle", data: { sessionID: "ses_usage" } })
+    fakeServer.endSse()
+    await readerDone
+
+    expect(received).toContainEqual({
+      type: "message.usage",
+      sessionId: "ses_usage",
+      messageId: "msg_u",
+      tokenUsage: { input: 24_000, output: 1_100, cacheRead: 6_000 },
+    })
   })
 })

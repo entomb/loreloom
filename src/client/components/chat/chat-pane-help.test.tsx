@@ -280,4 +280,68 @@ describe("ChatPaneView declutter and session chooser", () => {
     fireEvent.click(rowButtons[0]!)
     expect(onReviewProposal).toHaveBeenCalledExactlyOnceWith("prop_1")
   })
+
+  it("shows context usage and a dismissible New session nudge when a thread reaches high context", async () => {
+    const onResetSession = vi.fn<() => Promise<void>>(async () => {})
+    renderPane(
+      makePaneProps({
+        sessionId: "ses_long",
+        selectedModel: { providerID: "opencode", modelID: "gpt-test" },
+        agentStatus: {
+          state: "ready",
+          reason: null,
+          setupInstructions: null,
+          binaryPath: null,
+          serverUrl: "http://127.0.0.1:4096",
+          runtimeVersion: "2.0.0",
+          mcpStatus: "connected",
+          providers: [{ id: "opencode", name: "OpenCode", modelCount: 1, freeModelCount: 1 }],
+          models: [
+            {
+              providerID: "opencode",
+              modelID: "gpt-test",
+              providerName: "OpenCode",
+              name: "GPT Test",
+              free: true,
+              contextLimit: 100_000,
+            },
+          ],
+          defaultModel: { providerID: "opencode", modelID: "gpt-test" },
+          activeTurnPaths: [],
+        },
+        messages: [
+          {
+            id: "msg_u1",
+            role: "user",
+            text: "Revise the full guide.",
+            createdAt: "2026-01-01T00:00:00.000Z",
+            status: "completed",
+            tools: [],
+          },
+          {
+            id: "msg_a1",
+            role: "assistant",
+            text: "Done revising.",
+            createdAt: "2026-01-01T00:00:01.000Z",
+            completedAt: "2026-01-01T00:00:02.000Z",
+            status: "completed",
+            tokenUsage: { input: 60_000, cacheRead: 18_000, output: 2_000 },
+            tools: [],
+          },
+        ],
+        onResetSession,
+      })
+    )
+
+    expect(screen.getByLabelText("Chat context usage").textContent).toBe("80%")
+    expect(screen.getByRole("status", { name: "Long chat context notice" })).not.toBeNull()
+
+    fireEvent.click(screen.getByRole("button", { name: "New session" }))
+    await waitFor(() => {
+      expect(onResetSession).toHaveBeenCalledExactlyOnceWith()
+    })
+
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss long thread notice" }))
+    expect(screen.queryByRole("status", { name: "Long chat context notice" })).toBeNull()
+  })
 })

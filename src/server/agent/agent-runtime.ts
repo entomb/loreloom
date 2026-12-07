@@ -3,6 +3,7 @@ import type {
   AgentModelStatus,
   AgentSettings,
   ChatMessage,
+  ChatTokenUsage,
   ChatToolActivity,
 } from "../../shared/domain-types.js"
 import type { Logger } from "../lib/logger.js"
@@ -71,6 +72,12 @@ export type AgentRuntimeEvent =
       sessionId: string
       messageId: string
       activity: ChatToolActivity
+    }
+  | {
+      type: "message.usage"
+      sessionId: string
+      messageId?: string
+      tokenUsage: ChatTokenUsage
     }
   | {
       type: "session.idle"
