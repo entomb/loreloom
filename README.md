@@ -4,7 +4,7 @@ The AI Markdown editor for developers who write. It brings the local-first plan-
 
 Download installers from [GitHub Releases](https://github.com/entomb/loreloom/releases/latest) or visit the [project site](https://entomb.github.io/loreloom/).
 
-![Loreloom writing studio showing Explorer, Blueprint Tree, Split Draft Editor, and Article Chat](site/assets/loreloom-studio.png)
+![Loreloom writing studio showing Explorer, Blueprint Tree, Split Document Editor, and OpenCode Article Chat](site/assets/loreloom-studio.png)
 
 ## Highlights
 

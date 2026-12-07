@@ -148,7 +148,7 @@
             <figure class="app-frame">
               <img
                 src="assets/loreloom-studio.png"
-                alt="Loreloom desktop studio displaying Explorer, Blueprint Tree, Split Draft Editor, and Article Chat"
+                alt="Loreloom desktop studio in Obsidian dark theme displaying Explorer, Blueprint Tree, Split Document Editor, and OpenCode Article Chat"
                 width="1440"
                 height="900"
                 decoding="sync"
@@ -169,77 +169,114 @@
           </div>
 
           <div class="views-showcase">
-            <div class="view-tabs" role="tablist" aria-label="Studio views">
-              <button
-                class="view-tab is-active"
-                id="tab-blueprint"
-                type="button"
-                role="tab"
-                aria-selected="true"
-                aria-controls="view-panel"
-                tabindex="0"
-                data-view="blueprint"
-                data-accent="sage"
-              >
-                <span class="view-dot" aria-hidden="true"></span>
-                <span>Blueprint</span>
-              </button>
-              <button
-                class="view-tab"
-                id="tab-diff"
-                type="button"
-                role="tab"
-                aria-selected="false"
-                aria-controls="view-panel"
-                tabindex="-1"
-                data-view="diff"
-                data-accent="terracotta"
-              >
-                <span class="view-dot" aria-hidden="true"></span>
-                <span>Diff Review</span>
-              </button>
-              <button
-                class="view-tab"
-                id="tab-split"
-                type="button"
-                role="tab"
-                aria-selected="false"
-                aria-controls="view-panel"
-                tabindex="-1"
-                data-view="split"
-                data-accent="ochre"
-              >
-                <span class="view-dot" aria-hidden="true"></span>
-                <span>Split</span>
-              </button>
-              <button
-                class="view-tab"
-                id="tab-history"
-                type="button"
-                role="tab"
-                aria-selected="false"
-                aria-controls="view-panel"
-                tabindex="-1"
-                data-view="history"
-                data-accent="ochre"
-              >
-                <span class="view-dot" aria-hidden="true"></span>
-                <span>History</span>
-              </button>
-              <button
-                class="view-tab"
-                id="tab-focus"
-                type="button"
-                role="tab"
-                aria-selected="false"
-                aria-controls="view-panel"
-                tabindex="-1"
-                data-view="focus"
-                data-accent="sage"
-              >
-                <span class="view-dot" aria-hidden="true"></span>
-                <span>Zen Focus</span>
-              </button>
+            <div class="view-tabs-bar">
+              <div class="view-tabs" role="tablist" aria-label="Studio views">
+                <button
+                  class="view-tab is-active"
+                  id="tab-blueprint"
+                  type="button"
+                  role="tab"
+                  aria-selected="true"
+                  aria-controls="view-panel"
+                  tabindex="0"
+                  data-view="blueprint"
+                  data-accent="sage"
+                >
+                  <span class="view-dot" aria-hidden="true"></span>
+                  <span>Blueprint</span>
+                </button>
+                <button
+                  class="view-tab"
+                  id="tab-split"
+                  type="button"
+                  role="tab"
+                  aria-selected="false"
+                  aria-controls="view-panel"
+                  tabindex="-1"
+                  data-view="split"
+                  data-accent="ochre"
+                >
+                  <span class="view-dot" aria-hidden="true"></span>
+                  <span>Split</span>
+                </button>
+                <button
+                  class="view-tab"
+                  id="tab-source"
+                  type="button"
+                  role="tab"
+                  aria-selected="false"
+                  aria-controls="view-panel"
+                  tabindex="-1"
+                  data-view="source"
+                  data-accent="sage"
+                >
+                  <span class="view-dot" aria-hidden="true"></span>
+                  <span>Source</span>
+                </button>
+                <button
+                  class="view-tab"
+                  id="tab-diff"
+                  type="button"
+                  role="tab"
+                  aria-selected="false"
+                  aria-controls="view-panel"
+                  tabindex="-1"
+                  data-view="diff"
+                  data-accent="terracotta"
+                >
+                  <span class="view-dot" aria-hidden="true"></span>
+                  <span>Diff Review</span>
+                </button>
+                <button
+                  class="view-tab"
+                  id="tab-history"
+                  type="button"
+                  role="tab"
+                  aria-selected="false"
+                  aria-controls="view-panel"
+                  tabindex="-1"
+                  data-view="history"
+                  data-accent="ochre"
+                >
+                  <span class="view-dot" aria-hidden="true"></span>
+                  <span>History</span>
+                </button>
+                <button
+                  class="view-tab"
+                  id="tab-focus"
+                  type="button"
+                  role="tab"
+                  aria-selected="false"
+                  aria-controls="view-panel"
+                  tabindex="-1"
+                  data-view="focus"
+                  data-accent="sage"
+                >
+                  <span class="view-dot" aria-hidden="true"></span>
+                  <span>Zen Focus</span>
+                </button>
+                <button
+                  class="view-tab"
+                  id="tab-skills"
+                  type="button"
+                  role="tab"
+                  aria-selected="false"
+                  aria-controls="view-panel"
+                  tabindex="-1"
+                  data-view="skills"
+                  data-accent="terracotta"
+                >
+                  <span class="view-dot" aria-hidden="true"></span>
+                  <span>Skills</span>
+                </button>
+              </div>
+
+              <div class="theme-segmented" role="group" aria-label="Screenshot theme">
+                <button class="theme-seg-btn is-active" type="button" data-shot-theme="light" aria-pressed="true">
+                  Light
+                </button>
+                <button class="theme-seg-btn" type="button" data-shot-theme="dark" aria-pressed="false">Dark</button>
+              </div>
             </div>
 
             <figure class="view-stage" id="view-panel" role="tabpanel" aria-labelledby="tab-blueprint">
@@ -247,7 +284,7 @@
                 <img
                   id="view-img"
                   src="assets/screenshots/light-blueprint.webp"
-                  alt="Blueprint view showing thesis and nested section cards with sync status"
+                  alt="Blueprint view showing thesis, untitled text-only sections, nested heading cards, and OpenCode chat"
                   width="2000"
                   height="1250"
                   decoding="async"
@@ -257,8 +294,8 @@
                 <span class="view-caption-accent accent-dot-sage" id="view-caption-dot" aria-hidden="true"></span>
                 <strong id="view-title">Blueprint.</strong>
                 <span id="view-desc"
-                  >Spec out your post as nested section cards with per-section prompts, word counts, and live heading
-                  sync.</span
+                  >Spec out your post as nested heading and untitled text-only cards with per-section prompts, inline
+                  filtering, and live sync.</span
                 >
               </figcaption>
             </figure>
@@ -424,52 +461,156 @@
                 Desktop builds for macOS, Linux, and Windows—with switching between a native Windows backend and WSL.
               </dd>
             </div>
+            <div class="feature-row">
+              <dt>
+                <svg
+                  class="feature-icon accent-sage"
+                  width="18"
+                  height="18"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.5"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <polyline points="16 18 22 12 16 6" />
+                  <polyline points="8 6 2 12 8 18" />
+                </svg>
+                <span>Rich, Source &amp; Preview modes</span>
+              </dt>
+              <dd>
+                Write in the rich Markdown editor, switch to syntax-highlighted Source mode when you want raw markup, or
+                inspect read-only Preview.
+              </dd>
+            </div>
+            <div class="feature-row">
+              <dt>
+                <svg
+                  class="feature-icon accent-terracotta"
+                  width="18"
+                  height="18"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.5"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <circle cx="12" cy="12" r="10" />
+                  <path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3" />
+                  <line x1="12" y1="17" x2="12.01" y2="17" />
+                </svg>
+                <span>Offline Help wiki &amp; <code>/help</code></span>
+              </dt>
+              <dd>
+                Search 21 built-in guides and shortcuts inside <strong>Settings → Help</strong>, or ask
+                <code>/help &lt;question&gt;</code> in chat to answer from the same bundled docs.
+              </dd>
+            </div>
           </dl>
         </div>
       </section>
 
       <section id="ai" class="section" aria-labelledby="ai-heading">
         <div class="container narrow">
-          <div class="section-head">
-            <h2 id="ai-heading">AI craft under your control</h2>
-            <p class="section-sub">
-              Bring your local OpenCode setup and providers,
-              <b>Loreloom never stores or manages your accounts or API keys.</b>
-            </p>
+          <div class="section-head section-head-split">
+            <div>
+              <h2 id="ai-heading">AI craft under your control</h2>
+              <p class="section-sub">
+                Bring your local OpenCode setup and providers,
+                <b>Loreloom never stores or manages your accounts or API keys.</b>
+              </p>
+            </div>
+            <div class="theme-segmented" role="group" aria-label="Feature closeup theme">
+              <button class="theme-seg-btn is-active" type="button" data-shot-theme="light" aria-pressed="true">
+                Light
+              </button>
+              <button class="theme-seg-btn" type="button" data-shot-theme="dark" aria-pressed="false">Dark</button>
+            </div>
           </div>
 
           <div class="craft-plates">
             <figure class="craft-plate">
               <div class="craft-media">
                 <img
-                  src="assets/screenshots/dark-chat-studio.webp"
-                  alt="Loreloom dark mode studio showing Split Blueprint and Draft beside the OpenCode Article Chat sidebar with tool calls and a pending edit proposal"
-                  width="2000"
-                  height="1250"
+                  class="theme-switchable-img"
+                  src="assets/screenshots/light-providers-closeup.webp"
+                  data-light-src="assets/screenshots/light-providers-closeup.webp"
+                  data-dark-src="assets/screenshots/dark-providers-closeup.webp"
+                  alt="Close-up of Settings AI and Providers showing connected local OpenCode runtime and provider toggles with API keys kept in OpenCode"
+                  width="1600"
+                  height="1000"
                   loading="lazy"
                   decoding="async"
                 />
               </div>
               <figcaption>
-                <strong>Your local OpenCode providers.</strong> Loreloom connects to your local OpenCode binary and
-                supports any provider you already configured.
+                <strong>Your local OpenCode providers.</strong> Connects to your local OpenCode binary and lets you
+                toggle any provider you already configured. API keys never leave OpenCode.
               </figcaption>
             </figure>
 
             <figure class="craft-plate">
               <div class="craft-media">
                 <img
-                  src="assets/screenshots/dark-diff-closeup.webp"
-                  alt="Close-up of Pending Diff Review showing rationale, unified diff, and Accept or Reject controls"
-                  width="1480"
-                  height="820"
+                  class="theme-switchable-img"
+                  src="assets/screenshots/light-selection-closeup.webp"
+                  data-light-src="assets/screenshots/light-selection-closeup.webp"
+                  data-dark-src="assets/screenshots/dark-selection-closeup.webp"
+                  alt="Close-up of highlighted prose in the editor showing the floating Ask AI and Blueprint jump selection bubble"
+                  width="1600"
+                  height="1000"
                   loading="lazy"
                   decoding="async"
                 />
               </div>
               <figcaption>
-                <strong>Section-isolated diffs &amp; inline comments.</strong> Highlight a passage or target a section
-                and review every rewrite with a rationale and Accept / Reject.
+                <strong>Inline comments &amp; Blueprint jump.</strong> Highlight any passage to trigger
+                <strong>Ask AI</strong> for a targeted rewrite or jump directly to its Blueprint card.
+              </figcaption>
+            </figure>
+
+            <figure class="craft-plate">
+              <div class="craft-media">
+                <img
+                  class="theme-switchable-img"
+                  src="assets/screenshots/light-agent-tools-closeup.webp"
+                  data-light-src="assets/screenshots/light-agent-tools-closeup.webp"
+                  data-dark-src="assets/screenshots/dark-agent-tools-closeup.webp"
+                  alt="Close-up of OpenCode Article Chat running /analyze with clustered Read blueprint, Read section, and Read skill tool calls followed by section feedback"
+                  width="1600"
+                  height="1000"
+                  loading="lazy"
+                  decoding="async"
+                />
+              </div>
+              <figcaption>
+                <strong>An agent that understands your document.</strong> Dedicated tools let the agent read your
+                Blueprint, inspect individual sections and skills, and propose edits without touching unrelated prose.
+              </figcaption>
+            </figure>
+
+            <figure class="craft-plate">
+              <div class="craft-media">
+                <img
+                  class="theme-switchable-img"
+                  src="assets/screenshots/light-chat-composer-closeup.webp"
+                  data-light-src="assets/screenshots/light-chat-composer-closeup.webp"
+                  data-dark-src="assets/screenshots/dark-chat-composer-closeup.webp"
+                  alt="Close-up of the Article Chat sidebar and composer referencing a section chip and a writing skill alongside pending edits and the model picker"
+                  width="1600"
+                  height="1000"
+                  loading="lazy"
+                  decoding="async"
+                />
+              </div>
+              <figcaption>
+                <strong>Target any section, command, or skill.</strong> Reference a <code>#section</code>, run a writing
+                command like <code>/tighten</code> or <code>/de-slop</code>, or pull in a <code>$skill</code> right from
+                the chat composer.
               </figcaption>
             </figure>
           </div>

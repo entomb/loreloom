@@ -75,49 +75,74 @@ const OS_META = {
 
 const STUDIO_VIEWS = {
   blueprint: {
-    src: "assets/screenshots/light-blueprint.webp",
-    alt: "Blueprint view showing thesis and nested section cards with sync status",
+    light: "assets/screenshots/light-blueprint.webp",
+    dark: "assets/screenshots/dark-blueprint.webp",
+    alt: "Blueprint view showing thesis, untitled text-only sections, nested heading cards, and OpenCode chat",
     width: 2000,
     height: 1250,
     title: "Blueprint.",
-    desc: "Spec out your post as nested section cards with per-section prompts, word counts, and live heading sync.",
+    desc: "Spec out your post as nested heading and untitled text-only cards with per-section prompts, inline filtering, and live sync.",
     accent: "sage",
   },
-  diff: {
-    src: "assets/screenshots/light-diff.webp",
-    alt: "Diff Review view showing proposed section edits with rationale and Accept or Reject controls",
-    width: 2600,
-    height: 1625,
-    title: "Diff Review.",
-    desc: "Highlight a passage or target a section—every AI rewrite opens as an inline diff with rationale and Accept or Reject.",
-    accent: "terracotta",
-  },
   split: {
-    src: "assets/screenshots/light-split.webp",
-    alt: "Split view with Blueprint outline cards beside the live Markdown draft",
+    light: "assets/screenshots/light-split.webp",
+    dark: "assets/screenshots/dark-split.webp",
+    alt: "Split view with Blueprint outline cards synced beside the Milkdown Crepe document and OpenCode chat",
     width: 2000,
     height: 1250,
     title: "Split.",
-    desc: "Blueprint outline cards on the left beside the rich or raw Markdown draft.",
+    desc: "Blueprint outline cards on the left synced two-way with Rich, Source, or Preview document modes.",
     accent: "ochre",
   },
+  source: {
+    light: "assets/screenshots/light-source.webp",
+    dark: "assets/screenshots/dark-source.webp",
+    alt: "Source mode showing syntax-highlighted Markdown, wrapped line numbers, section outline, and comment anchors",
+    width: 2000,
+    height: 1250,
+    title: "Source.",
+    desc: "Raw Markdown source mode with syntax highlighting, wrapped line numbers, and section markers.",
+    accent: "sage",
+  },
+  diff: {
+    light: "assets/screenshots/light-diff.webp",
+    dark: "assets/screenshots/dark-diff.webp",
+    alt: "Side-Drawer Pending Diff Review showing multi-proposal queue, Accept all button, rationale, and unified diff",
+    width: 2000,
+    height: 1250,
+    title: "Diff Review.",
+    desc: "Every AI rewrite opens in the Side Drawer (or Bottom / Modal) with rationale, word-level diffs, and Accept all.",
+    accent: "terracotta",
+  },
   history: {
-    src: "assets/screenshots/light-history.webp",
-    alt: "Article History drawer listing isolated Git versions, unified diff, and restore button",
-    width: 1800,
-    height: 1125,
+    light: "assets/screenshots/light-history.webp",
+    dark: "assets/screenshots/dark-history.webp",
+    alt: "Article History drawer listing isolated Git checkpoints, unified diff, and one-click restore",
+    width: 2000,
+    height: 1250,
     title: "History.",
-    desc: "Isolated per-article version history with unified diffs and one-click restore.",
+    desc: "Isolated per-article version history in .loreloom/history.git with unified diffs and one-click restore.",
     accent: "ochre",
   },
   focus: {
-    src: "assets/screenshots/light-zen.webp",
-    alt: "Zen Focus mode hiding sidebars to leave only the Markdown prose and pending diff bar",
+    light: "assets/screenshots/light-zen.webp",
+    dark: "assets/screenshots/dark-zen.webp",
+    alt: "Zen Focus mode hiding sidebars to leave only the editorial Markdown prose and section outline",
     width: 2000,
     height: 1250,
     title: "Zen Focus.",
-    desc: "Distraction-free prose view that hides sidebars while keeping pending diff controls.",
+    desc: "Distraction-free prose view that hides sidebars while keeping your section outline and diff badge one click away.",
     accent: "sage",
+  },
+  skills: {
+    light: "assets/screenshots/light-skills.webp",
+    dark: "assets/screenshots/dark-skills.webp",
+    alt: "Skills settings panel showing installed writing skills, collapsed local auto-discovered skills, and live skills.sh search and install",
+    width: 2000,
+    height: 1250,
+    title: "Skills.",
+    desc: "Toggle installed or local SKILL.md writing skills, or search and install new ones directly from skills.sh.",
+    accent: "terracotta",
   },
 }
 
@@ -146,7 +171,51 @@ function setupStudioViews() {
   if (!tablist || tabs.length === 0 || !panel || !img || !titleEl || !descEl || !dotEl) return
 
   let activeKey = "blueprint"
+  let activeShotTheme = "light"
   let swapTimer = null
+  const themeButtons = [...doc.querySelectorAll(".theme-seg-btn[data-shot-theme]")]
+  const switchableImgs = [...doc.querySelectorAll("img.theme-switchable-img")]
+
+  const applyViewImage = view => {
+    if (swapTimer) win.clearTimeout(swapTimer)
+    img.classList.add("is-swapping")
+    img.width = view.width
+    img.height = view.height
+    img.alt = view.alt
+    img.src = view[activeShotTheme] || view.light
+
+    swapTimer = win.setTimeout(() => {
+      img.classList.remove("is-swapping")
+    }, 120)
+  }
+
+  const activateShotTheme = nextTheme => {
+    if ((nextTheme !== "light" && nextTheme !== "dark") || nextTheme === activeShotTheme) {
+      return
+    }
+    activeShotTheme = nextTheme
+
+    for (const btn of themeButtons) {
+      const isSelected = btn.getAttribute("data-shot-theme") === nextTheme
+      btn.classList.toggle("is-active", isSelected)
+      btn.setAttribute("aria-pressed", String(isSelected))
+    }
+
+    const view = STUDIO_VIEWS[activeKey]
+    if (view) applyViewImage(view)
+
+    for (const plateImg of switchableImgs) {
+      const nextSrc = plateImg.getAttribute(nextTheme === "dark" ? "data-dark-src" : "data-light-src")
+      if (nextSrc) plateImg.src = nextSrc
+    }
+  }
+
+  for (const btn of themeButtons) {
+    btn.addEventListener("click", () => {
+      const theme = btn.getAttribute("data-shot-theme")
+      if (theme) activateShotTheme(theme)
+    })
+  }
 
   const activateView = (key, moveFocus) => {
     const view = STUDIO_VIEWS[key]
@@ -174,17 +243,7 @@ function setupStudioViews() {
     titleEl.textContent = view.title
     descEl.textContent = view.desc
     dotEl.className = `view-caption-accent accent-dot-${view.accent}`
-
-    if (swapTimer) win.clearTimeout(swapTimer)
-    img.classList.add("is-swapping")
-    img.width = view.width
-    img.height = view.height
-    img.alt = view.alt
-    img.src = view.src
-
-    swapTimer = win.setTimeout(() => {
-      img.classList.remove("is-swapping")
-    }, 120)
+    applyViewImage(view)
   }
 
   for (const tab of tabs) {
