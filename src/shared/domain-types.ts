@@ -1,6 +1,46 @@
 /** Sync state between a blueprint outline node and its Markdown heading section. */
 export type NodeStatus = "empty" | "draft" | "synced" | "stale" | "unlinked"
 
+/**
+ * Heading level for a Blueprint section: `0` represents an untitled prose-only (`P`) section
+ * delimited by an HTML comment marker (`<!-- section: Title -->`); `1`–`6` represent ATX `#` headings.
+ */
+export type SectionHeadingLevel = 0 | 1 | 2 | 3 | 4 | 5 | 6
+
+/** Matches a single-line HTML comment delimiting an untitled (`P`) Blueprint section in Markdown. */
+export const SECTION_MARKER_LINE_RE = /^ {0,3}<!--\s*section:\s*(.+?)\s*-->[ \t]*$/i
+
+/** Returns true when `value` is a valid `SectionHeadingLevel` (`0`–`6`). */
+export function isSectionHeadingLevel(value: unknown): value is SectionHeadingLevel {
+  return typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= 6
+}
+
+/** Extracts the section title from a `<!-- section: Title -->` line, or returns null if the line is not a marker. */
+export function parseSectionMarkerLine(line: string): string | null {
+  const match = SECTION_MARKER_LINE_RE.exec(line)
+  if (!match?.[1]) {
+    return null
+  }
+  const title = match[1].trim()
+  return title.length > 0 ? title : null
+}
+
+/** Formats an untitled (`P`) section's Markdown HTML comment marker, sanitizing `--` sequences forbidden in comments. */
+export function formatSectionMarker(title: string): string {
+  const safeTitle =
+    title
+      .replace(/\r?\n/g, " ")
+      .replace(/-{2,}/g, "-")
+      .replace(/^\s*-+\s*|\s*-+\s*$/g, "")
+      .trim() || "Untitled section"
+  return `<!-- section: ${safeTitle} -->`
+}
+
+/** Formats a section heading level badge label (`P` for `0`, `H1`–`H6` for ATX headings). */
+export function formatSectionHeadingLabel(headingLevel: number): string {
+  return headingLevel === 0 ? "P" : `H${headingLevel}`
+}
+
 /** Anchor linking a blueprint node to a heading block inside an article Markdown file. */
 export interface SectionAnchor {
   headingText: string
@@ -55,6 +95,8 @@ export interface BlueprintNode {
   order: number
   title: string
   prompt: string
+  /** Optional explicit heading level (`0` = untitled `P` section, `1`–`6` = ATX heading). Defaults to tree depth when omitted. */
+  headingLevel?: SectionHeadingLevel
   status: NodeStatus
   anchor: SectionAnchor | null
 }

@@ -4,7 +4,9 @@ import type {
   ParsedMarkdownSection,
   SectionAnchor,
   SectionGutterItem,
+  SectionHeadingLevel,
 } from "../../shared/domain-types.js"
+import { formatSectionMarker, isSectionHeadingLevel, parseSectionMarkerLine } from "../../shared/domain-types.js"
 import {
   buildExpectedHeadingPathFromNodes,
   computeDepthMap,
@@ -137,6 +139,40 @@ function anchorsEqual(a: SectionAnchor | null, b: SectionAnchor | null): boolean
   )
 }
 
+function resolveExpectedHeadingLevel(node: BlueprintNode, depth: number, baseLevel: number): SectionHeadingLevel {
+  if (node.headingLevel !== undefined && isSectionHeadingLevel(node.headingLevel)) {
+    return node.headingLevel
+  }
+  return Math.min(6, depth + baseLevel) as SectionHeadingLevel
+}
+
+function computeParsedSectionDepth(sections: readonly ParsedMarkdownSection[], sectionIndex: number): number {
+  let depth = 0
+  let current = sections[sectionIndex]
+  const visited = new Set<number>([sectionIndex])
+  while (current && current.parentIndex !== null && !visited.has(current.parentIndex)) {
+    visited.add(current.parentIndex)
+    depth += 1
+    current = sections[current.parentIndex]
+  }
+  return depth
+}
+
+function normalizeNodeHeadingLevelForDepth(
+  level: number,
+  depth: number,
+  baseLevel: number
+): SectionHeadingLevel | undefined {
+  if (level === 0) {
+    return 0
+  }
+  const defaultLevel = Math.min(6, depth + baseLevel)
+  if (level !== defaultLevel && isSectionHeadingLevel(level)) {
+    return level
+  }
+  return undefined
+}
+
 function nodeListsEqual(a: readonly BlueprintNode[], b: readonly BlueprintNode[]): boolean {
   if (a.length !== b.length) {
     return false
@@ -153,6 +189,7 @@ function nodeListsEqual(a: readonly BlueprintNode[], b: readonly BlueprintNode[]
       left.order !== right.order ||
       left.title !== right.title ||
       left.prompt !== right.prompt ||
+      left.headingLevel !== right.headingLevel ||
       left.status !== right.status ||
       !anchorsEqual(left.anchor, right.anchor)
     ) {
@@ -404,7 +441,8 @@ export class SectionReconciler {
         continue
       }
       const expectedLevel =
-        node.anchor.headingLevel || Math.min(6, (existingDepths.get(node.id) ?? 0) + baseHeadingLevel)
+        node.anchor.headingLevel ??
+        resolveExpectedHeadingLevel(node, existingDepths.get(node.id) ?? 0, baseHeadingLevel)
       const slotKey = `${node.parentId ?? "__root__"}::${expectedLevel}`
       const list = unmatchedAnchoredBySlot.get(slotKey) ?? []
       list.push(node)
@@ -462,12 +500,19 @@ export class SectionReconciler {
       const parentId = section.parentIndex !== null ? (sectionToNode.get(section.parentIndex) ?? null) : null
       // Headings with no trimmed body start `empty` immediately so virtual and persisted reconciliation agree.
       const bodyIsEmpty = section.body.trim().length === 0 || section.contentHash === EMPTY_BODY_HASH
+      const sectionDepth = computeParsedSectionDepth(parsed.sections, idx)
+      const explicitHeadingLevel = normalizeNodeHeadingLevelForDepth(
+        section.headingLevel,
+        sectionDepth,
+        baseHeadingLevel
+      )
       const newNode: BlueprintNode = {
         id: newId,
         parentId,
         order: section.order,
         title: section.headingText,
         prompt: "",
+        ...(explicitHeadingLevel !== undefined ? { headingLevel: explicitHeadingLevel } : {}),
         status: bodyIsEmpty ? "empty" : "synced",
         anchor: makeAnchor(section),
       }
@@ -496,13 +541,30 @@ export class SectionReconciler {
         // Adopt `.md` heading text when the file heading changed (or on first anchor); preserve Blueprint title edits otherwise.
         const markdownHeadingChanged = node.anchor === null || node.anchor.headingText !== section.headingText
         const nextTitle = markdownHeadingChanged || node.title.trim().length === 0 ? section.headingText : node.title
-        reconciledById.set(node.id, {
+        // Adopt `.md` heading level when the file changed on disk; otherwise preserve deliberate Blueprint level choices.
+        const markdownLevelChanged = node.anchor !== null && section.headingLevel !== node.anchor.headingLevel
+        const sectionDepth = computeParsedSectionDepth(parsed.sections, matchedIdx)
+        let nextHeadingLevel = node.headingLevel
+        if (markdownLevelChanged) {
+          nextHeadingLevel = normalizeNodeHeadingLevelForDepth(section.headingLevel, sectionDepth, baseHeadingLevel)
+        } else if (nextHeadingLevel === undefined) {
+          if (section.headingLevel === 0 || node.anchor === null || adoptDraftOrder) {
+            nextHeadingLevel = normalizeNodeHeadingLevelForDepth(section.headingLevel, sectionDepth, baseHeadingLevel)
+          }
+        }
+        const reconciledNode: BlueprintNode = {
           ...node,
           parentId: nextParentId,
           title: nextTitle,
           status: nextStatus,
           anchor: makeAnchor(section),
-        })
+        }
+        if (nextHeadingLevel !== undefined) {
+          reconciledNode.headingLevel = nextHeadingLevel
+        } else {
+          delete reconciledNode.headingLevel
+        }
+        reconciledById.set(node.id, reconciledNode)
       } else {
         // Previously anchored (or already unlinked) nodes missing from `.md` become `unlinked` while preserving prompt.
         // Newly planned unanchored nodes stay `empty` (or `draft`) until first written into Markdown.
@@ -661,10 +723,10 @@ export class SectionReconciler {
       emittedSet.add(sectionIndex)
       emittedSectionIndices.push(sectionIndex)
 
-      const targetLevel = Math.min(6, (depths.get(node.id) ?? 0) + baseLevel)
+      const targetLevel = resolveExpectedHeadingLevel(node, depths.get(node.id) ?? 0, baseLevel)
       if (targetLevel !== section.headingLevel) {
         levelAdjusted = true
-        outputSections.push(rewriteHeadingLevel(section.rawSection, targetLevel))
+        outputSections.push(rewriteHeadingLevel(section.rawSection, targetLevel, node.title))
       } else {
         outputSections.push(section.rawSection)
       }
@@ -723,19 +785,33 @@ export class SectionReconciler {
     const reconciled = this.reconcile(canonicalNodes, markdown, { adoptDraftOrder: false })
     const depths = computeDepthMap(canonicalNodes)
     const baseLevel = computeBaseHeadingLevel(parsed)
-    const targetLevel = Math.min(6, (depths.get(nodeId) ?? 0) + baseLevel)
+    const targetLevel = resolveExpectedHeadingLevel(targetNode, depths.get(nodeId) ?? 0, baseLevel)
 
     const cleanedReplacement = (
       newSectionMarkdown.startsWith("\uFEFF") ? newSectionMarkdown.slice(1) : newSectionMarkdown
     )
       .replaceAll("\r\n", "\n")
       .trim()
-    const firstLine = cleanedReplacement.split("\n")[0] ?? ""
-    const normalizedReplacement = ATX_HEADING_RE.test(firstLine)
-      ? rewriteHeadingLevel(cleanedReplacement, targetLevel)
-      : cleanedReplacement.length > 0
-        ? `${"#".repeat(targetLevel)} ${targetNode.title}\n\n${cleanedReplacement}`
-        : `${"#".repeat(targetLevel)} ${targetNode.title}`
+    const firstNewline = cleanedReplacement.indexOf("\n")
+    const firstLine = firstNewline === -1 ? cleanedReplacement : cleanedReplacement.slice(0, firstNewline)
+    const restAfterFirstLine = firstNewline === -1 ? "" : cleanedReplacement.slice(firstNewline + 1).trim()
+    let normalizedReplacement = ""
+    if (targetLevel === 0) {
+      if (parseSectionMarkerLine(firstLine) !== null) {
+        normalizedReplacement = cleanedReplacement
+      } else {
+        const markerLine = formatSectionMarker(targetNode.title)
+        const body = ATX_HEADING_RE.test(firstLine) ? restAfterFirstLine : cleanedReplacement
+        normalizedReplacement = body.length > 0 ? `${markerLine}\n\n${body}` : markerLine
+      }
+    } else if (ATX_HEADING_RE.test(firstLine) || parseSectionMarkerLine(firstLine) !== null) {
+      normalizedReplacement = rewriteHeadingLevel(cleanedReplacement, targetLevel, targetNode.title)
+    } else {
+      normalizedReplacement =
+        cleanedReplacement.length > 0
+          ? `${"#".repeat(targetLevel)} ${targetNode.title}\n\n${cleanedReplacement}`
+          : `${"#".repeat(targetLevel)} ${targetNode.title}`
+    }
 
     const existingSectionIndex = reconciled.nodeToSectionIndex[nodeId]
     const nextSections = parsed.sections.map(section => section.rawSection)
@@ -807,7 +883,7 @@ export class SectionReconciler {
         depth,
         title: node.title,
         status: node.status,
-        headingLevel: section?.headingLevel ?? Math.min(6, depth + baseLevel),
+        headingLevel: section?.headingLevel ?? resolveExpectedHeadingLevel(node, depth, baseLevel),
         headingPath: section ? [...section.headingPath] : buildExpectedHeadingPathFromNodes(node, byId),
         startLine: section ? section.startLine : null,
         endLine: section ? section.endLine : null,
@@ -836,7 +912,7 @@ export class SectionReconciler {
       if (!section) {
         continue
       }
-      const expectedLevel = Math.min(6, (depths.get(node.id) ?? 0) + baseLevel)
+      const expectedLevel = resolveExpectedHeadingLevel(node, depths.get(node.id) ?? 0, baseLevel)
       if (section.headingLevel !== expectedLevel) {
         return false
       }

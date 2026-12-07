@@ -499,6 +499,30 @@ describe("ArticleDocumentService unified coordinator", () => {
     expect(fixture.proposalStore.getProposal(created.proposalId)?.status).toBe("accepted")
   })
 
+  it("supersedes older pending section proposals for the same nodeId on repeat proposeSectionEdit calls", async () => {
+    const fixture = await createEngineFixture()
+    await fixture.workspaceService.createFile("posts/dedupe.md", "# Dedupe\n\n## Intro\n\nOriginal.\n")
+    const article = await fixture.articleStore.ensureSidecar("posts/dedupe.md")
+    const introNode = article.sidecar.nodes[0]!
+
+    const first = await fixture.articleDocumentService.proposeSectionEdit({
+      articlePath: "posts/dedupe.md",
+      nodeId: introNode.id,
+      markdown: "## Intro\n\nFirst attempt.",
+      rationale: "First pass",
+    })
+    const second = await fixture.articleDocumentService.proposeSectionEdit({
+      articlePath: "posts/dedupe.md",
+      nodeId: introNode.id,
+      markdown: "## Intro\n\nSecond attempt.",
+      rationale: "Second pass",
+    })
+
+    const pending = await fixture.articleDocumentService.listProposals("posts/dedupe.md", "pending")
+    expect(pending.proposals.map(p => p.id)).toEqual([second.proposalId])
+    expect(fixture.proposalStore.getProposal(first.proposalId)?.status).toBe("rejected")
+  })
+
   it("completes concurrent reorderDraft and restoreRevision without deadlocking and reconciles once per save (NEW-6)", async () => {
     const fixture = await createEngineFixture()
     const v1 = "# Concurrency\n\n## First\n\nOne.\n\n## Second\n\nTwo.\n"

@@ -760,7 +760,8 @@ export class ArticleDocumentService {
           parentId: node.parentId,
           order: node.order,
           depth: gutter?.depth ?? 0,
-          headingLevel: gutter?.headingLevel ?? matchedSection?.headingLevel ?? node.anchor?.headingLevel ?? 2,
+          headingLevel:
+            node.headingLevel ?? gutter?.headingLevel ?? matchedSection?.headingLevel ?? node.anchor?.headingLevel ?? 2,
           title: node.title,
           prompt: node.prompt,
           status: node.status,
@@ -825,7 +826,8 @@ export class ArticleDocumentService {
       title: node.title,
       prompt: node.prompt,
       status: node.status,
-      headingLevel: gutterItem?.headingLevel ?? matchedSection?.headingLevel ?? node.anchor?.headingLevel ?? 2,
+      headingLevel:
+        node.headingLevel ?? gutterItem?.headingLevel ?? matchedSection?.headingLevel ?? node.anchor?.headingLevel ?? 2,
       parent: parent ? { id: parent.id, title: parent.title, status: parent.status } : null,
       siblings,
       children,
@@ -851,10 +853,18 @@ export class ArticleDocumentService {
       gutterItem && gutterItem.sectionIndex !== null ? (article.sections[gutterItem.sectionIndex] ?? null) : null
     const originalText = matchedSection?.rawSection ?? ""
     const targetHeadingLevel =
-      gutterItem?.headingLevel ?? matchedSection?.headingLevel ?? node.anchor?.headingLevel ?? 2
+      node.headingLevel ?? gutterItem?.headingLevel ?? matchedSection?.headingLevel ?? node.anchor?.headingLevel ?? 2
     const targetHeadingText =
       matchedSection?.headingText || node.title || node.anchor?.headingText || "Untitled section"
     const proposedText = ensureSectionHeading(markdown, targetHeadingLevel, targetHeadingText)
+
+    // Supersede older pending section proposals for the same blueprint node so repeated AI passes stay clean.
+    const existingPending = await this.proposalStore.listProposals(article.sidecar.articleId, { status: "pending" })
+    for (const prior of existingPending) {
+      if (prior.kind === "section" && prior.nodeId === node.id) {
+        await this.proposalStore.rejectProposal(prior.id)
+      }
+    }
 
     const proposal = await this.proposalStore.createProposal({
       articleId: article.sidecar.articleId,

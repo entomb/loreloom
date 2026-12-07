@@ -996,4 +996,71 @@ describe("ArticleStore & HTTP routes for Blueprint, Reorder-Draft, and Reconcile
       { title: "Empty Nested Heading", status: "empty" },
     ])
   })
+
+  it("parses untitled P comment sections, supports custom ATX heading levels, and rewrites between P and H2–H6", () => {
+    const reconciler = new SectionReconciler()
+    const markdown = [
+      "# Essay",
+      "",
+      "<!-- section: Opening Hook -->",
+      "",
+      "A prose-only opening with no visible heading.",
+      "",
+      "<!-- TODO: regular comments stay ignored -->",
+      "",
+      "## Main Point",
+      "",
+      "Main body.",
+      "",
+      "<!-- section: Caveat -->",
+      "",
+      "Nested prose note under Main Point.",
+      "",
+    ].join("\n")
+
+    const initial = reconciler.reconcile([], markdown, { idGenerator: makeSequentialIdGenerator() })
+    expect(
+      initial.nodes.map(node => ({
+        title: node.title,
+        parentId: node.parentId,
+        headingLevel: node.headingLevel,
+        anchorLevel: node.anchor?.headingLevel,
+      }))
+    ).toEqual([
+      { title: "Opening Hook", parentId: null, headingLevel: 0, anchorLevel: 0 },
+      { title: "Main Point", parentId: null, headingLevel: undefined, anchorLevel: 2 },
+      { title: "Caveat", parentId: initial.nodes[1]!.id, headingLevel: 0, anchorLevel: 0 },
+    ])
+    expect(initial.orderMatchesDraft).not.toBe(false)
+
+    // Changing Main Point to P (0) and Opening Hook to H3 (3) flags orderMatchesDraft=false and rewrites cleanly on sync.
+    const updatedNodes = initial.nodes.map(node => {
+      if (node.title === "Opening Hook") {
+        return { ...node, headingLevel: 3 as const }
+      }
+      if (node.title === "Main Point") {
+        return { ...node, headingLevel: 0 as const }
+      }
+      return node
+    })
+    const beforeSync = reconciler.reconcile(updatedNodes, markdown)
+    expect(beforeSync.orderMatchesDraft).toBe(false)
+    expect(beforeSync.nodes.find(n => n.title === "Opening Hook")?.headingLevel).toBe(3)
+    expect(beforeSync.nodes.find(n => n.title === "Main Point")?.headingLevel).toBe(0)
+
+    const rewritten = reconciler.reorderMarkdownSections(markdown, updatedNodes)
+    expect(rewritten).toContain("### Opening Hook\n\nA prose-only opening")
+    expect(rewritten).toContain("<!-- section: Main Point -->\n\nMain body.")
+    expect(rewritten).toContain("<!-- section: Caveat -->\n\nNested prose note")
+
+    // Replacing a P section strips accidental ATX headings and preserves the comment marker.
+    const replaced = reconciler.replaceSectionContent(
+      markdown,
+      initial.nodes,
+      initial.nodes[0]!.id,
+      "## Accidental Heading\n\nSharper prose hook."
+    )
+    expect(replaced).toContain("<!-- section: Opening Hook -->\n\nSharper prose hook.")
+    expect(replaced).not.toContain("## Accidental Heading")
+  })
 })

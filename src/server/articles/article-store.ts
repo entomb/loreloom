@@ -10,7 +10,9 @@ import type {
   ChatSessionSummary,
   NodeStatus,
   SectionAnchor,
+  SectionHeadingLevel,
 } from "../../shared/domain-types.js"
+import { isSectionHeadingLevel } from "../../shared/domain-types.js"
 import { SerialQueue } from "../lib/serial-queue.js"
 import type { BlueprintOperation } from "./blueprint-operations.js"
 import { applyBlueprintOperations, orderBlueprintNodesPreOrder } from "./blueprint-operations.js"
@@ -245,12 +247,21 @@ function validateBlueprintNodes(rawNodes: unknown): BlueprintNode[] {
       }
     }
 
+    let headingLevel: SectionHeadingLevel | undefined = undefined
+    if (candidate.headingLevel !== undefined) {
+      if (!isSectionHeadingLevel(candidate.headingLevel)) {
+        throw new WorkspaceError(`Blueprint node ${id} has an invalid headingLevel.`, 400)
+      }
+      headingLevel = candidate.headingLevel
+    }
+
     validated.push({
       id,
       parentId: candidate.parentId === id ? null : candidate.parentId,
       order: candidate.order,
       title: candidate.title,
       prompt: candidate.prompt,
+      ...(headingLevel !== undefined ? { headingLevel } : {}),
       status,
       anchor,
     })

@@ -1,5 +1,5 @@
 import crypto from "node:crypto"
-import type { BlueprintNode } from "../../shared/domain-types.js"
+import type { BlueprintNode, SectionHeadingLevel } from "../../shared/domain-types.js"
 
 /** Structured Blueprint Tree mutation operation shared across MCP tools and server services. */
 export type BlueprintOperation =
@@ -9,6 +9,7 @@ export type BlueprintOperation =
       parentId?: string | null
       title: string
       prompt?: string
+      headingLevel?: SectionHeadingLevel
       order?: number
     }
   | {
@@ -16,6 +17,7 @@ export type BlueprintOperation =
       nodeId: string
       title?: string
       prompt?: string
+      headingLevel?: SectionHeadingLevel
     }
   | {
       op: "move"
@@ -146,6 +148,7 @@ export function applyBlueprintOperations(
         order: 0,
         title: operation.title.trim(),
         prompt: operation.prompt ?? "",
+        ...(operation.headingLevel !== undefined ? { headingLevel: operation.headingLevel } : {}),
         status: "empty",
         anchor: null,
       }
@@ -165,6 +168,9 @@ export function applyBlueprintOperations(
       }
       if (operation.prompt !== undefined) {
         target.prompt = operation.prompt
+      }
+      if (operation.headingLevel !== undefined) {
+        target.headingLevel = operation.headingLevel
       }
       continue
     }

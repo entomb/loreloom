@@ -41,6 +41,16 @@ export interface LoreloomMcpServerOptions {
   authToken?: string
 }
 
+const sectionHeadingLevelSchema = z.union([
+  z.literal(0),
+  z.literal(1),
+  z.literal(2),
+  z.literal(3),
+  z.literal(4),
+  z.literal(5),
+  z.literal(6),
+])
+
 const BlueprintOperationSchema: z.ZodType<BlueprintOperation> = z.discriminatedUnion("op", [
   z.object({
     op: z.literal("add"),
@@ -48,6 +58,9 @@ const BlueprintOperationSchema: z.ZodType<BlueprintOperation> = z.discriminatedU
     parentId: z.string().min(1).nullable().optional(),
     title: z.string().min(1),
     prompt: z.string().optional(),
+    headingLevel: sectionHeadingLevelSchema
+      .optional()
+      .describe("Optional heading level (2–6 for Markdown headings, or 0 for an untitled P text section)."),
     order: z.number().int().min(0).optional(),
   }),
   z.object({
@@ -55,6 +68,9 @@ const BlueprintOperationSchema: z.ZodType<BlueprintOperation> = z.discriminatedU
     nodeId: z.string().min(1),
     title: z.string().min(1).optional(),
     prompt: z.string().optional(),
+    headingLevel: sectionHeadingLevelSchema
+      .optional()
+      .describe("Optional heading level (2–6 for Markdown headings, or 0 for an untitled P text section)."),
   }),
   z.object({
     op: z.literal("move"),
@@ -209,6 +225,7 @@ export class LoreloomMcpServer {
                 order: node.order,
                 title: node.title,
                 prompt: node.prompt,
+                ...(node.headingLevel !== undefined ? { headingLevel: node.headingLevel } : {}),
                 status: node.status,
               })),
             })
@@ -251,7 +268,9 @@ export class LoreloomMcpServer {
             nodeId: z.string().min(1).describe("Target BlueprintNode ID to draft or revise."),
             markdown: z
               .string()
-              .describe("Complete proposed Markdown for this section (including its heading line and body prose)."),
+              .describe(
+                "Complete proposed Markdown for this section (including its heading line, or `<!-- section: Title -->` for untitled `headingLevel: 0` sections, followed by body prose)."
+              ),
             rationale: z
               .string()
               .min(1)

@@ -29,9 +29,19 @@ const updateArticleContextBodySchema = z.object({
   thesis: z.string().optional(),
 })
 
+const sectionHeadingLevelSchema = z.union([
+  z.literal(0),
+  z.literal(1),
+  z.literal(2),
+  z.literal(3),
+  z.literal(4),
+  z.literal(5),
+  z.literal(6),
+])
+
 const sectionAnchorSchema: z.ZodType<SectionAnchor> = z.object({
   headingText: z.string(),
-  headingLevel: z.number().int().min(1).max(6),
+  headingLevel: z.number().int().min(0).max(6),
   headingPath: z.array(z.string()),
   contentHash: z.string(),
 })
@@ -42,6 +52,7 @@ const blueprintNodeSchema: z.ZodType<BlueprintNode> = z.object({
   order: z.number().int().min(0),
   title: z.string(),
   prompt: z.string(),
+  headingLevel: sectionHeadingLevelSchema.optional(),
   status: z.enum(["empty", "draft", "synced", "stale", "unlinked"]),
   anchor: sectionAnchorSchema.nullable(),
 })

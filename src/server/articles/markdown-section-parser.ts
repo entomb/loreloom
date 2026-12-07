@@ -1,5 +1,6 @@
 import crypto from "node:crypto"
 import type { ParsedMarkdownSection } from "../../shared/domain-types.js"
+import { formatSectionMarker, parseSectionMarkerLine } from "../../shared/domain-types.js"
 
 /** Parsed structural view of a plain Markdown article. */
 export interface ParsedMarkdownDocument {
@@ -45,10 +46,14 @@ const FRONT_MATTER_CLOSE_RE = /^(?:---|\.\.\.)[ \t]*$/
 /** Canonical single-line ATX heading regex shared across section extraction and proposal helpers. */
 export const ATX_HEADING_LINE_RE = /^ {0,3}#{1,6}[ \t]+(.+?)(?:[ \t]+#+[ \t]*)?$/
 
-/** Extracts the leading ATX heading text from a Markdown section block, or null if absent. */
+/** Extracts the leading ATX heading or `<!-- section: Title -->` marker text from a Markdown section block, or null if absent. */
 export function extractLeadingHeadingText(markdown: string): string | null {
   const withoutBom = markdown.startsWith("\uFEFF") ? markdown.slice(1) : markdown
   const firstLine = withoutBom.replaceAll("\r\n", "\n").trimStart().split("\n")[0] ?? ""
+  const markerTitle = parseSectionMarkerLine(firstLine)
+  if (markerTitle !== null) {
+    return markerTitle
+  }
   const match = ATX_HEADING_LINE_RE.exec(firstLine)
   if (!match?.[1]) {
     return null
@@ -58,20 +63,43 @@ export function extractLeadingHeadingText(markdown: string): string | null {
 }
 
 /**
- * Ensures proposed section Markdown always retains a leading ATX heading line.
- * Preserves existing leading ATX headings untouched; otherwise prepends the target heading.
+ * Ensures proposed section Markdown always retains the expected leading marker:
+ * `<!-- section: Title -->` for untitled `P` sections (`headingLevel === 0`), or an ATX `#` heading (`1`–`6`).
  */
 export function ensureSectionHeading(markdown: string, headingLevel: number, headingText: string): string {
   const withoutBom = markdown.startsWith("\uFEFF") ? markdown.slice(1) : markdown
-  const firstNonEmptyLine = withoutBom.replaceAll("\r\n", "\n").trimStart().split("\n")[0] ?? ""
-  if (ATX_HEADING_LINE_RE.test(firstNonEmptyLine)) {
-    return markdown
+  const normalized = withoutBom.replaceAll("\r\n", "\n")
+  const trimmedStart = normalized.trimStart()
+  const firstNewline = trimmedStart.indexOf("\n")
+  const firstNonEmptyLine = firstNewline === -1 ? trimmedStart : trimmedStart.slice(0, firstNewline)
+  const restAfterFirstLine = firstNewline === -1 ? "" : trimmedStart.slice(firstNewline + 1).trim()
+  const safeTitle = headingText.trim() || "Untitled section"
+
+  if (headingLevel === 0) {
+    if (parseSectionMarkerLine(firstNonEmptyLine) !== null) {
+      return markdown
+    }
+    const markerLine = formatSectionMarker(safeTitle)
+    // Strip an accidental ATX heading if the AI added one to an untitled `P` section.
+    if (ATX_HEADING_LINE_RE.test(firstNonEmptyLine)) {
+      return restAfterFirstLine.length > 0 ? `${markerLine}\n\n${restAfterFirstLine}` : markerLine
+    }
+    const trimmedBody = normalized.trim()
+    return trimmedBody.length > 0 ? `${markerLine}\n\n${trimmedBody}` : markerLine
   }
 
   const clampedLevel = Math.max(1, Math.min(6, headingLevel))
-  const safeTitle = headingText.trim() || "Untitled section"
+  if (ATX_HEADING_LINE_RE.test(firstNonEmptyLine)) {
+    return markdown
+  }
+  const markerTitle = parseSectionMarkerLine(firstNonEmptyLine)
+  if (markerTitle !== null) {
+    const headingLine = `${"#".repeat(clampedLevel)} ${markerTitle || safeTitle}`
+    return restAfterFirstLine.length > 0 ? `${headingLine}\n\n${restAfterFirstLine}` : headingLine
+  }
+
   const headingLine = `${"#".repeat(clampedLevel)} ${safeTitle}`
-  const trimmedBody = withoutBom.replaceAll("\r\n", "\n").trim()
+  const trimmedBody = normalized.trim()
   return trimmedBody.length > 0 ? `${headingLine}\n\n${trimmedBody}` : headingLine
 }
 
@@ -83,12 +111,35 @@ export function computeBaseHeadingLevel(parsed: ParsedMarkdownDocument): number 
   return 2
 }
 
-/** Rewrites the leading ATX heading prefix of a raw section block to `targetLevel` (clamped 1–6). */
-export function rewriteHeadingLevel(rawSection: string, targetLevel: number): string {
-  const clamped = Math.max(1, Math.min(6, targetLevel))
+/**
+ * Rewrites the leading heading or `<!-- section: ... -->` marker of a raw section block to `targetLevel`
+ * (`0` for an untitled `P` marker, or `1`–`6` for an ATX heading).
+ */
+export function rewriteHeadingLevel(
+  rawSection: string,
+  targetLevel: number,
+  fallbackTitle = "Untitled section"
+): string {
   const newlineIndex = rawSection.indexOf("\n")
   const firstLine = newlineIndex === -1 ? rawSection : rawSection.slice(0, newlineIndex)
   const rest = newlineIndex === -1 ? "" : rawSection.slice(newlineIndex)
+
+  const existingMarkerTitle = parseSectionMarkerLine(firstLine)
+  const existingHeadingMatch = ATX_HEADING_RE.exec(firstLine)
+  const existingHeadingTitle = existingHeadingMatch ? stripClosingHashes(existingHeadingMatch[2] ?? "") : null
+  const resolvedTitle = existingMarkerTitle || existingHeadingTitle || fallbackTitle.trim() || "Untitled section"
+
+  if (targetLevel === 0) {
+    if (existingMarkerTitle !== null) {
+      return rawSection
+    }
+    return `${formatSectionMarker(resolvedTitle)}${rest}`
+  }
+
+  const clamped = Math.max(1, Math.min(6, targetLevel))
+  if (existingMarkerTitle !== null) {
+    return `${"#".repeat(clamped)} ${resolvedTitle}${rest}`
+  }
   const replaced = firstLine.replace(/^( {0,3})#{1,6}([ \t]+)/, `$1${"#".repeat(clamped)}$2`)
   return `${replaced}${rest}`
 }
@@ -232,6 +283,16 @@ export function parseMarkdownSections(markdown: string): ParsedMarkdownDocument 
       }
     }
 
+    const markerTitle = parseSectionMarkerLine(line)
+    if (markerTitle !== null) {
+      rawHeadings.push({
+        lineIndex: index,
+        level: 0,
+        text: markerTitle,
+      })
+      continue
+    }
+
     const headingMatch = ATX_HEADING_RE.exec(line)
     if (headingMatch) {
       const hashes = headingMatch[1] ?? ""
@@ -303,12 +364,15 @@ export function parseMarkdownSections(markdown: string): ParsedMarkdownDocument 
     }
     const body = bodyLines.slice(firstBodyLine).join("\n")
 
-    while (ancestorStack.length > 0) {
-      const top = ancestorStack[ancestorStack.length - 1]
-      if (!top || top.level < current.level) {
-        break
+    // Untitled `P` (`level === 0`) sections attach under the active heading (or root) without becoming heading ancestors.
+    if (current.level > 0) {
+      while (ancestorStack.length > 0) {
+        const top = ancestorStack[ancestorStack.length - 1]
+        if (!top || top.level < current.level) {
+          break
+        }
+        ancestorStack.pop()
       }
-      ancestorStack.pop()
     }
 
     const parent = ancestorStack.length > 0 ? (ancestorStack[ancestorStack.length - 1] ?? null) : null
@@ -331,11 +395,13 @@ export function parseMarkdownSections(markdown: string): ParsedMarkdownDocument 
       contentHash: hashSectionBody(body),
     })
 
-    ancestorStack.push({
-      index,
-      level: current.level,
-      headingText: current.text,
-    })
+    if (current.level > 0) {
+      ancestorStack.push({
+        index,
+        level: current.level,
+        headingText: current.text,
+      })
+    }
   }
 
   return {
