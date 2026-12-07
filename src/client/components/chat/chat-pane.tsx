@@ -2,6 +2,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   AlertCircle,
   ArrowDown,
+  ArrowLeft,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -13,13 +14,13 @@ import {
   FileText,
   GitBranch,
   Globe,
+  History,
   Layers,
   ListTree,
   Loader2,
   MessageSquare,
   PanelRightClose,
   RefreshCw,
-  RotateCcw,
   ScanSearch,
   Scissors,
   SendHorizontal,
@@ -27,6 +28,7 @@ import {
   Square,
   SquarePen,
   Terminal,
+  Trash2,
   Wand2,
   Wrench,
   X,
@@ -36,6 +38,7 @@ import type { AgentStatusResponse, ArticleSidecarResponse } from "@shared/api-co
 import type {
   AgentModelRef,
   ChatMessage,
+  ChatSessionSummary,
   ChatTarget,
   ChatToolActivity,
   ChatUserAction,
@@ -80,6 +83,7 @@ export interface ChatPaneViewProps {
   disabledProviders?: readonly string[]
   skills?: readonly DiscoveredSkill[]
   sessionId: string | null
+  sessions?: readonly ChatSessionSummary[]
   messages: ChatMessage[]
   proposals: EditProposal[]
   isLoadingChat: boolean
@@ -87,6 +91,7 @@ export interface ChatPaneViewProps {
   isSending: boolean
   isCancelling: boolean
   isResetting: boolean
+  isSwitchingSession?: boolean
   processingProposalId: string | null
   error: string | null
   target: ChatTarget
@@ -97,6 +102,8 @@ export interface ChatPaneViewProps {
   onOpenAiSettings: () => void
   onOpenHelp: (articleId?: string) => void
   onResetSession: () => Promise<void>
+  onSelectSession?: (sessionId: string) => Promise<void>
+  onDeleteSession?: (sessionId: string) => Promise<void>
   onResetTarget: () => void
   onRefreshStatus: () => Promise<void>
   onSendMessage: (message: string, options?: SendChatMessageOptions) => Promise<void>
@@ -540,7 +547,7 @@ function ChatMessageRowInner({ message, nodeTitleById, modelLabelByKey, onRender
             {formatTargetChipLabel(message.target)}
           </Badge>
         ) : null}
-        <div className="max-w-[92%] rounded-lg border border-border bg-surface px-3 py-2 text-sm leading-relaxed text-foreground shadow-2xs">
+        <div className="max-w-[92%] rounded-lg border border-accent-warm/35 bg-accent-warm-soft px-3 py-2 text-sm leading-relaxed text-foreground shadow-2xs">
           <p className="whitespace-pre-wrap break-words">{message.text}</p>
         </div>
       </div>
@@ -601,20 +608,21 @@ function ChatMessageRowInner({ message, nodeTitleById, modelLabelByKey, onRender
           </div>
 
           {message.text ? (
-            <button
-              type="button"
-              onClick={handleCopyMarkdown}
-              aria-label={copied ? "Copied markdown" : "Copy assistant markdown"}
-              className={cn(
-                "inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-xs transition-colors",
-                copied
-                  ? "bg-status-ok/12 text-status-ok"
-                  : "text-muted-foreground hover:bg-surface-hover hover:text-foreground"
-              )}
-            >
-              {copied ? <Check className="size-3" /> : <Copy className="size-3" />}
-              <span>{copied ? "Copied" : "Copy"}</span>
-            </button>
+            <Tooltip content={copied ? "Copied" : "Copy markdown"} side="top">
+              <button
+                type="button"
+                onClick={handleCopyMarkdown}
+                aria-label={copied ? "Copied markdown" : "Copy assistant markdown"}
+                className={cn(
+                  "inline-flex size-6 shrink-0 items-center justify-center rounded transition-colors",
+                  copied
+                    ? "bg-status-ok/12 text-status-ok"
+                    : "text-muted-foreground hover:bg-surface-hover hover:text-foreground"
+                )}
+              >
+                {copied ? <Check className="size-3" /> : <Copy className="size-3" />}
+              </button>
+            </Tooltip>
           ) : null}
         </div>
       ) : null}
@@ -682,6 +690,33 @@ function AgentSetupCard({
   )
 }
 
+function formatRelativeSessionTime(isoTimestamp: string): string {
+  const parsed = new Date(isoTimestamp)
+  if (Number.isNaN(parsed.getTime())) {
+    return ""
+  }
+  const diffSeconds = Math.max(0, Math.floor((Date.now() - parsed.getTime()) / 1_000))
+  if (diffSeconds < 60) {
+    return "Just now"
+  }
+  const diffMinutes = Math.floor(diffSeconds / 60)
+  if (diffMinutes < 60) {
+    return `${diffMinutes}m ago`
+  }
+  const diffHours = Math.floor(diffMinutes / 60)
+  if (diffHours < 24) {
+    return `${diffHours}h ago`
+  }
+  const diffDays = Math.floor(diffHours / 24)
+  if (diffDays === 1) {
+    return "Yesterday"
+  }
+  if (diffDays < 7) {
+    return `${diffDays}d ago`
+  }
+  return parsed.toLocaleDateString([], { month: "short", day: "numeric" })
+}
+
 /** Presentational chat pane view with sticky-scroll tracking, memoized message rows, proposal chips, and TipTap composer. */
 export function ChatPaneView({
   activeFilePath,
@@ -695,6 +730,7 @@ export function ChatPaneView({
   disabledProviders = [],
   skills = [],
   sessionId,
+  sessions = [],
   messages,
   proposals,
   isLoadingChat,
@@ -702,6 +738,7 @@ export function ChatPaneView({
   isSending,
   isCancelling,
   isResetting,
+  isSwitchingSession = false,
   processingProposalId,
   error,
   target,
@@ -712,6 +749,8 @@ export function ChatPaneView({
   onOpenAiSettings,
   onOpenHelp,
   onResetSession,
+  onSelectSession,
+  onDeleteSession,
   onResetTarget,
   onRefreshStatus,
   onSendMessage,
@@ -723,7 +762,7 @@ export function ChatPaneView({
   onCollapse,
 }: ChatPaneViewProps) {
   const [hasComposerContent, setHasComposerContent] = useState(false)
-  const [confirmResetForPath, setConfirmResetForPath] = useState<string | null>(null)
+  const [sessionChooserForPath, setSessionChooserForPath] = useState<string | null>(null)
   const [scrolledUpFilePath, setScrolledUpFilePath] = useState<string | null>(null)
   const scrollContainerRef = useRef<HTMLDivElement | null>(null)
   const isNearBottomRef = useRef(true)
@@ -828,38 +867,59 @@ export function ChatPaneView({
   const canResetChat = Boolean(
     activeFilePath && !isBusy && !isSending && !isResetting && (messages.length > 0 || sessionId !== null)
   )
-  const isConfirmingReset = Boolean(activeFilePath && confirmResetForPath === activeFilePath && messages.length > 0)
+  const hasOtherSessions = Boolean(activeFilePath && sessions.some(item => item.id !== sessionId))
+  const isSessionChooserOpen = Boolean(
+    activeFilePath && sessionChooserForPath === activeFilePath && sessions.length > 0
+  )
 
   useEffect(() => {
-    if (!isConfirmingReset) {
+    if (!isSessionChooserOpen) {
       return
     }
     const handleEscape = (event: globalThis.KeyboardEvent): void => {
       if (event.key === "Escape") {
-        setConfirmResetForPath(null)
+        setSessionChooserForPath(null)
       }
     }
     window.addEventListener("keydown", handleEscape)
     return () => {
       window.removeEventListener("keydown", handleEscape)
     }
-  }, [isConfirmingReset])
+  }, [isSessionChooserOpen])
 
-  const handleRequestReset = (): void => {
+  const handleStartNewChat = async (): Promise<void> => {
     if (!activeFilePath || !canResetChat) {
       return
     }
-    if (messages.length > 0) {
-      setConfirmResetForPath(current => (current === activeFilePath ? null : activeFilePath))
-      return
-    }
-    void onResetSession().catch(() => {})
-  }
-
-  const handleConfirmReset = async (): Promise<void> => {
-    setConfirmResetForPath(null)
+    setSessionChooserForPath(null)
     try {
       await onResetSession()
+    } catch {
+      // Error surfaced in ChatPane error banner.
+    }
+  }
+
+  const handleChooseSession = async (targetId: string): Promise<void> => {
+    if (isBusy || isSwitchingSession) {
+      return
+    }
+    setSessionChooserForPath(null)
+    if (targetId === sessionId) {
+      return
+    }
+    try {
+      await onSelectSession?.(targetId)
+    } catch {
+      // Error surfaced in ChatPane error banner.
+    }
+  }
+
+  const handleRemoveSession = async (targetId: string): Promise<void> => {
+    if (isBusy || isSwitchingSession) {
+      return
+    }
+    try {
+      await onDeleteSession?.(targetId)
     } catch {
       // Error surfaced in ChatPane error banner.
     }
@@ -874,7 +934,6 @@ export function ChatPaneView({
     if (!canCompose || isBusy || isSending) {
       return
     }
-    setConfirmResetForPath(null)
     isNearBottomRef.current = true
     setScrolledUpFilePath(null)
     await onSendMessage(submission.message, {
@@ -889,7 +948,6 @@ export function ChatPaneView({
     if (!trimmed || !canCompose || isBusy || isSending) {
       return
     }
-    setConfirmResetForPath(null)
     isNearBottomRef.current = true
     setScrolledUpFilePath(null)
     try {
@@ -917,22 +975,136 @@ export function ChatPaneView({
 
   const fileName = activeFilePath ? getBasename(activeFilePath) : null
 
+  if (isSessionChooserOpen) {
+    return (
+      <aside className="@container flex h-full flex-col bg-panel text-foreground">
+        <div className="flex h-9 shrink-0 items-center justify-between border-b border-border/60 px-2.5">
+          <div className="flex min-w-0 items-center gap-1.5">
+            <Tooltip content="Back to chat" side="bottom">
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                aria-label="Back to chat"
+                onClick={() => setSessionChooserForPath(null)}
+              >
+                <ArrowLeft className="size-3.5" />
+              </Button>
+            </Tooltip>
+            <span className="truncate text-xs font-semibold tracking-[0.06em] text-muted-foreground uppercase">
+              Sessions
+            </span>
+            <Badge variant="outline" className="h-4 px-1.5 font-mono text-[10px]">
+              {sessions.length}
+            </Badge>
+          </div>
+          <div className="flex items-center gap-0.5 text-muted-foreground/75">
+            <Tooltip content="New chat" side="bottom">
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                aria-label="New chat session"
+                disabled={isBusy || isResetting || isSwitchingSession}
+                onClick={() => {
+                  if (canResetChat) {
+                    void handleStartNewChat()
+                  } else {
+                    setSessionChooserForPath(null)
+                  }
+                }}
+              >
+                {isResetting ? <Loader2 className="size-3 animate-spin" /> : <SquarePen className="size-3.5" />}
+              </Button>
+            </Tooltip>
+            <Tooltip content="Hide Chat (⌘J)" side="left">
+              <Button variant="ghost" size="icon-sm" aria-label="Hide Chat panel" onClick={onCollapse}>
+                <PanelRightClose className="size-3.5" />
+              </Button>
+            </Tooltip>
+          </div>
+        </div>
+
+        <div aria-label="Chat sessions" className="min-h-0 flex-1 overflow-y-auto p-2.5">
+          <div className="flex flex-col gap-1">
+            {sessions.map(item => {
+              const isActive = item.id === sessionId
+              const timeLabel = formatRelativeSessionTime(item.updatedAt)
+              return (
+                <div
+                  key={item.id}
+                  className={cn(
+                    "group/session flex items-start gap-1.5 rounded-md border px-2.5 py-2 transition-colors",
+                    isActive
+                      ? "border-accent-warm/40 bg-accent-warm-soft/65"
+                      : "border-transparent hover:border-border/70 hover:bg-surface-hover/75"
+                  )}
+                >
+                  <button
+                    type="button"
+                    disabled={isBusy || isSwitchingSession}
+                    onClick={() => void handleChooseSession(item.id)}
+                    className="flex min-w-0 flex-1 flex-col gap-1 text-left focus-visible:outline-none disabled:opacity-60"
+                  >
+                    <span className="line-clamp-2 text-sm leading-snug font-medium text-foreground">{item.title}</span>
+                    <span className="flex items-center gap-1.5 font-mono text-xs text-muted-foreground">
+                      {timeLabel ? <span>{timeLabel}</span> : null}
+                      {isActive ? (
+                        <span className="rounded bg-accent-warm/15 px-1 py-0.5 text-[10px] font-medium text-accent-warm">
+                          Active
+                        </span>
+                      ) : null}
+                    </span>
+                  </button>
+                  {onDeleteSession ? (
+                    <Tooltip content="Delete session" side="left">
+                      <button
+                        type="button"
+                        disabled={isBusy || isSwitchingSession}
+                        aria-label={`Delete session ${item.title}`}
+                        onClick={event => {
+                          event.stopPropagation()
+                          void handleRemoveSession(item.id)
+                        }}
+                        className="mt-0.5 inline-flex size-6 shrink-0 items-center justify-center rounded text-muted-foreground/70 opacity-0 transition-all hover:bg-status-error/12 hover:text-status-error focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring group-hover/session:opacity-100 disabled:pointer-events-none"
+                      >
+                        <Trash2 className="size-3" />
+                      </button>
+                    </Tooltip>
+                  ) : null}
+                </div>
+              )
+            })}
+          </div>
+        </div>
+      </aside>
+    )
+  }
+
   return (
     <aside className="@container flex h-full flex-col bg-panel text-foreground">
       {/* Pane Header */}
       <div className="flex h-9 shrink-0 items-center justify-between border-b border-border/60 px-3">
         <div className="flex min-w-0 items-center gap-2">
-          <span className="text-xs font-semibold tracking-[0.08em] text-muted-foreground/85 uppercase">
-            {workspaceInitialized ? "Article Chat" : "Chat"}
-          </span>
           <Tooltip content={statusTitle} side="bottom">
-            <span className="flex items-center gap-1 rounded border border-border/60 bg-background/55 px-1.5 py-0.5 font-mono text-xs text-muted-foreground">
+            <span className="flex items-center gap-1.5 rounded border border-border/60 bg-background/55 px-1.5 py-0.5 font-mono text-xs text-muted-foreground">
               <span className={cn("size-1.5 rounded-full", statusDotClass)} />
               <span>OpenCode</span>
             </span>
           </Tooltip>
         </div>
         <div className="flex items-center gap-0.5 text-muted-foreground/75">
+          {hasOtherSessions ? (
+            <Tooltip content={isBusy ? "Wait for the current reply to finish" : "Chat sessions"} side="bottom">
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                aria-label="Chat sessions"
+                disabled={isBusy || isResetting || isSwitchingSession}
+                onClick={() => setSessionChooserForPath(activeFilePath)}
+              >
+                {isSwitchingSession ? <Loader2 className="size-3 animate-spin" /> : <History className="size-3.5" />}
+              </Button>
+            </Tooltip>
+          ) : null}
           <Tooltip
             content={isBusy ? "Wait for the current reply to finish" : canResetChat ? "New chat" : "Already empty"}
             side="bottom"
@@ -941,23 +1113,10 @@ export function ChatPaneView({
               variant="ghost"
               size="icon-sm"
               aria-label="New chat session"
-              aria-pressed={isConfirmingReset}
-              disabled={!canResetChat}
-              onClick={handleRequestReset}
-              className={cn(isConfirmingReset && "bg-accent-warm-soft text-accent-warm")}
+              disabled={!canResetChat || isSwitchingSession}
+              onClick={() => void handleStartNewChat()}
             >
               {isResetting ? <Loader2 className="size-3 animate-spin" /> : <SquarePen className="size-3.5" />}
-            </Button>
-          </Tooltip>
-          <Tooltip content="Refresh status & models" side="bottom">
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              aria-label="Refresh OpenCode status"
-              disabled={isLoadingStatus}
-              onClick={() => void onRefreshStatus()}
-            >
-              <RefreshCw className={cn("size-3", isLoadingStatus && "animate-spin")} />
             </Button>
           </Tooltip>
           <Tooltip content="Hide Chat (⌘J)" side="left">
@@ -967,33 +1126,6 @@ export function ChatPaneView({
           </Tooltip>
         </div>
       </div>
-
-      {isConfirmingReset ? (
-        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-accent-warm/30 bg-accent-warm-soft/75 px-3 py-1.5 text-xs">
-          <span className="min-w-0 truncate text-foreground">Start a fresh session?</span>
-          <div className="flex shrink-0 items-center gap-1">
-            <Button
-              variant="ghost"
-              size="xs"
-              className="h-5 px-1.5 text-xs"
-              disabled={isResetting}
-              onClick={() => setConfirmResetForPath(null)}
-            >
-              Cancel
-            </Button>
-            <Button
-              variant="accent"
-              size="xs"
-              className="h-5 gap-1 px-2 text-xs"
-              disabled={isResetting}
-              onClick={() => void handleConfirmReset()}
-            >
-              <RotateCcw className="size-2.5" />
-              <span>Reset</span>
-            </Button>
-          </div>
-        </div>
-      ) : null}
 
       {/* Scrollable Thread Area with Sticky-Scroll Tracking */}
       <div className="relative flex min-h-0 flex-1 flex-col">
@@ -1047,7 +1179,7 @@ export function ChatPaneView({
               </div>
             </div>
           ) : (
-            <div className="flex flex-col gap-4 px-3 py-3.5">
+            <div className="flex flex-col gap-5 px-3 py-3.5">
               {messages.map(message => (
                 <ChatMessageRow
                   key={message.id}
@@ -1184,7 +1316,7 @@ export function ChatPaneView({
       ) : null}
 
       {/* Unified Composer Card */}
-      <div className="shrink-0 border-t border-border/60 p-3">
+      <div className="shrink-0 px-3 pt-1 pb-3">
         <div className="elevation-card rounded-md border border-border/70 bg-surface p-2.5 transition-shadow focus-within:border-accent-warm/70 focus-within:shadow-sm">
           {target.kind !== "article" ? (
             <div className="mb-2 flex items-center justify-between gap-1.5">
@@ -1298,12 +1430,14 @@ export function ChatPane({ onOpenAiSettings, onOpenHelp, onCollapse }: ChatPaneP
   const {
     selectedModel,
     sessionId,
+    sessions,
     messages,
     isLoadingChat,
     isBusy,
     isSending,
     isCancelling,
     isResetting,
+    isSwitchingSession,
     error,
     target,
     composerFocusNonce,
@@ -1311,6 +1445,8 @@ export function ChatPane({ onOpenAiSettings, onOpenHelp, onCollapse }: ChatPaneP
     selectChatModel,
     togglePinModel,
     resetSession,
+    selectSession,
+    deleteSession,
     resetTarget,
     sendMessage,
     cancelTurn,
@@ -1330,6 +1466,7 @@ export function ChatPane({ onOpenAiSettings, onOpenHelp, onCollapse }: ChatPaneP
       disabledProviders={settingsController.settings.agent.disabledProviders}
       skills={skillsController.skills}
       sessionId={sessionId}
+      sessions={sessions}
       messages={messages}
       proposals={proposals}
       isLoadingChat={isLoadingChat}
@@ -1337,6 +1474,7 @@ export function ChatPane({ onOpenAiSettings, onOpenHelp, onCollapse }: ChatPaneP
       isSending={isSending}
       isCancelling={isCancelling}
       isResetting={isResetting}
+      isSwitchingSession={isSwitchingSession}
       processingProposalId={processingProposalId}
       error={error}
       target={target}
@@ -1347,6 +1485,8 @@ export function ChatPane({ onOpenAiSettings, onOpenHelp, onCollapse }: ChatPaneP
       onOpenAiSettings={onOpenAiSettings}
       onOpenHelp={onOpenHelp}
       onResetSession={resetSession}
+      onSelectSession={selectSession}
+      onDeleteSession={deleteSession}
       onResetTarget={resetTarget}
       onRefreshStatus={refreshStatus}
       onSendMessage={sendMessage}

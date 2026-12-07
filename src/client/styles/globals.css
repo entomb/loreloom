@@ -301,6 +301,12 @@
   [role="button"] {
     cursor: pointer;
   }
+
+  /* Ensure text inputs remain keyboard- and pointer-selectable inside select-none IDE panels. */
+  input,
+  textarea {
+    user-select: text;
+  }
 }
 
 /* Inner IDE monospace content surfaces (Source editor, diffs, history, frontmatter preview) */
@@ -689,9 +695,42 @@
   border-radius: 2px;
 }
 
-/* Read-only Markdown typography shared by chat messages and help articles */
+/* Read-only Markdown typography shared by chat messages and help articles.
+   Use zero-specificity :where() for baseline resets so block rhythm rules always win. */
+:where(.loreloom-chat-md, .loreloom-help-md) :is(p, ul, ol, blockquote, pre, table, h1, h2, h3, h4, hr) {
+  margin: 0;
+}
+
 :is(.loreloom-chat-md, .loreloom-help-md) > * + * {
-  margin-top: 0.55em;
+  margin-top: 0.7em;
+}
+
+.loreloom-chat-md {
+  line-height: 1.6;
+}
+
+.loreloom-chat-md > * + * {
+  margin-top: 0.9em;
+}
+
+.loreloom-chat-md > :is(h1, h2, h3, h4) {
+  margin-top: 1.25em;
+}
+
+.loreloom-chat-md > :is(h1, h2, h3, h4) + * {
+  margin-top: 0.45em;
+}
+
+.loreloom-chat-md > :is(ul, ol, blockquote, pre, table) + * {
+  margin-top: 1em;
+}
+
+.loreloom-chat-md > * + :is(blockquote, pre, table) {
+  margin-top: 0.75em;
+}
+
+.loreloom-chat-md > :first-child {
+  margin-top: 0;
 }
 
 :is(.loreloom-chat-md, .loreloom-help-md) h1,
@@ -716,10 +755,6 @@
   font-size: 0.8125rem;
 }
 
-:is(.loreloom-chat-md, .loreloom-help-md) p {
-  margin: 0;
-}
-
 :is(.loreloom-chat-md, .loreloom-help-md) ul,
 :is(.loreloom-chat-md, .loreloom-help-md) ol {
   padding-left: 1.15rem;
@@ -734,13 +769,22 @@
 }
 
 :is(.loreloom-chat-md, .loreloom-help-md) li + li {
-  margin-top: 0.2em;
+  margin-top: 0.35em;
+}
+
+:is(.loreloom-chat-md, .loreloom-help-md) :is(blockquote, li) > * + * {
+  margin-top: 0.45em;
 }
 
 :is(.loreloom-chat-md, .loreloom-help-md) blockquote {
   border-left: 2px solid color-mix(in srgb, var(--accent-warm) 75%, transparent);
-  padding-left: 0.7rem;
+  padding: 0.15em 0 0.15em 0.7rem;
   color: var(--muted-foreground);
+}
+
+:is(.loreloom-chat-md, .loreloom-help-md) hr {
+  margin: 1.1em 0;
+  border-color: var(--border);
 }
 
 :is(.loreloom-chat-md, .loreloom-help-md) code {

@@ -11,6 +11,7 @@ import type {
   CreateFileRequest,
   CreateFolderRequest,
   CreateFolderResponse,
+  DeleteChatSessionResponse,
   DeleteEntryResponse,
   DirectoryBrowseResponse,
   FileConflictResponse,
@@ -37,6 +38,7 @@ import type {
   ResetChatResponse,
   ResolveTargetRequest,
   ResolveTargetResponse,
+  SelectChatSessionRequest,
   SendChatRequest,
   SendChatResponse,
   SettingsResponse,
@@ -238,6 +240,8 @@ export interface LoreloomTransport {
   sendAgentMessage: (request: SendChatRequest) => Promise<SendChatResponse>
   cancelAgentTurn: (filePath: string) => Promise<CancelChatResponse>
   resetAgentChat: (filePath: string) => Promise<ResetChatResponse>
+  selectAgentSession: (filePath: string, sessionId: string) => Promise<AgentChatResponse>
+  deleteAgentSession: (filePath: string, sessionId: string) => Promise<DeleteChatSessionResponse>
   listProposals: (
     filePath: string,
     status?: EditProposal["status"],
@@ -611,6 +615,23 @@ export class LoreloomApiClient implements LoreloomTransport {
     return this.requestJson<ResetChatResponse>("/api/agent/reset", {
       method: "POST",
       body: JSON.stringify(body),
+    })
+  }
+
+  /** Switches an article's active chat thread to a saved session via POST /api/agent/session/select. */
+  async selectAgentSession(filePath: string, sessionId: string): Promise<AgentChatResponse> {
+    const body: SelectChatSessionRequest = { path: filePath, sessionId }
+    return this.requestJson<AgentChatResponse>("/api/agent/session/select", {
+      method: "POST",
+      body: JSON.stringify(body),
+    })
+  }
+
+  /** Deletes a saved chat session for an article via DELETE /api/agent/session. */
+  async deleteAgentSession(filePath: string, sessionId: string): Promise<DeleteChatSessionResponse> {
+    const params = new URLSearchParams({ path: filePath, sessionId })
+    return this.requestJson<DeleteChatSessionResponse>(`/api/agent/session?${params.toString()}`, {
+      method: "DELETE",
     })
   }
 

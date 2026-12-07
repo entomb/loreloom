@@ -154,6 +154,8 @@ export function createFakeTransport(overrides: Partial<LoreloomTransport> = {}):
     sendAgentMessage: unmockedMethod("sendAgentMessage"),
     cancelAgentTurn: unmockedMethod("cancelAgentTurn"),
     resetAgentChat: unmockedMethod("resetAgentChat"),
+    selectAgentSession: unmockedMethod("selectAgentSession"),
+    deleteAgentSession: unmockedMethod("deleteAgentSession"),
     listProposals: unmockedMethod("listProposals"),
     acceptProposal: unmockedMethod("acceptProposal"),
     acceptAllProposals: unmockedMethod("acceptAllProposals"),

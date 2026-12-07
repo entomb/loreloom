@@ -176,3 +176,78 @@ describe("ChatPaneView help integration", () => {
     expect(searchPill.querySelector("svg.lucide-globe")).toBeNull()
   })
 })
+
+describe("ChatPaneView declutter and session chooser", () => {
+  afterEach(() => {
+    cleanup()
+  })
+
+  it("omits Chat title and Refresh button from header and renders icon-only message Copy button", () => {
+    const assistantMessage: ChatMessage = {
+      id: "m-copy",
+      role: "assistant",
+      text: "Short paragraph reply.",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      status: "completed",
+      tools: [],
+    }
+    renderPane(makePaneProps({ messages: [assistantMessage] }))
+
+    expect(screen.queryByText("Article Chat")).toBeNull()
+    expect(screen.queryByRole("button", { name: "Refresh OpenCode status" })).toBeNull()
+    expect(screen.getByText("OpenCode")).not.toBeNull()
+
+    const copyBtn = screen.getByRole("button", { name: "Copy assistant markdown" })
+    expect(copyBtn.textContent?.trim()).toBe("")
+  })
+
+  it("hides the sessions button until another session exists, then switches and deletes sessions", async () => {
+    const now = new Date().toISOString()
+    const onSelectSession = vi.fn<(sessionId: string) => Promise<void>>(async () => {})
+    const onDeleteSession = vi.fn<(sessionId: string) => Promise<void>>(async () => {})
+
+    // 1 active session only -> hidden.
+    const { rerender } = renderPane(
+      makePaneProps({
+        sessionId: "ses_1",
+        sessions: [{ id: "ses_1", title: "Draft opening", createdAt: now, updatedAt: now }],
+        onSelectSession,
+        onDeleteSession,
+      })
+    )
+    expect(screen.queryByRole("button", { name: "Chat sessions" })).toBeNull()
+
+    // 2 sessions -> visible, opens chooser replacing the chat body, selects & deletes.
+    rerender(
+      <TooltipProvider>
+        <ChatPaneView
+          {...makePaneProps({
+            sessionId: "ses_2",
+            sessions: [
+              { id: "ses_2", title: "Tighten ending", createdAt: now, updatedAt: now },
+              { id: "ses_1", title: "Draft opening", createdAt: now, updatedAt: now },
+            ],
+            onSelectSession,
+            onDeleteSession,
+          })}
+        />
+      </TooltipProvider>
+    )
+
+    fireEvent.click(screen.getByRole("button", { name: "Chat sessions" }))
+    expect(screen.getByRole("button", { name: "Back to chat" })).not.toBeNull()
+    expect(screen.getByText("Active")).not.toBeNull()
+
+    fireEvent.click(screen.getByRole("button", { name: "Delete session Tighten ending" }))
+    await waitFor(() => {
+      expect(onDeleteSession).toHaveBeenCalledExactlyOnceWith("ses_2")
+    })
+
+    fireEvent.click(screen.getByText("Draft opening"))
+    await waitFor(() => {
+      expect(onSelectSession).toHaveBeenCalledExactlyOnceWith("ses_1")
+    })
+    // Choosing a session closes the chooser back to the chat view.
+    expect(screen.queryByRole("button", { name: "Back to chat" })).toBeNull()
+  })
+})

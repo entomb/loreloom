@@ -344,11 +344,13 @@ export function makeTestStreamingChatContext(
   return {
     messages: [],
     sessionId: null,
+    sessions: [],
     isLoadingChat: false,
     isBusy: false,
     isSending: false,
     isCancelling: false,
     isResetting: false,
+    isSwitchingSession: false,
     error: null,
     selectedModel: null,
     target: { kind: "article" },
@@ -360,6 +362,8 @@ export function makeTestStreamingChatContext(
     sendMessage: noopAsync,
     cancelTurn: noopAsync,
     resetSession: noopAsync,
+    selectSession: noopAsync,
+    deleteSession: noopAsync,
     clearError: noop,
     ...overrides,
   }

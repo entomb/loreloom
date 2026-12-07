@@ -17,6 +17,7 @@ import type {
   AgentModelRef,
   ChatMessage,
   ChatMessageStatus,
+  ChatSessionSummary,
   ChatTarget,
   ChatUserAction,
   EditProposal,
@@ -29,6 +30,34 @@ const LEGACY_SELECTED_MODEL_STORAGE_KEY = "loreloom:selected-agent-model"
 const DEFAULT_TARGET: ChatTarget = { kind: "article" }
 const EMPTY_MESSAGES: ChatMessage[] = []
 const EMPTY_PROPOSALS: EditProposal[] = []
+const EMPTY_SESSIONS: ChatSessionSummary[] = []
+const MAX_CLIENT_SESSION_TITLE_CHARS = 64
+
+function formatClientSessionTitle(rawText: string, fallback = "Untitled chat"): string {
+  const collapsed = rawText.replace(/\s+/g, " ").trim()
+  if (!collapsed) return fallback
+  return collapsed.length > MAX_CLIENT_SESSION_TITLE_CHARS
+    ? `${collapsed.slice(0, MAX_CLIENT_SESSION_TITLE_CHARS - 1).trimEnd()}…`
+    : collapsed
+}
+
+function upsertClientSessionSummary(
+  existing: readonly ChatSessionSummary[] | undefined,
+  incoming: ChatSessionSummary
+): ChatSessionSummary[] {
+  const list = existing ?? []
+  const prev = list.find(item => item.id === incoming.id)
+  const merged: ChatSessionSummary = prev
+    ? {
+        id: incoming.id,
+        title:
+          prev.title && prev.title !== "Untitled chat" && prev.title !== "Previous chat" ? prev.title : incoming.title,
+        createdAt: prev.createdAt,
+        updatedAt: incoming.updatedAt,
+      }
+    : incoming
+  return [merged, ...list.filter(item => item.id !== incoming.id)]
+}
 
 function buildChatKey(workspacePath: string | null, filePath: string | null): string | null {
   if (!filePath) {
@@ -270,11 +299,13 @@ export interface AgentChatController {
   messages: ChatMessage[]
   proposals: EditProposal[]
   sessionId: string | null
+  sessions: ChatSessionSummary[]
   isLoadingChat: boolean
   isBusy: boolean
   isSending: boolean
   isCancelling: boolean
   isResetting: boolean
+  isSwitchingSession: boolean
   processingProposalId: string | null
   isAcceptingAllProposals: boolean
   proposalError: string | null
@@ -288,6 +319,8 @@ export interface AgentChatController {
   sendMessage: (message: string, options?: SendChatMessageOptions) => Promise<void>
   cancelTurn: () => Promise<void>
   resetSession: () => Promise<void>
+  selectSession: (sessionId: string) => Promise<void>
+  deleteSession: (sessionId: string) => Promise<void>
   acceptProposal: (proposalId: string) => Promise<AcceptProposalResponse>
   acceptAllProposals: () => Promise<AcceptAllProposalsResponse>
   rejectProposal: (proposalId: string) => Promise<RejectProposalResponse>
@@ -322,6 +355,7 @@ export function useAgentChat(activeFilePath: string | null, options: UseAgentCha
   const [isSending, setIsSending] = useState(false)
   const [isCancelling, setIsCancelling] = useState(false)
   const [isResetting, setIsResetting] = useState(false)
+  const [isSwitchingSession, setIsSwitchingSession] = useState(false)
   const [processingProposalId, setProcessingProposalId] = useState<string | null>(null)
   const [isAcceptingAllProposals, setIsAcceptingAllProposals] = useState(false)
   const [proposalErrorState, setProposalErrorState] = useState<{ key: string | null; message: string } | null>(null)
@@ -692,9 +726,19 @@ export function useAgentChat(activeFilePath: string | null, options: UseAgentCha
             }
 
             const nextIsBusy = assistantAlreadyTerminal ? false : response.isBusy
+            const nextSessionTitle = formatClientSessionTitle(
+              action ? (action.subject ? `${action.label}: ${action.subject}` : action.label) : trimmed
+            )
+            const nextSessions = upsertClientSessionSummary(base.sessions, {
+              id: response.sessionId,
+              title: nextSessionTitle,
+              createdAt: response.userMessage.createdAt,
+              updatedAt: response.userMessage.createdAt,
+            })
             return {
               ...base,
               sessionId: response.sessionId,
+              sessions: nextSessions,
               isBusy: nextIsBusy,
               activeMessageId: nextIsBusy ? response.assistantMessageId : null,
               messages: nextMessages,
@@ -900,9 +944,31 @@ export function useAgentChat(activeFilePath: string | null, options: UseAgentCha
           if (!previous || previous.path !== currentPath || loadedKeyRef.current !== currentKey) {
             return previous
           }
+          let nextSessions = previous.sessions ?? []
+          if (previous.sessionId && !nextSessions.some(item => item.id === previous.sessionId)) {
+            const firstUser = previous.messages.find(msg => msg.role === "user")
+            const fallbackTitle = firstUser
+              ? formatClientSessionTitle(
+                  firstUser.action
+                    ? firstUser.action.subject
+                      ? `${firstUser.action.label}: ${firstUser.action.subject}`
+                      : firstUser.action.label
+                    : firstUser.text,
+                  "Previous chat"
+                )
+              : "Previous chat"
+            const ts = previous.messages.at(-1)?.createdAt ?? new Date().toISOString()
+            nextSessions = upsertClientSessionSummary(nextSessions, {
+              id: previous.sessionId,
+              title: fallbackTitle,
+              createdAt: previous.messages[0]?.createdAt ?? ts,
+              updatedAt: ts,
+            })
+          }
           return {
             ...previous,
             sessionId: null,
+            sessions: nextSessions,
             isBusy: false,
             activeMessageId: null,
             messages: [],
@@ -921,6 +987,83 @@ export function useAgentChat(activeFilePath: string | null, options: UseAgentCha
       }
     }
   }, [api])
+
+  const selectSession = useCallback(
+    async (targetSessionId: string): Promise<void> => {
+      const currentPath = activeFilePathRef.current
+      const currentKey = activeKeyRef.current
+      if (!currentPath || !currentKey || !targetSessionId.trim()) {
+        return
+      }
+      setIsSwitchingSession(true)
+      setErrorState(prev => (prev?.key === currentKey ? null : prev))
+      try {
+        const chat = await api.selectAgentSession(currentPath, targetSessionId)
+        if (isMountedRef.current && activeKeyRef.current === currentKey && activeFilePathRef.current === currentPath) {
+          terminalMessageIdsRef.current = new Set()
+          unscopedTerminalSeqRef.current += 1
+          loadedKeyRef.current = currentKey
+          setLoadedKey(currentKey)
+          setLoadedChat(chat)
+        }
+      } catch (switchError) {
+        const msg = switchError instanceof Error ? switchError.message : "Failed to switch chat session"
+        if (isMountedRef.current && activeKeyRef.current === currentKey) {
+          setErrorState({ key: currentKey, message: msg })
+        }
+        throw new Error(msg, { cause: switchError })
+      } finally {
+        if (isMountedRef.current) {
+          setIsSwitchingSession(false)
+        }
+      }
+    },
+    [api]
+  )
+
+  const deleteSession = useCallback(
+    async (targetSessionId: string): Promise<void> => {
+      const currentPath = activeFilePathRef.current
+      const currentKey = activeKeyRef.current
+      if (!currentPath || !currentKey || !targetSessionId.trim()) {
+        return
+      }
+      setIsSwitchingSession(true)
+      setErrorState(prev => (prev?.key === currentKey ? null : prev))
+      try {
+        const result = await api.deleteAgentSession(currentPath, targetSessionId)
+        if (isMountedRef.current && activeKeyRef.current === currentKey && activeFilePathRef.current === currentPath) {
+          setLoadedChat(previous => {
+            if (!previous || previous.path !== currentPath || loadedKeyRef.current !== currentKey) {
+              return previous
+            }
+            const deletedActive = previous.sessionId === targetSessionId
+            if (deletedActive) {
+              terminalMessageIdsRef.current = new Set()
+              unscopedTerminalSeqRef.current += 1
+            }
+            return {
+              ...previous,
+              sessionId: result.activeSessionId,
+              sessions: result.sessions,
+              ...(deletedActive ? { isBusy: false, activeMessageId: null, messages: [] } : {}),
+            }
+          })
+        }
+      } catch (deleteError) {
+        const msg = deleteError instanceof Error ? deleteError.message : "Failed to delete chat session"
+        if (isMountedRef.current && activeKeyRef.current === currentKey) {
+          setErrorState({ key: currentKey, message: msg })
+        }
+        throw new Error(msg, { cause: deleteError })
+      } finally {
+        if (isMountedRef.current) {
+          setIsSwitchingSession(false)
+        }
+      }
+    },
+    [api]
+  )
 
   const clearError = useCallback((): void => {
     setErrorState(null)
@@ -1149,11 +1292,13 @@ export function useAgentChat(activeFilePath: string | null, options: UseAgentCha
     messages: activeChat?.messages ?? EMPTY_MESSAGES,
     proposals: activeChat?.proposals ?? EMPTY_PROPOSALS,
     sessionId: activeChat?.sessionId ?? null,
+    sessions: activeChat?.sessions ?? EMPTY_SESSIONS,
     isLoadingChat,
     isBusy: activeChat?.isBusy ?? false,
     isSending,
     isCancelling,
     isResetting,
+    isSwitchingSession,
     processingProposalId,
     isAcceptingAllProposals,
     proposalError: visibleProposalError,
@@ -1167,6 +1312,8 @@ export function useAgentChat(activeFilePath: string | null, options: UseAgentCha
     sendMessage,
     cancelTurn,
     resetSession,
+    selectSession,
+    deleteSession,
     acceptProposal,
     acceptAllProposals,
     rejectProposal,

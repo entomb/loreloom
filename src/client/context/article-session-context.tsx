@@ -16,6 +16,7 @@ import type {
   AgentModelRef,
   BlueprintNode,
   ChatMessage,
+  ChatSessionSummary,
   ChatTarget,
   ChatUserAction,
   EditProposal,
@@ -122,11 +123,13 @@ export interface AgentRuntimeContextValue {
 export interface StreamingChatContextValue {
   messages: ChatMessage[]
   sessionId: string | null
+  sessions: ChatSessionSummary[]
   isLoadingChat: boolean
   isBusy: boolean
   isSending: boolean
   isCancelling: boolean
   isResetting: boolean
+  isSwitchingSession: boolean
   error: string | null
   selectedModel: AgentModelRef | null
   target: ChatTarget
@@ -138,6 +141,8 @@ export interface StreamingChatContextValue {
   sendMessage: (message: string, options?: SendChatMessageOptions) => Promise<void>
   cancelTurn: () => Promise<void>
   resetSession: () => Promise<void>
+  selectSession: (sessionId: string) => Promise<void>
+  deleteSession: (sessionId: string) => Promise<void>
   clearError: () => void
 }
 
@@ -350,11 +355,13 @@ function LiveArticleSessionProvider({ children }: { children: ReactNode }) {
     messages,
     proposals,
     sessionId,
+    sessions,
     isLoadingChat,
     isBusy,
     isSending,
     isCancelling,
     isResetting,
+    isSwitchingSession,
     processingProposalId,
     isAcceptingAllProposals,
     proposalError,
@@ -367,6 +374,8 @@ function LiveArticleSessionProvider({ children }: { children: ReactNode }) {
     sendMessage: sendAgentMessage,
     cancelTurn: cancelAgentTurn,
     resetSession: rawResetSession,
+    selectSession,
+    deleteSession,
     acceptProposal: acceptProposalRequest,
     acceptAllProposals: acceptAllProposalsRequest,
     rejectProposal: rejectProposalRequest,
@@ -949,11 +958,13 @@ function LiveArticleSessionProvider({ children }: { children: ReactNode }) {
     () => ({
       messages,
       sessionId,
+      sessions,
       isLoadingChat,
       isBusy,
       isSending,
       isCancelling,
       isResetting,
+      isSwitchingSession,
       error: agentError,
       selectedModel,
       target: activeChatTarget,
@@ -965,6 +976,8 @@ function LiveArticleSessionProvider({ children }: { children: ReactNode }) {
       sendMessage: sendAgentMessage,
       cancelTurn: cancelAgentTurn,
       resetSession,
+      selectSession,
+      deleteSession,
       clearError: clearAgentError,
     }),
     [
@@ -974,18 +987,22 @@ function LiveArticleSessionProvider({ children }: { children: ReactNode }) {
       clearAgentError,
       composerFocusNonce,
       composerPrefill,
+      deleteSession,
       isBusy,
       isCancelling,
       isLoadingChat,
       isResetting,
       isSending,
+      isSwitchingSession,
       messages,
       resetChatTarget,
       resetSession,
       selectChatModel,
+      selectSession,
       selectedModel,
       sendAgentMessage,
       sessionId,
+      sessions,
       togglePinModel,
     ]
   )
