@@ -30,8 +30,8 @@ export const KEYBOARD_SHORTCUTS: readonly ShortcutItem[] = [
   },
   {
     category: "Navigation & Files",
-    action: "Open Workspace Folder",
-    description: "Open or switch local folder",
+    action: "Open File or Folder",
+    description: "Open a Markdown file or switch local folder",
     keys: ["⌘O"],
   },
   {
@@ -105,6 +105,18 @@ export const KEYBOARD_SHORTCUTS: readonly ShortcutItem[] = [
     action: "Reset Zoom",
     description: "Reset interface scale to 100%",
     keys: ["⌘0"],
+  },
+  {
+    category: "Writing & AI",
+    action: "Find in File",
+    description: "Find text in the active document",
+    keys: ["⌘F"],
+  },
+  {
+    category: "Writing & AI",
+    action: "Find & Replace",
+    description: "Find and replace text in the active document",
+    keys: ["⌥⌘F"],
   },
   {
     category: "Writing & AI",

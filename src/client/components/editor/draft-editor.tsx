@@ -522,6 +522,7 @@ export function DraftEditor({
     (markdown: string) => {
       const { frontMatter, body } = splitFrontMatter(markdown)
       preservedFrontMatterRef.current = frontMatter
+      setEditorImageFromFilePath(editor, filePath)
       isSyncingFromExternalRef.current = true
       try {
         editor.commands.setContent(body, { contentType: "markdown", emitUpdate: false })
@@ -529,7 +530,7 @@ export function DraftEditor({
         isSyncingFromExternalRef.current = false
       }
     },
-    [editor]
+    [editor, filePath]
   )
 
   // Synchronize TipTap document only when session applies a file open, external reload, discard, or authoritative replace.
@@ -835,7 +836,7 @@ export function DraftEditor({
   // Manual Cmd/Ctrl+S save, Cmd/Ctrl+F find, Alt+Cmd/Ctrl+F or Ctrl+H replace, and Cmd/Ctrl+Shift+L selection shortcuts.
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent): void => {
-      if (!(event.metaKey || event.ctrlKey)) {
+      if (event.defaultPrevented || !(event.metaKey || event.ctrlKey)) {
         return
       }
       const key = event.key.toLowerCase()

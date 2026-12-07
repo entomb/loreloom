@@ -182,7 +182,10 @@ export function dispatchFindHighlight(editor: Editor, input: FindHighlightInput)
   ) {
     return current
   }
-  const tr = editor.state.tr.setMeta(FIND_HIGHLIGHT_META_KEY, input).setMeta("addToHistory", false)
+  const tr = editor.state.tr
+    .setMeta(FIND_HIGHLIGHT_META_KEY, input)
+    .setMeta("addToHistory", false)
+    .setMeta("skipTrailingNode", true)
   editor.view.dispatch(tr)
   return FIND_HIGHLIGHT_META_KEY.getState(editor.state) ?? null
 }

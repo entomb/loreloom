@@ -223,7 +223,12 @@ export function syncSectionHighlight(editor: Editor, input: SectionHighlightInpu
   if (current && isSameSectionHighlightInput(current, input)) {
     return
   }
-  editor.view.dispatch(editor.state.tr.setMeta(SECTION_HIGHLIGHT_META_KEY, input).setMeta("addToHistory", false))
+  editor.view.dispatch(
+    editor.state.tr
+      .setMeta(SECTION_HIGHLIGHT_META_KEY, input)
+      .setMeta("addToHistory", false)
+      .setMeta("skipTrailingNode", true)
+  )
 }
 
 /**

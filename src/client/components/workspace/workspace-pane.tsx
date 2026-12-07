@@ -495,13 +495,27 @@ export function WorkspacePane({
     if (!activeFile) {
       return (
         <div className="flex min-h-0 flex-1 flex-col items-center justify-center px-6 py-12 text-center">
-          <p className="text-base font-medium text-foreground-muted">Open a file to start writing</p>
+          <p className="text-base font-medium text-foreground-muted">
+            {workspace ? "Open a file to start writing" : "No folder open"}
+          </p>
           <p className="mt-1.5 text-sm text-foreground-subtle/65">
-            Pick a Markdown file from the Explorer or press{" "}
-            <kbd className="rounded border border-border/70 bg-muted/60 px-1 py-0.5 font-mono text-xs text-foreground-muted">
-              ⌘P
-            </kbd>
-            .
+            {workspace ? (
+              <>
+                Pick a Markdown file from the Explorer or press{" "}
+                <kbd className="rounded border border-border/70 bg-muted/60 px-1 py-0.5 font-mono text-xs text-foreground-muted">
+                  ⌘P
+                </kbd>
+                .
+              </>
+            ) : (
+              <>
+                Press{" "}
+                <kbd className="rounded border border-border/70 bg-muted/60 px-1 py-0.5 font-mono text-xs text-foreground-muted">
+                  ⌘O
+                </kbd>{" "}
+                to open any Markdown file or folder.
+              </>
+            )}
           </p>
         </div>
       )

@@ -228,12 +228,12 @@ export function ExplorerPane({ onCollapse, onOpenWorkspacePicker, onSelectFile, 
                 <span>No folder open</span>
               </div>
               <p className="text-sm leading-relaxed text-foreground-subtle/65">
-                Open a folder of Markdown files to get started.
+                Open a Markdown file or folder to get started.
               </p>
               <div className="mt-3">
                 <Button variant="default" size="sm" className="w-full" onClick={onOpenWorkspacePicker}>
                   <FolderOpen className="size-3.5" />
-                  <span>Open folder</span>
+                  <span>Open file or folder</span>
                 </Button>
               </div>
             </div>

@@ -131,11 +131,12 @@ function WorkspacePickerBody({
 }: WorkspacePickerBodyProps) {
   const api = useLoreloomApi()
   const hasNativeDialogs = Boolean(desktopBackend?.isElectron && desktopBackend.backendState?.target.kind === "local")
-  const [showPathBrowser, setShowPathBrowser] = useState(!hasNativeDialogs)
+  const [showPathBrowserInDesktop, setShowPathBrowserInDesktop] = useState(false)
+  const showPathBrowser = !hasNativeDialogs || showPathBrowserInDesktop
   const [recentFilter, setRecentFilter] = useState("")
   const [pathInput, setPathInput] = useState(currentWorkspace?.path ?? "")
   const [browseData, setBrowseData] = useState<DirectoryBrowseResponse | null>(null)
-  const [isBrowsing, setIsBrowsing] = useState(!hasNativeDialogs)
+  const [isBrowsing, setIsBrowsing] = useState(false)
   const [isOpening, setIsOpening] = useState(false)
   const [isPickingOsDialog, setIsPickingOsDialog] = useState<"file" | "folder" | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -431,11 +432,11 @@ function WorkspacePickerBody({
       {hasNativeDialogs ? (
         <button
           type="button"
-          onClick={() => setShowPathBrowser(open => !open)}
+          onClick={() => setShowPathBrowserInDesktop(open => !open)}
           className="flex w-fit items-center gap-1 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
         >
-          {showPathBrowser ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
-          <span>{showPathBrowser ? "Hide path browser" : "Open by path…"}</span>
+          {showPathBrowserInDesktop ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
+          <span>{showPathBrowserInDesktop ? "Hide path browser" : "Open by path…"}</span>
         </button>
       ) : null}
 

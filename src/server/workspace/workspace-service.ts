@@ -1168,6 +1168,7 @@ export class WorkspaceService {
       this.recordSelfWrite(initialPosix, nextHash)
 
       const target = await this.atomicWrite(relPath, content)
+      this.watchSingleFileIfPaused(target)
       const stats = await fs.stat(target)
       const posixPath = this.toWorkspaceRelativePosix(target)
       if (posixPath !== initialPosix) {
@@ -1214,6 +1215,7 @@ export class WorkspaceService {
       const hash = hashContent(content)
       this.recordSelfWrite(posixPath, hash)
       await this.atomicWrite(relPath, content)
+      this.watchSingleFileIfPaused(resolvedTarget)
       const stats = await fs.stat(resolvedTarget)
 
       return {

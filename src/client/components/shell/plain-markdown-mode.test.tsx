@@ -128,7 +128,8 @@ describe("Plain Markdown mode (uninitialized folder)", () => {
     })
     session.open(
       { workspacePath: "/tmp/huge-folder", filePath: "notes.md" },
-      { path: "notes.md", content: "# Notes\n\nBody.\n", mtimeMs: 1, hash: "h1" }
+      // Heading-only document verifies TipTap does not inject a trailing paragraph and mark a fresh file dirty on mount.
+      { path: "notes.md", content: "# Notes\n", mtimeMs: 1, hash: "h1" }
     )
 
     const Wrapper = createClientTestWrapper({ autoStartSse: false })
@@ -146,7 +147,7 @@ describe("Plain Markdown mode (uninitialized folder)", () => {
                 treeTruncated: true,
               },
               activeFilePath: "notes.md",
-              activeFile: { path: "notes.md", content: "# Notes\n\nBody.\n", mtimeMs: 1, hash: "h1" },
+              activeFile: { path: "notes.md", content: "# Notes\n", mtimeMs: 1, hash: "h1" },
               documentSession: session,
             })}
           >

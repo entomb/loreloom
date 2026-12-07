@@ -499,6 +499,8 @@ function createCanonicalStarterKit(): AnyExtension {
     },
     // Standard Markdown has no native underline token; keep serialization clean without HTML <u>.
     underline: false,
+    // Disable TrailingNode so opening a Markdown file ending in a heading, list, code block, or table never mutates it dirty.
+    trailingNode: false,
   })
 }
 
