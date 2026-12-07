@@ -547,6 +547,9 @@ export class SectionReconciler {
         let nextHeadingLevel = node.headingLevel
         if (markdownLevelChanged) {
           nextHeadingLevel = normalizeNodeHeadingLevelForDepth(section.headingLevel, sectionDepth, baseHeadingLevel)
+        } else if (nextHeadingLevel !== undefined && nextHeadingLevel === section.headingLevel) {
+          // Collapse depth-matching ATX overrides once disk agrees so sidecars stay clean.
+          nextHeadingLevel = normalizeNodeHeadingLevelForDepth(section.headingLevel, sectionDepth, baseHeadingLevel)
         } else if (nextHeadingLevel === undefined) {
           if (section.headingLevel === 0 || node.anchor === null || adoptDraftOrder) {
             nextHeadingLevel = normalizeNodeHeadingLevelForDepth(section.headingLevel, sectionDepth, baseHeadingLevel)

@@ -388,7 +388,7 @@ export function useBlueprintController({
       nodesToSave: BlueprintNode[],
       thesisToSave: string,
       options: { expectedRevisionOverride?: string } = {}
-    ): Promise<boolean> => {
+    ): Promise<ArticleSidecarResponse | null> => {
       clearSaveTimer()
       const target = currentTargetRef.current
       const expectedRevision = options.expectedRevisionOverride ?? target.revision
@@ -406,7 +406,7 @@ export function useBlueprintController({
           currentTargetRef.current.articleId === target.articleId &&
           currentTargetRef.current.workspacePath === target.workspacePath
         if (!stillSameArticle) {
-          return true
+          return updated ?? null
         }
         if (updated) {
           currentTargetRef.current = {
@@ -421,7 +421,7 @@ export function useBlueprintController({
           hasUnsavedTextRef.current = false
           setHasUnsavedText(false)
         }
-        return true
+        return updated ?? null
       } catch (saveError) {
         const stillSameArticle =
           currentTargetRef.current.filePath === target.filePath &&
@@ -441,10 +441,28 @@ export function useBlueprintController({
             setLastSaveFailed(true)
           }
         }
-        return false
+        return null
       }
     },
     [clearSaveTimer, onUpdateBlueprint]
+  )
+
+  const persistAndSyncStructure = useCallback(
+    async (nextNodes: BlueprintNode[]): Promise<void> => {
+      const updated = await persistNow(nextNodes, localThesisRef.current)
+      if (!updated || updated.orderMatchesDraft) {
+        return
+      }
+      try {
+        const result = await onReorderDraft(activeFileHash)
+        if (result?.changed) {
+          onDraftReordered?.(result.file)
+        }
+      } catch {
+        // Error surfaces via the Blueprint error banner and Sync order stays available as a manual retry.
+      }
+    },
+    [activeFileHash, onDraftReordered, onReorderDraft, persistNow]
   )
 
   const scheduleTextPersist = useCallback(() => {
@@ -781,6 +799,9 @@ export function useBlueprintController({
         const updated: BlueprintNode = { ...node }
         if (nextLevel === 0) {
           updated.headingLevel = 0
+        } else if (node.anchor?.headingLevel === 0) {
+          // Pass an explicit ATX level when promoting a linked `P` section back to a heading so reconciliation flags the change.
+          updated.headingLevel = nextLevel
         } else {
           // Heading sections always derive their H2–H6 level from tree nesting depth.
           delete updated.headingLevel
@@ -789,9 +810,9 @@ export function useBlueprintController({
       })
       localNodesRef.current = nextNodes
       setLocalNodes(nextNodes)
-      void persistNow(nextNodes, localThesisRef.current)
+      void persistAndSyncStructure(nextNodes)
     },
-    [persistNow]
+    [persistAndSyncStructure]
   )
 
   const handleThesisChange = useCallback(
@@ -878,9 +899,9 @@ export function useBlueprintController({
       if (parentItem && !parentItem.isExpanded()) {
         parentItem.expand()
       }
-      void persistNow(nextNodes, localThesisRef.current)
+      void persistAndSyncStructure(nextNodes)
     },
-    [childrenById, nodeById, persistNow, tree]
+    [childrenById, nodeById, persistAndSyncStructure, tree]
   )
 
   const handleOutdentNode = useCallback(
@@ -911,9 +932,9 @@ export function useBlueprintController({
       })
       localNodesRef.current = nextNodes
       setLocalNodes(nextNodes)
-      void persistNow(nextNodes, localThesisRef.current)
+      void persistAndSyncStructure(nextNodes)
     },
-    [nodeById, persistNow]
+    [nodeById, persistAndSyncStructure]
   )
 
   const handleSyncOrderToDraft = useCallback(async () => {
@@ -1175,9 +1196,9 @@ export function useBlueprintController({
 
       localNodesRef.current = nextNodes
       setLocalNodes(nextNodes)
-      await persistNow(nextNodes, localThesisRef.current)
+      await persistAndSyncStructure(nextNodes)
     },
-    [persistNow, resetDragState]
+    [persistAndSyncStructure, resetDragState]
   )
 
   const handleRootDragOver = useCallback((event: DragEvent<HTMLDivElement>): void => {
@@ -1223,9 +1244,9 @@ export function useBlueprintController({
       })
       localNodesRef.current = nextNodes
       setLocalNodes(nextNodes)
-      await persistNow(nextNodes, localThesisRef.current)
+      await persistAndSyncStructure(nextNodes)
     },
-    [persistNow, resetDragState]
+    [persistAndSyncStructure, resetDragState]
   )
 
   const registerCardRef = useCallback((nodeId: string, el: HTMLDivElement | null) => {

@@ -1053,6 +1053,19 @@ describe("ArticleStore & HTTP routes for Blueprint, Reorder-Draft, and Reconcile
     expect(rewritten).toContain("<!-- section: Main Point -->\n\nMain body.")
     expect(rewritten).toContain("<!-- section: Caveat -->\n\nNested prose note")
 
+    // Promoting a linked P section back to its depth-derived H2 collapses the override once disk agrees.
+    const promoteOpeningToH2 = initial.nodes.map(node =>
+      node.title === "Opening Hook" ? { ...node, headingLevel: 2 as const } : node
+    )
+    const beforePromoteSync = reconciler.reconcile(promoteOpeningToH2, markdown)
+    expect(beforePromoteSync.orderMatchesDraft).toBe(false)
+    expect(beforePromoteSync.nodes.find(n => n.title === "Opening Hook")?.headingLevel).toBe(2)
+    const promotedMarkdown = reconciler.reorderMarkdownSections(markdown, promoteOpeningToH2)
+    expect(promotedMarkdown).toContain("## Opening Hook\n\nA prose-only opening")
+    const afterPromoteSync = reconciler.reconcile(beforePromoteSync.nodes, promotedMarkdown)
+    expect(afterPromoteSync.orderMatchesDraft).not.toBe(false)
+    expect(afterPromoteSync.nodes.find(n => n.title === "Opening Hook")?.headingLevel).toBeUndefined()
+
     // Replacing a P section strips accidental ATX headings and preserves the comment marker.
     const replaced = reconciler.replaceSectionContent(
       markdown,
