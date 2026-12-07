@@ -83,25 +83,10 @@ export interface MilkdownRichEditorProps {
   onFindMatchesChange?: (matches: readonly DocMatchRange[]) => void
 }
 
+const TOOLBAR_STATE_KEYS = Object.keys(EMPTY_RICH_TOOLBAR_STATE) as ReadonlyArray<keyof RichToolbarState>
+
 function isSameToolbarState(a: RichToolbarState, b: RichToolbarState): boolean {
-  return (
-    a.h1 === b.h1 &&
-    a.h2 === b.h2 &&
-    a.h3 === b.h3 &&
-    a.h4 === b.h4 &&
-    a.bold === b.bold &&
-    a.italic === b.italic &&
-    a.code === b.code &&
-    a.link === b.link &&
-    a.bulletList === b.bulletList &&
-    a.orderedList === b.orderedList &&
-    a.taskList === b.taskList &&
-    a.blockquote === b.blockquote &&
-    a.codeBlock === b.codeBlock &&
-    a.table === b.table &&
-    a.canUndo === b.canUndo &&
-    a.canRedo === b.canRedo
-  )
+  return TOOLBAR_STATE_KEYS.every(key => a[key] === b[key])
 }
 
 function computeSelectionBubbleCoords(
@@ -167,44 +152,42 @@ export function MilkdownRichEditor({
   const pendingBodyRef = useRef<string | null>(null)
 
   const initialBodyRef = useRef(initialBodyMarkdown)
-  const filePathRef = useRef(filePath)
-  const sectionHighlightRef = useRef(sectionHighlight)
-  const findHighlightRef = useRef(findHighlight)
-  const showSelectionBubbleRef = useRef(showSelectionBubble)
   const lastToolbarStateRef = useRef<RichToolbarState>(EMPTY_RICH_TOOLBAR_STATE)
   const lastActiveSectionRef = useRef<string | null | undefined>(undefined)
-
-  const onBodyMarkdownChangeRef = useRef(onBodyMarkdownChange)
-  const onToolbarStateChangeRef = useRef(onToolbarStateChange)
-  const onSelectionBubbleChangeRef = useRef(onSelectionBubbleChange)
-  const onActiveSectionChangeRef = useRef(onActiveSectionChange)
-  const onFindMatchesChangeRef = useRef(onFindMatchesChange)
+  const propsRef = useRef({
+    filePath,
+    sectionHighlight,
+    findHighlight,
+    showSelectionBubble,
+    onBodyMarkdownChange,
+    onToolbarStateChange,
+    onSelectionBubbleChange,
+    onActiveSectionChange,
+    onFindMatchesChange,
+  })
 
   useEffect(() => {
-    filePathRef.current = filePath
-    sectionHighlightRef.current = sectionHighlight
-    findHighlightRef.current = findHighlight
-    showSelectionBubbleRef.current = showSelectionBubble
-    onBodyMarkdownChangeRef.current = onBodyMarkdownChange
-    onToolbarStateChangeRef.current = onToolbarStateChange
-    onSelectionBubbleChangeRef.current = onSelectionBubbleChange
-    onActiveSectionChangeRef.current = onActiveSectionChange
-    onFindMatchesChangeRef.current = onFindMatchesChange
-  }, [
-    filePath,
-    findHighlight,
-    onActiveSectionChange,
-    onBodyMarkdownChange,
-    onFindMatchesChange,
-    onSelectionBubbleChange,
-    onToolbarStateChange,
-    sectionHighlight,
-    showSelectionBubble,
-  ])
+    propsRef.current = {
+      filePath,
+      sectionHighlight,
+      findHighlight,
+      showSelectionBubble,
+      onBodyMarkdownChange,
+      onToolbarStateChange,
+      onSelectionBubbleChange,
+      onActiveSectionChange,
+      onFindMatchesChange,
+    }
+  })
+
+  const getReadyCrepe = useCallback((): CrepeBuilder | null => {
+    const crepe = crepeRef.current
+    return crepe && isReadyRef.current && crepe.editor.status === EditorStatus.Created ? crepe : null
+  }, [])
 
   const getLiveView = useCallback((): EditorView | null => {
-    const crepe = crepeRef.current
-    if (!crepe || !isReadyRef.current || crepe.editor.status !== EditorStatus.Created) {
+    const crepe = getReadyCrepe()
+    if (!crepe) {
       return null
     }
     try {
@@ -213,7 +196,7 @@ export function MilkdownRichEditor({
     } catch {
       return null
     }
-  }, [])
+  }, [getReadyCrepe])
 
   // Mount CrepeBuilder into an isolated child element so React 19 StrictMode replay never collides in the DOM.
   useEffect(() => {
@@ -273,7 +256,7 @@ export function MilkdownRichEditor({
           },
         }))
         ctx.set(safeImageConfig.key, {
-          getFromFilePath: () => filePathRef.current || null,
+          getFromFilePath: () => propsRef.current.filePath || null,
           resolveLocalImageSrc: resolveWorkspaceLocalImageUrl,
         })
       })
@@ -290,28 +273,29 @@ export function MilkdownRichEditor({
       if (!view || view.isDestroyed || !view.state) {
         return
       }
+      const latest = propsRef.current
       const nextToolbar = readMilkdownToolbarState(ctx, view.state)
       if (!isSameToolbarState(lastToolbarStateRef.current, nextToolbar)) {
         lastToolbarStateRef.current = nextToolbar
-        onToolbarStateChangeRef.current(nextToolbar)
+        latest.onToolbarStateChange(nextToolbar)
       }
-      if (showSelectionBubbleRef.current && hostRef.current) {
-        onSelectionBubbleChangeRef.current?.(
-          computeSelectionBubbleCoords(view, hostRef.current, sectionHighlightRef.current.sectionGutter)
+      if (latest.showSelectionBubble && hostRef.current) {
+        latest.onSelectionBubbleChange?.(
+          computeSelectionBubbleCoords(view, hostRef.current, latest.sectionHighlight.sectionGutter)
         )
       } else {
-        onSelectionBubbleChangeRef.current?.(null)
+        latest.onSelectionBubbleChange?.(null)
       }
       // Report cursor section only while Rich editor actually holds focus so Blueprint clicks never bounce back.
-      if (view.hasFocus() && onActiveSectionChangeRef.current) {
+      if (view.hasFocus() && latest.onActiveSectionChange) {
         const activeNodeId = resolveSectionNodeIdForProseMirrorPos(
           view.state.doc,
           view.state.selection.from,
-          sectionHighlightRef.current.sectionGutter
+          latest.sectionHighlight.sectionGutter
         )
         if (activeNodeId !== lastActiveSectionRef.current) {
           lastActiveSectionRef.current = activeNodeId
-          onActiveSectionChangeRef.current(activeNodeId)
+          latest.onActiveSectionChange(activeNodeId)
         }
       }
     }
@@ -321,11 +305,12 @@ export function MilkdownRichEditor({
         if (disposed || isSyncingExternalRef.current) {
           return
         }
-        onBodyMarkdownChangeRef.current(nextMarkdown)
+        const latest = propsRef.current
+        latest.onBodyMarkdownChange(nextMarkdown)
         const view = ctx.get(editorViewCtx)
-        const find = findHighlightRef.current
+        const find = latest.findHighlight
         if (find.query.length > 0 && view && !view.isDestroyed) {
-          onFindMatchesChangeRef.current?.(findMatchesInProseMirrorDoc(view.state.doc, find.query, find.caseSensitive))
+          latest.onFindMatchesChange?.(findMatchesInProseMirrorDoc(view.state.doc, find.query, find.caseSensitive))
         }
       })
       // Use `stateUpdated` (post-`view.update`) rather than `selectionUpdated` (which fires mid-`state.apply`).
@@ -338,7 +323,7 @@ export function MilkdownRichEditor({
       listener.blur(() => {
         lastActiveSectionRef.current = undefined
         if (!disposed) {
-          onSelectionBubbleChangeRef.current?.(null)
+          propsRef.current.onSelectionBubbleChange?.(null)
         }
       })
     })
@@ -364,13 +349,12 @@ export function MilkdownRichEditor({
         }
         crepe.editor.action(ctx => {
           const view = ctx.get(editorViewCtx)
-          syncSectionHighlight(view, sectionHighlightRef.current)
-          const find = findHighlightRef.current
+          const latest = propsRef.current
+          syncSectionHighlight(view, latest.sectionHighlight)
+          const find = latest.findHighlight
           dispatchFindHighlight(view, find)
           if (find.query.length > 0) {
-            onFindMatchesChangeRef.current?.(
-              findMatchesInProseMirrorDoc(view.state.doc, find.query, find.caseSensitive)
-            )
+            latest.onFindMatchesChange?.(findMatchesInProseMirrorDoc(view.state.doc, find.query, find.caseSensitive))
           }
           syncUiFromCtx(ctx)
         })
@@ -387,7 +371,7 @@ export function MilkdownRichEditor({
       if (crepeRef.current === crepe) {
         crepeRef.current = null
       }
-      onSelectionBubbleChangeRef.current?.(null)
+      propsRef.current.onSelectionBubbleChange?.(null)
       mountEl.remove()
       // Wait for create() to settle before destroying so overlapping StrictMode replays never throw.
       void createPromise.finally(() => {
@@ -411,21 +395,19 @@ export function MilkdownRichEditor({
       return
     }
     dispatchFindHighlight(view, findHighlight)
-    if (findHighlight.query.length > 0) {
-      onFindMatchesChangeRef.current?.(
-        findMatchesInProseMirrorDoc(view.state.doc, findHighlight.query, findHighlight.caseSensitive)
-      )
-    } else {
-      onFindMatchesChangeRef.current?.([])
-    }
+    propsRef.current.onFindMatchesChange?.(
+      findHighlight.query.length > 0
+        ? findMatchesInProseMirrorDoc(view.state.doc, findHighlight.query, findHighlight.caseSensitive)
+        : []
+    )
   }, [findHighlight, getLiveView])
 
   useImperativeHandle(
     ref,
     () => ({
       setBodyMarkdown: bodyMarkdown => {
-        const crepe = crepeRef.current
-        if (!crepe || !isReadyRef.current || crepe.editor.status !== EditorStatus.Created) {
+        const crepe = getReadyCrepe()
+        if (!crepe) {
           pendingBodyRef.current = bodyMarkdown
           return
         }
@@ -437,23 +419,16 @@ export function MilkdownRichEditor({
         }
         const view = getLiveView()
         if (view) {
-          syncSectionHighlight(view, sectionHighlightRef.current)
-          const find = findHighlightRef.current
+          const latest = propsRef.current
+          syncSectionHighlight(view, latest.sectionHighlight)
+          const find = latest.findHighlight
           if (find.query.length > 0) {
             dispatchFindHighlight(view, find)
-            onFindMatchesChangeRef.current?.(
-              findMatchesInProseMirrorDoc(view.state.doc, find.query, find.caseSensitive)
-            )
+            latest.onFindMatchesChange?.(findMatchesInProseMirrorDoc(view.state.doc, find.query, find.caseSensitive))
           }
         }
       },
-      runAction: fn => {
-        const crepe = crepeRef.current
-        if (!crepe || !isReadyRef.current || crepe.editor.status !== EditorStatus.Created) {
-          return undefined
-        }
-        return crepe.editor.action(fn)
-      },
+      runAction: fn => getReadyCrepe()?.editor.action(fn),
       getEditorView: () => getLiveView(),
       focus: () => {
         getLiveView()?.focus()
@@ -581,13 +556,8 @@ export function MilkdownRichEditor({
         }
         view.dispatch(tr)
       },
-      extractSelectionExcerpt: fullMarkdown => {
-        const crepe = crepeRef.current
-        if (!crepe || !isReadyRef.current || crepe.editor.status !== EditorStatus.Created) {
-          return ""
-        }
-        return crepe.editor.action(ctx => extractMilkdownSelectionExcerpt(ctx, fullMarkdown))
-      },
+      extractSelectionExcerpt: fullMarkdown =>
+        getReadyCrepe()?.editor.action(ctx => extractMilkdownSelectionExcerpt(ctx, fullMarkdown)) ?? "",
       getSelectedPlainText: () => {
         const view = getLiveView()
         if (!view) {
@@ -596,15 +566,9 @@ export function MilkdownRichEditor({
         const { from, to } = view.state.selection
         return to > from ? view.state.doc.textBetween(from, to, "\n") : ""
       },
-      getActiveLinkHref: () => {
-        const crepe = crepeRef.current
-        if (!crepe || !isReadyRef.current || crepe.editor.status !== EditorStatus.Created) {
-          return ""
-        }
-        return crepe.editor.action(readActiveLinkHref)
-      },
+      getActiveLinkHref: () => getReadyCrepe()?.editor.action(readActiveLinkHref) ?? "",
     }),
-    [getLiveView]
+    [getLiveView, getReadyCrepe]
   )
 
   return <div ref={hostRef} className="relative" />

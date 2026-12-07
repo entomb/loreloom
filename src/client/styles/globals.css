@@ -839,68 +839,40 @@ img.loreloom-image {
 }
 
 /* Blueprint → Draft section highlights shared by Rich (ProseMirror node decorations) and Preview mode.
-   Consecutive blocks within a section bridge margins into padding so the shaded band and left accent rail stay
-   continuous with zero horizontal margin stripes. */
+   Painted strictly as a left gutter rail via `::before` with zero margin/padding changes so activating or
+   deactivating a section never triggers vertical reflow or heading flicker. */
 :is(.loreloom-editor .ProseMirror, .loreloom-preview-md)
   :is(.loreloom-section-highlight-focus, .loreloom-section-highlight-target) {
-  margin-inline: -0.85rem;
-  padding-inline: 0.85rem;
-  padding-top: 0.45em;
-  padding-bottom: 0.45em;
-  border-radius: 0;
-}
-
-:is(.loreloom-editor .ProseMirror, .loreloom-preview-md) .loreloom-section-highlight-first {
-  padding-top: 0.35em;
-  border-top-left-radius: 4px;
-  border-top-right-radius: 4px;
-}
-
-:is(.loreloom-editor .ProseMirror, .loreloom-preview-md) .loreloom-section-highlight-cont {
-  margin-top: 0;
+  position: relative;
 }
 
 :is(.loreloom-editor .ProseMirror, .loreloom-preview-md)
-  :is(.loreloom-section-highlight-focus, .loreloom-section-highlight-target):not(.loreloom-section-highlight-last) {
-  margin-bottom: 0;
+  :is(.loreloom-section-highlight-focus, .loreloom-section-highlight-target)::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -0.75rem;
+  border-radius: 9999px;
+  pointer-events: none;
 }
 
-:is(.loreloom-editor .ProseMirror, .loreloom-preview-md) .loreloom-section-highlight-last {
-  padding-bottom: 0.35em;
-  border-bottom-left-radius: 4px;
-  border-bottom-right-radius: 4px;
+:is(.loreloom-editor .ProseMirror, .loreloom-preview-md) .loreloom-section-highlight-focus::before {
+  width: 2px;
+  background-color: color-mix(in srgb, var(--accent-warm) 50%, transparent);
 }
 
-.loreloom-editor .ProseMirror :is(ul, ol):is(.loreloom-section-highlight-focus, .loreloom-section-highlight-target) {
-  padding-left: calc(0.35rem + 0.85rem);
+:is(.loreloom-editor .ProseMirror, .loreloom-preview-md) .loreloom-section-highlight-target::before {
+  width: 3px;
+  background-color: var(--accent-warm);
 }
 
-.loreloom-preview-md :is(ul, ol):is(.loreloom-section-highlight-focus, .loreloom-section-highlight-target) {
-  padding-left: calc(1.45rem + 0.85rem);
+/* `pre` clips pseudo-elements outside its box due to `overflow-x: auto`; paint its left rail inset instead. */
+:is(.loreloom-editor .ProseMirror, .loreloom-preview-md) pre.loreloom-section-highlight-focus {
+  box-shadow: inset 2px 0 0 color-mix(in srgb, var(--accent-warm) 50%, transparent);
 }
 
-.loreloom-preview-md ul.contains-task-list:is(.loreloom-section-highlight-focus, .loreloom-section-highlight-target) {
-  padding-left: calc(0.25rem + 0.85rem);
-}
-
-:is(.loreloom-editor .ProseMirror, .loreloom-preview-md)
-  blockquote:is(.loreloom-section-highlight-focus, .loreloom-section-highlight-target) {
-  padding-left: calc(1rem + 0.85rem);
-}
-
-:is(.loreloom-editor .ProseMirror, .loreloom-preview-md)
-  pre:is(.loreloom-section-highlight-focus, .loreloom-section-highlight-target) {
-  padding: 0.85rem 1rem;
-  margin-inline: -0.85rem;
-}
-
-:is(.loreloom-editor .ProseMirror, .loreloom-preview-md) .loreloom-section-highlight-focus {
-  background-color: color-mix(in srgb, var(--accent-warm) 5%, transparent);
-  box-shadow: inset 2px 0 0 color-mix(in srgb, var(--accent-warm) 45%, transparent);
-}
-
-:is(.loreloom-editor .ProseMirror, .loreloom-preview-md) .loreloom-section-highlight-target {
-  background-color: var(--accent-warm-soft);
+:is(.loreloom-editor .ProseMirror, .loreloom-preview-md) pre.loreloom-section-highlight-target {
   box-shadow: inset 3px 0 0 var(--accent-warm);
 }
 

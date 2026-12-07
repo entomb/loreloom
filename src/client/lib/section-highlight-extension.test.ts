@@ -10,10 +10,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import type { SectionGutterItem } from "@shared/domain-types"
 import { sectionMarkerPlugins } from "@/lib/milkdown/section-marker"
 import {
-  SECTION_HIGHLIGHT_CONT_CLASS,
-  SECTION_HIGHLIGHT_FIRST_CLASS,
   SECTION_HIGHLIGHT_FOCUS_CLASS,
-  SECTION_HIGHLIGHT_LAST_CLASS,
   SECTION_HIGHLIGHT_META_KEY,
   SECTION_HIGHLIGHT_TARGET_CLASS,
   collectSectionHeadings,
@@ -287,9 +284,6 @@ describe("section highlight Milkdown plugin", () => {
 
     sync(view, "opening", null)
     expect(decoratedTags(view, SECTION_HIGHLIGHT_FOCUS_CLASS)).toEqual(["H2", "P"])
-    expect(decoratedTags(view, SECTION_HIGHLIGHT_FIRST_CLASS)).toEqual(["H2"])
-    expect(decoratedTags(view, SECTION_HIGHLIGHT_CONT_CLASS)).toEqual(["P"])
-    expect(decoratedTags(view, SECTION_HIGHLIGHT_LAST_CLASS)).toEqual(["P"])
     expect(decoratedTags(view, SECTION_HIGHLIGHT_TARGET_CLASS)).toEqual([])
 
     sync(view, "opening", "hook")

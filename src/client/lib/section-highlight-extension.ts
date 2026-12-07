@@ -7,9 +7,6 @@ import type { SectionGutterItem } from "@shared/domain-types"
 
 export const SECTION_HIGHLIGHT_FOCUS_CLASS = "loreloom-section-highlight-focus"
 export const SECTION_HIGHLIGHT_TARGET_CLASS = "loreloom-section-highlight-target"
-export const SECTION_HIGHLIGHT_FIRST_CLASS = "loreloom-section-highlight-first"
-export const SECTION_HIGHLIGHT_CONT_CLASS = "loreloom-section-highlight-cont"
-export const SECTION_HIGHLIGHT_LAST_CLASS = "loreloom-section-highlight-last"
 
 /** Heading node located inside the Draft document, in document order. */
 export interface SectionHeading {
@@ -199,13 +196,7 @@ export function resolveSectionNodeIdForSourceLine(
   return bestNodeId
 }
 
-const PREVIEW_HIGHLIGHT_CLASSES = [
-  SECTION_HIGHLIGHT_FOCUS_CLASS,
-  SECTION_HIGHLIGHT_TARGET_CLASS,
-  SECTION_HIGHLIGHT_FIRST_CLASS,
-  SECTION_HIGHLIGHT_CONT_CLASS,
-  SECTION_HIGHLIGHT_LAST_CLASS,
-] as const
+const PREVIEW_HIGHLIGHT_CLASSES = [SECTION_HIGHLIGHT_FOCUS_CLASS, SECTION_HIGHLIGHT_TARGET_CLASS] as const
 
 interface PreviewSectionHeading extends SectionHeading {
   element: HTMLElement
@@ -331,20 +322,10 @@ export function syncPreviewSectionHighlights(container: HTMLElement | null, inpu
     if (nodeId === null || !headingIndexByNodeId.has(nodeId)) {
       continue
     }
-    const blocks = blocksByNodeId.get(nodeId) ?? []
-    const lastIndex = blocks.length - 1
-    blocks.forEach((el, index) => {
+    for (const el of blocksByNodeId.get(nodeId) ?? []) {
       el.classList.remove(...PREVIEW_HIGHLIGHT_CLASSES)
       el.classList.add(baseClass)
-      if (index === 0) {
-        el.classList.add(SECTION_HIGHLIGHT_FIRST_CLASS)
-      } else {
-        el.classList.add(SECTION_HIGHLIGHT_CONT_CLASS)
-      }
-      if (index === lastIndex) {
-        el.classList.add(SECTION_HIGHLIGHT_LAST_CLASS)
-      }
-    })
+    }
   }
 }
 
@@ -363,20 +344,9 @@ function buildSectionDecorations(doc: ProseMirrorNode, input: SectionHighlightIn
     if (nodeId === null) {
       continue
     }
-    const blocks = ranges.get(nodeId)?.blocks ?? []
-    const lastIndex = blocks.length - 1
-    blocks.forEach((block, index) => {
-      const classes: string[] = [baseClass]
-      if (index === 0) {
-        classes.push(SECTION_HIGHLIGHT_FIRST_CLASS)
-      } else {
-        classes.push(SECTION_HIGHLIGHT_CONT_CLASS)
-      }
-      if (index === lastIndex) {
-        classes.push(SECTION_HIGHLIGHT_LAST_CLASS)
-      }
-      highlightByPos.set(block.from, { to: block.to, className: classes.join(" ") })
-    })
+    for (const block of ranges.get(nodeId)?.blocks ?? []) {
+      highlightByPos.set(block.from, { to: block.to, className: baseClass })
+    }
   }
 
   const decorations = [...highlightByPos]

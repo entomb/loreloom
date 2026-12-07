@@ -1,4 +1,5 @@
 import type { Ctx } from "@milkdown/kit/ctx"
+import type { CmdKey } from "@milkdown/kit/core"
 import { commandsCtx, editorViewCtx, serializerCtx } from "@milkdown/kit/core"
 import { redoCommand, undoCommand } from "@milkdown/kit/plugin/history"
 import {
@@ -178,113 +179,56 @@ function focusView(ctx: Ctx): EditorView {
   return view
 }
 
+function callCommand<T>(ctx: Ctx, key: CmdKey<T>, payload?: T): void {
+  focusView(ctx)
+  ctx.get(commandsCtx).call(key, payload)
+}
+
+function callProseCommand(ctx: Ctx, fn: (state: EditorState, dispatch: EditorView["dispatch"]) => boolean): void {
+  const view = focusView(ctx)
+  fn(view.state, view.dispatch)
+}
+
 export const milkdownCommands = {
-  setParagraph: (ctx: Ctx) => {
-    focusView(ctx)
-    ctx.get(commandsCtx).call(turnIntoTextCommand.key)
-  },
+  setParagraph: (ctx: Ctx) => callCommand(ctx, turnIntoTextCommand.key),
   toggleHeading: (ctx: Ctx, level: number) => {
     const view = focusView(ctx)
-    const headingType = headingSchema.type(ctx)
-    if (hasAncestorNode(view.state.selection.$from, headingType, attrs => attrs.level === level)) {
-      ctx.get(commandsCtx).call(turnIntoTextCommand.key)
-      return
-    }
-    ctx.get(commandsCtx).call(wrapInHeadingCommand.key, level)
+    const active = hasAncestorNode(view.state.selection.$from, headingSchema.type(ctx), attrs => attrs.level === level)
+    ctx.get(commandsCtx).call(active ? turnIntoTextCommand.key : wrapInHeadingCommand.key, active ? undefined : level)
   },
-  toggleBold: (ctx: Ctx) => {
-    focusView(ctx)
-    ctx.get(commandsCtx).call(toggleStrongCommand.key)
-  },
-  toggleItalic: (ctx: Ctx) => {
-    focusView(ctx)
-    ctx.get(commandsCtx).call(toggleEmphasisCommand.key)
-  },
-  toggleCode: (ctx: Ctx) => {
-    focusView(ctx)
-    ctx.get(commandsCtx).call(toggleInlineCodeCommand.key)
-  },
+  toggleBold: (ctx: Ctx) => callCommand(ctx, toggleStrongCommand.key),
+  toggleItalic: (ctx: Ctx) => callCommand(ctx, toggleEmphasisCommand.key),
+  toggleCode: (ctx: Ctx) => callCommand(ctx, toggleInlineCodeCommand.key),
   applyLink: (ctx: Ctx, href: string) => {
     const view = focusView(ctx)
-    const commands = ctx.get(commandsCtx)
-    if (isMarkActive(view.state, linkSchema.type(ctx))) {
-      commands.call(updateLinkCommand.key, { href })
-      return
-    }
-    commands.call(setLinkCommand.key, { href })
+    const key = isMarkActive(view.state, linkSchema.type(ctx)) ? updateLinkCommand.key : setLinkCommand.key
+    ctx.get(commandsCtx).call(key, { href })
   },
-  removeLink: (ctx: Ctx) => {
-    focusView(ctx)
-    ctx.get(commandsCtx).call(removeLinkCommand.key)
-  },
-  insertImage: (ctx: Ctx, options: { src: string; alt?: string; title?: string }) => {
-    focusView(ctx)
-    ctx.get(commandsCtx).call(insertImageCommand.key, {
+  removeLink: (ctx: Ctx) => callCommand(ctx, removeLinkCommand.key),
+  insertImage: (ctx: Ctx, options: { src: string; alt?: string; title?: string }) =>
+    callCommand(ctx, insertImageCommand.key, {
       src: options.src,
       alt: options.alt ?? "",
       title: options.title ?? "",
-    })
-  },
-  toggleBulletList: (ctx: Ctx) => {
-    focusView(ctx)
-    ctx.get(commandsCtx).call(toggleBulletListCommand.key)
-  },
-  toggleOrderedList: (ctx: Ctx) => {
-    focusView(ctx)
-    ctx.get(commandsCtx).call(toggleOrderedListCommand.key)
-  },
-  toggleTaskList: (ctx: Ctx) => {
-    focusView(ctx)
-    ctx.get(commandsCtx).call(toggleTaskListCommand.key)
-  },
-  toggleBlockquote: (ctx: Ctx) => {
-    focusView(ctx)
-    ctx.get(commandsCtx).call(toggleBlockquoteCommand.key)
-  },
+    }),
+  toggleBulletList: (ctx: Ctx) => callCommand(ctx, toggleBulletListCommand.key),
+  toggleOrderedList: (ctx: Ctx) => callCommand(ctx, toggleOrderedListCommand.key),
+  toggleTaskList: (ctx: Ctx) => callCommand(ctx, toggleTaskListCommand.key),
+  toggleBlockquote: (ctx: Ctx) => callCommand(ctx, toggleBlockquoteCommand.key),
   toggleCodeBlock: (ctx: Ctx) => {
     const view = focusView(ctx)
-    if (hasAncestorNode(view.state.selection.$from, codeBlockSchema.type(ctx))) {
-      ctx.get(commandsCtx).call(turnIntoTextCommand.key)
-      return
-    }
-    ctx.get(commandsCtx).call(createCodeBlockCommand.key)
+    const active = hasAncestorNode(view.state.selection.$from, codeBlockSchema.type(ctx))
+    ctx.get(commandsCtx).call(active ? turnIntoTextCommand.key : createCodeBlockCommand.key)
   },
-  insertTable: (ctx: Ctx) => {
-    focusView(ctx)
-    ctx.get(commandsCtx).call(insertTableCommand.key, { row: 3, col: 3 })
-  },
-  addTableRowAfter: (ctx: Ctx) => {
-    focusView(ctx)
-    ctx.get(commandsCtx).call(addRowAfterCommand.key)
-  },
-  addTableColumnAfter: (ctx: Ctx) => {
-    focusView(ctx)
-    ctx.get(commandsCtx).call(addColAfterCommand.key)
-  },
-  deleteTableRow: (ctx: Ctx) => {
-    const view = focusView(ctx)
-    deleteRow(view.state, view.dispatch)
-  },
-  deleteTableColumn: (ctx: Ctx) => {
-    const view = focusView(ctx)
-    deleteColumn(view.state, view.dispatch)
-  },
-  deleteTable: (ctx: Ctx) => {
-    const view = focusView(ctx)
-    deleteTable(view.state, view.dispatch)
-  },
-  setHorizontalRule: (ctx: Ctx) => {
-    focusView(ctx)
-    ctx.get(commandsCtx).call(insertHrCommand.key)
-  },
-  undo: (ctx: Ctx) => {
-    focusView(ctx)
-    ctx.get(commandsCtx).call(undoCommand.key)
-  },
-  redo: (ctx: Ctx) => {
-    focusView(ctx)
-    ctx.get(commandsCtx).call(redoCommand.key)
-  },
+  insertTable: (ctx: Ctx) => callCommand(ctx, insertTableCommand.key, { row: 3, col: 3 }),
+  addTableRowAfter: (ctx: Ctx) => callCommand(ctx, addRowAfterCommand.key),
+  addTableColumnAfter: (ctx: Ctx) => callCommand(ctx, addColAfterCommand.key),
+  deleteTableRow: (ctx: Ctx) => callProseCommand(ctx, deleteRow),
+  deleteTableColumn: (ctx: Ctx) => callProseCommand(ctx, deleteColumn),
+  deleteTable: (ctx: Ctx) => callProseCommand(ctx, deleteTable),
+  setHorizontalRule: (ctx: Ctx) => callCommand(ctx, insertHrCommand.key),
+  undo: (ctx: Ctx) => callCommand(ctx, undoCommand.key),
+  redo: (ctx: Ctx) => callCommand(ctx, redoCommand.key),
 }
 
 /**

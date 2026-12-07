@@ -917,15 +917,10 @@ describe("DraftEditor CodeMirror 6 Source mode & Milkdown Rich mode", () => {
     // Untitled P section highlights its two prose paragraphs cleanly without highlighting the zero-height anchor.
     const focusedBlocks = [...previewEl.querySelectorAll(".loreloom-section-highlight-focus")]
     expect(focusedBlocks.map(el => el.tagName)).toEqual(["P", "P"])
-    expect(focusedBlocks[0]?.className).toContain("loreloom-section-highlight-first")
-    expect(focusedBlocks[1]?.className).toContain("loreloom-section-highlight-cont")
-    expect(focusedBlocks[1]?.className).toContain("loreloom-section-highlight-last")
 
-    // Chat-targeted heading section gets the stronger target highlight classes.
+    // Chat-targeted heading section gets the stronger target highlight class.
     const targetedBlocks = [...previewEl.querySelectorAll(".loreloom-section-highlight-target")]
     expect(targetedBlocks.map(el => el.tagName)).toEqual(["H2", "P"])
-    expect(targetedBlocks[0]?.className).toContain("loreloom-section-highlight-first")
-    expect(targetedBlocks[1]?.className).toContain("loreloom-section-highlight-last")
 
     // Clicking inside each Preview section reports its Blueprint nodeId; clicking H1 reports null.
     fireEvent.click(getByText("Deep dive body."))
