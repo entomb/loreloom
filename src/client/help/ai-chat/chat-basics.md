@@ -19,9 +19,11 @@ Click the model selector at the bottom-left of the composer to search models (`S
 
 Configure enabled providers, your **Default Model**, and opt-in `models.dev` metadata in **Settings → AI & Providers**. See [Set up AI](set-up-ai.md).
 
-## Stop a turn or start fresh
+## Stop a turn, switch sessions, or start fresh
 
 - While the assistant is streaming, the send button turns into **Stop generation** to cancel the active turn.
-- Click **New chat** in the chat header (and confirm **Reset**) to start a fresh OpenCode session for the current article.
+- Click **New chat** in the chat header to start a fresh OpenCode session for the active file while keeping earlier sessions available.
+- When an article has more than one saved session, click the **Chat sessions** history icon in the chat header to switch back to a previous thread or delete old ones.
+- OpenCode compacts very long threads automatically, and Loreloom shows context usage near the composer with a quick **New session** nudge when a thread grows long.
 
 > **Tip:** Every prose edit the assistant proposes lands in the review queue first. See [Review proposals](review-proposals.md) and [Agent permissions](agent-permissions.md).

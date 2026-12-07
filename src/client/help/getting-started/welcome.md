@@ -10,17 +10,17 @@ Loreloom is a local-first Markdown studio for people who write the way they code
 
 Most articles move through three stages:
 
-1. **Blueprint.** Sketch the article as a nested outline. Each section is a card with a title, a short prompt that tells the AI what the section should cover, and a word count.
-2. **Draft.** Write in the rich editor, or switch to Source mode to edit the raw Markdown. Loreloom keeps the Blueprint and the headings in your file in step with each other.
+1. **Blueprint.** Sketch the article as a nested outline. Each section is a card with a title, a heading (`H2`–`H6`) or untitled text (`P`) type, and optional notes telling the AI what the section should cover.
+2. **Document.** Write in the rich editor, or switch to Source mode to edit the raw Markdown. Loreloom keeps the Blueprint and your file headings in step with each other.
 3. **Polish.** Ask the chat for edits. Every change the AI suggests arrives as a diff that you accept or reject. Nothing lands in your file until you say so.
 
 ## The parts of the window
 
-- **Activity rail** (far left): open the Explorer, search your workspace, open article history, switch theme, and open Settings and Help.
+- **Activity rail** (far left): open the Explorer or Search sidebar at the top, and toggle Theme, Zen Focus Mode, Help, and Settings at the bottom.
 - **Explorer and Search**: browse the files in your workspace and search their text.
-- **Editor tabs**: each open file gets a tab. Switch between the Blueprint, Split, and Draft views.
-- **Chat panel**: ask the assistant about the open article, or run a writing command such as `/tighten`.
-- **History drawer**: browse earlier snapshots of an article and restore one.
+- **Editor tabs and file bar**: each open file gets a tab. Switch between the Blueprint, Split, and Document views, open History, or Export from the file bar.
+- **Chat panel**: ask the assistant about the open article, switch between per-file chat sessions, or run a writing command such as `/tighten`.
+- **History drawer**: browse earlier snapshots of the active file and restore one.
 
 ## Where to go next
 

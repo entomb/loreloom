@@ -60,7 +60,7 @@ export const KEYBOARD_SHORTCUTS: readonly ShortcutItem[] = [
   },
   {
     category: "Views & Layout",
-    action: "Switch to Draft View",
+    action: "Switch to Document View",
     description: "Show Markdown editor",
     keys: ["⌘3"],
   },

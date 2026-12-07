@@ -13,7 +13,7 @@ The same list is available inside Loreloom under **Settings → Keyboard Shortcu
 | Open Settings | `⌘,` |
 | Close Active Tab | `⌘W` |
 
-The Command Palette searches commands, files, and themes in one place. Quick Open jumps straight to a file or an open tab.
+The title bar search opens files by default; type `>` at the start to filter commands. Command Palette (`⌘K`) searches commands, files, and themes in one place, and Quick Open (`⌘P`) jumps straight to a file or open tab.
 
 ## Views and layout
 
@@ -21,7 +21,7 @@ The Command Palette searches commands, files, and themes in one place. Quick Ope
 | --- | --- |
 | Switch to Blueprint View | `⌘1` |
 | Switch to Split View | `⌘2` |
-| Switch to Draft View | `⌘3` |
+| Switch to Document View | `⌘3` |
 | Toggle Left Sidebar | `⌘B` |
 | Toggle Chat Panel | `⌘J` |
 | Toggle Article History | `⌘H` |
