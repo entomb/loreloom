@@ -6,6 +6,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-07
+
+### Added
+
+- **Milkdown Crepe Rich editor (`preserveSource: true`)**: Replaced TipTap in `DraftEditor` with Milkdown Crepe (`CrepeBuilder`), preserving untouched Markdown blocks byte-for-byte (raw HTML, comments, multi-paragraph footnotes, ordered and unordered task lists, tables, linked images, and `<!-- section: Title -->` markers) while pinning canonical `remark-stringify` defaults for edited blocks.
+- **Lazy-loaded CodeMirror 6 Source editor**: Replaced the Source `<textarea>` and DOM wrap-measurement mirror with lazy-loaded CodeMirror 6 (`@codemirror/lang-markdown`), featuring a curated 15-language lazy code-block registry shared with Rich code blocks, native wrapped line numbers, CRLF line-ending preservation, per-file Undo isolation, single-transaction undoable Find/Replace, and Blueprint section gutter/line highlights.
+- **Read-only Preview mode (`Rich` / `Source` / `Preview`)**: Added a 3-way view toggle in `DraftEditor` powered by `<SafeMarkdown>` with matching editorial typography, preserved YAML frontmatter bar, hidden `<!-- section: Title -->` anchors, safe local workspace image resolution, non-fetching remote image placeholders, and Preview section highlight rails with click-to-sync.
+- **Unified 24-theme `--syntax-*` palette**: Exposed `ShikiTokenAccents` (`string`, `keyword`, `function`, `type`, `comment`, `invalid`) as CSS custom properties driving one shared CodeMirror highlight style across all 24 editorial and workbench themes.
+- **Bidirectional cursor ↔ Blueprint sync & selection `Blueprint` jump**: Moving the cursor or clicking inside a section in Rich, Source, or Preview activates and passively scrolls the matching Blueprint card (using a thin primary active border vs thick selected border) without scroll bounce, and selecting text inside a linked section adds a **Blueprint** jump button next to **Ask AI**.
+- **Smart Blueprint section deletion**: Deleting an unlinked or empty-stub Blueprint section removes it immediately (cleaning up empty heading or comment stubs from `.md`), while deleting a linked section with Draft prose shows a confirmation dialog and atomically removes both the Blueprint node and its Draft prose via `ArticleDocumentService.deleteSection` with a History checkpoint.
+
+### Changed
+
+- **Unified `unified` / `remark-gfm` Markdown stack & TipTap removal**: Migrated `chat-composer.tsx` directly onto ProseMirror (`@milkdown/kit/prose/*`), removed all `@tiptap/*` and `marked` dependencies, unified Rich, Preview, Chat, Help Wiki, Blueprint cards, `codec.ts`, and HTML export on `unified` + `remark-parse` + `remark-gfm`, split `DraftEditor` into modular subcomponents, and updated `AGENTS.md` and the bundled Help wiki.
+- **Rich & Preview section highlight rail**: Switched section highlights to a pure-CSS zero-reflow left gutter rail (`2px` focus, `3px` chat target) with zero margin or padding changes, suppressed passive Blueprint focus highlights in Document view, locked the Rich selection bubble to single-line with horizontal bounds clamping, and replaced text-only contextual table buttons with Lucide icons alongside polished inline table handles.
+
 ## [0.7.0] - 2026-12-07
 
 ### Added
