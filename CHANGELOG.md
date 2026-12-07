@@ -6,6 +6,29 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-07
+
+### Added
+
+- **Plain Markdown mode & workspace initialization**: Open any standalone `.md` file or plain local folder without creating `.loreloom/` metadata, with in-memory selection proposals, permanent file delete confirmation, large-folder watcher guards, and a one-click banner to initialize a Loreloom workspace in place.
+- **In-file Find & Replace (`⌘F` / `⌥⌘F`), local images, and Save As**: Search and replace across Rich and Source views, resolve relative local Markdown images inside the workspace without network fetches, and save copies via **Save As** with native open-file dialogs and unsaved-close confirmation in Electron.
+- **Untitled (`P`) sections & automatic Blueprint sync**: Switch any Blueprint card between a depth-derived heading (`H2`–`H6`) and an untitled **Text only** (`P`) section delimited by `<!-- section: Title -->` with lossless Rich-mode `SectionMarker` round-tripping and HTML-export omission. Reordering, nesting, outdenting, or switching `H` ↔ `P` flushes pending edits, saves a history snapshot, and updates `.md` immediately.
+- **Per-file chat session history & context indicator**: Keep multiple OpenCode chat sessions per article with an inline session switcher and delete controls when more than one session exists, plus a subtle composer token/context indicator and dismissible **New session** nudge on long threads.
+- **Inline Blueprint search & unified command palette prefix**: Filter Blueprint cards by title, notes, or drafted prose directly from the Blueprint toolbar, and type `>` in the title bar search box to jump straight to commands.
+
+### Changed
+
+- **Shell, center layers, and status bar declutter**: Removed redundant title bar and rail controls, moved History to the File bar (before Export), renamed **Draft** view to **Document**, hid Outline in Split view, moved Rich formatting controls inside the editor column, moved Source-mode **Ask AI** and **Wrap** to the right of the Document bar, moved fixed-width save status and muted copyable full file path to the left of the status bar, flattened status bar zoom buttons, and moved the version button to the rightmost slot.
+- **Blueprint cards & pending diffs**: Removed card word/line counts and duplicate chat-target icons, hid the default `synced` badge, prioritized `Diff` on cards with pending edits, strengthened collapsed card stacks, unified all pending diff accents on `status-warn`, simplified editor tab diff badges to a dot, gated the bottom diff bar to Bottom display mode, and deduplicated chat pending-edit links.
+- **Dialog & modal polish**: Redesigned the two-column File/Folder picker (`Home` then `Up`, Enter-to-navigate on typed paths, footer bar with Cancel left and Open right) and standardized header/body/footer framing across the Accept-all, Unsaved changes, Save As, and Confirm delete dialogs.
+- **Help wiki & shortcuts sync**: Updated bundled help articles (`welcome`, `keyboard-shortcuts`, `blueprint-basics`, `editing-and-sync`, `chat-basics`) and **Settings → Keyboard Shortcuts** to match the updated layout and workflows.
+
+### Fixed
+
+- Denied OpenCode interactive native tools (`question`, `todowrite`, `todoread`, `plan_enter`, `plan_exit`, `skill`) at session creation, auto-rejected any `question.asked` SSE prompts on Loreloom-owned sessions (including resumed sessions), and instructed the model to ask clarifying questions in chat instead of hanging.
+- Superseded older pending section proposals targeting the same `nodeId` on repeated `propose_section_edit` calls so duplicate diffs do not pile up.
+- Prevented phantom dirty edits on standalone files, fixed `stale` badge warning colors on Blueprint cards, fixed keyboard text-selection shortcuts (`Shift+Arrow` / `Shift+Home`) in search inputs, improved Markdown block spacing in the chat sidebar, and extracted headings from `proposedText` when a proposal references an unlinked section ID.
+
 ## [0.6.0] - 2026-12-05
 
 ### Added
