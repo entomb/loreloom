@@ -1,14 +1,12 @@
+import { baseKeymap } from "@milkdown/kit/prose/commands"
+import { history, redo, undo } from "@milkdown/kit/prose/history"
+import { keymap } from "@milkdown/kit/prose/keymap"
+import type { Node as ProseMirrorNode } from "@milkdown/kit/prose/model"
+import { Schema } from "@milkdown/kit/prose/model"
+import { EditorState, Plugin, TextSelection } from "@milkdown/kit/prose/state"
+import { Decoration, DecorationSet, EditorView } from "@milkdown/kit/prose/view"
 import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react"
 import type { Ref } from "react"
-import type { Editor, JSONContent } from "@tiptap/core"
-import { mergeAttributes } from "@tiptap/core"
-import { Mention } from "@tiptap/extension-mention"
-import { Placeholder } from "@tiptap/extension-placeholder"
-import type { Node as ProseMirrorNode } from "@tiptap/pm/model"
-import { PluginKey } from "@tiptap/pm/state"
-import { EditorContent, useEditor } from "@tiptap/react"
-import { StarterKit } from "@tiptap/starter-kit"
-import type { SuggestionKeyDownProps, SuggestionProps } from "@tiptap/suggestion"
 import { Hash, Sparkles, Terminal } from "lucide-react"
 import type { ChatTarget, DiscoveredSkill, NodeStatus, SectionGutterItem } from "@shared/domain-types"
 import { formatSectionHeadingLabel } from "@shared/domain-types"
@@ -20,18 +18,7 @@ import { cn } from "@/lib/utils"
 
 export type { ChatComposerSubmission } from "@/lib/chat-composer-submission"
 
-const COMMAND_PLUGIN_KEY = new PluginKey("chatCommand")
-const SKILL_PLUGIN_KEY = new PluginKey("chatSkill")
-const SECTION_PLUGIN_KEY = new PluginKey("chatSection")
-
-interface ComposerRuntimeContext {
-  placeholder: string
-  skills: readonly DiscoveredSkill[]
-  sections: readonly SectionGutterItem[]
-  workspaceInitialized: boolean
-}
-
-const COMPOSER_CONTEXT = new WeakMap<Editor, ComposerRuntimeContext>()
+const TRIGGER_SUFFIX_RE = /(^|\s)([/$#])([^\s]*)$/
 
 const SECTION_STATUS_META: Record<NodeStatus, { dotClass: string; label: string }> = {
   synced: { dotClass: "bg-status-ok", label: "Synced" },
@@ -40,6 +27,67 @@ const SECTION_STATUS_META: Record<NodeStatus, { dotClass: string; label: string 
   stale: { dotClass: "bg-status-warn", label: "Stale" },
   unlinked: { dotClass: "bg-destructive", label: "Unlinked" },
 }
+
+/** Minimal ProseMirror schema for the plain-text chat composer with inline `/`, `$`, `#` mention chips. */
+export const chatComposerSchema = new Schema({
+  nodes: {
+    doc: { content: "paragraph+" },
+    paragraph: {
+      content: "inline*",
+      toDOM: () => ["p", 0],
+      parseDOM: [{ tag: "p" }],
+    },
+    text: { group: "inline" },
+    hardBreak: {
+      inline: true,
+      group: "inline",
+      selectable: false,
+      toDOM: () => ["br"],
+      parseDOM: [{ tag: "br" }],
+    },
+    mention: {
+      inline: true,
+      group: "inline",
+      atom: true,
+      selectable: true,
+      attrs: {
+        id: { default: "" },
+        label: { default: "" },
+        mentionSuggestionChar: { default: "@" },
+      },
+      parseDOM: [
+        {
+          tag: 'span[data-type="mention"]',
+          getAttrs: dom => {
+            if (!(dom instanceof HTMLElement)) {
+              return false
+            }
+            return {
+              id: dom.getAttribute("data-id") ?? "",
+              label: dom.getAttribute("data-label") ?? "",
+              mentionSuggestionChar: dom.getAttribute("data-mention-suggestion-char") ?? "@",
+            }
+          },
+        },
+      ],
+      toDOM: node => {
+        const char = String(node.attrs.mentionSuggestionChar ?? "@")
+        const id = String(node.attrs.id ?? "")
+        const label = String(node.attrs.label ?? id)
+        return [
+          "span",
+          {
+            "data-type": "mention",
+            "data-id": id,
+            "data-label": label,
+            "data-mention-suggestion-char": char,
+          },
+          `${char}${label}`,
+        ]
+      },
+    },
+  },
+})
 
 export interface ComposerPrefillRequest {
   text: string
@@ -70,33 +118,18 @@ export interface ChatComposerProps {
 
 export type SuggestionKind = "command" | "skill" | "section"
 
-interface MentionAttrsPayload {
-  id: string
-  label: string
+export interface SuggestionTriggerMatch {
+  kind: SuggestionKind
+  char: "/" | "$" | "#"
+  query: string
+  from: number
+  to: number
 }
 
 type ActiveSuggestionState =
-  | {
-      kind: "command"
-      pluginKey: PluginKey
-      query: string
-      items: ChatCommandDefinition[]
-      command: (attrs: MentionAttrsPayload) => void
-    }
-  | {
-      kind: "skill"
-      pluginKey: PluginKey
-      query: string
-      items: DiscoveredSkill[]
-      command: (attrs: MentionAttrsPayload) => void
-    }
-  | {
-      kind: "section"
-      pluginKey: PluginKey
-      query: string
-      items: SectionGutterItem[]
-      command: (attrs: MentionAttrsPayload) => void
-    }
+  | { kind: "command"; trigger: SuggestionTriggerMatch; items: ChatCommandDefinition[] }
+  | { kind: "skill"; trigger: SuggestionTriggerMatch; items: DiscoveredSkill[] }
+  | { kind: "section"; trigger: SuggestionTriggerMatch; items: SectionGutterItem[] }
 
 /** Filters discovered skills to only enabled entries matching the `$` autocomplete query. */
 export function filterSkillsForQuery(skills: readonly DiscoveredSkill[], query: string): DiscoveredSkill[] {
@@ -138,15 +171,6 @@ function filterSectionsForQuery(sections: readonly SectionGutterItem[], query: s
   })
 }
 
-function isAnySuggestionPluginActive(
-  editorState: ProseMirrorNode extends never ? never : Parameters<typeof COMMAND_PLUGIN_KEY.getState>[0]
-): boolean {
-  const commandState = COMMAND_PLUGIN_KEY.getState(editorState) as { active?: boolean } | undefined
-  const skillState = SKILL_PLUGIN_KEY.getState(editorState) as { active?: boolean } | undefined
-  const sectionState = SECTION_PLUGIN_KEY.getState(editorState) as { active?: boolean } | undefined
-  return Boolean(commandState?.active || skillState?.active || sectionState?.active)
-}
-
 function getSuggestionHeaderLabel(kind: SuggestionKind): string {
   switch (kind) {
     case "command": {
@@ -162,7 +186,101 @@ function getSuggestionHeaderLabel(kind: SuggestionKind): string {
 }
 
 /**
- * Plain-text TipTap chat composer with inline `/`, `$`, and `#` autocomplete popups,
+ * Detects an active `/`, `$`, or `#` suggestion token immediately preceding a collapsed cursor.
+ * `/` only triggers at the start of a paragraph or immediately after a `hardBreak`; `#` requires an initialized workspace.
+ */
+export function detectSuggestionTrigger(
+  state: EditorState,
+  options: { workspaceInitialized: boolean }
+): SuggestionTriggerMatch | null {
+  if (!state.selection.empty) {
+    return null
+  }
+  const { $from } = state.selection
+  if ($from.parent.type.name !== "paragraph") {
+    return null
+  }
+
+  // Scan the contiguous text run directly before the cursor within the current paragraph.
+  const paragraphStart = $from.start()
+  let segmentText = ""
+  let segmentStartOffset = 0
+  let atLineStart = true
+  let offset = 0
+
+  $from.parent.forEach(child => {
+    const childEnd = offset + child.nodeSize
+    if (offset >= $from.parentOffset) {
+      offset = childEnd
+      return
+    }
+    if (child.isText) {
+      const sliceEnd = Math.min(child.nodeSize, $from.parentOffset - offset)
+      segmentText += (child.text ?? "").slice(0, sliceEnd)
+    } else {
+      segmentText = ""
+      segmentStartOffset = childEnd
+      atLineStart = child.type.name === "hardBreak"
+    }
+    offset = childEnd
+  })
+
+  const match = TRIGGER_SUFFIX_RE.exec(segmentText)
+  if (!match) {
+    return null
+  }
+  const leadingWs = match[1] ?? ""
+  const char = match[2] as "/" | "$" | "#"
+  const query = match[3] ?? ""
+  const triggerOffset = match.index + leadingWs.length
+
+  if (char === "/") {
+    if (!atLineStart || triggerOffset !== 0) {
+      return null
+    }
+    return { kind: "command", char, query, from: paragraphStart + segmentStartOffset + triggerOffset, to: $from.pos }
+  }
+
+  // `$` and `#` require start-of-line or preceding whitespace so mid-word symbols (e.g. `foo#bar`) never trigger.
+  if (leadingWs.length === 0 && (!atLineStart || triggerOffset !== 0)) {
+    return null
+  }
+
+  if (char === "#") {
+    if (!options.workspaceInitialized) {
+      return null
+    }
+    return { kind: "section", char, query, from: paragraphStart + segmentStartOffset + triggerOffset, to: $from.pos }
+  }
+
+  return { kind: "skill", char, query, from: paragraphStart + segmentStartOffset + triggerOffset, to: $from.pos }
+}
+
+function createEmptyComposerDoc(): ProseMirrorNode {
+  return chatComposerSchema.nodes.doc!.create(null, [chatComposerSchema.nodes.paragraph!.create()])
+}
+
+function createComposerDocFromText(text: string): ProseMirrorNode {
+  const paragraphs = text
+    .split("\n")
+    .map(line =>
+      line
+        ? chatComposerSchema.nodes.paragraph!.create(null, [chatComposerSchema.text(line)])
+        : chatComposerSchema.nodes.paragraph!.create()
+    )
+  return chatComposerSchema.nodes.doc!.create(null, paragraphs)
+}
+
+function focusComposerEnd(view: EditorView | null): void {
+  if (!view || view.isDestroyed) {
+    return
+  }
+  view.dispatch(view.state.tr.setSelection(TextSelection.atEnd(view.state.doc)))
+  view.focus()
+}
+
+/**
+ * Plain-text ProseMirror chat composer with inline `/`, `$`, and `#` autocomplete popups,
  * Enter-to-submit, Shift/Ctrl+Enter newlines, and structured command/skill/section extraction.
  */
 export function ChatComposer({
@@ -184,29 +302,42 @@ export function ChatComposer({
   const [selectedIndex, setSelectedIndex] = useState(0)
   const enabledSkills = useMemo(() => skills.filter(skill => skill.enabled), [skills])
 
-  const activeFilePathRef = useRef(activeFilePath)
-  const targetRef = useRef(target)
-  const workspaceInitializedRef = useRef(workspaceInitialized)
-  const disabledRef = useRef(disabled)
-  const isSubmitBlockedRef = useRef(isSubmitBlocked)
-  const onCanSubmitChangeRef = useRef(onCanSubmitChange)
-  const onSubmitRef = useRef(onSubmit)
+  const hostRef = useRef<HTMLDivElement | null>(null)
+  const viewRef = useRef<EditorView | null>(null)
   const activeSuggestionRef = useRef<ActiveSuggestionState | null>(null)
+  const dismissedTriggerRef = useRef<{ kind: SuggestionKind; from: number } | null>(null)
   const selectedIndexRef = useRef(0)
   const lastPrefillNonceRef = useRef(0)
   const listRefs = useRef<Array<HTMLButtonElement | null>>([])
-  const editorRef = useRef<Editor | null>(null)
+
+  const runtimeRef = useRef({
+    activeFilePath,
+    disabled,
+    isSubmitBlocked,
+    placeholder,
+    skills: enabledSkills,
+    sections,
+    workspaceInitialized,
+    target,
+    onCanSubmitChange,
+    onSubmit,
+  })
   const submitCurrentEditorRef = useRef<() => Promise<void>>(async () => {})
 
   useEffect(() => {
-    activeFilePathRef.current = activeFilePath
-    targetRef.current = target
-    workspaceInitializedRef.current = workspaceInitialized
-    disabledRef.current = disabled
-    isSubmitBlockedRef.current = isSubmitBlocked
-    onCanSubmitChangeRef.current = onCanSubmitChange
-    onSubmitRef.current = onSubmit
-  }, [activeFilePath, disabled, isSubmitBlocked, onCanSubmitChange, onSubmit, target, workspaceInitialized])
+    runtimeRef.current = {
+      activeFilePath,
+      disabled,
+      isSubmitBlocked,
+      placeholder,
+      skills: enabledSkills,
+      sections,
+      workspaceInitialized,
+      target,
+      onCanSubmitChange,
+      onSubmit,
+    }
+  })
 
   const updateSuggestionState = useCallback((next: ActiveSuggestionState | null): void => {
     activeSuggestionRef.current = next
@@ -215,391 +346,336 @@ export function ChatComposer({
     setSelectedIndex(0)
   }, [])
 
+  const syncSuggestionFromState = useCallback(
+    (state: EditorState): void => {
+      const runtime = runtimeRef.current
+      if (runtime.disabled) {
+        dismissedTriggerRef.current = null
+        if (activeSuggestionRef.current !== null) {
+          updateSuggestionState(null)
+        }
+        return
+      }
+
+      const trigger = detectSuggestionTrigger(state, { workspaceInitialized: runtime.workspaceInitialized })
+      if (!trigger) {
+        dismissedTriggerRef.current = null
+        if (activeSuggestionRef.current !== null) {
+          updateSuggestionState(null)
+        }
+        return
+      }
+
+      const dismissed = dismissedTriggerRef.current
+      if (dismissed && dismissed.kind === trigger.kind && dismissed.from === trigger.from) {
+        return
+      }
+      dismissedTriggerRef.current = null
+
+      if (trigger.kind === "command") {
+        updateSuggestionState({
+          kind: "command",
+          trigger,
+          items: filterChatCommands(trigger.query, { workspaceInitialized: runtime.workspaceInitialized }),
+        })
+        return
+      }
+      if (trigger.kind === "skill") {
+        updateSuggestionState({
+          kind: "skill",
+          trigger,
+          items: filterSkillsForQuery(runtime.skills, trigger.query),
+        })
+        return
+      }
+      updateSuggestionState({
+        kind: "section",
+        trigger,
+        items: filterSectionsForQuery(runtime.sections, trigger.query),
+      })
+    },
+    [updateSuggestionState]
+  )
+
   const selectSuggestionItem = useCallback((suggestion: ActiveSuggestionState, index: number): boolean => {
+    const view = viewRef.current
     const item = suggestion.items[index]
-    if (!item) {
+    if (!view || view.isDestroyed || !item) {
       return false
     }
-    if (suggestion.kind === "command") {
-      const cmd = item as ChatCommandDefinition
-      suggestion.command({ id: cmd.id, label: cmd.id })
-      return true
-    }
-    if (suggestion.kind === "skill") {
-      const skill = item as DiscoveredSkill
-      suggestion.command({ id: skill.id, label: skill.name })
-      return true
-    }
-    const section = item as SectionGutterItem
-    suggestion.command({ id: section.nodeId, label: section.title || "Untitled section" })
+
+    const attrs =
+      suggestion.kind === "command"
+        ? { id: (item as ChatCommandDefinition).id, label: (item as ChatCommandDefinition).id }
+        : suggestion.kind === "skill"
+          ? { id: (item as DiscoveredSkill).id, label: (item as DiscoveredSkill).name }
+          : {
+              id: (item as SectionGutterItem).nodeId,
+              label: (item as SectionGutterItem).title || "Untitled section",
+            }
+
+    const { trigger } = suggestion
+    const $to = view.state.doc.resolve(Math.min(trigger.to, view.state.doc.content.size))
+    const endPos = $to.nodeAfter?.text?.startsWith(" ") ? trigger.to + 1 : trigger.to
+    const mentionNode = chatComposerSchema.nodes.mention!.create({
+      id: attrs.id,
+      label: attrs.label,
+      mentionSuggestionChar: trigger.char,
+    })
+    const spaceNode = chatComposerSchema.text(" ")
+    const tr = view.state.tr.replaceWith(trigger.from, endPos, [mentionNode, spaceNode])
+    const caretPos = Math.min(tr.doc.content.size, trigger.from + mentionNode.nodeSize + spaceNode.nodeSize)
+    tr.setSelection(TextSelection.create(tr.doc, caretPos))
+
+    dismissedTriggerRef.current = null
+    view.dispatch(tr.scrollIntoView())
+    view.focus()
     return true
   }, [])
 
-  const createSuggestionRenderer = useCallback(
-    <TItem,>(
-      kind: SuggestionKind,
-      pluginKey: PluginKey,
-      toState: (props: SuggestionProps<TItem, MentionAttrsPayload>) => ActiveSuggestionState
-    ) =>
-      () => ({
-        onStart: (props: SuggestionProps<TItem, MentionAttrsPayload>): void => {
-          updateSuggestionState(toState(props))
-        },
-        onUpdate: (props: SuggestionProps<TItem, MentionAttrsPayload>): void => {
-          updateSuggestionState(toState(props))
-        },
-        onKeyDown: ({ view, event }: SuggestionKeyDownProps): boolean => {
-          const current = activeSuggestionRef.current
-          if (!current || current.kind !== kind) {
-            return false
-          }
-
-          if (event.key === "Escape") {
-            updateSuggestionState(null)
-            return true
-          }
-
-          if (event.key === "ArrowUp") {
-            if (current.items.length === 0) {
-              return true
-            }
-            event.preventDefault()
-            const nextIndex = (selectedIndexRef.current - 1 + current.items.length) % current.items.length
-            selectedIndexRef.current = nextIndex
-            setSelectedIndex(nextIndex)
-            return true
-          }
-
-          if (event.key === "ArrowDown") {
-            if (current.items.length === 0) {
-              return true
-            }
-            event.preventDefault()
-            const nextIndex = (selectedIndexRef.current + 1) % current.items.length
-            selectedIndexRef.current = nextIndex
-            setSelectedIndex(nextIndex)
-            return true
-          }
-
-          if (event.key === "Enter" || event.key === "Tab") {
-            event.preventDefault()
-            if (current.items.length > 0) {
-              return selectSuggestionItem(current, selectedIndexRef.current)
-            }
-            // Dismiss an empty suggestion popup cleanly without submitting incomplete `/...` text.
-            view.dispatch(view.state.tr.setMeta(pluginKey, { exit: true }))
-            updateSuggestionState(null)
-            return true
-          }
-
-          return false
-        },
-        onExit: (): void => {
-          if (activeSuggestionRef.current?.kind === kind) {
-            updateSuggestionState(null)
-          }
-        },
-      }),
-    [selectSuggestionItem, updateSuggestionState]
-  )
-
-  const extensions = useMemo(
-    () => [
-      StarterKit.configure({
-        blockquote: false,
-        bold: false,
-        bulletList: false,
-        code: false,
-        codeBlock: false,
-        dropcursor: false,
-        gapcursor: false,
-        heading: false,
-        horizontalRule: false,
-        italic: false,
-        link: false,
-        listItem: false,
-        listKeymap: false,
-        orderedList: false,
-        strike: false,
-        trailingNode: false,
-        underline: false,
-      }),
-      Placeholder.configure({
-        placeholder: ({ editor: currentEditor }) => COMPOSER_CONTEXT.get(currentEditor)?.placeholder ?? "",
-      }),
-      Mention.configure({
-        deleteTriggerWithBackspace: false,
-        renderText: ({ node }) =>
-          `${String(node.attrs.mentionSuggestionChar ?? "@")}${String(node.attrs.label ?? node.attrs.id ?? "")}`,
-        renderHTML: ({ options, node }) => [
-          "span",
-          mergeAttributes(options.HTMLAttributes),
-          `${String(node.attrs.mentionSuggestionChar ?? "@")}${String(node.attrs.label ?? node.attrs.id ?? "")}`,
-        ],
-        suggestions: [
-          {
-            pluginKey: COMMAND_PLUGIN_KEY,
-            char: "/",
-            startOfLine: true,
-            allow: ({ state, range }) => {
-              const $from = state.doc.resolve(range.from)
-              return $from.parentOffset === 0 || $from.nodeBefore?.type.name === "hardBreak"
-            },
-            items: ({ editor: currentEditor, query }) =>
-              filterChatCommands(query, {
-                workspaceInitialized: COMPOSER_CONTEXT.get(currentEditor)?.workspaceInitialized ?? true,
-              }),
-            command: ({ editor: tiptapEditor, range, props }) => {
-              const nodeAfter = tiptapEditor.view.state.selection.$to.nodeAfter
-              const adjustedRange = nodeAfter?.text?.startsWith(" ") ? { from: range.from, to: range.to + 1 } : range
-              tiptapEditor
-                .chain()
-                .focus()
-                .insertContentAt(adjustedRange, [
-                  {
-                    type: "mention",
-                    attrs: {
-                      id: props.id,
-                      label: props.label,
-                      mentionSuggestionChar: "/",
-                    },
-                  },
-                  { type: "text", text: " " },
-                ])
-                .run()
-            },
-            render: createSuggestionRenderer<ChatCommandDefinition>("command", COMMAND_PLUGIN_KEY, props => ({
-              kind: "command",
-              pluginKey: COMMAND_PLUGIN_KEY,
-              query: props.query,
-              items: props.items,
-              command: props.command,
-            })),
-          },
-          {
-            pluginKey: SKILL_PLUGIN_KEY,
-            char: "$",
-            items: ({ editor: currentEditor, query }) =>
-              filterSkillsForQuery(COMPOSER_CONTEXT.get(currentEditor)?.skills ?? [], query),
-            command: ({ editor: tiptapEditor, range, props }) => {
-              const nodeAfter = tiptapEditor.view.state.selection.$to.nodeAfter
-              const adjustedRange = nodeAfter?.text?.startsWith(" ") ? { from: range.from, to: range.to + 1 } : range
-              tiptapEditor
-                .chain()
-                .focus()
-                .insertContentAt(adjustedRange, [
-                  {
-                    type: "mention",
-                    attrs: {
-                      id: props.id,
-                      label: props.label,
-                      mentionSuggestionChar: "$",
-                    },
-                  },
-                  { type: "text", text: " " },
-                ])
-                .run()
-            },
-            render: createSuggestionRenderer<DiscoveredSkill>("skill", SKILL_PLUGIN_KEY, props => ({
-              kind: "skill",
-              pluginKey: SKILL_PLUGIN_KEY,
-              query: props.query,
-              items: props.items,
-              command: props.command,
-            })),
-          },
-          {
-            pluginKey: SECTION_PLUGIN_KEY,
-            char: "#",
-            allow: ({ editor: currentEditor }) => COMPOSER_CONTEXT.get(currentEditor)?.workspaceInitialized ?? true,
-            items: ({ editor: currentEditor, query }) =>
-              filterSectionsForQuery(COMPOSER_CONTEXT.get(currentEditor)?.sections ?? [], query),
-            command: ({ editor: tiptapEditor, range, props }) => {
-              const nodeAfter = tiptapEditor.view.state.selection.$to.nodeAfter
-              const adjustedRange = nodeAfter?.text?.startsWith(" ") ? { from: range.from, to: range.to + 1 } : range
-              tiptapEditor
-                .chain()
-                .focus()
-                .insertContentAt(adjustedRange, [
-                  {
-                    type: "mention",
-                    attrs: {
-                      id: props.id,
-                      label: props.label,
-                      mentionSuggestionChar: "#",
-                    },
-                  },
-                  { type: "text", text: " " },
-                ])
-                .run()
-            },
-            render: createSuggestionRenderer<SectionGutterItem>("section", SECTION_PLUGIN_KEY, props => ({
-              kind: "section",
-              pluginKey: SECTION_PLUGIN_KEY,
-              query: props.query,
-              items: props.items,
-              command: props.command,
-            })),
-          },
-        ],
-      }),
-    ],
-    [createSuggestionRenderer]
-  )
-
-  const editor: Editor | null = useEditor(
-    {
-      extensions,
-      editable: !disabled,
-      editorProps: {
-        attributes: {
-          role: "textbox",
-          "aria-multiline": "true",
-          "aria-label": "Article chat prompt",
-        },
-        handleKeyDown: (view, event): boolean => {
-          if (event.key !== "Enter") {
-            return false
-          }
-
-          // Defer Enter to suggestion popup or active IME composition first.
-          if (event.isComposing || view.composing || event.keyCode === 229) {
-            return false
-          }
-          if (isAnySuggestionPluginActive(view.state)) {
-            return false
-          }
-
-          // Shift+Enter or Ctrl+Enter inserts a hard line break without submitting.
-          if ((event.shiftKey || event.ctrlKey) && !event.metaKey && !event.altKey) {
-            event.preventDefault()
-            return editorRef.current?.commands.setHardBreak() ?? false
-          }
-
-          // Plain Enter (without modifiers) submits the message.
-          if (!event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey) {
-            event.preventDefault()
-            void submitCurrentEditorRef.current()
-            return true
-          }
-
-          return false
-        },
-      },
-      onUpdate: ({ editor: updatedEditor }) => {
-        onCanSubmitChangeRef.current(docHasSubmittableContent(updatedEditor.state.doc))
-      },
+  const resetComposerDoc = useCallback(
+    (nextDoc: ProseMirrorNode): void => {
+      const view = viewRef.current
+      if (!view || view.isDestroyed) {
+        return
+      }
+      dismissedTriggerRef.current = null
+      view.updateState(EditorState.create({ doc: nextDoc, plugins: view.state.plugins }))
+      runtimeRef.current.onCanSubmitChange(docHasSubmittableContent(nextDoc))
+      updateSuggestionState(null)
     },
-    [extensions]
+    [updateSuggestionState]
   )
 
   const submitCurrentEditor = useCallback(async () => {
-    if (!editor || disabledRef.current || isSubmitBlockedRef.current) {
+    const view = viewRef.current
+    const runtime = runtimeRef.current
+    if (!view || view.isDestroyed || runtime.disabled || runtime.isSubmitBlocked) {
       return
     }
-    const payload = extractComposerSubmission(editor.state.doc, targetRef.current, {
-      workspaceInitialized: workspaceInitializedRef.current,
+    const payload = extractComposerSubmission(view.state.doc, runtime.target, {
+      workspaceInitialized: runtime.workspaceInitialized,
     })
     if (!payload) {
       return
     }
 
-    const snapshotJson: JSONContent = editor.getJSON()
-    const submittedFilePath = activeFilePathRef.current
-    editor.commands.clearContent(false)
-    onCanSubmitChangeRef.current(false)
-    updateSuggestionState(null)
+    const snapshotDoc = view.state.doc
+    const submittedFilePath = runtime.activeFilePath
+    resetComposerDoc(createEmptyComposerDoc())
 
     try {
-      await onSubmitRef.current(payload)
+      await runtimeRef.current.onSubmit(payload)
     } catch {
       // Restore draft only if the composer is still empty and the user has not switched files.
+      const liveView = viewRef.current
       if (
-        !editor.isDestroyed &&
-        activeFilePathRef.current === submittedFilePath &&
-        !docHasSubmittableContent(editor.state.doc)
+        liveView &&
+        !liveView.isDestroyed &&
+        runtimeRef.current.activeFilePath === submittedFilePath &&
+        !docHasSubmittableContent(liveView.state.doc)
       ) {
-        editor.commands.setContent(snapshotJson, { emitUpdate: false })
-        onCanSubmitChangeRef.current(docHasSubmittableContent(editor.state.doc))
+        resetComposerDoc(snapshotDoc)
       }
     }
-  }, [editor, updateSuggestionState])
+  }, [resetComposerDoc])
 
   useEffect(() => {
-    editorRef.current = editor
     submitCurrentEditorRef.current = submitCurrentEditor
-  }, [editor, submitCurrentEditor])
+  }, [submitCurrentEditor])
+
+  useEffect(() => {
+    const host = hostRef.current
+    if (!host) {
+      return
+    }
+
+    const placeholderPlugin = new Plugin({
+      props: {
+        decorations: state => {
+          const text = runtimeRef.current.placeholder
+          if (!text || state.doc.childCount !== 1 || !state.doc.firstChild || state.doc.firstChild.content.size > 0) {
+            return DecorationSet.empty
+          }
+          return DecorationSet.create(state.doc, [
+            Decoration.node(0, state.doc.firstChild.nodeSize, {
+              class: "is-editor-empty",
+              "data-placeholder": text,
+            }),
+          ])
+        },
+      },
+    })
+
+    const initialState = EditorState.create({
+      doc: createEmptyComposerDoc(),
+      plugins: [
+        history(),
+        keymap({
+          "Mod-z": undo,
+          "Mod-y": redo,
+          "Shift-Mod-z": redo,
+        }),
+        keymap(baseKeymap),
+        placeholderPlugin,
+      ],
+    })
+
+    const view = new EditorView(host, {
+      state: initialState,
+      editable: () => !runtimeRef.current.disabled,
+      attributes: {
+        role: "textbox",
+        "aria-multiline": "true",
+        "aria-label": "Article chat prompt",
+      },
+      dispatchTransaction: transaction => {
+        const nextState = view.state.apply(transaction)
+        view.updateState(nextState)
+        if (transaction.docChanged) {
+          runtimeRef.current.onCanSubmitChange(docHasSubmittableContent(nextState.doc))
+        }
+        if (transaction.docChanged || transaction.selectionSet) {
+          syncSuggestionFromState(nextState)
+        }
+      },
+      handleKeyDown: (currentView, event): boolean => {
+        if (event.isComposing || currentView.composing || event.keyCode === 229) {
+          return false
+        }
+
+        const suggestion = activeSuggestionRef.current
+        if (suggestion) {
+          if (event.key === "Escape") {
+            event.preventDefault()
+            dismissedTriggerRef.current = { kind: suggestion.kind, from: suggestion.trigger.from }
+            updateSuggestionState(null)
+            return true
+          }
+          if (event.key === "ArrowUp") {
+            if (suggestion.items.length === 0) {
+              return true
+            }
+            event.preventDefault()
+            const nextIndex = (selectedIndexRef.current - 1 + suggestion.items.length) % suggestion.items.length
+            selectedIndexRef.current = nextIndex
+            setSelectedIndex(nextIndex)
+            return true
+          }
+          if (event.key === "ArrowDown") {
+            if (suggestion.items.length === 0) {
+              return true
+            }
+            event.preventDefault()
+            const nextIndex = (selectedIndexRef.current + 1) % suggestion.items.length
+            selectedIndexRef.current = nextIndex
+            setSelectedIndex(nextIndex)
+            return true
+          }
+          if (event.key === "Enter" || event.key === "Tab") {
+            event.preventDefault()
+            if (suggestion.items.length > 0) {
+              return selectSuggestionItem(suggestion, selectedIndexRef.current)
+            }
+            // Dismiss an empty suggestion popup cleanly without submitting incomplete `/...` text.
+            dismissedTriggerRef.current = { kind: suggestion.kind, from: suggestion.trigger.from }
+            updateSuggestionState(null)
+            return true
+          }
+        }
+
+        if (event.key !== "Enter") {
+          return false
+        }
+
+        // Shift+Enter or Ctrl+Enter inserts a hard line break without submitting.
+        if ((event.shiftKey || event.ctrlKey) && !event.metaKey && !event.altKey) {
+          event.preventDefault()
+          const hardBreak = chatComposerSchema.nodes.hardBreak!.create()
+          currentView.dispatch(currentView.state.tr.replaceSelectionWith(hardBreak).scrollIntoView())
+          return true
+        }
+
+        // Plain Enter (without modifiers) submits the message.
+        if (!event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey) {
+          event.preventDefault()
+          void submitCurrentEditorRef.current()
+          return true
+        }
+
+        return false
+      },
+    })
+
+    viewRef.current = view
+
+    return () => {
+      if (viewRef.current === view) {
+        viewRef.current = null
+      }
+      view.destroy()
+    }
+  }, [selectSuggestionItem, syncSuggestionFromState, updateSuggestionState])
 
   useImperativeHandle(
     ref,
     () => ({
       submit: () => submitCurrentEditor(),
-      focus: () => {
-        editor?.commands.focus("end")
-      },
-      clear: () => {
-        if (!editor) {
-          return
-        }
-        editor.commands.clearContent(false)
-        onCanSubmitChangeRef.current(false)
-        updateSuggestionState(null)
-      },
+      focus: () => focusComposerEnd(viewRef.current),
+      clear: () => resetComposerDoc(createEmptyComposerDoc()),
     }),
-    [editor, submitCurrentEditor, updateSuggestionState]
+    [resetComposerDoc, submitCurrentEditor]
   )
 
   useEffect(() => {
-    if (!editor) {
+    const view = viewRef.current
+    if (!view || view.isDestroyed) {
       return
     }
-    editor.setEditable(!disabled, false)
-  }, [disabled, editor])
+    view.setProps({ editable: () => !disabled })
+    if (disabled && activeSuggestionRef.current !== null) {
+      updateSuggestionState(null)
+    }
+  }, [disabled, updateSuggestionState])
 
+  // Refresh placeholder decoration or live suggestion items when props update while the composer is mounted.
   useEffect(() => {
-    if (!editor) {
+    const view = viewRef.current
+    if (!view || view.isDestroyed) {
       return
     }
-    const previousPlaceholder = COMPOSER_CONTEXT.get(editor)?.placeholder
-    COMPOSER_CONTEXT.set(editor, { placeholder, skills: enabledSkills, sections, workspaceInitialized })
-    // Dispatch a ProseMirror refresh transaction only when the placeholder string actually changed.
-    if (previousPlaceholder !== placeholder) {
-      editor.view.dispatch(editor.state.tr)
+    view.dispatch(view.state.tr.setMeta("addToHistory", false))
+    if (activeSuggestionRef.current !== null) {
+      syncSuggestionFromState(view.state)
     }
-  }, [editor, enabledSkills, placeholder, sections, workspaceInitialized])
+  }, [enabledSkills, placeholder, sections, syncSuggestionFromState, workspaceInitialized])
 
   useEffect(() => {
-    if (!editor || !prefill || prefill.nonce === lastPrefillNonceRef.current) {
+    const view = viewRef.current
+    if (!view || view.isDestroyed || !prefill || prefill.nonce === lastPrefillNonceRef.current) {
       return
     }
     lastPrefillNonceRef.current = prefill.nonce
-    const content: JSONContent = {
-      type: "doc",
-      content: prefill.text
-        .split("\n")
-        .map(line => (line ? { type: "paragraph", content: [{ type: "text", text: line }] } : { type: "paragraph" })),
-    }
-    editor.commands.setContent(content, { emitUpdate: false })
-    onCanSubmitChangeRef.current(docHasSubmittableContent(editor.state.doc))
+    resetComposerDoc(createComposerDocFromText(prefill.text))
     const frame = window.requestAnimationFrame(() => {
-      editor.commands.focus("end")
+      focusComposerEnd(viewRef.current)
     })
     return () => {
       window.cancelAnimationFrame(frame)
     }
-  }, [editor, prefill])
+  }, [prefill, resetComposerDoc])
 
   useEffect(() => {
-    if (!editor || focusNonce === 0) {
+    if (focusNonce === 0) {
       return
     }
     const frame = window.requestAnimationFrame(() => {
-      editor.commands.focus("end")
+      focusComposerEnd(viewRef.current)
     })
     return () => {
       window.cancelAnimationFrame(frame)
     }
-  }, [editor, focusNonce])
+  }, [focusNonce])
 
   useEffect(() => {
     if (!activeSuggestion) {
@@ -619,10 +695,10 @@ export function ChatComposer({
         >
           <div className="flex items-center justify-between border-b border-border/70 bg-panel/75 px-2.5 py-1 text-xs font-medium tracking-wide text-muted-foreground uppercase">
             <span>{getSuggestionHeaderLabel(activeSuggestion.kind)}</span>
-            {activeSuggestion.query ? (
+            {activeSuggestion.trigger.query ? (
               <span className="truncate font-mono lowercase text-foreground-subtle">
-                {activeSuggestion.kind === "command" ? "/" : activeSuggestion.kind === "skill" ? "$" : "#"}
-                {activeSuggestion.query}
+                {activeSuggestion.trigger.char}
+                {activeSuggestion.trigger.query}
               </span>
             ) : null}
           </div>
@@ -756,15 +832,14 @@ export function ChatComposer({
       ) : null}
 
       <div
+        ref={hostRef}
         className={cn("loreloom-chat-composer", disabled && "cursor-not-allowed opacity-70")}
         onClick={() => {
           if (!disabled) {
-            editor?.commands.focus()
+            viewRef.current?.focus()
           }
         }}
-      >
-        <EditorContent editor={editor} />
-      </div>
+      />
     </div>
   )
 }

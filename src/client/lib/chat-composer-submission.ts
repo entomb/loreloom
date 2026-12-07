@@ -1,4 +1,4 @@
-import type { Node as ProseMirrorNode } from "@tiptap/pm/model"
+import type { Node as ProseMirrorNode } from "@milkdown/kit/prose/model"
 import type { ChatTarget, ChatUserAction } from "@shared/domain-types"
 import { buildChatCommandSubmission, findChatCommand, parseLeadingSlashCommand } from "@/lib/chat-commands"
 import type { ChatCommandDefinition, ChatCommandSectionRef } from "@/lib/chat-commands"
@@ -38,7 +38,7 @@ export function docHasSubmittableContent(doc: ProseMirrorNode): boolean {
 }
 
 /**
- * Serializes a TipTap/ProseMirror chat composer document into a structured submission payload,
+ * Serializes a ProseMirror chat composer document into a structured submission payload,
  * resolving `/` commands, deduplicating `$skill` and `#section` chips, and applying target overrides.
  */
 export function extractComposerSubmission(

@@ -1149,8 +1149,8 @@ img.loreloom-image {
   accent-color: var(--accent-warm);
 }
 
-/* TipTap article chat composer with inline /, $, # chips */
-.loreloom-chat-composer .tiptap {
+/* ProseMirror article chat composer with inline /, $, # chips */
+.loreloom-chat-composer .ProseMirror {
   min-height: 2.75rem;
   max-height: 8rem;
   overflow-y: auto;
@@ -1163,15 +1163,15 @@ img.loreloom-image {
   word-break: break-word;
 }
 
-.loreloom-chat-composer .tiptap p {
+.loreloom-chat-composer .ProseMirror p {
   margin: 0;
 }
 
-.loreloom-chat-composer .tiptap p + p {
+.loreloom-chat-composer .ProseMirror p + p {
   margin-top: 0.25rem;
 }
 
-.loreloom-chat-composer .tiptap p.is-editor-empty:first-child::before {
+.loreloom-chat-composer .ProseMirror p.is-editor-empty:first-child::before {
   content: attr(data-placeholder);
   float: left;
   height: 0;
@@ -1180,7 +1180,7 @@ img.loreloom-image {
   opacity: 0.5;
 }
 
-.loreloom-chat-composer .tiptap span[data-type="mention"] {
+.loreloom-chat-composer .ProseMirror span[data-type="mention"] {
   display: inline-flex;
   align-items: center;
   border-radius: 4px;
@@ -1192,7 +1192,7 @@ img.loreloom-image {
   user-select: none;
 }
 
-.loreloom-chat-composer .tiptap span[data-type="mention"][data-mention-suggestion-char="/"] {
+.loreloom-chat-composer .ProseMirror span[data-type="mention"][data-mention-suggestion-char="/"] {
   border: 1px solid color-mix(in srgb, var(--accent-warm) 38%, transparent);
   background-color: var(--accent-warm-soft);
   color: var(--accent-warm);
@@ -1200,14 +1200,14 @@ img.loreloom-image {
   font-weight: 500;
 }
 
-.loreloom-chat-composer .tiptap span[data-type="mention"][data-mention-suggestion-char="$"] {
+.loreloom-chat-composer .ProseMirror span[data-type="mention"][data-mention-suggestion-char="$"] {
   border: 1px solid var(--border-strong);
   background-color: color-mix(in srgb, var(--primary) 8%, transparent);
   color: var(--foreground);
   font-family: var(--font-mono);
 }
 
-.loreloom-chat-composer .tiptap span[data-type="mention"][data-mention-suggestion-char="#"] {
+.loreloom-chat-composer .ProseMirror span[data-type="mention"][data-mention-suggestion-char="#"] {
   border: 1px solid var(--border-strong);
   background-color: var(--secondary);
   color: var(--secondary-foreground);

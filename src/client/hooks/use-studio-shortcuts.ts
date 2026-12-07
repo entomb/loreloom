@@ -74,7 +74,7 @@ function isDomDialogOpen(): boolean {
 /**
  * Registers Loreloom's global studio keyboard shortcuts on `window` once via a ref-backed handler.
  *
- * - Leaves `⇧⌘Z` untouched so TipTap and Source `<textarea>` Redo always receive it cleanly.
+ * - Leaves `⇧⌘Z` untouched so Milkdown/ProseMirror and CodeMirror Source Redo always receive it cleanly.
  * - Rebinds Zen Focus Mode to `⇧⌘\`.
  * - Suppresses studio navigation shortcuts (`⌘1/2/3`, `⌘W`, `⌘H`, `⌘J`, `⌘O`, `⌘B`, `⇧⌘\`, `⇧⌘F`)
  *   whenever a modal dialog is open, `event.defaultPrevented` is true, or focus is inside an editable input.

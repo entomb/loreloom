@@ -1,5 +1,5 @@
-import { Schema } from "@tiptap/pm/model"
-import type { Node as ProseMirrorNode } from "@tiptap/pm/model"
+import type { Node as ProseMirrorNode } from "@milkdown/kit/prose/model"
+import { EditorState, TextSelection } from "@milkdown/kit/prose/state"
 import { describe, expect, it } from "vitest"
 import type { ChatTarget, DiscoveredSkill } from "@shared/domain-types"
 import { filterChatCommands } from "@/lib/chat-commands"
@@ -8,26 +8,14 @@ import {
   docHasSubmittableContent,
   extractComposerSubmission,
 } from "@/lib/chat-composer-submission"
-import { filterSkillsForQuery, getSuggestionEmptyMessage } from "./chat-composer"
+import {
+  chatComposerSchema,
+  detectSuggestionTrigger,
+  filterSkillsForQuery,
+  getSuggestionEmptyMessage,
+} from "./chat-composer"
 
-const composerSchema = new Schema({
-  nodes: {
-    doc: { content: "paragraph+" },
-    paragraph: { content: "inline*" },
-    text: { group: "inline" },
-    hardBreak: { inline: true, group: "inline", selectable: false },
-    mention: {
-      inline: true,
-      group: "inline",
-      atom: true,
-      attrs: {
-        id: { default: "" },
-        label: { default: "" },
-        mentionSuggestionChar: { default: "@" },
-      },
-    },
-  },
-})
+const composerSchema = chatComposerSchema
 
 function textNode(value: string): ProseMirrorNode {
   return composerSchema.text(value)
@@ -306,5 +294,61 @@ describe("chat-composer submission serialization", () => {
     expect(tighten?.message).toContain("propose_selection_edit")
     expect(tighten?.message).not.toContain("get_blueprint")
     expect(tighten?.message).not.toContain("propose_section_edit")
+  })
+})
+
+function stateAtEnd(nodes: ProseMirrorNode[]): EditorState {
+  const doc = makeDoc([nodes])
+  return EditorState.create({ doc, selection: TextSelection.atEnd(doc) })
+}
+
+describe("chat-composer ProseMirror suggestion triggers", () => {
+  it("matches leading / commands at paragraph start or after hardBreak, but ignores mid-line slashes", () => {
+    const startState = stateAtEnd([textNode("/tig")])
+    expect(detectSuggestionTrigger(startState, { workspaceInitialized: true })).toEqual({
+      kind: "command",
+      char: "/",
+      query: "tig",
+      from: 1,
+      to: 5,
+    })
+
+    const afterBreakState = stateAtEnd([textNode("line 1"), hardBreakNode(), textNode("/he")])
+    expect(detectSuggestionTrigger(afterBreakState, { workspaceInitialized: true })).toEqual({
+      kind: "command",
+      char: "/",
+      query: "he",
+      from: 8,
+      to: 11,
+    })
+
+    const midLineState = stateAtEnd([textNode("ask /help")])
+    expect(detectSuggestionTrigger(midLineState, { workspaceInitialized: true })).toBeNull()
+  })
+
+  it("matches $ skills and # sections after whitespace and suppresses # in plain Markdown mode", () => {
+    const skillState = stateAtEnd([textNode("use $edi")])
+    expect(detectSuggestionTrigger(skillState, { workspaceInitialized: true })).toEqual({
+      kind: "skill",
+      char: "$",
+      query: "edi",
+      from: 5,
+      to: 9,
+    })
+
+    const sectionState = stateAtEnd([textNode("rewrite #int")])
+    expect(detectSuggestionTrigger(sectionState, { workspaceInitialized: true })).toEqual({
+      kind: "section",
+      char: "#",
+      query: "int",
+      from: 9,
+      to: 13,
+    })
+
+    expect(detectSuggestionTrigger(sectionState, { workspaceInitialized: false })).toBeNull()
+    const midWordHash = stateAtEnd([textNode("foo#bar")])
+    const midWordDollar = stateAtEnd([textNode("cost$5")])
+    expect(detectSuggestionTrigger(midWordHash, { workspaceInitialized: true })).toBeNull()
+    expect(detectSuggestionTrigger(midWordDollar, { workspaceInitialized: true })).toBeNull()
   })
 })

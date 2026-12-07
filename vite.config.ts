@@ -60,9 +60,6 @@ export default defineConfig({
           ) {
             return "prosemirror-vendor"
           }
-          if (id.includes("node_modules/@tiptap") || id.includes("node_modules/linkifyjs")) {
-            return "tiptap-vendor"
-          }
           if (id.includes("node_modules/@milkdown")) {
             return "milkdown-vendor"
           }
