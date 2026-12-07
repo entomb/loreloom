@@ -250,4 +250,34 @@ describe("ChatPaneView declutter and session chooser", () => {
     // Choosing a session closes the chooser back to the chat view.
     expect(screen.queryByRole("button", { name: "Back to chat" })).toBeNull()
   })
+
+  it("renders a deduplicated warn-styled pending edit strip without redundant Review diff links", () => {
+    const onReviewProposal = vi.fn<(proposalId: string) => void>()
+    renderPane(
+      makePaneProps({
+        proposals: [
+          {
+            id: "prop_1",
+            articleId: "art_1",
+            filePath: "posts/guide.md",
+            kind: "section",
+            nodeId: "sec_1",
+            originalText: "Old prose",
+            proposedText: "New prose",
+            rationale: "Tighten opening",
+            status: "pending",
+            createdAt: "2026-01-01T00:00:00.000Z",
+          },
+        ],
+        onReviewProposal,
+      })
+    )
+
+    expect(screen.getByText("Pending edit")).not.toBeNull()
+    expect(screen.queryByRole("button", { name: "Review diff" })).toBeNull()
+    const rowButtons = screen.getAllByRole("button", { name: /Review diff for/ })
+    expect(rowButtons).toHaveLength(1)
+    fireEvent.click(rowButtons[0]!)
+    expect(onReviewProposal).toHaveBeenCalledExactlyOnceWith("prop_1")
+  })
 })

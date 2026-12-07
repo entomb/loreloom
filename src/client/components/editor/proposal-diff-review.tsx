@@ -63,25 +63,55 @@ export interface ProposalDiffReviewProps {
   onClearError: () => void
 }
 
-/** Resolves a concise human-readable scope label for an EditProposal. */
-export function resolveProposalTargetLabel(proposal: EditProposal, article: ArticleSidecarResponse | null): string {
+interface ProposalDisplayParts {
+  badge: string | null
+  title: string
+}
+
+function resolveProposalDisplayParts(
+  proposal: EditProposal,
+  article: ArticleSidecarResponse | null
+): ProposalDisplayParts {
   if (proposal.kind === "section" && proposal.nodeId) {
     const node = article?.sidecar.nodes.find(item => item.id === proposal.nodeId)
     const gutter = article?.sectionGutter.find(item => item.nodeId === proposal.nodeId)
     if (node) {
       const level = gutter?.headingLevel ?? node.anchor?.headingLevel ?? 2
-      return `H${level} · ${node.title || "Untitled section"}`
+      return { badge: `H${level}`, title: node.title || "Untitled section" }
     }
-    return `Section ${proposal.nodeId}`
+    // Fall back to the proposed heading when the original sidecar node is no longer present.
+    const headingMatch = proposal.proposedText.match(/^\s*(#{1,6})\s+(.+?)\s*$/m)
+    if (headingMatch?.[1] && headingMatch[2]) {
+      return { badge: `H${headingMatch[1].length}`, title: headingMatch[2] }
+    }
+    return { badge: "Section", title: proposal.nodeId }
   }
   if (proposal.kind === "selection") {
     const preview = proposal.originalText.trim().replace(/\s+/g, " ")
     if (!preview) {
-      return "Selected text"
+      return { badge: "Selection", title: "Selected text" }
     }
-    return `Selection: "${preview.length > 42 ? `${preview.slice(0, 41)}…` : preview}"`
+    return {
+      badge: "Selection",
+      title: `"${preview.length > 42 ? `${preview.slice(0, 41)}…` : preview}"`,
+    }
   }
-  return "Full reorder"
+  return { badge: null, title: "Full reorder" }
+}
+
+/** Resolves a concise human-readable scope label for an EditProposal. */
+export function resolveProposalTargetLabel(proposal: EditProposal, article: ArticleSidecarResponse | null): string {
+  const { badge, title } = resolveProposalDisplayParts(proposal, article)
+  if (proposal.kind === "section") {
+    if (badge === "Section") {
+      return `Section ${title}`
+    }
+    return `${badge} · ${title}`
+  }
+  if (proposal.kind === "selection") {
+    return title === "Selected text" ? title : `Selection: ${title}`
+  }
+  return title
 }
 
 function renderWordHighlightedLine(parts: Change[], side: "remove" | "add") {
@@ -186,7 +216,7 @@ export function ProposalDiffReview({
       aria-label="Pending AI diff review"
       className={cn(
         "bg-surface/95 text-foreground shadow-xs",
-        !isOverlaySurface && "border-t border-accent-warm/35",
+        !isOverlaySurface && "border-t border-status-warn/40",
         expanded ? "flex h-full min-h-0 flex-col" : "shrink-0"
       )}
     >
@@ -194,13 +224,18 @@ export function ProposalDiffReview({
       <div className="loreloom-diff-review-header flex shrink-0 items-center justify-between gap-2 px-3 py-1.5">
         {isOverlaySurface ? (
           <div className="flex min-w-0 flex-1 items-center gap-2 text-left">
-            <FileDiff className="size-3.5 shrink-0 text-accent-warm" />
+            <FileDiff className="size-3.5 shrink-0 text-status-warn" />
             <span className="shrink-0 whitespace-nowrap text-sm font-semibold text-foreground">
               Pending Diff Review
             </span>
-            <Badge variant="warm" className="shrink-0 whitespace-nowrap font-mono text-xs">
-              {pendingProposals.length} pending
-            </Badge>
+            {pendingProposals.length > 1 ? (
+              <Badge
+                variant="outline"
+                className="shrink-0 whitespace-nowrap border-status-warn/45 bg-status-warn/12 font-mono text-xs text-status-warn"
+              >
+                {pendingProposals.length} pending
+              </Badge>
+            ) : null}
             <span className="hidden min-w-0 truncate font-mono text-xs text-muted-foreground sm:inline">
               {targetLabel}
             </span>
@@ -217,17 +252,22 @@ export function ProposalDiffReview({
             className="flex min-w-0 flex-1 items-center gap-2 text-left"
           >
             {expanded ? (
-              <ChevronDown className="size-3.5 shrink-0 text-accent-warm" />
+              <ChevronDown className="size-3.5 shrink-0 text-status-warn" />
             ) : (
-              <ChevronUp className="size-3.5 shrink-0 text-accent-warm" />
+              <ChevronUp className="size-3.5 shrink-0 text-status-warn" />
             )}
-            <FileDiff className="size-3.5 shrink-0 text-accent-warm" />
+            <FileDiff className="size-3.5 shrink-0 text-status-warn" />
             <span className="shrink-0 whitespace-nowrap text-sm font-semibold text-foreground">
               Pending Diff Review
             </span>
-            <Badge variant="warm" className="shrink-0 whitespace-nowrap font-mono text-xs">
-              {pendingProposals.length} pending
-            </Badge>
+            {pendingProposals.length > 1 ? (
+              <Badge
+                variant="outline"
+                className="shrink-0 whitespace-nowrap border-status-warn/45 bg-status-warn/12 font-mono text-xs text-status-warn"
+              >
+                {pendingProposals.length} pending
+              </Badge>
+            ) : null}
             <span className="hidden min-w-0 truncate font-mono text-xs text-muted-foreground sm:inline">
               {targetLabel}
             </span>
@@ -372,11 +412,11 @@ export function ProposalDiffReview({
                       className={cn(
                         "flex max-w-60 shrink-0 items-center gap-1.5 rounded border px-2 py-0.5 text-xs transition-colors",
                         isSelected
-                          ? "border-accent-warm/50 bg-accent-warm-soft font-medium text-foreground"
+                          ? "border-status-warn/50 bg-status-warn/12 font-medium text-foreground"
                           : "border-border bg-surface text-muted-foreground hover:border-border-strong hover:text-foreground"
                       )}
                     >
-                      <span className="font-mono text-xs text-accent-warm">#{idx + 1}</span>
+                      <span className="font-mono text-xs text-status-warn">#{idx + 1}</span>
                       <span className="truncate">{label}</span>
                     </button>
                   )
@@ -400,26 +440,41 @@ export function ProposalDiffReview({
           ) : null}
           {onAcceptAllProposals ? (
             <Dialog open={confirmAcceptAllOpen} onOpenChange={setConfirmAcceptAllOpen}>
-              <DialogContent aria-label="Confirm accept all proposals">
-                <DialogTitle>Accept all {pendingProposals.length} pending edits?</DialogTitle>
-                <DialogDescription>
-                  All compatible edits will be applied in order. Loreloom saves a single history checkpoint first so you
-                  can undo the batch in one step.
-                </DialogDescription>
-                <ul className="mt-3 max-h-48 space-y-1 overflow-y-auto rounded-md border border-border/60 bg-panel/60 p-2 text-xs text-foreground-muted">
-                  {pendingProposals.map((item, idx) => (
-                    <li key={item.id} className="truncate font-mono">
-                      #{idx + 1} · {resolveProposalTargetLabel(item, article)}
-                    </li>
-                  ))}
-                </ul>
-                <div className="mt-4 flex justify-end gap-1.5">
-                  <Button variant="ghost" size="xs" onClick={() => setConfirmAcceptAllOpen(false)}>
+              <DialogContent className="max-w-lg p-0" aria-label="Confirm accept all proposals">
+                <div className="px-5 pt-5 pb-3.5">
+                  <DialogTitle className="text-base font-semibold text-foreground">
+                    Accept all {pendingProposals.length} pending edits?
+                  </DialogTitle>
+                  <DialogDescription className="mt-1.5 text-sm leading-relaxed text-muted-foreground">
+                    All compatible edits apply in order. Loreloom saves one history checkpoint first so you can undo the
+                    batch in one step.
+                  </DialogDescription>
+                </div>
+                <div className="px-5 pb-4">
+                  <ul className="max-h-64 divide-y divide-border/50 overflow-y-auto rounded-md border border-border bg-panel/60">
+                    {pendingProposals.map((item, idx) => {
+                      const { badge, title } = resolveProposalDisplayParts(item, article)
+                      return (
+                        <li key={item.id} className="flex items-center gap-2.5 px-3 py-2 text-xs">
+                          <span className="w-6 shrink-0 font-mono text-foreground-subtle">#{idx + 1}</span>
+                          {badge ? (
+                            <span className="shrink-0 rounded border border-border bg-surface px-1.5 py-0.5 font-mono text-[11px] leading-none text-muted-foreground">
+                              {badge}
+                            </span>
+                          ) : null}
+                          <span className="min-w-0 flex-1 truncate font-medium text-foreground">{title}</span>
+                        </li>
+                      )
+                    })}
+                  </ul>
+                </div>
+                <div className="flex items-center justify-between gap-2 border-t border-border bg-panel/50 px-5 py-3">
+                  <Button variant="ghost" size="sm" onClick={() => setConfirmAcceptAllOpen(false)}>
                     <span>Cancel</span>
                   </Button>
                   <Button
                     variant="default"
-                    size="xs"
+                    size="sm"
                     disabled={isAnyProcessing}
                     onClick={() => {
                       setConfirmAcceptAllOpen(false)
@@ -427,7 +482,11 @@ export function ProposalDiffReview({
                     }}
                     className={ACCEPT_PROPOSAL_BUTTON_CLASS}
                   >
-                    {isAcceptingAll ? <Loader2 className="size-3 animate-spin" /> : <CheckCheck className="size-3" />}
+                    {isAcceptingAll ? (
+                      <Loader2 className="size-3.5 animate-spin" />
+                    ) : (
+                      <CheckCheck className="size-3.5" />
+                    )}
                     <span>Accept all {pendingProposals.length}</span>
                   </Button>
                 </div>

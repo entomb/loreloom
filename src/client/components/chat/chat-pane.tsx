@@ -1208,27 +1208,12 @@ export function ChatPaneView({
 
       {/* Pending Proposals Interactive Review Strip */}
       {pendingProposals.length > 0 ? (
-        <div className="shrink-0 border-t border-accent-warm/30 bg-surface/90 px-3 py-2">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex min-w-0 items-center gap-1.5">
-              <FileDiff className="size-3.5 shrink-0 text-accent-warm" />
-              <span className="truncate text-xs font-medium text-foreground">
-                {pendingProposals.length} pending {pendingProposals.length === 1 ? "edit proposal" : "edit proposals"}
-              </span>
-            </div>
-            <Button
-              variant="ghost"
-              size="xs"
-              className="h-5 px-1.5 text-xs text-accent-warm"
-              onClick={() => {
-                const latest = pendingProposals[pendingProposals.length - 1]
-                if (latest) {
-                  onReviewProposal(latest.id)
-                }
-              }}
-            >
-              Review diff
-            </Button>
+        <div className="shrink-0 border-t border-status-warn/35 bg-surface/90 px-3 py-2">
+          <div className="flex items-center gap-1.5">
+            <FileDiff className="size-3.5 shrink-0 text-status-warn" />
+            <span className="truncate text-xs font-medium text-status-warn">
+              {pendingProposals.length === 1 ? "Pending edit" : `${pendingProposals.length} pending edits`}
+            </span>
           </div>
           <div className="mt-1.5 flex max-h-32 flex-col gap-1 overflow-y-auto">
             {pendingProposals.map(proposal => {
@@ -1238,16 +1223,17 @@ export function ChatPaneView({
               return (
                 <div
                   key={proposal.id}
-                  className="flex items-center gap-1 rounded border border-accent-warm/30 bg-accent-warm-soft/75 px-1.5 py-1 text-xs"
+                  className="flex items-center gap-1 rounded border border-status-warn/35 bg-status-warn/10 px-2 py-1 text-xs"
                 >
                   <button
                     type="button"
+                    aria-label={`Review diff for ${targetLabel}`}
                     onClick={() => onReviewProposal(proposal.id)}
-                    title={`${targetLabel} — ${proposal.rationale}`}
+                    title={`${targetLabel}${proposal.rationale ? ` — ${proposal.rationale}` : ""}`}
                     className="flex min-w-0 flex-1 flex-col text-left transition-opacity hover:opacity-85"
                   >
                     <span className="flex items-center gap-1">
-                      <span className="shrink-0 font-mono text-xs font-semibold uppercase text-accent-warm">
+                      <span className="shrink-0 font-mono text-xs font-semibold uppercase text-status-warn">
                         {proposal.kind}
                       </span>
                       <span className="truncate font-medium text-foreground">{targetLabel}</span>
@@ -1257,16 +1243,6 @@ export function ChatPaneView({
                     ) : null}
                   </button>
                   <div className="flex shrink-0 items-center gap-0.5">
-                    <Tooltip content="Inspect full diff" side="top">
-                      <button
-                        type="button"
-                        aria-label={`Review diff for ${targetLabel}`}
-                        onClick={() => onReviewProposal(proposal.id)}
-                        className="rounded p-1 text-muted-foreground transition-colors hover:bg-surface hover:text-foreground"
-                      >
-                        <FileDiff className="size-3" />
-                      </button>
-                    </Tooltip>
                     <Tooltip content="Accept edit" side="top">
                       <button
                         type="button"

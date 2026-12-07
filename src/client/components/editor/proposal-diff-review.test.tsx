@@ -104,4 +104,27 @@ describe("ProposalDiffReview accept-all batch action", () => {
       expect(acceptAllCalls).toBe(1)
     })
   })
+
+  it("extracts the proposed heading when a section proposal references an unlinked node ID", async () => {
+    renderReview(
+      [
+        makeProposal({
+          id: "prop_sec_1",
+          kind: "section",
+          nodeId: "sec_26bcd3c1",
+          originalText: "",
+          proposedText: "### Adding a theme\n\nBody copy.",
+        }),
+        makeProposal({ id: "prop_sec_2" }),
+      ],
+      { onAcceptAllProposals: noopAsync }
+    )
+
+    fireEvent.click(screen.getByRole("button", { name: "Accept all (2)" }))
+    await waitFor(() => {
+      expect(screen.getByText("Accept all 2 pending edits?")).toBeDefined()
+    })
+    expect(screen.getByText("Adding a theme")).toBeDefined()
+    expect(screen.queryByText(/sec_26bcd3c1/)).toBeNull()
+  })
 })

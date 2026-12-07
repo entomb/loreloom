@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 import type { KeyboardEvent as ReactKeyboardEvent } from "react"
-import { ChevronDown, Copy, FileDiff, FileText, MoreHorizontal, Paperclip, X } from "lucide-react"
+import { ChevronDown, Copy, FileText, MoreHorizontal, Paperclip, X } from "lucide-react"
 import {
   Menu,
   MenuContent,
@@ -273,10 +273,10 @@ export function EditorTabs({
                     content={`${pendingCount} pending AI ${pendingCount === 1 ? "diff" : "diffs"}`}
                     side="bottom"
                   >
-                    <span className="inline-flex items-center gap-0.5 rounded bg-accent-warm-soft px-1 py-0.5 font-mono text-xs font-medium text-accent-warm">
-                      <FileDiff className="size-2.5" />
-                      <span>{pendingCount}</span>
-                    </span>
+                    <span
+                      aria-label={`${pendingCount} pending AI ${pendingCount === 1 ? "diff" : "diffs"}`}
+                      className="size-2 shrink-0 rounded-full bg-status-warn"
+                    />
                   </Tooltip>
                 ) : null}
               </button>
