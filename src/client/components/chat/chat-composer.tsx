@@ -11,6 +11,7 @@ import { StarterKit } from "@tiptap/starter-kit"
 import type { SuggestionKeyDownProps, SuggestionProps } from "@tiptap/suggestion"
 import { Hash, Sparkles, Terminal } from "lucide-react"
 import type { ChatTarget, DiscoveredSkill, NodeStatus, SectionGutterItem } from "@shared/domain-types"
+import { formatSectionHeadingLabel } from "@shared/domain-types"
 import { filterChatCommands } from "@/lib/chat-commands"
 import type { ChatCommandDefinition } from "@/lib/chat-commands"
 import { docHasSubmittableContent, extractComposerSubmission } from "@/lib/chat-composer-submission"
@@ -132,7 +133,7 @@ function filterSectionsForQuery(sections: readonly SectionGutterItem[], query: s
   return sections.filter(section => {
     const titleLower = section.title.toLowerCase()
     const compactTitle = titleLower.replace(/\s+/g, "")
-    const levelTag = `h${section.headingLevel}`
+    const levelTag = formatSectionHeadingLabel(section.headingLevel).toLowerCase()
     return titleLower.includes(normalized) || compactTitle.includes(compactQuery) || levelTag.includes(normalized)
   })
 }
@@ -729,7 +730,7 @@ export function ChatComposer({
                   >
                     <Hash className="size-3 shrink-0 text-muted-foreground" />
                     <span className="shrink-0 rounded border border-border/70 bg-panel px-1 py-px font-mono text-xs text-muted-foreground">
-                      H{item.headingLevel}
+                      {formatSectionHeadingLabel(item.headingLevel)}
                     </span>
                     <span className="min-w-0 flex-1 truncate text-xs font-medium text-foreground">
                       {item.title || "Untitled section"}

@@ -57,6 +57,9 @@ export function collectSectionHeadings(doc: ProseMirrorNode): SectionHeading[] {
     if (node.type.name === "heading") {
       const level = typeof node.attrs.level === "number" ? node.attrs.level : 2
       headings.push({ pos: offset, text: node.textContent.trim(), level })
+    } else if (node.type.name === "sectionMarker") {
+      const title = typeof node.attrs.title === "string" ? node.attrs.title.trim() : ""
+      headings.push({ pos: offset, text: title, level: 0 })
     }
   })
 

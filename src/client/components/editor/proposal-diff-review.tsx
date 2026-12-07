@@ -18,6 +18,7 @@ import {
 } from "lucide-react"
 import type { ArticleSidecarResponse } from "@shared/api-contracts"
 import type { DefaultDiffLayout, DiffReviewDisplay, EditProposal } from "@shared/domain-types"
+import { formatSectionHeadingLabel, parseSectionMarkerLine } from "@shared/domain-types"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog"
@@ -76,10 +77,15 @@ function resolveProposalDisplayParts(
     const node = article?.sidecar.nodes.find(item => item.id === proposal.nodeId)
     const gutter = article?.sectionGutter.find(item => item.nodeId === proposal.nodeId)
     if (node) {
-      const level = gutter?.headingLevel ?? node.anchor?.headingLevel ?? 2
-      return { badge: `H${level}`, title: node.title || "Untitled section" }
+      const level = node.headingLevel ?? gutter?.headingLevel ?? node.anchor?.headingLevel ?? 2
+      return { badge: formatSectionHeadingLabel(level), title: node.title || "Untitled section" }
     }
-    // Fall back to the proposed heading when the original sidecar node is no longer present.
+    // Fall back to the proposed marker or heading when the original sidecar node is no longer present.
+    const firstProposedLine = proposal.proposedText.trimStart().split(/\r?\n/, 1)[0] ?? ""
+    const markerTitle = parseSectionMarkerLine(firstProposedLine)
+    if (markerTitle !== null) {
+      return { badge: "P", title: markerTitle }
+    }
     const headingMatch = proposal.proposedText.match(/^\s*(#{1,6})\s+(.+?)\s*$/m)
     if (headingMatch?.[1] && headingMatch[2]) {
       return { badge: `H${headingMatch[1].length}`, title: headingMatch[2] }

@@ -4,7 +4,7 @@ import { expandAllFeature, hotkeysCoreFeature, selectionFeature, syncDataLoaderF
 import type { ItemInstance } from "@headless-tree/core"
 import { useTree } from "@headless-tree/react"
 import type { ArticleSidecarResponse, ReorderDraftResponse, WorkspaceFileResponse } from "@shared/api-contracts"
-import type { BlueprintNode, EditProposal, ParsedMarkdownSection } from "@shared/domain-types"
+import type { BlueprintNode, EditProposal, ParsedMarkdownSection, SectionHeadingLevel } from "@shared/domain-types"
 import { createBlueprintDragGhost } from "@/components/blueprint/blueprint-drag-ghost"
 import type { UpdateBlueprintOptions } from "@/hooks/use-article"
 import { isApiErrorCode } from "@/lib/api"
@@ -546,7 +546,7 @@ export function useBlueprintController({
         return
       }
       const depth = Math.max(0, getBlueprintNodeDepth(id, currentById))
-      entries.push({ node, headingLevel: Math.min(6, depth + 2) })
+      entries.push({ node, headingLevel: node.headingLevel ?? Math.min(6, depth + 2) })
       for (const childId of currentChildren.get(id) ?? []) {
         visit(childId)
       }
@@ -604,7 +604,7 @@ export function useBlueprintController({
       .filter(node => node.status === "empty" || node.status === "stale" || node.status === "unlinked")
       .map(node => ({
         node,
-        headingLevel: Math.min(6, Math.max(0, getBlueprintNodeDepth(node.id, byId)) + 2),
+        headingLevel: node.headingLevel ?? Math.min(6, Math.max(0, getBlueprintNodeDepth(node.id, byId)) + 2),
       }))
     if (candidates.length === 0) {
       return
@@ -623,7 +623,7 @@ export function useBlueprintController({
     const byId = new Map(ordered.map(node => [node.id, node]))
     const entries: BlueprintGenerationNode[] = ordered.map(node => ({
       node,
-      headingLevel: Math.min(6, Math.max(0, getBlueprintNodeDepth(node.id, byId)) + 2),
+      headingLevel: node.headingLevel ?? Math.min(6, Math.max(0, getBlueprintNodeDepth(node.id, byId)) + 2),
     }))
     if (entries.length < 2) {
       return
@@ -772,6 +772,28 @@ export function useBlueprintController({
     [scheduleTextPersist]
   )
 
+  const handleHeadingLevelChange = useCallback(
+    (nodeId: string, nextLevel: SectionHeadingLevel) => {
+      const nextNodes = localNodesRef.current.map(node => {
+        if (node.id !== nodeId) {
+          return node
+        }
+        const updated: BlueprintNode = { ...node }
+        if (nextLevel === 0) {
+          updated.headingLevel = 0
+        } else {
+          // Heading sections always derive their H2–H6 level from tree nesting depth.
+          delete updated.headingLevel
+        }
+        return updated
+      })
+      localNodesRef.current = nextNodes
+      setLocalNodes(nextNodes)
+      void persistNow(nextNodes, localThesisRef.current)
+    },
+    [persistNow]
+  )
+
   const handleThesisChange = useCallback(
     (nextThesis: string) => {
       localThesisRef.current = nextThesis
@@ -836,10 +858,19 @@ export function useBlueprintController({
         return
       }
 
-      const nextNodes = moveBlueprintNodes({
+      const movedNodes = moveBlueprintNodes({
         nodes: localNodesRef.current,
         movedIds: [nodeId],
         targetParentId: prevSibling.id,
+      })
+      // Structural indent resets manual ATX overrides so the card follows its new depth, while preserving P (`0`).
+      const nextNodes = movedNodes.map(item => {
+        if (item.id !== nodeId || item.headingLevel === undefined || item.headingLevel === 0) {
+          return item
+        }
+        const updated = { ...item }
+        delete updated.headingLevel
+        return updated
       })
       localNodesRef.current = nextNodes
       setLocalNodes(nextNodes)
@@ -864,11 +895,19 @@ export function useBlueprintController({
         item => item.parentId === grandParentId
       )
       const parentIdx = parent ? grandSiblings.findIndex(item => item.id === parent.id) : grandSiblings.length - 1
-      const nextNodes = moveBlueprintNodes({
+      const movedNodes = moveBlueprintNodes({
         nodes: localNodesRef.current,
         movedIds: [nodeId],
         targetParentId: grandParentId,
         insertionIndex: parentIdx + 1,
+      })
+      const nextNodes = movedNodes.map(item => {
+        if (item.id !== nodeId || item.headingLevel === undefined || item.headingLevel === 0) {
+          return item
+        }
+        const updated = { ...item }
+        delete updated.headingLevel
+        return updated
       })
       localNodesRef.current = nextNodes
       setLocalNodes(nextNodes)
@@ -1112,6 +1151,7 @@ export function useBlueprintController({
         return
       }
 
+      const previousParentId = localNodesRef.current.find(node => node.id === activeDragId)?.parentId ?? null
       const result = applyBlueprintDropIntent(localNodesRef.current, activeDragId, resolvedIntent)
       if (resolvedIntent.position === "inside" && !item.isExpanded()) {
         item.expand()
@@ -1120,9 +1160,22 @@ export function useBlueprintController({
         return
       }
 
-      localNodesRef.current = result.nodes
-      setLocalNodes(result.nodes)
-      await persistNow(result.nodes, localThesisRef.current)
+      const nextParentId = result.nodes.find(node => node.id === activeDragId)?.parentId ?? null
+      const nextNodes =
+        nextParentId !== previousParentId
+          ? result.nodes.map(node => {
+              if (node.id !== activeDragId || node.headingLevel === undefined || node.headingLevel === 0) {
+                return node
+              }
+              const updated = { ...node }
+              delete updated.headingLevel
+              return updated
+            })
+          : result.nodes
+
+      localNodesRef.current = nextNodes
+      setLocalNodes(nextNodes)
+      await persistNow(nextNodes, localThesisRef.current)
     },
     [persistNow, resetDragState]
   )
@@ -1155,10 +1208,18 @@ export function useBlueprintController({
         return
       }
 
-      const nextNodes = moveBlueprintNodes({
+      const movedNodes = moveBlueprintNodes({
         nodes: localNodesRef.current,
         movedIds: [activeDragId],
         targetParentId: null,
+      })
+      const nextNodes = movedNodes.map(node => {
+        if (node.id !== activeDragId || node.headingLevel === undefined || node.headingLevel === 0) {
+          return node
+        }
+        const updated = { ...node }
+        delete updated.headingLevel
+        return updated
       })
       localNodesRef.current = nextNodes
       setLocalNodes(nextNodes)
@@ -1266,6 +1327,7 @@ export function useBlueprintController({
     handleAddSection,
     handleTitleChange,
     handlePromptChange,
+    handleHeadingLevelChange,
     handleThesisChange,
     handleDeleteNode,
     handleKeepUnlinkedForRegen,

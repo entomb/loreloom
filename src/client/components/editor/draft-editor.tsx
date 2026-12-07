@@ -44,6 +44,7 @@ import {
   X,
 } from "lucide-react"
 import type { AutosaveDelayMs, NodeStatus, SectionGutterItem } from "@shared/domain-types"
+import { formatSectionHeadingLabel } from "@shared/domain-types"
 import { Button } from "@/components/ui/button"
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "@/components/ui/menu"
 import { Tooltip } from "@/components/ui/tooltip"
@@ -1965,7 +1966,9 @@ export function DraftEditor({
                               className={cn("size-1.5 shrink-0 rounded-full", statusDot.dotClass)}
                             />
                           ) : null}
-                          <span className="shrink-0 font-mono text-xs text-muted-foreground">H{item.headingLevel}</span>
+                          <span className="shrink-0 font-mono text-xs text-muted-foreground">
+                            {formatSectionHeadingLabel(item.headingLevel)}
+                          </span>
                           <span className="truncate">{item.title || "Untitled"}</span>
                         </button>
 

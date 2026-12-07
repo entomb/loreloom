@@ -6,6 +6,7 @@ import { Placeholder } from "@tiptap/extension-placeholder"
 import { TableKit } from "@tiptap/extension-table"
 import { Markdown, MarkdownManager } from "@tiptap/markdown"
 import { StarterKit } from "@tiptap/starter-kit"
+import { formatSectionMarker } from "@shared/domain-types"
 import { normalizeLineEndings, splitFrontMatter } from "@/lib/markdown/front-matter"
 import { renderJsonNodeToHtml } from "@/lib/markdown/html-renderer"
 import {
@@ -49,6 +50,8 @@ const FOOTNOTE_REF_TOKEN_RE = /^\[\^([^\]\s]+)\](?!:)/
 const FOOTNOTE_DEF_START_RE = /^[ \t]{0,3}\[\^[^\]\s]+\]:/m
 const FOOTNOTE_DEF_LINE_RE = /^[ \t]{0,3}\[\^([^\]\s]+)\]:[ \t]+([^\n]+)(?:\n|$)/
 const FOOTNOTE_INDENTED_CONTINUATION_RE = /^(?:[ \t]*\n)?(?: {2,}|\t)\S/
+const SECTION_MARKER_START_RE = /^ {0,3}<!--\s*section:\s*.+?\s*-->[ \t]*(?:\n|$)/im
+const SECTION_MARKER_BLOCK_RE = /^ {0,3}<!--\s*section:\s*(.+?)\s*-->[ \t]*(?:\n|$)/i
 
 const CONSTRUCT_DISPLAY_ORDER: readonly UnsupportedMarkdownConstruct[] = [
   "YAML front matter",
@@ -112,6 +115,7 @@ type CanonicalToken =
     }
   | { type: "footnoteRef"; label: string }
   | { type: "footnoteDef"; label: string; children: CanonicalToken[] }
+  | { type: "sectionMarker"; title: string }
   | {
       type: "list"
       ordered: boolean
@@ -483,6 +487,74 @@ const FootnoteDef = Node.create({
   },
 })
 
+/** Untitled (`P`) Blueprint section delimiter (`<!-- section: Title -->`) preserved losslessly in Rich mode. */
+const SectionMarker = Node.create({
+  name: "sectionMarker",
+  group: "block",
+  atom: true,
+  selectable: true,
+  addAttributes() {
+    return {
+      title: { default: "" },
+    }
+  },
+  parseHTML() {
+    return [
+      {
+        tag: "div[data-section-marker]",
+        getAttrs: element => {
+          if (typeof element === "string") {
+            return false
+          }
+          const title = (element.getAttribute("data-section-marker") ?? "").trim()
+          return title.length > 0 ? { title } : false
+        },
+      },
+    ]
+  },
+  renderHTML({ node }) {
+    const title = typeof node.attrs.title === "string" ? node.attrs.title : ""
+    return [
+      "div",
+      {
+        "data-section-marker": title,
+        class: "loreloom-section-marker",
+        contenteditable: "false",
+      },
+      ["span", { class: "loreloom-section-marker-badge" }, "P"],
+      ["span", { class: "loreloom-section-marker-label" }, title],
+    ]
+  },
+  markdownTokenName: "sectionMarker",
+  markdownTokenizer: {
+    name: "sectionMarker",
+    level: "block",
+    start(src) {
+      return src.search(SECTION_MARKER_START_RE)
+    },
+    tokenize(src) {
+      const match = SECTION_MARKER_BLOCK_RE.exec(src)
+      const title = match?.[1]?.trim()
+      if (!match || !title) {
+        return undefined
+      }
+      return {
+        type: "sectionMarker",
+        raw: match[0],
+        title,
+      }
+    },
+  },
+  parseMarkdown: (token, helpers) => {
+    const title = typeof token.title === "string" ? token.title.trim() : ""
+    return helpers.createNode("sectionMarker", { title })
+  },
+  renderMarkdown: node => {
+    const title = typeof node.attrs?.title === "string" ? node.attrs.title : ""
+    return formatSectionMarker(title)
+  },
+})
+
 function createCanonicalStarterKit(): AnyExtension {
   return StarterKit.configure({
     heading: { levels: [1, 2, 3, 4, 5, 6] },
@@ -528,6 +600,7 @@ export function getHeadlessMarkdownExtensions(
     }),
     FootnoteRef,
     FootnoteDef,
+    SectionMarker,
   ]
 }
 
@@ -642,6 +715,10 @@ function scanTokensForUnsupportedConstructs(
 
     if (token.type === "footnoteDef") {
       scanTokensForUnsupportedConstructs(token.tokens, found)
+      continue
+    }
+
+    if (token.type === "sectionMarker") {
       continue
     }
 
@@ -808,6 +885,12 @@ function canonicalizeMarkedToken(token: MarkedTokenLike): CanonicalToken | null 
         type: "footnoteDef",
         label: token.label ?? "",
         children: canonicalizeMarkedTokens(token.tokens),
+      }
+    }
+    case "sectionMarker": {
+      return {
+        type: "sectionMarker",
+        title: normalizeInlineText(token.title ?? ""),
       }
     }
     case "taskList": {

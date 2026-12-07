@@ -445,6 +445,32 @@ describe("renderMarkdownToHtml & shared canonical schema", () => {
     expect(codec.serialize(codec.parse("# Title\n\nBody"))).toBe("# Title\n\nBody")
   })
 
+  it("round-trips untitled P section comment markers losslessly and omits them from exported HTML", () => {
+    const codec = new MarkdownEditorCodec()
+    const markdown = [
+      "# Title",
+      "",
+      "<!-- section: Opening Hook -->",
+      "",
+      "First paragraph without a heading.",
+      "",
+      "## Next Section",
+      "",
+      "Second paragraph.",
+    ].join("\n")
+
+    const compat = codec.checkRichCompatibility(markdown)
+    expect(compat).toEqual({ lossless: true, reasons: [] })
+
+    const roundTripped = codec.serialize(codec.parse(markdown))
+    expect(roundTripped).toContain("<!-- section: Opening Hook -->")
+    expect(roundTripped).toContain("First paragraph without a heading.")
+
+    const html = codec.renderToHtml(markdown)
+    expect(html).toContain("<p>First paragraph without a heading.</p>")
+    expect(html).not.toContain("Opening Hook")
+  })
+
   it("renders headings, tables, images, task lists, footnotes, code, and safe links identically across markdown codec and export-article", () => {
     const markdown = [
       "# Article Title",

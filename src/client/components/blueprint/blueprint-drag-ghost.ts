@@ -1,3 +1,5 @@
+import { formatSectionHeadingLabel } from "@shared/domain-types"
+
 export interface BlueprintDragGhostParams {
   headingLevel: number
   title: string
@@ -32,7 +34,7 @@ export function createBlueprintDragGhost(params: BlueprintDragGhostParams): HTML
   ghost.style.fontFamily = "var(--font-sans)"
 
   const levelBadge = document.createElement("span")
-  levelBadge.textContent = `H${headingLevel}`
+  levelBadge.textContent = formatSectionHeadingLabel(headingLevel)
   levelBadge.style.flexShrink = "0"
   levelBadge.style.padding = "2px 6px"
   levelBadge.style.borderRadius = "4px"

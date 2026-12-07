@@ -39,7 +39,7 @@ export interface BlueprintToolbarProps {
   isAgentBusy: boolean
   canRunAgentActions: boolean
   agentDisabledReason: string
-  hasUnsavedText?: boolean
+  saveFailed?: boolean
   revisionConflict?: string | null
   isFiltered: boolean
   statusFilter: BlueprintStatusFilter
@@ -69,7 +69,7 @@ export function BlueprintToolbar({
   isAgentBusy,
   canRunAgentActions,
   agentDisabledReason,
-  hasUnsavedText = false,
+  saveFailed = false,
   revisionConflict = null,
   isFiltered,
   statusFilter,
@@ -134,7 +134,7 @@ export function BlueprintToolbar({
             <AlertTriangle className="size-2.5" />
             <span>Conflict</span>
           </span>
-        ) : hasUnsavedText ? (
+        ) : saveFailed ? (
           <span className="mr-0.5 inline-flex items-center gap-1 font-mono text-xs text-status-warn">
             <span className="size-1.5 rounded-full bg-status-warn" />
             <span>Unsaved</span>

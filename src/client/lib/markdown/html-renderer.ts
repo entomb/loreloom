@@ -118,6 +118,10 @@ export function renderJsonNodeToHtml(node: JSONContent): string {
       const level = Math.max(1, Math.min(6, Math.round(rawLevel)))
       return `<h${level}>${renderJsonContentArrayToHtml(node.content)}</h${level}>`
     }
+    case "sectionMarker": {
+      // Untitled (`P`) Blueprint comment markers are editor-only structure hints and never render in exported HTML.
+      return ""
+    }
     case "bulletList": {
       return `<ul>${renderJsonContentArrayToHtml(node.content)}</ul>`
     }

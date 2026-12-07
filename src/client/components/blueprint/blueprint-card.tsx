@@ -6,6 +6,7 @@ import {
   ArrowLeftToLine,
   ArrowRightToLine,
   ArrowUpRight,
+  Check,
   ChevronDown,
   ChevronRight,
   CornerDownRight,
@@ -20,10 +21,18 @@ import {
   Sparkles,
   Trash2,
 } from "lucide-react"
-import type { BlueprintNode, EditProposal, NodeStatus, SectionGutterItem } from "@shared/domain-types"
+import type {
+  BlueprintNode,
+  EditProposal,
+  NodeStatus,
+  SectionGutterItem,
+  SectionHeadingLevel,
+} from "@shared/domain-types"
+import { formatSectionHeadingLabel } from "@shared/domain-types"
 import { SafeMarkdown } from "@/components/chat/safe-markdown"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
+import { Menu, MenuContent, MenuItem, MenuTrigger } from "@/components/ui/menu"
 import { Tooltip } from "@/components/ui/tooltip"
 import type { BlueprintTreeConnectorGeometry, BlueprintTreeNodeRecord } from "@/hooks/use-blueprint-controller"
 import { BLUEPRINT_TREE_INDENT_PX, BLUEPRINT_TREE_RAIL_OFFSET_PX } from "@/hooks/use-blueprint-controller"
@@ -47,7 +56,7 @@ const STATUS_STYLE: Record<NodeStatus, { label: string; className: string; title
   },
   stale: {
     label: "stale",
-    className: "border-status-warn/40 bg-accent-warm-soft text-accent-warm",
+    className: "border-status-warn/40 bg-status-warn/10 text-status-warn",
     title: "Notes changed since last sync",
   },
   unlinked: {
@@ -144,6 +153,7 @@ export interface BlueprintCardProps {
   onRegisterTitleInputRef: (nodeId: string, el: HTMLInputElement | null) => void
   onTitleChange: (nodeId: string, nextTitle: string) => void
   onPromptChange: (nodeId: string, nextPrompt: string) => void
+  onHeadingLevelChange?: (nodeId: string, headingLevel: SectionHeadingLevel) => void
   onBlurText: () => void
   onAddChildSection: (parentId: string) => void
   onDeleteNode: (nodeId: string) => void
@@ -207,6 +217,7 @@ function BlueprintCardInner({
   onRegisterTitleInputRef,
   onTitleChange,
   onPromptChange,
+  onHeadingLevelChange,
   onBlurText,
   onAddChildSection,
   onDeleteNode,
@@ -445,9 +456,56 @@ function BlueprintCardInner({
             </button>
           </Tooltip>
 
-          <span className="shrink-0 rounded border border-border/60 bg-muted/75 px-1.5 py-0.5 font-mono text-xs font-semibold text-muted-foreground">
-            H{headingLevel}
-          </span>
+          {onHeadingLevelChange ? (
+            <Menu>
+              <Tooltip
+                content={
+                  headingLevel === 0
+                    ? "Text section (no heading) — click to switch to heading"
+                    : `Heading H${headingLevel} — click to switch to text section`
+                }
+                side="top"
+              >
+                <MenuTrigger
+                  aria-label={`Section type for ${node.title || "untitled section"}`}
+                  onClick={event => event.stopPropagation()}
+                  className={cn(
+                    "shrink-0 rounded border px-1.5 py-0.5 font-mono text-xs font-semibold transition-colors outline-none focus-visible:ring-1 focus-visible:ring-ring",
+                    headingLevel === 0
+                      ? "border-border-strong/75 bg-panel text-foreground-muted hover:border-accent-warm/55 hover:text-foreground"
+                      : "border-border/60 bg-muted/75 text-muted-foreground hover:border-border-strong hover:text-foreground"
+                  )}
+                >
+                  {formatSectionHeadingLabel(headingLevel)}
+                </MenuTrigger>
+              </Tooltip>
+              <MenuContent align="start" sideOffset={4} className="w-40" onClick={event => event.stopPropagation()}>
+                <MenuItem
+                  onClick={() => onHeadingLevelChange(node.id, Math.min(6, level + 2) as SectionHeadingLevel)}
+                  className="justify-between"
+                >
+                  <span className="flex items-center gap-2">
+                    <span className="w-5 font-mono text-xs font-semibold text-muted-foreground">
+                      H{Math.min(6, level + 2)}
+                    </span>
+                    <span>Heading</span>
+                  </span>
+                  {headingLevel !== 0 ? <Check className="size-3.5 text-accent-warm" /> : null}
+                </MenuItem>
+                <MenuItem onClick={() => onHeadingLevelChange(node.id, 0)} className="justify-between">
+                  <span className="flex items-center gap-2">
+                    <span className="w-5 font-mono text-xs font-semibold text-muted-foreground">P</span>
+                    <span>Text only</span>
+                  </span>
+                  {headingLevel === 0 ? <Check className="size-3.5 text-accent-warm" /> : null}
+                </MenuItem>
+              </MenuContent>
+            </Menu>
+          ) : (
+            <span className="shrink-0 rounded border border-border/60 bg-muted/75 px-1.5 py-0.5 font-mono text-xs font-semibold text-muted-foreground">
+              {formatSectionHeadingLabel(headingLevel)}
+            </span>
+          )}
 
           <input
             ref={el => onRegisterTitleInputRef(node.id, el)}

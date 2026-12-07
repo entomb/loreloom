@@ -156,7 +156,7 @@ export function BlueprintTree({
         isAgentBusy={isAgentBusy}
         canRunAgentActions={canRunAgentActions}
         agentDisabledReason={agentDisabledReason}
-        hasUnsavedText={controller.hasUnsavedText}
+        saveFailed={controller.lastSaveFailed}
         revisionConflict={controller.revisionConflict}
         isFiltered={controller.isFiltered}
         statusFilter={controller.statusFilter}
@@ -364,7 +364,7 @@ export function BlueprintTree({
                   }
 
                   const level = item.getItemMeta().level
-                  const headingLevel = Math.min(6, level + 2)
+                  const headingLevel = node.headingLevel ?? Math.min(6, level + 2)
                   const hasChildren = record.childrenIds.length > 0
                   const isExpanded = item.isExpanded()
                   const collapsedDescendantCount =
@@ -408,7 +408,7 @@ export function BlueprintTree({
                       isDropBefore={dropPosition === "before"}
                       isDropAfter={dropPosition === "after"}
                       isDropInside={dropPosition === "inside"}
-                      canAddChild={level < MAX_BLUEPRINT_DEPTH}
+                      canAddChild={level < MAX_BLUEPRINT_DEPTH && headingLevel !== 0}
                       canOutdent={!controller.isFiltered && node.parentId !== null}
                       canIndent={
                         !controller.isFiltered &&
@@ -427,6 +427,7 @@ export function BlueprintTree({
                       onRegisterTitleInputRef={registerTitleInputRef}
                       onTitleChange={controller.handleTitleChange}
                       onPromptChange={controller.handlePromptChange}
+                      onHeadingLevelChange={controller.handleHeadingLevelChange}
                       onBlurText={flushTextPersist}
                       onAddChildSection={controller.handleAddSection}
                       onDeleteNode={controller.handleDeleteNode}

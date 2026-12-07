@@ -256,4 +256,24 @@ describe("BlueprintCard Draft navigation and focus reporting", () => {
     expect(targetedClasses).not.toContain("border-border-strong")
     expect(targetedClasses).toContain("border-accent-warm")
   })
+
+  it("renders a section type picker switching between depth-derived heading and untitled P text section", () => {
+    const onHeadingLevelChange = vi.fn<(nodeId: string, level: 0 | 1 | 2 | 3 | 4 | 5 | 6) => void>()
+    const { getByRole, getByText, rerender } = render(
+      wrapCard(makeCardProps({ headingLevel: 2, onHeadingLevelChange }))
+    )
+
+    const pickerTrigger = getByRole("button", { name: "Section type for Opening" })
+    expect(pickerTrigger.textContent).toBe("H2")
+    fireEvent.click(pickerTrigger)
+    fireEvent.click(getByText("Text only"))
+    expect(onHeadingLevelChange).toHaveBeenCalledExactlyOnceWith("sec_1", 0)
+
+    rerender(wrapCard(makeCardProps({ headingLevel: 0, onHeadingLevelChange })))
+    const pTrigger = getByRole("button", { name: "Section type for Opening" })
+    expect(pTrigger.textContent).toBe("P")
+    fireEvent.click(pTrigger)
+    fireEvent.click(getByText("Heading"))
+    expect(onHeadingLevelChange).toHaveBeenLastCalledWith("sec_1", 2)
+  })
 })

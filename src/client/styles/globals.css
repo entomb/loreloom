@@ -687,6 +687,51 @@
   user-select: none;
 }
 
+/* Untitled (`P`) Blueprint section comment marker in Rich mode */
+.loreloom-editor .tiptap .loreloom-section-marker {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  margin-top: 1.35em;
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  line-height: 1.4;
+  color: var(--foreground-subtle);
+  user-select: none;
+}
+
+.loreloom-editor .tiptap .loreloom-section-marker::after {
+  content: "";
+  flex: 1;
+  border-top: 1px dashed color-mix(in srgb, var(--border-strong) 55%, transparent);
+}
+
+.loreloom-editor .tiptap .loreloom-section-marker-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.05rem 0.35rem;
+  border-radius: 0.25rem;
+  border: 1px solid color-mix(in srgb, var(--border-strong) 75%, transparent);
+  background-color: var(--panel);
+  color: var(--muted-foreground);
+  font-size: 0.68rem;
+  font-weight: 500;
+}
+
+.loreloom-editor .tiptap .loreloom-section-marker-label {
+  max-width: 60%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.loreloom-editor .tiptap .loreloom-section-marker.ProseMirror-selectednode {
+  outline: 1px solid color-mix(in srgb, var(--accent-warm) 65%, transparent);
+  outline-offset: 2px;
+  border-radius: 3px;
+}
+
 /* Blueprint → Draft section highlights (ProseMirror node decorations; view-only, never serialized).
    Outset into the horizontal gutter so the left accent stripe never touches prose text. */
 .loreloom-editor .tiptap :is(.loreloom-section-highlight-focus, .loreloom-section-highlight-target) {
