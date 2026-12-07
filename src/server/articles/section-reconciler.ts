@@ -864,6 +864,51 @@ export class SectionReconciler {
     return parsed.hasBom ? `\uFEFF${formatted}` : formatted
   }
 
+  /**
+   * Removes the Markdown heading/marker and body lines for every linked Blueprint node in `removeNodeIds`
+   * while preserving YAML frontmatter, the article title/preamble, line endings, BOM, and all remaining sections.
+   */
+  removeSectionsFromMarkdown(
+    markdown: string,
+    nodes: readonly BlueprintNode[],
+    removeNodeIds: ReadonlySet<string>
+  ): string {
+    if (removeNodeIds.size === 0) {
+      return markdown
+    }
+    const parsed = this.parseMarkdownSections(markdown)
+    if (parsed.sections.length === 0) {
+      return markdown
+    }
+    const reconciled = this.reconcile(nodes, markdown, { adoptDraftOrder: false })
+    const indicesToRemove = new Set<number>()
+    for (const nodeId of removeNodeIds) {
+      const sectionIndex = reconciled.nodeToSectionIndex[nodeId]
+      if (sectionIndex !== undefined) {
+        indicesToRemove.add(sectionIndex)
+      }
+    }
+    if (indicesToRemove.size === 0) {
+      return markdown
+    }
+
+    const remainingSections = parsed.sections
+      .filter((_, idx) => !indicesToRemove.has(idx))
+      .map(section => section.rawSection)
+
+    const blocks: string[] = []
+    if (parsed.rawHeaderBlock.length > 0) {
+      blocks.push(parsed.rawHeaderBlock)
+    }
+    blocks.push(...remainingSections)
+
+    const joined = blocks.join("\n\n")
+    const withNewline =
+      joined.length > 0 && (parsed.trailingNewline || remainingSections.length > 0) ? `${joined}\n` : joined
+    const formatted = parsed.lineEnding === "\r\n" ? withNewline.replaceAll("\n", "\r\n") : withNewline
+    return parsed.hasBom ? `\uFEFF${formatted}` : formatted
+  }
+
   /** Builds ordered Blueprint-to-Draft coordinates for the Draft outline gutter. */
   buildSectionGutter(
     nodes: readonly BlueprintNode[],

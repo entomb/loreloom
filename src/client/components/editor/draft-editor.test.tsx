@@ -1,3 +1,4 @@
+import { EditorView as CmEditorView } from "@codemirror/view"
 import { CrepeBuilder } from "@milkdown/crepe/builder"
 import { editorViewCtx, remarkStringifyOptionsCtx } from "@milkdown/kit/core"
 import { listenerConfigCtx } from "@milkdown/kit/plugin/listener"
@@ -61,13 +62,13 @@ function makeSession(content: string, mode: "rich" | "source" = "source"): Artic
   return session
 }
 
-function renderSourceEditor(session: ArticleDocumentSession, props: Partial<DraftEditorProps> = {}) {
+async function renderSourceEditor(session: ArticleDocumentSession, props: Partial<DraftEditorProps> = {}) {
   const view = render(
     <TooltipProvider>
       <DraftEditor session={session} showSourceLineNumbers {...props} />
     </TooltipProvider>
   )
-  const contentEl = view.getByLabelText(`Markdown source for ${FILE_PATH}`)
+  const contentEl = await view.findByLabelText(`Markdown source for ${FILE_PATH}`)
   const sourceWrapper = view.container.querySelector('[data-loreloom-source-editor="codemirror"]') as HTMLElement
   return {
     ...view,
@@ -86,8 +87,8 @@ describe("DraftEditor CodeMirror 6 Source mode & Milkdown Rich mode", () => {
     vi.restoreAllMocks()
   })
 
-  it("renders CodeMirror 6 Source mode with Wrap toggle beside Find, native line numbers, and soft wrap enabled", () => {
-    const { getByRole, sourceWrapper, getLineNumberElements } = renderSourceEditor(makeSession(MARKDOWN))
+  it("renders CodeMirror 6 Source mode with Wrap toggle beside Find, native line numbers, and soft wrap enabled", async () => {
+    const { getByRole, sourceWrapper, getLineNumberElements } = await renderSourceEditor(makeSession(MARKDOWN))
 
     const wrapToggle = getByRole("button", { name: "Toggle word wrap" })
     const findToggle = getByRole("button", { name: "Find and replace" })
@@ -98,8 +99,8 @@ describe("DraftEditor CodeMirror 6 Source mode & Milkdown Rich mode", () => {
     expect(getLineNumberElements().map(el => el.textContent?.trim())).toEqual(["1", "2", "3", "4", "5"])
   })
 
-  it("toggles CodeMirror 6 line wrapping locally and keeps section highlights intact", () => {
-    const { container, getByRole, sourceWrapper } = renderSourceEditor(makeSession(MARKDOWN), {
+  it("toggles CodeMirror 6 line wrapping locally and keeps section highlights intact", async () => {
+    const { container, getByRole, sourceWrapper } = await renderSourceEditor(makeSession(MARKDOWN), {
       sectionGutter: [DETAILS_ITEM],
       highlightedNodeId: DETAILS_ITEM.nodeId,
     })
@@ -115,10 +116,10 @@ describe("DraftEditor CodeMirror 6 Source mode & Milkdown Rich mode", () => {
     expect(container.querySelector(".loreloom-cm-line-focus")).not.toBeNull()
   })
 
-  it("lets the host control wrap through sourceWordWrap and onToggleSourceWordWrap", () => {
+  it("lets the host control wrap through sourceWordWrap and onToggleSourceWordWrap", async () => {
     const session = makeSession(MARKDOWN)
     const onToggleSourceWordWrap = vi.fn<() => void>()
-    const { getByRole, rerender, sourceWrapper } = renderSourceEditor(session, {
+    const { getByRole, rerender, sourceWrapper } = await renderSourceEditor(session, {
       sourceWordWrap: false,
       onToggleSourceWordWrap,
     })
@@ -144,8 +145,8 @@ describe("DraftEditor CodeMirror 6 Source mode & Milkdown Rich mode", () => {
     expect(sourceWrapper.dataset.wordWrap).toBe("true")
   })
 
-  it("hides CodeMirror line numbers when showSourceLineNumbers is false and hides Wrap toggle in Rich mode", () => {
-    const { container, getByRole, queryByRole } = renderSourceEditor(makeSession(MARKDOWN), {
+  it("hides CodeMirror line numbers when showSourceLineNumbers is false and hides Wrap toggle in Rich mode", async () => {
+    const { container, getByRole, queryByRole } = await renderSourceEditor(makeSession(MARKDOWN), {
       showSourceLineNumbers: false,
     })
     expect(container.querySelector(".cm-lineNumbers")).toBeNull()
@@ -210,7 +211,7 @@ describe("DraftEditor CodeMirror 6 Source mode & Milkdown Rich mode", () => {
     }
 
     const session = makeSession("foo bar foo\n")
-    const { container, getByLabelText, getByRole, getByText } = renderSourceEditor(session)
+    const { container, getByLabelText, getByRole, getByText } = await renderSourceEditor(session)
 
     fireEvent.click(getByRole("button", { name: "Find and replace" }))
     fireEvent.change(getByLabelText("Find in file"), { target: { value: "foo" } })
@@ -568,10 +569,10 @@ describe("DraftEditor CodeMirror 6 Source mode & Milkdown Rich mode", () => {
     expect(queryByRole("link", { name: "Bad" })).toBeNull()
   })
 
-  it("preserves CRLF, aligns Find highlights on multi-line CRLF files, and reverts Source Replace All in one Undo", () => {
+  it("preserves CRLF, aligns Find highlights on multi-line CRLF files, and reverts Source Replace All in one Undo", async () => {
     const crlfSource = "Line 1\r\nLine 2 target\r\nLine 3 target\r\n"
     const session = makeSession(crlfSource, "source")
-    const { container, contentEl, getByLabelText, getByRole, getByText } = renderSourceEditor(session)
+    const { container, contentEl, getByLabelText, getByRole, getByText } = await renderSourceEditor(session)
 
     expect(session.getSnapshot().draftContent).toBe(crlfSource)
     expect(session.getSnapshot().isDirty).toBe(false)
@@ -595,7 +596,7 @@ describe("DraftEditor CodeMirror 6 Source mode & Milkdown Rich mode", () => {
     expect(session.getSnapshot().draftContent).toBe(crlfSource)
   })
 
-  it("resets CodeMirror EditorState on file switch so Undo never leaks previous file contents", () => {
+  it("resets CodeMirror EditorState on file switch so Undo never leaks previous file contents", async () => {
     const session = new ArticleDocumentSession({
       writeFile: async (path, content) => ({ path, content, mtimeMs: 2, hash: "h_saved" }),
     })
@@ -605,11 +606,12 @@ describe("DraftEditor CodeMirror 6 Source mode & Milkdown Rich mode", () => {
     )
     session.setEditorMode("source")
 
-    const { getByLabelText, getByRole } = render(
+    const { findByLabelText, getByLabelText, getByRole } = render(
       <TooltipProvider>
         <DraftEditor session={session} autosaveEnabled={false} />
       </TooltipProvider>
     )
+    await findByLabelText("Markdown source for posts/file-a.md")
 
     // Edit File A in Source mode so it has a non-empty undo stack.
     fireEvent.click(getByRole("button", { name: "Find and replace" }))
@@ -671,5 +673,125 @@ describe("DraftEditor CodeMirror 6 Source mode & Milkdown Rich mode", () => {
     fireEvent.click(getByRole("button", { name: "Rich" }))
     fireEvent.click(getByRole("button", { name: "Switch to Rich anyway" }))
     expect(session.getSnapshot().editorMode).toBe("rich")
+  })
+
+  it("shows a Blueprint button beside Ask AI for linked section selections in both Source and Rich modes", async () => {
+    const onJumpToBlueprintNode = vi.fn<(nodeId: string) => void>()
+    const onTargetSelection = vi.fn<(text: string) => void>()
+    const gutterItem: SectionGutterItem = {
+      ...DETAILS_ITEM,
+      startLine: 4,
+      endLine: 5,
+    }
+
+    // 1. Source mode: selecting inside line 5 shows both Ask AI and Blueprint; selecting preamble line 3 hides Blueprint.
+    const sourceSession = makeSession(MARKDOWN, "source")
+    const {
+      sourceWrapper,
+      getByRole,
+      queryByRole,
+      unmount: unmountSource,
+    } = await renderSourceEditor(sourceSession, {
+      sectionGutter: [gutterItem],
+      onJumpToBlueprintNode,
+      onTargetSelection,
+    })
+
+    const cmView = CmEditorView.findFromDOM(sourceWrapper.querySelector(".cm-editor") as HTMLElement)
+    expect(cmView).not.toBeNull()
+
+    const detailsLine = cmView!.state.doc.line(5)
+    act(() => {
+      cmView!.dispatch({ selection: { anchor: detailsLine.from, head: detailsLine.to } })
+    })
+
+    expect(getByRole("button", { name: "Ask AI" })).not.toBeNull()
+    const sourceBpBtn = getByRole("button", { name: "Blueprint" })
+    fireEvent.click(sourceBpBtn)
+    expect(onJumpToBlueprintNode).toHaveBeenCalledExactlyOnceWith("sec_details")
+
+    // Selecting preamble line 3 (outside any linked section) hides Blueprint while keeping Ask AI.
+    const preambleLine = cmView!.state.doc.line(3)
+    act(() => {
+      cmView!.dispatch({ selection: { anchor: preambleLine.from, head: preambleLine.from + 11 } })
+    })
+    expect(getByRole("button", { name: "Ask AI" })).not.toBeNull()
+    expect(queryByRole("button", { name: "Blueprint" })).toBeNull()
+    unmountSource()
+
+    // 2. Rich mode: selecting text inside a linked section shows Blueprint beside Ask AI in the floating bubble.
+    onJumpToBlueprintNode.mockClear()
+    const richSession = makeSession(MARKDOWN, "rich")
+    const {
+      container,
+      rerender,
+      getByRole: getRichRole,
+      queryByRole: queryRichRole,
+    } = render(
+      <TooltipProvider>
+        <DraftEditor
+          session={richSession}
+          sectionGutter={[gutterItem]}
+          onJumpToBlueprintNode={onJumpToBlueprintNode}
+          onTargetSelection={onTargetSelection}
+          autosaveEnabled={false}
+        />
+      </TooltipProvider>
+    )
+
+    await waitFor(() => {
+      expect(container.querySelector(".ProseMirror")?.textContent).toContain("Short line")
+    })
+
+    rerender(
+      <TooltipProvider>
+        <DraftEditor
+          session={richSession}
+          sectionGutter={[gutterItem]}
+          jumpTarget={{
+            nodeId: "sec_details",
+            title: "Details",
+            sectionIndex: 0,
+            startLine: 4,
+            searchText: "Short line",
+            nonce: 1,
+          }}
+          onJumpToBlueprintNode={onJumpToBlueprintNode}
+          onTargetSelection={onTargetSelection}
+          autosaveEnabled={false}
+        />
+      </TooltipProvider>
+    )
+
+    await waitFor(() => {
+      expect(getRichRole("toolbar", { name: "Selection actions" })).not.toBeNull()
+    })
+    fireEvent.click(getRichRole("button", { name: "Blueprint" }))
+    expect(onJumpToBlueprintNode).toHaveBeenCalledExactlyOnceWith("sec_details")
+
+    // Selecting text inside the leading H1 title hides the Blueprint button while keeping Ask AI.
+    rerender(
+      <TooltipProvider>
+        <DraftEditor
+          session={richSession}
+          sectionGutter={[gutterItem]}
+          jumpTarget={{
+            nodeId: "",
+            title: "Wrapped guide",
+            sectionIndex: null,
+            startLine: 1,
+            searchText: "Wrapped guide",
+            nonce: 2,
+          }}
+          onJumpToBlueprintNode={onJumpToBlueprintNode}
+          onTargetSelection={onTargetSelection}
+          autosaveEnabled={false}
+        />
+      </TooltipProvider>
+    )
+    await waitFor(() => {
+      expect(queryRichRole("button", { name: "Blueprint" })).toBeNull()
+    })
+    expect(getRichRole("button", { name: "Ask AI" })).not.toBeNull()
   })
 })

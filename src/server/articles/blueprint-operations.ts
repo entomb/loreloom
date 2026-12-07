@@ -91,7 +91,8 @@ function isDescendantOf(nodes: readonly BlueprintNode[], candidateId: string, an
   return false
 }
 
-function collectSubtreeIds(nodes: readonly BlueprintNode[], rootId: string): Set<string> {
+/** Collects `rootId` and all descendant Blueprint node IDs within `nodes`. */
+export function collectSubtreeIds(nodes: readonly BlueprintNode[], rootId: string): Set<string> {
   const childrenByParent = new Map<string, string[]>()
   for (const node of nodes) {
     if (node.parentId !== null) {

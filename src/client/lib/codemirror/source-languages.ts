@@ -1,4 +1,3 @@
-import { markdown, markdownLanguage } from "@codemirror/lang-markdown"
 import { LanguageDescription, LanguageSupport, StreamLanguage } from "@codemirror/language"
 
 /**
@@ -105,11 +104,3 @@ export const SOURCE_CODE_LANGUAGES: readonly LanguageDescription[] = [
     },
   }),
 ]
-
-/** Creates the CodeMirror 6 Markdown language extension with lazy-loaded fenced code-block grammars. */
-export function createSourceMarkdownLanguage() {
-  return markdown({
-    base: markdownLanguage,
-    codeLanguages: [...SOURCE_CODE_LANGUAGES],
-  })
-}

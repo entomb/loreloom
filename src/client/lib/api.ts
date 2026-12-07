@@ -13,6 +13,8 @@ import type {
   CreateFolderResponse,
   DeleteChatSessionResponse,
   DeleteEntryResponse,
+  DeleteSectionRequest,
+  DeleteSectionResponse,
   DirectoryBrowseResponse,
   FileConflictResponse,
   HealthResponse,
@@ -214,6 +216,7 @@ export interface LoreloomTransport {
   updateArticleContext: (request: UpdateArticleContextRequest) => Promise<ArticleSidecarResponse>
   updateArticleBlueprint: (request: UpdateArticleBlueprintRequest) => Promise<ArticleSidecarResponse>
   reorderDraft: (request: ReorderDraftRequest) => Promise<ReorderDraftResponse>
+  deleteSection: (request: DeleteSectionRequest) => Promise<DeleteSectionResponse>
   reconcileArticle: (request: ReconcileArticleRequest) => Promise<ArticleSidecarResponse>
   createFile: (filePath: string, content?: string) => Promise<WorkspaceFileResponse>
   createFolder: (folderPath: string) => Promise<CreateFolderResponse>
@@ -417,6 +420,14 @@ export class LoreloomApiClient implements LoreloomTransport {
   /** Deterministically reorders Markdown sections to match the Blueprint Tree via POST /api/article/reorder-draft. */
   async reorderDraft(request: ReorderDraftRequest): Promise<ReorderDraftResponse> {
     return this.requestJson<ReorderDraftResponse>("/api/article/reorder-draft", {
+      method: "POST",
+      body: JSON.stringify(request),
+    })
+  }
+
+  /** Atomically deletes a Blueprint section (and its descendants) along with any linked Draft lines via POST /api/article/delete-section. */
+  async deleteSection(request: DeleteSectionRequest): Promise<DeleteSectionResponse> {
+    return this.requestJson<DeleteSectionResponse>("/api/article/delete-section", {
       method: "POST",
       body: JSON.stringify(request),
     })

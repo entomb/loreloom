@@ -1,16 +1,20 @@
-The Draft editor has two modes: **Rich** (formatted visual editor) and **Source** (plain Markdown text). Switch anytime with the **Rich** / **Source** toggle in the editor toolbar.
+The Draft editor has three modes: **Rich** (formatted visual editor), **Source** (syntax-highlighted raw Markdown with CodeMirror), and **Preview** (clean read-only rendering). Switch anytime with the **Rich** / **Source** / **Preview** toggle in the editor toolbar.
 
 ## What Rich mode supports
 
-Rich mode keeps your file as clean standard Markdown and supports:
+Rich mode keeps your file as clean standard Markdown—leaving untouched blocks verbatim—and supports:
 
-- Headings (`H1`–`H4`), bold, italic, inline code, links, blockquotes, fenced code blocks, and horizontal rules
-- Bullet lists, numbered lists, and unordered GFM task lists (`- [ ]`)
+- Headings (`H1`–`H4`), bold, italic, inline code, links, blockquotes, syntax-highlighted fenced code blocks, and horizontal rules
+- Bullet lists, numbered lists, and GFM task lists (`- [ ]`)
 - GFM tables (with a contextual bar to add or remove rows and columns)
-- Single-paragraph footnotes (`[^1]` and `[^1]: note`) and safe images
+- Footnotes (`[^1]` and `[^1]: note`), inline HTML/comments, untitled Blueprint section markers (`<!-- section: Title -->`), and safe local images
 - Existing YAML front matter, preserved automatically behind a collapsible **Front matter preserved** banner (**Edit in Source** switches straight to raw text)
 
-Highlight text in either mode to open **Ask AI** (`⇧⌘L`). See [Chat basics](../ai-chat/chat-basics.md).
+Highlight text in Rich or Source mode to open **Ask AI** (`⇧⌘L`), or click **Blueprint** beside it to jump straight to that section's Blueprint card. See [Chat basics](../ai-chat/chat-basics.md).
+
+## Read-only Preview mode
+
+**Preview** renders your Markdown cleanly without editing chrome—omitting YAML front matter into the preserved banner, hiding `<!-- section: ... -->` comments, resolving local workspace images safely, and keeping remote `http(s)` image URLs as non-fetching placeholders.
 
 ## The lossless Markdown guard
 
@@ -18,17 +22,13 @@ When you open a file, Loreloom checks whether Rich mode can round-trip every Mar
 
 If a file contains constructs Rich mode cannot preserve yet, Loreloom opens it in **Source** mode automatically and shows a notice naming the reason:
 
-- Raw **HTML** outside code blocks
 - **Reference links** (`[label][ref]` / `[ref]: url`)
-- Multi-paragraph or indented **footnotes**
-- Ordered **task lists** (`1. [ ]`) or standalone checkboxes
-- **Images** with unsupported URL schemes or linked images (`[![a](b)](c)`)
-- Any other syntax that does not round-trip identically
+- **Images** with unsupported URL schemes (such as `javascript:` or `data:`)
 
-If you click **Rich** on a guarded file, Loreloom asks you to confirm (**Stay in Source** or **Switch to Rich anyway**) before converting.
+If you click **Rich** on a guarded file from **Source** or **Preview**, Loreloom asks you to confirm before switching.
 
 ## Source mode options
 
-In **Source** mode, line numbers are shown by default and long lines wrap inside the pane. Click **Wrap** in the editor toolbar to switch between wrapping and horizontal scrolling. With wrapping on, a line's number stays on its first row and the rows below it stay blank, so numbers still match file lines 1-to-1. Hide the numbers in **Settings → Appearance → Show Source Mode Line Numbers** (see [Appearance: themes, scale, and fonts](../settings-and-data/appearance.md)), and use the collapsible **Outline** gutter to jump between headings.
+In **Source** mode, CodeMirror provides Markdown and fenced code-block syntax highlighting tuned to your active theme, line numbers, and soft word wrap by default. Click **Wrap** in the editor toolbar to switch between wrapping and horizontal scrolling. Hide line numbers in **Settings → Appearance → Show Source Mode Line Numbers** (see [Appearance: themes, scale, and fonts](../settings-and-data/appearance.md)), and use the collapsible **Outline** gutter to jump between headings.
 
-> **Tip:** Both modes share the same document buffer and Blueprint sync. See [Saving & export](saving-and-export.md) and [Blueprint sync](../blueprint/editing-and-sync.md).
+> **Tip:** All three modes share the same document buffer and Blueprint sync. See [Saving & export](saving-and-export.md) and [Blueprint sync](../blueprint/editing-and-sync.md).

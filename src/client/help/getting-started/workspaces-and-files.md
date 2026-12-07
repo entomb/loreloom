@@ -4,7 +4,7 @@ A workspace is any folder initialized for Loreloom (marked by `.loreloom/workspa
 
 When you open a folder that does not contain `.loreloom/workspace.json`, Loreloom opens it in **plain Markdown mode**:
 
-- You can browse, create, rename, move, delete, search, export, and edit Markdown files (Rich or Source mode), and use AI chat with in-memory selection edit diffs.
+- You can browse, create, rename, move, delete, search, export, and edit Markdown files (Rich, Source, or Preview mode), and use AI chat with in-memory selection edit diffs.
 - Loreloom does **not** create a `.loreloom/` folder, record the folder in Recent Workspaces, or save per-file sidecars or history snapshots.
 - Blueprints, attached context files, and Article History stay hidden until you initialize the folder.
 

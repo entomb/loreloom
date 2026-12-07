@@ -734,4 +734,116 @@ describe("ArticleDocumentService unified coordinator", () => {
       await fs.rm(configDir, { recursive: true, force: true })
     }
   })
+
+  it("atomically deletes linked Blueprint sections + descendants from .md with History checkpoint, removes empty stubs cleanly, and leaves .md untouched for unlinked nodes", async () => {
+    const fixture = await createEngineFixture()
+    const initialContent = [
+      "---",
+      "title: Delete Test",
+      "---",
+      "",
+      "# Delete Test",
+      "",
+      "<!-- section: Empty Marker -->",
+      "",
+      "## Keep Me",
+      "",
+      "Retained prose.",
+      "",
+      "## Remove Branch",
+      "",
+      "Parent prose.",
+      "",
+      "### Nested Child",
+      "",
+      "Child prose.",
+      "",
+      "## Empty Stub",
+      "",
+    ].join("\r\n")
+
+    await fixture.workspaceService.createFile("posts/delete.md", initialContent)
+    const initial = await fixture.articleDocumentService.getArticle("posts/delete.md")
+
+    // Add an unlinked Blueprint-only node and verify deleting it does not modify `.md`.
+    const withUnlinked = await fixture.articleDocumentService.updateBlueprint({
+      path: "posts/delete.md",
+      nodes: [
+        ...initial.sidecar.nodes,
+        {
+          id: "sec_unlinked_only",
+          parentId: null,
+          order: 99,
+          title: "Unlinked Card",
+          prompt: "Draft later",
+          status: "empty",
+          anchor: null,
+        },
+      ],
+      expectedRevision: initial.revision,
+    })
+
+    const deletedUnlinked = await fixture.articleDocumentService.deleteSection({
+      path: "posts/delete.md",
+      nodeId: "sec_unlinked_only",
+      expectedRevision: withUnlinked.revision,
+    })
+    expect(deletedUnlinked.changed).toBe(false)
+    expect(deletedUnlinked.file.content).toBe(initialContent)
+    expect(deletedUnlinked.article.sidecar.nodes.some(node => node.id === "sec_unlinked_only")).toBe(false)
+
+    // Delete empty linked heading stub and empty `<!-- section: -->` stub — auto-sync must never resurrect them.
+    const emptyStubNode = deletedUnlinked.article.sidecar.nodes.find(node => node.title === "Empty Stub")
+    expect(emptyStubNode).toBeDefined()
+    const afterStub = await fixture.articleDocumentService.deleteSection({
+      path: "posts/delete.md",
+      nodeId: emptyStubNode!.id,
+      expectedRevision: deletedUnlinked.article.revision,
+    })
+    expect(afterStub).toMatchObject({ changed: true })
+    expect(afterStub.file.content).not.toContain("## Empty Stub")
+
+    const emptyMarkerNode = afterStub.article.sidecar.nodes.find(node => node.title === "Empty Marker")
+    expect(emptyMarkerNode).toBeDefined()
+    const afterMarker = await fixture.articleDocumentService.deleteSection({
+      path: "posts/delete.md",
+      nodeId: emptyMarkerNode!.id,
+      expectedRevision: afterStub.article.revision,
+    })
+    expect(afterMarker).toMatchObject({ changed: true })
+    expect(afterMarker.file.content).not.toContain("<!-- section: Empty Marker -->")
+
+    // Delete linked branch with prose via HTTP route -> removes parent + child prose, preserves frontmatter & CRLF, records History commit.
+    const branchNode = afterMarker.article.sidecar.nodes.find(node => node.title === "Remove Branch")
+    expect(branchNode).toBeDefined()
+    const deleteRes = await fetch(`${fixture.baseUrl}/api/article/delete-section`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Loreloom-Client": "1" },
+      body: JSON.stringify({
+        path: "posts/delete.md",
+        nodeId: branchNode!.id,
+        expectedHash: afterMarker.file.hash,
+        expectedRevision: afterMarker.article.revision,
+      }),
+    })
+    expect(deleteRes.status).toBe(200)
+    const deletedBranch = (await deleteRes.json()) as {
+      changed: boolean
+      file: { content: string }
+      article: { sidecar: { nodes: Array<{ title: string }> } }
+    }
+    expect(deletedBranch).toMatchObject({ changed: true })
+    expect(deletedBranch.file.content).toContain("---\r\ntitle: Delete Test\r\n---")
+    expect(deletedBranch.file.content).toContain("## Keep Me\r\n\r\nRetained prose.")
+    expect(deletedBranch.file.content).not.toContain("Remove Branch")
+    expect(deletedBranch.file.content).not.toContain("Nested Child")
+    expect(deletedBranch.file.content.replace(/\r\n/g, "")).not.toContain("\n")
+    expect(deletedBranch.article.sidecar.nodes.map(node => node.title)).toEqual(["Keep Me"])
+
+    // Re-reconciling from disk never resurrects any deleted section, and History captured the delete commit.
+    const reconciled = await fixture.articleDocumentService.reconcileArticle("posts/delete.md")
+    expect(reconciled.sidecar.nodes.map(node => node.title)).toEqual(["Keep Me"])
+    const history = await fixture.articleDocumentService.listHistory("posts/delete.md")
+    expect(history.entries.map(entry => entry.message)).toContain("Delete section: Remove Branch")
+  })
 })

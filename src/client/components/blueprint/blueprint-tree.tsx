@@ -1,10 +1,16 @@
 import { useState } from "react"
 import { AlertTriangle, Plus, RefreshCw, Search, X } from "lucide-react"
-import type { ArticleSidecarResponse, ReorderDraftResponse, WorkspaceFileResponse } from "@shared/api-contracts"
+import type {
+  ArticleSidecarResponse,
+  DeleteSectionResponse,
+  ReorderDraftResponse,
+  WorkspaceFileResponse,
+} from "@shared/api-contracts"
 import type { BlueprintNode, ChatTarget, EditProposal, SectionGutterItem } from "@shared/domain-types"
 import { AutoGrowTextarea, BlueprintCard } from "@/components/blueprint/blueprint-card"
 import { BlueprintToolbar } from "@/components/blueprint/blueprint-toolbar"
 import { Button } from "@/components/ui/button"
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog"
 import type { BlueprintArticleCommandId } from "@/context/article-session-context"
 import type { UpdateBlueprintOptions } from "@/hooks/use-article"
 import { useBlueprintController } from "@/hooks/use-blueprint-controller"
@@ -40,6 +46,7 @@ export interface BlueprintTreeProps {
     options?: UpdateBlueprintOptions
   ) => Promise<ArticleSidecarResponse | null>
   onReorderDraft: (expectedHash?: string) => Promise<ReorderDraftResponse | null>
+  onDeleteSection?: (nodeId: string, expectedRevision?: string) => Promise<DeleteSectionResponse | null>
   onReconcileArticle: (options?: { adoptDraftOrder?: boolean }) => Promise<ArticleSidecarResponse | null>
   onDraftReordered?: (file: WorkspaceFileResponse) => void
   onJumpToDraftSection: (item: SectionGutterItem) => void
@@ -90,6 +97,7 @@ export function BlueprintTree({
   onClearError,
   onUpdateBlueprint,
   onReorderDraft,
+  onDeleteSection,
   onReconcileArticle,
   onDraftReordered,
   onJumpToDraftSection,
@@ -112,6 +120,7 @@ export function BlueprintTree({
     onClearError,
     onUpdateBlueprint,
     onReorderDraft,
+    onDeleteSection,
     onReconcileArticle,
     onDraftReordered,
     onGenerateSection,
@@ -473,6 +482,52 @@ export function BlueprintTree({
           </div>
         </div>
       </div>
+
+      {/* Confirmation dialog when deleting a Blueprint section that has non-empty Draft prose */}
+      <Dialog
+        open={controller.pendingDeleteSection !== null}
+        onOpenChange={open => {
+          if (!open) {
+            controller.handleCancelDeleteNode()
+          }
+        }}
+      >
+        <DialogContent className="max-w-sm p-0" aria-label="Confirm delete section">
+          <div className="px-5 pt-5 pb-4">
+            <DialogTitle className="text-base font-semibold text-foreground">Delete section?</DialogTitle>
+            <DialogDescription className="mt-1.5 text-sm leading-relaxed text-muted-foreground">
+              Deleting <strong className="font-medium text-foreground">{controller.pendingDeleteSection?.title}</strong>
+              {controller.pendingDeleteSection && controller.pendingDeleteSection.descendantCount > 0
+                ? ` and its ${controller.pendingDeleteSection.descendantCount} nested ${
+                    controller.pendingDeleteSection.descendantCount === 1 ? "section" : "sections"
+                  }`
+                : ""}{" "}
+              will remove both the Blueprint section and its Draft prose. A snapshot is saved in History.
+            </DialogDescription>
+          </div>
+          <div className="flex items-center justify-between gap-2 border-t border-border bg-panel/50 px-5 py-3">
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              disabled={controller.isDeletingSection}
+              onClick={controller.handleCancelDeleteNode}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              variant="default"
+              size="sm"
+              disabled={controller.isDeletingSection}
+              onClick={() => void controller.handleConfirmDeleteNode()}
+              className="bg-destructive text-destructive-foreground hover:opacity-90"
+            >
+              {controller.isDeletingSection ? "Deleting..." : "Delete section"}
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   )
 }

@@ -7,6 +7,9 @@ import type { SectionGutterItem } from "@shared/domain-types"
 
 export const SECTION_HIGHLIGHT_FOCUS_CLASS = "loreloom-section-highlight-focus"
 export const SECTION_HIGHLIGHT_TARGET_CLASS = "loreloom-section-highlight-target"
+export const SECTION_HIGHLIGHT_FIRST_CLASS = "loreloom-section-highlight-first"
+export const SECTION_HIGHLIGHT_CONT_CLASS = "loreloom-section-highlight-cont"
+export const SECTION_HIGHLIGHT_LAST_CLASS = "loreloom-section-highlight-last"
 
 /** Heading node located inside the Draft document, in document order. */
 export interface SectionHeading {
@@ -145,6 +148,57 @@ export function resolveSectionBlockRanges(
   return ranges
 }
 
+/**
+ * Resolves the linked Blueprint `nodeId` whose top-level Draft section contains ProseMirror position `pos`,
+ * or `null` when `pos` lies in the article title, preamble, or outside any linked section.
+ */
+export function resolveSectionNodeIdForProseMirrorPos(
+  doc: ProseMirrorNode,
+  pos: number,
+  sectionGutter: readonly SectionGutterItem[]
+): string | null {
+  if (sectionGutter.length === 0) {
+    return null
+  }
+  const ranges = resolveSectionBlockRanges(doc, sectionGutter)
+  for (const [nodeId, range] of ranges) {
+    const first = range.blocks[0]
+    const last = range.blocks[range.blocks.length - 1]
+    if (first && last && pos >= first.from && pos <= last.to) {
+      return nodeId
+    }
+  }
+  return null
+}
+
+/**
+ * Resolves the linked Blueprint `nodeId` covering 1-based Source line `lineNumber`,
+ * or `null` when the line lies in frontmatter, article title, preamble, or outside any linked section.
+ */
+export function resolveSectionNodeIdForSourceLine(
+  lineNumber: number,
+  sectionGutter: readonly SectionGutterItem[]
+): string | null {
+  if (lineNumber < 1 || sectionGutter.length === 0) {
+    return null
+  }
+  let bestNodeId: string | null = null
+  let bestSpan = Infinity
+  for (const item of sectionGutter) {
+    if (item.startLine === null || item.endLine === null) {
+      continue
+    }
+    if (lineNumber >= item.startLine && lineNumber <= item.endLine) {
+      const span = item.endLine - item.startLine
+      if (span <= bestSpan) {
+        bestSpan = span
+        bestNodeId = item.nodeId
+      }
+    }
+  }
+  return bestNodeId
+}
+
 function buildSectionDecorations(doc: ProseMirrorNode, input: SectionHighlightInput): DecorationSet {
   if ((input.focusedNodeId === null && input.chatTargetNodeId === null) || input.sectionGutter.length === 0) {
     return DecorationSet.empty
@@ -153,16 +207,27 @@ function buildSectionDecorations(doc: ProseMirrorNode, input: SectionHighlightIn
   const ranges = resolveSectionBlockRanges(doc, input.sectionGutter)
   // Focus is written first so the deeper chat-target highlight wins when both resolve to the same block.
   const highlightByPos = new Map<number, { to: number; className: string }>()
-  for (const [nodeId, className] of [
+  for (const [nodeId, baseClass] of [
     [input.focusedNodeId, SECTION_HIGHLIGHT_FOCUS_CLASS],
     [input.chatTargetNodeId, SECTION_HIGHLIGHT_TARGET_CLASS],
   ] as const) {
     if (nodeId === null) {
       continue
     }
-    for (const block of ranges.get(nodeId)?.blocks ?? []) {
-      highlightByPos.set(block.from, { to: block.to, className })
-    }
+    const blocks = ranges.get(nodeId)?.blocks ?? []
+    const lastIndex = blocks.length - 1
+    blocks.forEach((block, index) => {
+      const classes: string[] = [baseClass]
+      if (index === 0) {
+        classes.push(SECTION_HIGHLIGHT_FIRST_CLASS)
+      } else {
+        classes.push(SECTION_HIGHLIGHT_CONT_CLASS)
+      }
+      if (index === lastIndex) {
+        classes.push(SECTION_HIGHLIGHT_LAST_CLASS)
+      }
+      highlightByPos.set(block.from, { to: block.to, className: classes.join(" ") })
+    })
   }
 
   const decorations = [...highlightByPos]

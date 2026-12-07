@@ -5,6 +5,7 @@ import type {
   AcceptAllProposalsResponse,
   AcceptProposalResponse,
   ArticleSidecarResponse,
+  DeleteSectionResponse,
   HistoryCheckpointResponse,
   HistoryDiffResponse,
   HistoryListResponse,
@@ -68,6 +69,14 @@ const updateArticleBlueprintBodySchema = z.object({
 const reorderDraftBodySchema = z.object({
   path: nonEmptyTrimmedString,
   expectedHash: z.string().optional(),
+  workspacePath: nonEmptyTrimmedString.optional(),
+})
+
+const deleteSectionBodySchema = z.object({
+  path: nonEmptyTrimmedString,
+  nodeId: nonEmptyTrimmedString,
+  expectedHash: z.string().optional(),
+  expectedRevision: nonEmptyTrimmedString.optional(),
   workspacePath: nonEmptyTrimmedString.optional(),
 })
 
@@ -170,6 +179,21 @@ export function createArticleRoutes(deps: ArticleRoutesDeps): Router {
       const response = await deps.articleDocumentService.reorderDraft({
         path: body.path,
         expectedHash: body.expectedHash,
+        workspacePath: body.workspacePath,
+      })
+      res.status(200).json(response)
+    })
+  )
+
+  router.post(
+    "/api/article/delete-section",
+    asyncRoute<DeleteSectionResponse>(async (req, res) => {
+      const body = deleteSectionBodySchema.parse(req.body ?? {})
+      const response = await deps.articleDocumentService.deleteSection({
+        path: body.path,
+        nodeId: body.nodeId,
+        expectedHash: body.expectedHash,
+        expectedRevision: body.expectedRevision,
         workspacePath: body.workspacePath,
       })
       res.status(200).json(response)

@@ -11,7 +11,7 @@ Loreloom is a local-first Markdown studio for people who write the way they code
 Most articles move through three stages:
 
 1. **Blueprint.** Sketch the article as a nested outline. Each section is a card with a title, a heading (`H2`–`H6`) or untitled text (`P`) type, and optional notes telling the AI what the section should cover.
-2. **Document.** Write in the rich editor, or switch to Source mode to edit the raw Markdown. Loreloom keeps the Blueprint and your file headings in step with each other.
+2. **Document.** Write in the rich editor, switch to Source mode for syntax-highlighted raw Markdown, or read in Preview mode. Loreloom keeps the Blueprint and your file headings in step with each other.
 3. **Polish.** Ask the chat for edits. Every change the AI suggests arrives as a diff that you accept or reject. Nothing lands in your file until you say so.
 
 ## The parts of the window
@@ -25,6 +25,6 @@ Most articles move through three stages:
 ## Where to go next
 
 - [Install & update](install-and-update.md) and [Workspaces & files](workspaces-and-files.md) to get set up.
-- [Blueprint basics](../blueprint/blueprint-basics.md) and [Rich & Source mode](../writing/rich-and-source-mode.md) for the core writing loop.
+- [Blueprint basics](../blueprint/blueprint-basics.md) and [Rich, Source & Preview modes](../writing/rich-and-source-mode.md) for the core writing loop.
 - [Set up AI](../ai-chat/set-up-ai.md), [Chat commands](../ai-chat/chat-commands.md), and [Review proposals](../ai-chat/review-proposals.md) for AI editing.
 - [Keyboard shortcuts](keyboard-shortcuts.md) for the full shortcut list.

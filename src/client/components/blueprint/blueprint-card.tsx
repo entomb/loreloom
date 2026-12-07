@@ -636,10 +636,7 @@ function BlueprintCardInner({
             </Tooltip>
           ) : null}
 
-          <Tooltip
-            content={isLinkedToDraft ? "Remove from outline (keeps text in Draft)" : "Remove section"}
-            side="top"
-          >
+          <Tooltip content={isLinkedToDraft ? "Delete section and its Draft content" : "Delete section"} side="top">
             <button
               type="button"
               aria-label={`Delete section ${node.title}`}

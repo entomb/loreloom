@@ -206,6 +206,28 @@ export interface ReorderDraftResponse {
   historyWarning?: string
 }
 
+/** Request payload for POST /api/article/delete-section. */
+export interface DeleteSectionRequest {
+  path: string
+  nodeId: string
+  /** Optional SHA-256 hash of the previously loaded Markdown file to guard against overwriting external edits. */
+  expectedHash?: string
+  /** Optional optimistic-concurrency revision token returned by the latest ArticleSidecarResponse. */
+  expectedRevision?: string
+  /** Optional active workspace path fence rejecting writes after a workspace switch. */
+  workspacePath?: string
+}
+
+/** Response returned by POST /api/article/delete-section. */
+export interface DeleteSectionResponse {
+  file: WorkspaceFileResponse
+  article: ArticleSidecarResponse
+  /** True when linked Draft Markdown lines were removed from disk (false for Blueprint-only nodes). */
+  changed: boolean
+  /** Non-fatal warning when isolated Git history snapshot/commit failed after writing disk. */
+  historyWarning?: string
+}
+
 /** Request payload for POST /api/article/reconcile. */
 export interface ReconcileArticleRequest {
   path: string

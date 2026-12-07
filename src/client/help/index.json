@@ -36,9 +36,9 @@
       "articles": [
         {
           "id": "rich-and-source-mode",
-          "title": "Rich & Source mode",
-          "summary": "Switch between visual Rich editing and plain Source Markdown, and see how the lossless guard protects syntax.",
-          "keywords": "editor wysiwyg tiptap markdown tables footnotes task lists frontmatter front matter html lossless word wrap line numbers"
+          "title": "Rich, Source & Preview modes",
+          "summary": "Switch between visual Rich editing, syntax-highlighted Source Markdown, and read-only Preview, and see how the lossless guard protects syntax.",
+          "keywords": "editor wysiwyg milkdown codemirror preview markdown tables footnotes task lists frontmatter front matter html lossless word wrap line numbers"
         },
         {
           "id": "saving-and-export",

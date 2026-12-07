@@ -3,7 +3,12 @@ import type { DragEvent } from "react"
 import { expandAllFeature, hotkeysCoreFeature, selectionFeature, syncDataLoaderFeature } from "@headless-tree/core"
 import type { ItemInstance } from "@headless-tree/core"
 import { useTree } from "@headless-tree/react"
-import type { ArticleSidecarResponse, ReorderDraftResponse, WorkspaceFileResponse } from "@shared/api-contracts"
+import type {
+  ArticleSidecarResponse,
+  DeleteSectionResponse,
+  ReorderDraftResponse,
+  WorkspaceFileResponse,
+} from "@shared/api-contracts"
 import type { BlueprintNode, EditProposal, ParsedMarkdownSection, SectionHeadingLevel } from "@shared/domain-types"
 import { createBlueprintDragGhost } from "@/components/blueprint/blueprint-drag-ghost"
 import type { UpdateBlueprintOptions } from "@/hooks/use-article"
@@ -59,6 +64,14 @@ export interface BlueprintJumpTarget {
   nonce: number
 }
 
+/** Pending confirmation metadata when deleting a linked Blueprint section with non-empty Draft prose. */
+export interface PendingDeleteSectionState {
+  nodeId: string
+  title: string
+  descendantCount: number
+  proseSectionCount: number
+}
+
 export interface UseBlueprintControllerOptions {
   article: ArticleSidecarResponse
   workspacePath?: string | null
@@ -73,6 +86,7 @@ export interface UseBlueprintControllerOptions {
     options?: UpdateBlueprintOptions
   ) => Promise<ArticleSidecarResponse | null>
   onReorderDraft: (expectedHash?: string) => Promise<ReorderDraftResponse | null>
+  onDeleteSection?: (nodeId: string, expectedRevision?: string) => Promise<DeleteSectionResponse | null>
   onReconcileArticle: (options?: { adoptDraftOrder?: boolean }) => Promise<ArticleSidecarResponse | null>
   onDraftReordered?: (file: WorkspaceFileResponse) => void
   onGenerateSection?: (node: BlueprintNode, headingLevel: number) => Promise<void>
@@ -197,6 +211,7 @@ export function useBlueprintController({
   onClearError,
   onUpdateBlueprint,
   onReorderDraft,
+  onDeleteSection,
   onReconcileArticle,
   onDraftReordered,
   onGenerateSection,
@@ -217,6 +232,8 @@ export function useBlueprintController({
   const [hasUnsavedText, setHasUnsavedText] = useState(false)
   const [lastSaveFailed, setLastSaveFailed] = useState(false)
   const [revisionConflict, setRevisionConflict] = useState<string | null>(null)
+  const [pendingDeleteSection, setPendingDeleteSection] = useState<PendingDeleteSectionState | null>(null)
+  const [isDeletingSection, setIsDeletingSection] = useState(false)
 
   const localNodesRef = useRef(localNodes)
   const localThesisRef = useRef(localThesis)
@@ -344,6 +361,7 @@ export function useBlueprintController({
       setHasUnsavedText(false)
       setLastSaveFailed(false)
       setRevisionConflict(null)
+      setPendingDeleteSection(null)
       setLocalNodes(normalized)
       setLocalThesis(article.sidecar.thesis)
       setCollapsedPrompts(new Set())
@@ -824,8 +842,68 @@ export function useBlueprintController({
     [scheduleTextPersist]
   )
 
+  const executeDeleteNode = useCallback(
+    async (nodeId: string): Promise<void> => {
+      if (pendingTextSaveRef.current) {
+        const flushed = await persistNow(localNodesRef.current, localThesisRef.current)
+        if (!flushed) {
+          return
+        }
+      }
+
+      if (onDeleteSection) {
+        setIsDeletingSection(true)
+        try {
+          const result = await onDeleteSection(nodeId, currentTargetRef.current.revision)
+          if (result) {
+            currentTargetRef.current = {
+              ...currentTargetRef.current,
+              revision: result.article.revision,
+            }
+            const normalized = normalizeBlueprintTree(result.article.sidecar.nodes)
+            localNodesRef.current = normalized
+            setLocalNodes(normalized)
+            setPendingDeleteSection(null)
+          }
+        } catch (deleteError) {
+          if (isApiErrorCode(deleteError, "BLUEPRINT_CONFLICT")) {
+            const conflictMessage = "Outline changed externally while you were editing."
+            revisionConflictRef.current = conflictMessage
+            setRevisionConflict(conflictMessage)
+            setPendingDeleteSection(null)
+          }
+        } finally {
+          setIsDeletingSection(false)
+        }
+        return
+      }
+
+      const toRemove = new Set<string>([nodeId])
+      let added = true
+      while (added) {
+        added = false
+        for (const candidate of localNodesRef.current) {
+          if (candidate.parentId !== null && toRemove.has(candidate.parentId) && !toRemove.has(candidate.id)) {
+            toRemove.add(candidate.id)
+            added = true
+          }
+        }
+      }
+      const nextNodes = normalizeBlueprintTree(localNodesRef.current.filter(node => !toRemove.has(node.id)))
+      localNodesRef.current = nextNodes
+      setLocalNodes(nextNodes)
+      setPendingDeleteSection(null)
+      void persistNow(nextNodes, localThesisRef.current)
+    },
+    [onDeleteSection, persistNow]
+  )
+
   const handleDeleteNode = useCallback(
     (nodeId: string) => {
+      const target = localNodesRef.current.find(node => node.id === nodeId)
+      if (!target) {
+        return
+      }
       const toRemove = new Set<string>([nodeId])
       let added = true
       while (added) {
@@ -838,13 +916,42 @@ export function useBlueprintController({
         }
       }
 
-      const nextNodes = normalizeBlueprintTree(localNodesRef.current.filter(node => !toRemove.has(node.id)))
-      localNodesRef.current = nextNodes
-      setLocalNodes(nextNodes)
-      void persistNow(nextNodes, localThesisRef.current)
+      let proseSectionCount = 0
+      for (const id of toRemove) {
+        const parsedSection = sectionByNodeId.get(id)
+        if (parsedSection && parsedSection.body.trim().length > 0) {
+          proseSectionCount += 1
+        }
+      }
+
+      // Confirm only when deleting would remove non-empty Draft prose; unlinked nodes and empty stubs delete immediately.
+      if (proseSectionCount > 0) {
+        setPendingDeleteSection({
+          nodeId,
+          title: target.title.trim() || "Untitled section",
+          descendantCount: toRemove.size - 1,
+          proseSectionCount,
+        })
+        return
+      }
+
+      void executeDeleteNode(nodeId)
     },
-    [persistNow]
+    [executeDeleteNode, sectionByNodeId]
   )
+
+  const handleCancelDeleteNode = useCallback(() => {
+    if (!isDeletingSection) {
+      setPendingDeleteSection(null)
+    }
+  }, [isDeletingSection])
+
+  const handleConfirmDeleteNode = useCallback(async () => {
+    if (!pendingDeleteSection) {
+      return
+    }
+    await executeDeleteNode(pendingDeleteSection.nodeId)
+  }, [executeDeleteNode, pendingDeleteSection])
 
   const handleKeepUnlinkedForRegen = useCallback(
     (nodeId: string) => {
@@ -1335,6 +1442,8 @@ export function useBlueprintController({
     hasUnsavedText,
     lastSaveFailed,
     revisionConflict,
+    pendingDeleteSection,
+    isDeletingSection,
     childrenById,
     nodeById,
     gutterByNodeId,
@@ -1351,6 +1460,8 @@ export function useBlueprintController({
     handleHeadingLevelChange,
     handleThesisChange,
     handleDeleteNode,
+    handleCancelDeleteNode,
+    handleConfirmDeleteNode,
     handleKeepUnlinkedForRegen,
     handleIndentNode,
     handleOutdentNode,

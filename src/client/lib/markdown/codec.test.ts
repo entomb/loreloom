@@ -543,7 +543,7 @@ describe("DraftEditor integration — YAML front matter, tables, task lists, and
 
     expect(session.getSnapshot().editorMode).toBe("rich")
 
-    const { container, getByRole, getByLabelText, getByText } = render(
+    const { container, findByLabelText, getByRole, getByLabelText, getByText } = render(
       createElement(TooltipProvider, null, createElement(DraftEditor, { session, autosaveEnabled: false }))
     )
 
@@ -604,7 +604,7 @@ describe("DraftEditor integration — YAML front matter, tables, task lists, and
 
     // Clicking "Edit in Source" switches to CodeMirror 6 Source mode with full YAML + body intact.
     fireEvent.click(getByRole("button", { name: "Edit in Source" }))
-    const sourceContent = getByLabelText("Markdown source for posts/rich.md")
+    const sourceContent = await findByLabelText("Markdown source for posts/rich.md")
     expect(sourceContent.textContent).toContain("title: Rich Extensions Post")
 
     // Editing in Source and switching back to Rich preserves the edited front matter.

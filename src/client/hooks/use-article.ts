@@ -1,6 +1,11 @@
 import type { MutableRefObject } from "react"
 import { useCallback, useEffect, useRef, useState } from "react"
-import type { ArticleSidecarResponse, ReorderDraftResponse, SseArticleUpdatedPayload } from "@shared/api-contracts"
+import type {
+  ArticleSidecarResponse,
+  DeleteSectionResponse,
+  ReorderDraftResponse,
+  SseArticleUpdatedPayload,
+} from "@shared/api-contracts"
 import type { BlueprintNode } from "@shared/domain-types"
 import type { LoreloomTransport } from "@/lib/api"
 import { ApiRequestError, FileConflictApiError } from "@/lib/api"
@@ -33,6 +38,10 @@ export interface ArticleController {
     options?: UpdateBlueprintOptions
   ) => Promise<ArticleSidecarResponse | null>
   reorderDraft: (expectedHash?: string) => Promise<ReorderDraftResponse | null>
+  deleteSection: (
+    nodeId: string,
+    options?: { expectedHash?: string; expectedRevision?: string }
+  ) => Promise<DeleteSectionResponse | null>
   reconcileArticle: (options?: ReconcileArticleClientOptions) => Promise<ArticleSidecarResponse | null>
   applyArticle: (updated: ArticleSidecarResponse) => void
   refreshArticle: () => Promise<void>
@@ -379,6 +388,65 @@ export function useArticle(activeFilePath: string | null, workspacePath: string 
     [api, commitLoadedArticle, invalidateInFlightReads]
   )
 
+  const deleteSection = useCallback(
+    async (
+      nodeId: string,
+      options: { expectedHash?: string; expectedRevision?: string } = {}
+    ): Promise<DeleteSectionResponse | null> => {
+      const currentPath = activeFilePathRef.current
+      const currentWorkspacePath = workspacePathRef.current
+      const currentKey = activeKeyRef.current
+      if (!currentPath || !currentKey) {
+        return null
+      }
+
+      const expectedRevision =
+        options.expectedRevision !== undefined
+          ? options.expectedRevision
+          : loadedKeyRef.current === currentKey
+            ? loadedArticleRef.current?.revision
+            : undefined
+
+      const mutationSeq = ++mutationSeqRef.current
+      invalidateInFlightReads()
+      setActiveSaveCount(count => count + 1)
+      setErrorState(prev => (prev?.key === currentKey ? null : prev))
+      try {
+        const result = await api.deleteSection({
+          path: currentPath,
+          nodeId,
+          ...(options.expectedHash !== undefined ? { expectedHash: options.expectedHash } : {}),
+          ...(expectedRevision !== undefined ? { expectedRevision } : {}),
+          ...(currentWorkspacePath ? { workspacePath: currentWorkspacePath } : {}),
+        })
+        if (
+          isMountedRef.current &&
+          activeKeyRef.current === currentKey &&
+          mutationSeq >= lastCommittedMutationSeqRef.current
+        ) {
+          lastCommittedMutationSeqRef.current = mutationSeq
+          invalidateInFlightReads()
+          commitLoadedArticle(currentKey, result.article)
+        }
+        return result
+      } catch (deleteError) {
+        const message = deleteError instanceof Error ? deleteError.message : "Failed to delete section"
+        if (isMountedRef.current && activeKeyRef.current === currentKey) {
+          setErrorState({ key: currentKey, message })
+        }
+        if (deleteError instanceof ApiRequestError || deleteError instanceof FileConflictApiError) {
+          throw deleteError
+        }
+        throw new Error(message, { cause: deleteError })
+      } finally {
+        if (isMountedRef.current) {
+          setActiveSaveCount(count => Math.max(0, count - 1))
+        }
+      }
+    },
+    [api, commitLoadedArticle, invalidateInFlightReads]
+  )
+
   const reconcileArticle = useCallback(
     async (options: ReconcileArticleClientOptions = {}): Promise<ArticleSidecarResponse | null> => {
       const currentPath = activeFilePathRef.current
@@ -466,6 +534,7 @@ export function useArticle(activeFilePath: string | null, workspacePath: string 
     updateContextPaths,
     updateBlueprint,
     reorderDraft,
+    deleteSection,
     reconcileArticle,
     applyArticle,
     refreshArticle,

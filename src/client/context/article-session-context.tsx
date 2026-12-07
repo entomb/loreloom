@@ -5,6 +5,7 @@ import type {
   AcceptProposalResponse,
   AgentStatusResponse,
   ArticleSidecarResponse,
+  DeleteSectionResponse,
   HistoryDiffAgainst,
   HistoryDiffResponse,
   HistoryRestoreResponse,
@@ -56,6 +57,7 @@ export interface ArticleBlueprintContextValue {
     options?: UpdateBlueprintOptions
   ) => Promise<ArticleSidecarResponse | null>
   reorderDraft: () => Promise<ReorderDraftResponse | null>
+  deleteSection: (nodeId: string, expectedRevision?: string) => Promise<DeleteSectionResponse | null>
   reconcileArticle: (options?: ReconcileArticleClientOptions) => Promise<ArticleSidecarResponse | null>
   applyArticle: (updated: ArticleSidecarResponse) => void
   refreshArticle: () => Promise<void>
@@ -222,6 +224,7 @@ function LiveArticleSessionProvider({ children }: { children: ReactNode }) {
     updateContextPaths,
     updateBlueprint,
     reorderDraft: rawReorderDraft,
+    deleteSection: rawDeleteSection,
     reconcileArticle,
     applyArticle,
     refreshArticle,
@@ -501,6 +504,36 @@ function LiveArticleSessionProvider({ children }: { children: ReactNode }) {
     }
     return result
   }, [acceptDiskFile, documentSession, rawReorderDraft, showToast])
+
+  const deleteSection = useCallback(
+    async (nodeId: string, expectedRevision?: string): Promise<DeleteSectionResponse | null> => {
+      // Flush dirty draft edits before deleting a section so disk content is never stale.
+      const flushResult = await documentSession.flush({ saveSource: "autosave" })
+      if (flushResult.status === "conflict") {
+        showToast("File changed on disk — resolve the conflict before deleting a section.")
+        return null
+      }
+      if (flushResult.status === "error") {
+        showToast(`Could not save draft edits before deleting section: ${flushResult.error.message}`)
+        return null
+      }
+      const postFlushHash =
+        flushResult.status === "saved" ? flushResult.file.hash : documentSession.getSnapshot().baseHash || undefined
+      const result = await rawDeleteSection(nodeId, {
+        ...(postFlushHash !== undefined ? { expectedHash: postFlushHash } : {}),
+        ...(expectedRevision !== undefined ? { expectedRevision } : {}),
+      })
+      if (result?.changed) {
+        const wsPath = workspacePathRef.current
+        if (wsPath) {
+          documentSession.applyAuthoritativeReplace({ workspacePath: wsPath, filePath: result.file.path }, result.file)
+        }
+        acceptDiskFile(result.file)
+      }
+      return result
+    },
+    [acceptDiskFile, documentSession, rawDeleteSection, showToast]
+  )
 
   const saveCheckpoint = useCallback(
     async (message?: string): Promise<void> => {
@@ -840,6 +873,7 @@ function LiveArticleSessionProvider({ children }: { children: ReactNode }) {
       updateContextPaths,
       updateBlueprint,
       reorderDraft,
+      deleteSection,
       reconcileArticle,
       applyArticle,
       refreshArticle,
@@ -850,6 +884,7 @@ function LiveArticleSessionProvider({ children }: { children: ReactNode }) {
       article,
       articleError,
       clearArticleError,
+      deleteSection,
       isLoadingArticle,
       isReconcilingArticle,
       isReorderingDraft,

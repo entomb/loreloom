@@ -191,6 +191,7 @@ export function WorkspacePane({
     updateContextPaths,
     updateBlueprint,
     reorderDraft,
+    deleteSection,
     reconcileArticle,
     clearError: clearArticleError,
   } = useArticleBlueprint()
@@ -504,6 +505,7 @@ export function WorkspacePane({
         onClearError={clearArticleError}
         onUpdateBlueprint={updateBlueprint}
         onReorderDraft={reorderDraft}
+        onDeleteSection={deleteSection}
         onReconcileArticle={reconcileArticle}
         onDraftReordered={acceptDiskFile}
         onJumpToDraftSection={handleJumpToDraftSection}
@@ -570,7 +572,7 @@ export function WorkspacePane({
         autosaveEnabled={autosaveEnabled}
         autosaveDelayMs={autosaveDelayMs}
         showSourceLineNumbers={showSourceLineNumbers}
-        highlightedNodeId={isWorkspaceInitialized ? focusedNodeId : null}
+        highlightedNodeId={isWorkspaceInitialized && effectiveTab === "split" ? focusedNodeId : null}
         chatTargetNodeId={chatTargetNodeId}
         sourceWordWrap={sourceWordWrap}
         onToggleSourceWordWrap={() =>

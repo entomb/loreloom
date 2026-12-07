@@ -10,12 +10,17 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import type { SectionGutterItem } from "@shared/domain-types"
 import { sectionMarkerPlugins } from "@/lib/milkdown/section-marker"
 import {
+  SECTION_HIGHLIGHT_CONT_CLASS,
+  SECTION_HIGHLIGHT_FIRST_CLASS,
   SECTION_HIGHLIGHT_FOCUS_CLASS,
+  SECTION_HIGHLIGHT_LAST_CLASS,
   SECTION_HIGHLIGHT_META_KEY,
   SECTION_HIGHLIGHT_TARGET_CLASS,
   collectSectionHeadings,
   matchSectionHeading,
   resolveSectionBlockRanges,
+  resolveSectionNodeIdForProseMirrorPos,
+  resolveSectionNodeIdForSourceLine,
   sectionHighlightPlugin,
   syncSectionHighlight,
 } from "@/lib/section-highlight-extension"
@@ -282,6 +287,9 @@ describe("section highlight Milkdown plugin", () => {
 
     sync(view, "opening", null)
     expect(decoratedTags(view, SECTION_HIGHLIGHT_FOCUS_CLASS)).toEqual(["H2", "P"])
+    expect(decoratedTags(view, SECTION_HIGHLIGHT_FIRST_CLASS)).toEqual(["H2"])
+    expect(decoratedTags(view, SECTION_HIGHLIGHT_CONT_CLASS)).toEqual(["P"])
+    expect(decoratedTags(view, SECTION_HIGHLIGHT_LAST_CLASS)).toEqual(["P"])
     expect(decoratedTags(view, SECTION_HIGHLIGHT_TARGET_CLASS)).toEqual([])
 
     sync(view, "opening", "hook")
@@ -372,5 +380,28 @@ describe("section highlight Milkdown plugin", () => {
       sectionGutter: GUTTER.map(item => ({ ...item })),
     })
     expect(dispatch).toHaveBeenCalledExactlyOnceWith(expect.anything())
+  })
+
+  it("resolves linked Blueprint nodeIds for ProseMirror selection positions and Source 1-based line numbers", async () => {
+    const { view } = await createFixtureEditor()
+    const blocks = topLevelBlocks(view.state.doc)
+
+    // Title H1 and preamble paragraph resolve to null.
+    expect(resolveSectionNodeIdForProseMirrorPos(view.state.doc, blocks[0]!.from + 1, GUTTER)).toBeNull()
+    expect(resolveSectionNodeIdForProseMirrorPos(view.state.doc, blocks[1]!.from + 1, GUTTER)).toBeNull()
+    // Blocks inside linked sections resolve to their section nodeId.
+    expect(resolveSectionNodeIdForProseMirrorPos(view.state.doc, blocks[3]!.from + 1, GUTTER)).toBe("opening")
+    expect(resolveSectionNodeIdForProseMirrorPos(view.state.doc, blocks[5]!.from + 1, GUTTER)).toBe("hook")
+    expect(resolveSectionNodeIdForProseMirrorPos(view.state.doc, blocks[11]!.from + 1, GUTTER)).toBe("closing")
+
+    const lineGutter: readonly SectionGutterItem[] = [
+      { ...makeGutterItem("opening", "Opening", 0), startLine: 5, endLine: 7 },
+      { ...makeGutterItem("hook", "Hook", 1), startLine: 9, endLine: 12 },
+      makeGutterItem("unlinked", "Nowhere", null),
+    ]
+    expect(resolveSectionNodeIdForSourceLine(1, lineGutter)).toBeNull()
+    expect(resolveSectionNodeIdForSourceLine(6, lineGutter)).toBe("opening")
+    expect(resolveSectionNodeIdForSourceLine(10, lineGutter)).toBe("hook")
+    expect(resolveSectionNodeIdForSourceLine(20, lineGutter)).toBeNull()
   })
 })

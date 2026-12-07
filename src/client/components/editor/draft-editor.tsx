@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import type { FormEvent } from "react"
 import {
   AlertTriangle,
@@ -8,6 +8,7 @@ import {
   Code,
   Code2,
   Eye,
+  GitBranch,
   Italic,
   ListTree,
   PenLine,
@@ -26,8 +27,11 @@ import { DraftRichInlineStrips, DraftRichToolbar } from "@/components/editor/dra
 import { DraftSectionOutline } from "@/components/editor/draft-section-outline"
 import type { MilkdownRichEditorHandle, RichSelectionBubbleState } from "@/components/editor/milkdown-rich-editor"
 import { MilkdownRichEditor } from "@/components/editor/milkdown-rich-editor"
-import type { SourceCodeMirrorHandle, SourceHighlightRanges } from "@/components/editor/source-codemirror-editor"
-import { SourceCodeMirrorEditor } from "@/components/editor/source-codemirror-editor"
+import type {
+  SourceCodeMirrorHandle,
+  SourceHighlightRanges,
+  SourceSelectionInfo,
+} from "@/components/editor/source-codemirror-editor"
 import { Button } from "@/components/ui/button"
 import { Tooltip } from "@/components/ui/tooltip"
 import type { ArticleDocumentSession, DocumentKey, EditorMode } from "@/lib/article-document-session"
@@ -41,7 +45,13 @@ import { sanitizeMarkdownImageUrl, sanitizeMarkdownLinkUrl } from "@/lib/markdow
 import type { RichToolbarState } from "@/lib/milkdown/editor-commands"
 import { EMPTY_RICH_TOOLBAR_STATE, milkdownCommands } from "@/lib/milkdown/editor-commands"
 import type { SectionHighlightInput } from "@/lib/section-highlight-extension"
+import { resolveSectionNodeIdForSourceLine } from "@/lib/section-highlight-extension"
 import { cn } from "@/lib/utils"
+
+// Code-split CodeMirror Markdown grammar out of initial Rich-mode load.
+const LazySourceCodeMirrorEditor = lazy(() => import("@/components/editor/source-codemirror-editor"))
+
+const EMPTY_SOURCE_SELECTION: SourceSelectionInfo = { text: "", startLine: null }
 
 interface PendingRichSwitchState {
   filePath: string
@@ -195,7 +205,8 @@ export function DraftEditor({
   const [frontMatterExpanded, setFrontMatterExpanded] = useState(false)
   const [gutterOpen, setGutterOpen] = useState(defaultGutterOpen)
   const [activeGutterNodeId, setActiveGutterNodeId] = useState<string | null>(null)
-  const [sourceSelection, setSourceSelection] = useState("")
+  const [sourceSelection, setSourceSelection] = useState<SourceSelectionInfo>(EMPTY_SOURCE_SELECTION)
+  const [sourceReadyNonce, setSourceReadyNonce] = useState(0)
   const [findOpen, setFindOpen] = useState(false)
   const [replaceOpen, setReplaceOpen] = useState(false)
   const [findQuery, setFindQuery] = useState("")
@@ -277,7 +288,7 @@ export function DraftEditor({
       setImageBarOpen(false)
       setImageError(null)
       setFrontMatterExpanded(false)
-      setSourceSelection("")
+      setSourceSelection(EMPTY_SOURCE_SELECTION)
       setSelectionBubble(null)
     }
 
@@ -595,7 +606,7 @@ export function DraftEditor({
     setLinkError(null)
     setImageBarOpen(false)
     setImageError(null)
-    setSourceSelection("")
+    setSourceSelection(EMPTY_SOURCE_SELECTION)
     setSelectionBubble(null)
     modeRef.current = "rich"
     return true
@@ -617,7 +628,7 @@ export function DraftEditor({
     setLinkError(null)
     setImageBarOpen(false)
     setImageError(null)
-    setSourceSelection("")
+    setSourceSelection(EMPTY_SOURCE_SELECTION)
     setSelectionBubble(null)
     if (nextMode === "preview") {
       setFindOpen(false)
@@ -645,11 +656,23 @@ export function DraftEditor({
   }
 
   const handleAskAiAboutSourceSelection = (): void => {
-    if (!onTargetSelection || !sourceSelection) {
+    if (!onTargetSelection || !sourceSelection.text) {
       return
     }
-    onTargetSelection(sourceSelection)
+    onTargetSelection(sourceSelection.text)
   }
+
+  const sourceSelectionNodeId = useMemo(
+    () =>
+      mode === "source" && sourceSelection.text.length > 0 && sourceSelection.startLine !== null
+        ? resolveSectionNodeIdForSourceLine(sourceSelection.startLine, sectionGutter)
+        : null,
+    [mode, sectionGutter, sourceSelection.startLine, sourceSelection.text.length]
+  )
+
+  const handleSourceEditorReady = useCallback(() => {
+    setSourceReadyNonce(nonce => nonce + 1)
+  }, [])
 
   const handleSourceChange = useCallback(
     (nextContent: string): void => {
@@ -791,8 +814,8 @@ export function DraftEditor({
 
   // Follow the focused Blueprint section when the node or editor mode changes (each mode starts at the top).
   const sectionFollowRequest = useMemo(
-    () => (highlightedNodeId === null ? null : { nodeId: highlightedNodeId, mode }),
-    [highlightedNodeId, mode]
+    () => (highlightedNodeId === null ? null : { nodeId: highlightedNodeId, mode, sourceReadyNonce }),
+    [highlightedNodeId, mode, sourceReadyNonce]
   )
   useEffect(() => {
     if (!sectionFollowRequest) {
@@ -817,6 +840,9 @@ export function DraftEditor({
     if (lastHandledJumpNonceRef.current === jumpTarget.nonce) {
       return
     }
+    if (mode === "source" && !sourceEditorRef.current) {
+      return
+    }
     // Defer slightly so editor content finishes mounting after a tab or file switch.
     const frame = window.requestAnimationFrame(() => {
       lastHandledJumpNonceRef.current = jumpTarget.nonce
@@ -825,7 +851,7 @@ export function DraftEditor({
     return () => {
       window.cancelAnimationFrame(frame)
     }
-  }, [filePath, focusHeadingInEditor, jumpTarget])
+  }, [filePath, focusHeadingInEditor, jumpTarget, mode, sourceReadyNonce])
 
   const initialRichBody = mode === "rich" ? normalizeBodyForRich(splitDraft.body) : ""
 
@@ -901,7 +927,7 @@ export function DraftEditor({
         </div>
 
         <div className="flex shrink-0 items-center gap-1">
-          {mode === "source" && sourceSelection.length > 0 && onTargetSelection ? (
+          {mode === "source" && sourceSelection.text.length > 0 && onTargetSelection ? (
             <Tooltip content="Send selected text to chat (⇧⌘L)" side="bottom">
               <Button
                 variant="accent"
@@ -912,6 +938,21 @@ export function DraftEditor({
               >
                 <Sparkles className="size-3" />
                 <span>Ask AI</span>
+              </Button>
+            </Tooltip>
+          ) : null}
+
+          {mode === "source" && sourceSelectionNodeId && onJumpToBlueprintNode ? (
+            <Tooltip content="Open section in Blueprint" side="bottom">
+              <Button
+                variant="ghost"
+                size="xs"
+                onMouseDown={event => event.preventDefault()}
+                onClick={() => onJumpToBlueprintNode(sourceSelectionNodeId)}
+                className="h-6 gap-1 px-2 text-muted-foreground hover:text-foreground"
+              >
+                <GitBranch className="size-3" />
+                <span>Blueprint</span>
               </Button>
             </Tooltip>
           ) : null}
@@ -1135,18 +1176,21 @@ export function DraftEditor({
 
           <div className={cn("min-h-0 flex-1", mode === "source" ? "overflow-hidden" : "overflow-y-auto")}>
             {mode === "source" ? (
-              <SourceCodeMirrorEditor
-                ref={sourceEditorRef}
-                documentKey={sourceDocumentKey}
-                value={draftContent}
-                filePath={filePath}
-                showLineNumbers={showSourceLineNumbers}
-                wordWrap={sourceWordWrap}
-                sectionHighlights={sourceSectionHighlights}
-                findHighlight={sourceFindHighlight}
-                onChange={handleSourceChange}
-                onSelectionChange={setSourceSelection}
-              />
+              <Suspense fallback={<div aria-busy="true" className="h-full min-h-0 w-full bg-surface/40" />}>
+                <LazySourceCodeMirrorEditor
+                  ref={sourceEditorRef}
+                  documentKey={sourceDocumentKey}
+                  value={draftContent}
+                  filePath={filePath}
+                  showLineNumbers={showSourceLineNumbers}
+                  wordWrap={sourceWordWrap}
+                  sectionHighlights={sourceSectionHighlights}
+                  findHighlight={sourceFindHighlight}
+                  onChange={handleSourceChange}
+                  onSelectionChange={setSourceSelection}
+                  onReady={handleSourceEditorReady}
+                />
+              </Suspense>
             ) : (
               <div className="loreloom-editor relative mx-auto w-full px-6 py-6 sm:px-9 sm:py-8">
                 {preservedFrontMatter !== null ? (
@@ -1196,22 +1240,35 @@ export function DraftEditor({
                   </article>
                 ) : (
                   <div className="relative">
-                    {onTargetSelection && selectionBubble ? (
+                    {selectionBubble && (onTargetSelection || (onJumpToBlueprintNode && selectionBubble.nodeId)) ? (
                       <div
                         role="toolbar"
                         aria-label="Selection actions"
                         style={{ top: `${selectionBubble.top}px`, left: `${selectionBubble.left}px` }}
                         className="absolute z-30 flex -translate-x-1/2 items-center gap-1 rounded-md border border-border-strong bg-panel/95 px-1.5 py-1 shadow-lg backdrop-blur-xs"
                       >
-                        <button
-                          type="button"
-                          onMouseDown={event => event.preventDefault()}
-                          onClick={handleAskAiAboutRichSelection}
-                          className="inline-flex items-center gap-1.5 rounded-sm bg-accent-warm-soft px-2 py-1 text-xs font-medium text-accent-warm transition-colors hover:bg-accent-warm/25"
-                        >
-                          <Sparkles className="size-3" />
-                          <span>Ask AI</span>
-                        </button>
+                        {onTargetSelection ? (
+                          <button
+                            type="button"
+                            onMouseDown={event => event.preventDefault()}
+                            onClick={handleAskAiAboutRichSelection}
+                            className="inline-flex items-center gap-1.5 rounded-sm bg-accent-warm-soft px-2 py-1 text-xs font-medium text-accent-warm transition-colors hover:bg-accent-warm/25"
+                          >
+                            <Sparkles className="size-3" />
+                            <span>Ask AI</span>
+                          </button>
+                        ) : null}
+                        {onJumpToBlueprintNode && selectionBubble.nodeId ? (
+                          <button
+                            type="button"
+                            onMouseDown={event => event.preventDefault()}
+                            onClick={() => onJumpToBlueprintNode(selectionBubble.nodeId!)}
+                            className="inline-flex items-center gap-1 rounded-sm px-2 py-1 text-xs font-medium text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground"
+                          >
+                            <GitBranch className="size-3" />
+                            <span>Blueprint</span>
+                          </button>
+                        ) : null}
                         <div className="mx-0.5 h-4 w-px bg-border" />
                         <button
                           type="button"
@@ -1258,7 +1315,7 @@ export function DraftEditor({
                       filePath={filePath}
                       sectionHighlight={sectionHighlightInput}
                       findHighlight={richFindHighlightInput}
-                      showSelectionBubble={Boolean(onTargetSelection)}
+                      showSelectionBubble={Boolean(onTargetSelection || onJumpToBlueprintNode)}
                       onBodyMarkdownChange={handleRichBodyMarkdownChange}
                       onToolbarStateChange={setToolbarState}
                       onSelectionBubbleChange={setSelectionBubble}

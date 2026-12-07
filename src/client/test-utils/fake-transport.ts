@@ -131,6 +131,7 @@ export function createFakeTransport(overrides: Partial<LoreloomTransport> = {}):
     updateArticleContext: unmockedMethod("updateArticleContext"),
     updateArticleBlueprint: unmockedMethod("updateArticleBlueprint"),
     reorderDraft: unmockedMethod("reorderDraft"),
+    deleteSection: unmockedMethod("deleteSection"),
     reconcileArticle: unmockedMethod("reconcileArticle"),
     createFile: unmockedMethod("createFile"),
     createFolder: unmockedMethod("createFolder"),

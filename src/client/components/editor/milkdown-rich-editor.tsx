@@ -31,6 +31,7 @@ import type { SectionHighlightInput } from "@/lib/section-highlight-extension"
 import {
   collectSectionHeadings,
   matchSectionHeading,
+  resolveSectionNodeIdForProseMirrorPos,
   sectionHighlightPlugin,
   syncSectionHighlight,
 } from "@/lib/section-highlight-extension"
@@ -48,6 +49,8 @@ export const CANONICAL_REMARK_STRINGIFY_OPTIONS = {
 export interface RichSelectionBubbleState {
   top: number
   left: number
+  /** Linked Blueprint section containing the current selection, or `null` for title/preamble/unlinked text. */
+  nodeId: string | null
 }
 
 export interface MilkdownRichEditorHandle {
@@ -100,7 +103,11 @@ function isSameToolbarState(a: RichToolbarState, b: RichToolbarState): boolean {
   )
 }
 
-function computeSelectionBubbleCoords(view: EditorView, host: HTMLElement): RichSelectionBubbleState | null {
+function computeSelectionBubbleCoords(
+  view: EditorView,
+  host: HTMLElement,
+  sectionGutter: SectionHighlightInput["sectionGutter"]
+): RichSelectionBubbleState | null {
   const { selection, doc } = view.state
   if (!view.editable || selection.empty || selection.from >= selection.to) {
     return null
@@ -108,6 +115,7 @@ function computeSelectionBubbleCoords(view: EditorView, host: HTMLElement): Rich
   if (doc.textBetween(selection.from, selection.to, " ").trim().length === 0) {
     return null
   }
+  const nodeId = resolveSectionNodeIdForProseMirrorPos(doc, selection.from, sectionGutter)
   try {
     const startCoords = view.coordsAtPos(selection.from)
     const endCoords = view.coordsAtPos(selection.to)
@@ -117,6 +125,7 @@ function computeSelectionBubbleCoords(view: EditorView, host: HTMLElement): Rich
     return {
       top: Math.max(4, topY),
       left: Math.max(12, Math.min(Math.max(12, hostRect.width - 12), centerX)),
+      nodeId,
     }
   } catch {
     return null
@@ -275,7 +284,9 @@ export function MilkdownRichEditor({
         onToolbarStateChangeRef.current(nextToolbar)
       }
       if (showSelectionBubbleRef.current && hostRef.current) {
-        onSelectionBubbleChangeRef.current?.(computeSelectionBubbleCoords(view, hostRef.current))
+        onSelectionBubbleChangeRef.current?.(
+          computeSelectionBubbleCoords(view, hostRef.current, sectionHighlightRef.current.sectionGutter)
+        )
       } else {
         onSelectionBubbleChangeRef.current?.(null)
       }

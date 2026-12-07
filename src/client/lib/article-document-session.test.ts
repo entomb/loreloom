@@ -841,7 +841,7 @@ describe("WorkspacePane mount stability (NEW-2)", () => {
     window.localStorage.clear()
   })
 
-  it("keeps DraftEditor and BlueprintTree stably mounted across Diff Review open/close and Draft <-> Split switches", () => {
+  it("keeps DraftEditor and BlueprintTree stably mounted across Diff Review open/close and Draft <-> Split switches", async () => {
     const file = makeFile("posts/stable.md", "# Title\n\nSee [notes][ref].\n\n[ref]: https://example.com/notes\n", "h1")
     const session = new ArticleDocumentSession({
       writeFile: async (path, content) => makeFile(path, content, "h2"),
@@ -887,10 +887,10 @@ describe("WorkspacePane mount stability (NEW-2)", () => {
         )
       )
 
-    const { rerender, getByLabelText } = render(renderPane("draft", false))
+    const { rerender, findByLabelText, getByLabelText } = render(renderPane("draft", false))
 
     // Locate the mounted DraftEditor textarea DOM node and mark local component state.
-    const initialTextarea = getByLabelText(`Markdown source for ${file.path}`)
+    const initialTextarea = await findByLabelText(`Markdown source for ${file.path}`)
     const outlineButton = getByLabelText("Toggle section outline")
     expect(outlineButton.getAttribute("aria-pressed")).toBe("true")
     fireEvent.click(outlineButton)

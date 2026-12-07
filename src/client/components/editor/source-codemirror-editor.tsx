@@ -1,4 +1,5 @@
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands"
+import { markdown, markdownLanguage } from "@codemirror/lang-markdown"
 import { bracketMatching, indentOnInput } from "@codemirror/language"
 import { Compartment, EditorState, RangeSetBuilder, StateEffect, StateField } from "@codemirror/state"
 import type { Range } from "@codemirror/state"
@@ -17,7 +18,7 @@ import {
 import type { DecorationSet } from "@codemirror/view"
 import { useCallback, useEffect, useImperativeHandle, useRef } from "react"
 import type { Ref } from "react"
-import { createSourceMarkdownLanguage } from "@/lib/codemirror/source-languages"
+import { SOURCE_CODE_LANGUAGES } from "@/lib/codemirror/source-languages"
 import { SOURCE_THEME_EXTENSIONS } from "@/lib/codemirror/source-theme"
 import type { StringMatchRange } from "@/lib/find-highlight-extension"
 import { FIND_MATCH_ACTIVE_CLASS, FIND_MATCH_CLASS } from "@/lib/find-highlight-extension"
@@ -42,6 +43,12 @@ export interface SourceCodeMirrorHandle {
   replaceRanges: (matches: readonly StringMatchRange[], text: string) => void
 }
 
+export interface SourceSelectionInfo {
+  text: string
+  /** 1-based line number where the non-empty selection starts, or `null` when empty. */
+  startLine: number | null
+}
+
 export interface SourceCodeMirrorEditorProps {
   ref?: Ref<SourceCodeMirrorHandle>
   /** Stable per-file identity; changing it resets `EditorState` so Undo never leaks across files. */
@@ -54,7 +61,16 @@ export interface SourceCodeMirrorEditorProps {
   findHighlight: SourceFindHighlightState
   placeholder?: string
   onChange: (nextValue: string) => void
-  onSelectionChange?: (selectedText: string) => void
+  onSelectionChange?: (selection: SourceSelectionInfo) => void
+  /** Invoked once the CodeMirror view has mounted so deferred lazy jumps can run immediately. */
+  onReady?: () => void
+}
+
+function createSourceMarkdownLanguage() {
+  return markdown({
+    base: markdownLanguage,
+    codeLanguages: [...SOURCE_CODE_LANGUAGES],
+  })
 }
 
 function detectLineSeparator(value: string): "\r\n" | "\n" {
@@ -191,12 +207,14 @@ export function SourceCodeMirrorEditor({
   placeholder = "Start writing...",
   onChange,
   onSelectionChange,
+  onReady,
 }: SourceCodeMirrorEditorProps) {
   const hostRef = useRef<HTMLDivElement | null>(null)
   const viewRef = useRef<EditorView | null>(null)
   const isApplyingExternalRef = useRef(false)
   const onChangeRef = useRef(onChange)
   const onSelectionChangeRef = useRef(onSelectionChange)
+  const onReadyRef = useRef(onReady)
   const latestPropsRef = useRef({
     documentKey,
     value,
@@ -217,6 +235,7 @@ export function SourceCodeMirrorEditor({
   useEffect(() => {
     onChangeRef.current = onChange
     onSelectionChangeRef.current = onSelectionChange
+    onReadyRef.current = onReady
     latestPropsRef.current = {
       documentKey,
       value,
@@ -232,6 +251,7 @@ export function SourceCodeMirrorEditor({
     filePath,
     findHighlight,
     onChange,
+    onReady,
     onSelectionChange,
     placeholder,
     sectionHighlights,
@@ -281,8 +301,9 @@ export function SourceCodeMirrorEditor({
             }
             if (update.selectionSet || update.docChanged) {
               const { from, to } = update.state.selection.main
-              const selected = to > from ? update.state.sliceDoc(from, to).trim() : ""
-              onSelectionChangeRef.current?.(selected)
+              const text = to > from ? update.state.sliceDoc(from, to).trim() : ""
+              const startLine = text.length > 0 ? update.state.doc.lineAt(from).number : null
+              onSelectionChangeRef.current?.({ text, startLine })
             }
           }),
         ],
@@ -315,6 +336,7 @@ export function SourceCodeMirrorEditor({
         setFindHighlightEffect.of(initial.findHighlight),
       ],
     })
+    onReadyRef.current?.()
 
     return () => {
       if (viewRef.current === view) {
@@ -534,3 +556,5 @@ export function SourceCodeMirrorEditor({
     />
   )
 }
+
+export default SourceCodeMirrorEditor

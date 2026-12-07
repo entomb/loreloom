@@ -248,14 +248,14 @@ describe("WorkspacePane Blueprint ↔ Draft section highlighting", () => {
   it("tints the section's lines in CodeMirror Source mode without stealing focus from Blueprint inputs", async () => {
     const scrollIntoView = vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(() => {})
     const focus = vi.spyOn(HTMLElement.prototype, "focus")
-    const { container, getByLabelText, getByRole } = render(
+    const { container, findByLabelText, getByRole } = render(
       <Harness
         tab="split"
         fixture={makeFixture("source")}
         chatTarget={{ kind: "node", nodeId: "sec_2", title: "Methods" }}
       />
     )
-    const sourceContent = getByLabelText("Markdown source for posts/guide.md")
+    const sourceContent = await findByLabelText("Markdown source for posts/guide.md")
     expect(container.querySelector(".ProseMirror")).toBeNull()
 
     await waitFor(() => {
@@ -324,7 +324,7 @@ describe("WorkspacePane Blueprint ↔ Draft section highlighting", () => {
     // StrictMode replays mount effects in development. A jump marked handled before its frame fires gets dropped.
     const onTabChange = vi.fn<(tab: WorkspaceTab) => void>()
     const fixture = makeFixture("source")
-    const { getAllByRole, getByLabelText, rerender } = render(
+    const { getAllByRole, findByLabelText, rerender } = render(
       <StrictMode>
         <Harness tab="blueprint" fixture={fixture} onTabChange={onTabChange} />
       </StrictMode>
@@ -340,7 +340,7 @@ describe("WorkspacePane Blueprint ↔ Draft section highlighting", () => {
     )
 
     // Unlike the passive follow, an explicit jump focuses the CodeMirror Source surface.
-    const sourceContent = getByLabelText("Markdown source for posts/guide.md")
+    const sourceContent = await findByLabelText("Markdown source for posts/guide.md")
     await waitFor(() => {
       expect(document.activeElement).toBe(sourceContent)
     })
@@ -387,5 +387,27 @@ describe("WorkspacePane Blueprint ↔ Draft section highlighting", () => {
     // Switching to Source hides the Rich editing bar.
     fireEvent.click(getByRole("button", { name: "Source" }))
     expect(queryByRole("toolbar", { name: "Rich text formatting" })).toBeNull()
+  })
+
+  it("suppresses passive Blueprint focus highlight in Document view while keeping explicit AI chat target highlight", async () => {
+    const fixture = makeFixture("rich")
+    const { container, getByRole, rerender } = render(
+      <Harness tab="split" fixture={fixture} chatTarget={{ kind: "node", nodeId: "sec_2", title: "Methods" }} />
+    )
+
+    act(() => {
+      getByRole("textbox", { name: "Section title for Opening" }).focus()
+    })
+    await waitFor(() => {
+      expect(highlightedTags(container, SECTION_HIGHLIGHT_FOCUS_CLASS)).toEqual(["H2", "P"])
+      expect(highlightedTags(container, SECTION_HIGHLIGHT_TARGET_CLASS)).toEqual(["H2", "P"])
+    })
+
+    // Switching to Document view (`draft`) hides passive Blueprint focus highlight but keeps chat target highlight.
+    rerender(<Harness tab="draft" fixture={fixture} chatTarget={{ kind: "node", nodeId: "sec_2", title: "Methods" }} />)
+    await waitFor(() => {
+      expect(highlightedTags(container, SECTION_HIGHLIGHT_FOCUS_CLASS)).toEqual([])
+      expect(highlightedTags(container, SECTION_HIGHLIGHT_TARGET_CLASS)).toEqual(["H2", "P"])
+    })
   })
 })

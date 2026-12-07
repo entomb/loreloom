@@ -237,6 +237,7 @@ export function makeTestBlueprintContext(
     updateContextPaths: noopAsync,
     updateBlueprint: async () => overrides.article ?? null,
     reorderDraft: async () => null,
+    deleteSection: async () => null,
     reconcileArticle: async () => overrides.article ?? null,
     applyArticle: noop,
     refreshArticle: noopAsync,

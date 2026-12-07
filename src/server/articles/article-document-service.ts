@@ -6,6 +6,7 @@ import type {
   AcceptAllProposalsResponse,
   AcceptProposalResponse,
   ArticleSidecarResponse,
+  DeleteSectionResponse,
   FailedProposalItem,
   HistoryCheckpointResponse,
   HistoryDiffAgainst,
@@ -30,7 +31,11 @@ import { AppError, FileConflictError } from "../lib/app-error.js"
 import { KeyedLock } from "../lib/serial-queue.js"
 import type { ProposalStore } from "./proposal-store.js"
 import type { BlueprintOperation } from "./blueprint-operations.js"
-import { orderBlueprintNodesPreOrder } from "./blueprint-operations.js"
+import {
+  applyBlueprintOperations as applyBlueprintTreeOperations,
+  collectSubtreeIds,
+  orderBlueprintNodesPreOrder,
+} from "./blueprint-operations.js"
 import { ensureSectionHeading, extractLeadingHeadingText } from "./markdown-section-parser.js"
 import { SectionReconciler } from "./section-reconciler.js"
 import type { SettingsService } from "../studio/settings-service.js"
@@ -68,6 +73,14 @@ export interface UpdateBlueprintParams {
 export interface ReorderDraftParams {
   path: string
   expectedHash?: string
+  workspacePath?: string
+}
+
+export interface DeleteSectionParams {
+  path: string
+  nodeId: string
+  expectedHash?: string
+  expectedRevision?: string
   workspacePath?: string
 }
 
@@ -441,6 +454,95 @@ export class ArticleDocumentService {
       changed: result.changed,
       ...(result.historyWarning ? { historyWarning: result.historyWarning } : {}),
     }
+  }
+
+  /**
+   * Atomically deletes a Blueprint section (and its descendants) along with any linked Markdown lines
+   * under the per-article lock, snapshotting dirty `.md` edits beforehand and recording a History commit
+   * when disk content changes so auto-sync never resurrects deleted headings or stubs.
+   */
+  async deleteSection(params: DeleteSectionParams): Promise<DeleteSectionResponse> {
+    await this.assertWorkspaceMatch(params.workspacePath)
+    this.workspaceService.requireInitialized("Blueprints")
+    const posixPath = await this.workspaceService.normalizeRelativePath(params.path)
+
+    return this.articleLock.enqueue(this.lockKey(posixPath), async () => {
+      const currentFile = await this.workspaceService.readFile(posixPath)
+      if (params.expectedHash !== undefined && currentFile.hash !== params.expectedHash) {
+        throw new FileConflictError("File was modified externally since it was last loaded.", currentFile)
+      }
+
+      const beforeArticle = await this.articleStore.getSidecar(posixPath)
+      if (params.expectedRevision !== undefined && beforeArticle.revision !== params.expectedRevision) {
+        throw new AppError(
+          "Blueprint was modified by another edit. Reload the latest outline before deleting.",
+          409,
+          "BLUEPRINT_CONFLICT"
+        )
+      }
+
+      const targetNode = beforeArticle.sidecar.nodes.find(node => node.id === params.nodeId)
+      if (!targetNode) {
+        throw new AppError(`Blueprint node not found: ${params.nodeId}`, 404, "NOT_FOUND")
+      }
+
+      const removeIds = collectSubtreeIds(beforeArticle.sidecar.nodes, params.nodeId)
+      const remainingNodes = applyBlueprintTreeOperations(beforeArticle.sidecar.nodes, [
+        { op: "remove", nodeId: params.nodeId, removeChildren: true },
+      ])
+      const nextContent = this.sectionReconciler.removeSectionsFromMarkdown(
+        currentFile.content,
+        beforeArticle.sidecar.nodes,
+        removeIds
+      )
+
+      if (nextContent === currentFile.content) {
+        const updatedArticle = await this.articleStore.updateBlueprint(posixPath, remainingNodes)
+        return {
+          file: currentFile,
+          article: updatedArticle,
+          changed: false,
+        }
+      }
+
+      let historyWarning: string | undefined = undefined
+      const sectionLabel = targetNode.title.trim() || targetNode.id
+
+      if (this.historyService) {
+        try {
+          await this.historyService.snapshotIfDirty(posixPath, `Snapshot before deleting section: ${sectionLabel}`)
+        } catch (error) {
+          const message = `Pre-overwrite history snapshot failed: ${formatErrorReason(error)}`
+          console.warn(message)
+          historyWarning = appendWarning(historyWarning, message)
+        }
+      }
+
+      const writtenFile = await this.workspaceService.writeFile(posixPath, nextContent, {
+        expectedHash: currentFile.hash,
+        managed: true,
+      })
+
+      // Persist remaining nodes against the newly written `.md` so reconciliation never resurrects deleted headings.
+      const updatedArticle = await this.articleStore.updateBlueprint(posixPath, remainingNodes)
+
+      if (this.historyService) {
+        try {
+          await this.historyService.commitFile(writtenFile.path, `Delete section: ${sectionLabel}`)
+        } catch (error) {
+          const message = `History checkpoint failed after deleting section in ${writtenFile.path}: ${formatErrorReason(error)}`
+          console.warn(message)
+          historyWarning = appendWarning(historyWarning, message)
+        }
+      }
+
+      return {
+        file: writtenFile,
+        article: updatedArticle,
+        changed: true,
+        ...(historyWarning ? { historyWarning } : {}),
+      }
+    })
   }
 
   /**
