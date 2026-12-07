@@ -168,6 +168,21 @@ describe("OpencodeV2Adapter HTTP, MCP registration, permission allowlist, SSE, a
         decision: "once",
       })
     }
+
+    // Native interactive `question` prompts on owned sessions are auto-rejected; foreign sessions are ignored.
+    expect(STATIC_DENIED_ACTIONS).toContain("question")
+    fakeServer.emitSse({
+      type: "question.asked",
+      data: { id: "q_owned_1", sessionID: sessionId, questions: [{ question: "Topic?" }] },
+    })
+    fakeServer.emitSse({
+      type: "question.asked",
+      data: { requestID: "q_foreign_1", sessionID: "ses_foreign_unrelated", questions: [{ question: "Other?" }] },
+    })
+    await vi.waitFor(() => {
+      expect(fakeServer.questionRejections).toHaveLength(1)
+    })
+    expect(fakeServer.questionRejections).toEqual([{ sessionId, requestId: "q_owned_1" }])
   })
 
   it("translates tool progress/success/failure, execution errors/interrupts, and prunes toolCalls immediately", async () => {

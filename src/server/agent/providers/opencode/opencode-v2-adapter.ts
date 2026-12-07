@@ -17,7 +17,7 @@ const DEFAULT_MCP_TIMEOUT_MS = 15_000
 const DEFAULT_REQUEST_TIMEOUT_MS = 30_000
 const MAX_MESSAGE_PAGES = 10
 
-/** Actions statically denied at OpenCode v2 session creation time to uphold Loreloom's proposal-only security invariant. */
+/** Actions statically denied at OpenCode v2 session creation time to uphold Loreloom's proposal-only and non-interactive-UI invariants. */
 export const STATIC_DENIED_ACTIONS = [
   "edit",
   "write",
@@ -28,6 +28,12 @@ export const STATIC_DENIED_ACTIONS = [
   "external_directory",
   "webfetch",
   "task",
+  "question",
+  "todowrite",
+  "todoread",
+  "plan_enter",
+  "plan_exit",
+  "skill",
 ] as const
 
 const LORELOOM_MCP_ALLOWED_TOOLS = new Set([
@@ -762,6 +768,8 @@ export class OpencodeV2Adapter implements AgentRuntime {
     prompt: string
     model?: AgentModelRef
   }): Promise<void> {
+    // Track resumed sessions persisted in article sidecars so permission and question guards apply after restarts.
+    this.ownedSessionIds.add(input.sessionId)
     const encodedId = encodeURIComponent(input.sessionId)
     await this.ensureMcpRegistered(input.directory)
 
@@ -980,6 +988,26 @@ export class OpencodeV2Adapter implements AgentRuntime {
     }
   }
 
+  private async rejectQuestion(sessionId: string, questionId: string): Promise<void> {
+    // Never respond to interactive question prompts belonging to unrelated OpenCode sessions.
+    if (!this.ownedSessionIds.has(sessionId)) {
+      return
+    }
+    const encodedSession = encodeURIComponent(sessionId)
+    const encodedQuestion = encodeURIComponent(questionId)
+    try {
+      const response = await this.requestJson(
+        "POST",
+        `/api/session/${encodedSession}/question/${encodedQuestion}/reject`
+      )
+      if (response.status === 404) {
+        await this.requestJson("POST", `/api/question/${encodedQuestion}/reject`)
+      }
+    } catch (error) {
+      console.warn(`Failed to reject OpenCode v2 question ${questionId}:`, error)
+    }
+  }
+
   private translateV2Event(
     envelope: V2SseEnvelope,
     state: {
@@ -999,6 +1027,15 @@ export class OpencodeV2Adapter implements AgentRuntime {
       const action = typeof data.action === "string" ? data.action : ""
       if (sessionId && permissionId && this.ownedSessionIds.has(sessionId)) {
         void this.replyToPermission(sessionId, permissionId, action)
+      }
+      return []
+    }
+
+    if (envelope.type === "question.asked") {
+      const questionId =
+        typeof data.id === "string" ? data.id : typeof data.requestID === "string" ? data.requestID : null
+      if (sessionId && questionId && this.ownedSessionIds.has(sessionId)) {
+        void this.rejectQuestion(sessionId, questionId)
       }
       return []
     }

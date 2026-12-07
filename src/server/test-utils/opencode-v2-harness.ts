@@ -229,6 +229,7 @@ export interface FakeOpencodeV2ServerHandle {
   modelSwitches: Array<{ sessionId: string; model: unknown }>
   promptsSent: Array<{ sessionId: string; text: string }>
   permissionReplies: Array<{ sessionId: string; requestId: string; body: Record<string, unknown> }>
+  questionRejections: Array<{ sessionId: string | null; requestId: string }>
   interruptedSessions: string[]
   getModelListAttempts: () => number
   getSseClientCount: () => number
@@ -300,6 +301,7 @@ export async function createFakeOpencodeV2Server(
   const modelSwitches: Array<{ sessionId: string; model: unknown }> = []
   const promptsSent: Array<{ sessionId: string; text: string }> = []
   const permissionReplies: Array<{ sessionId: string; requestId: string; body: Record<string, unknown> }> = []
+  const questionRejections: Array<{ sessionId: string | null; requestId: string }> = []
   const interruptedSessions: string[] = []
 
   const sseResponses = new Set<http.ServerResponse>()
@@ -439,6 +441,25 @@ export async function createFakeOpencodeV2Server(
         return
       }
 
+      const sessionQuestionRejectMatch = /^\/api\/session\/([^/]+)\/question\/([^/]+)\/reject$/.exec(pathname)
+      if (method === "POST" && sessionQuestionRejectMatch?.[1] && sessionQuestionRejectMatch[2]) {
+        const sessionId = decodeURIComponent(sessionQuestionRejectMatch[1])
+        const requestId = decodeURIComponent(sessionQuestionRejectMatch[2])
+        questionRejections.push({ sessionId, requestId })
+        res.statusCode = 204
+        res.end()
+        return
+      }
+
+      const globalQuestionRejectMatch = /^\/api\/question\/([^/]+)\/reject$/.exec(pathname)
+      if (method === "POST" && globalQuestionRejectMatch?.[1]) {
+        const requestId = decodeURIComponent(globalQuestionRejectMatch[1])
+        questionRejections.push({ sessionId: null, requestId })
+        res.statusCode = 204
+        res.end()
+        return
+      }
+
       const interruptMatch = /^\/api\/session\/([^/]+)\/interrupt$/.exec(pathname)
       if (method === "POST" && interruptMatch?.[1]) {
         const sessionId = decodeURIComponent(interruptMatch[1])
@@ -512,6 +533,7 @@ export async function createFakeOpencodeV2Server(
     modelSwitches,
     promptsSent,
     permissionReplies,
+    questionRejections,
     interruptedSessions,
     getModelListAttempts: () => modelListAttempts,
     getSseClientCount: () => sseResponses.size,

@@ -184,10 +184,11 @@ describe("AgentPromptBuilder prompt assembly and skill budgeting", () => {
       userMessage: "How do I restore an old version?",
     })
 
-    expect(built.system).toContain("6. When the writer asks how to use Loreloom itself")
+    expect(built.system).toContain("When the writer asks how to use Loreloom itself")
     expect(built.system).toContain("`search_help`")
     expect(built.system).toContain("`read_help`")
     expect(built.system).toContain("base your answer strictly on them")
+    expect(built.system).toContain("NEVER invoke interactive coding or prompt tools (`question`")
     // The rule only names the tools; no article table of contents is injected into every turn.
     expect(built.system).not.toContain("section/article")
   })
