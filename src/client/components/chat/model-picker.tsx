@@ -628,6 +628,20 @@ export function ModelPicker({
                     autoFocus
                     value={search}
                     onValueChange={setSearch}
+                    onKeyDown={event => {
+                      // Preserve native input text-selection/cursor navigation instead of cmdk's root Home/End handling.
+                      if (
+                        event.key === "Home" ||
+                        event.key === "End" ||
+                        (event.shiftKey &&
+                          (event.key === "ArrowLeft" ||
+                            event.key === "ArrowRight" ||
+                            event.key === "ArrowUp" ||
+                            event.key === "ArrowDown"))
+                      ) {
+                        event.stopPropagation()
+                      }
+                    }}
                     placeholder="Search models..."
                     aria-label="Search OpenCode models"
                     className="h-9 w-full bg-transparent text-sm text-foreground placeholder:text-foreground-subtle/50 focus:outline-none"

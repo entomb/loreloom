@@ -243,7 +243,14 @@ function WorkspacePickerBody({
 
   const handleSubmitPath = (event: FormEvent<HTMLFormElement>): void => {
     event.preventDefault()
-    void handleOpenPathInput(pathInput)
+    const trimmed = pathInput.trim()
+    if (!trimmed) {
+      setError("Enter or select a folder path.")
+      return
+    }
+    // Navigate the browser to the typed/pasted directory first instead of immediately opening it.
+    const targetDir = /\.(md|markdown)$/i.test(trimmed) ? trimmed.replace(/[\\/][^\\/]+$/, "") || "/" : trimmed
+    void loadDirectory(targetDir)
   }
 
   const handlePickOsFolder = useCallback(async (): Promise<void> => {
@@ -350,13 +357,13 @@ function WorkspacePickerBody({
               type="text"
               value={pathInput}
               onChange={event => setPathInput(event.target.value)}
-              placeholder="/path/to/folder or /path/to/file.md"
+              placeholder="/path/to/folder (Enter to browse)"
               aria-label="Folder or Markdown file path"
               className="h-7 min-w-0 flex-1 rounded-md border border-border-strong bg-background px-2.5 font-mono text-xs text-foreground placeholder:text-foreground-subtle/50 focus:border-accent-warm focus:outline-none"
             />
-            <Button type="submit" variant="secondary" size="xs" disabled={busy || !pathInput.trim()}>
-              {isOpening ? <Loader2 className="size-3 animate-spin" /> : null}
-              <span>Open</span>
+            <Button type="submit" variant="secondary" size="xs" disabled={isBrowsing || !pathInput.trim()}>
+              {isBrowsing ? <Loader2 className="size-3 animate-spin" /> : null}
+              <span>Go</span>
             </Button>
           </form>
 

@@ -122,6 +122,33 @@ describe("Plain Markdown mode (uninitialized folder)", () => {
     expect(initializeWorkspace).toHaveBeenCalledExactlyOnceWith()
   })
 
+  it("keeps the title bar, activity rail, and bottom status bar free of redundant controls in initialized workspaces", () => {
+    renderShell(true)
+
+    const header = document.querySelector("header")
+    expect(header).not.toBeNull()
+    // Title bar retains only the two sidebar toggles on the right (no Zen, Theme, or Settings duplicates).
+    expect(header?.querySelector('button[aria-label="Toggle Left sidebar"]')).not.toBeNull()
+    expect(header?.querySelector('button[aria-label="Toggle Chat panel"]')).not.toBeNull()
+    expect(header?.querySelector('button[aria-label="Enter Zen Focus Mode"]')).toBeNull()
+    expect(header?.querySelector('button[aria-label="Switch color theme"]')).toBeNull()
+    expect(header?.querySelector('button[aria-label="Open Studio Settings"]')).toBeNull()
+
+    // Activity Rail omits file-scoped History on top while keeping Zen, Theme, Help, and Settings at the bottom.
+    const rail = screen.getByRole("navigation", { name: "Workspace Activity Rail" })
+    expect(rail.querySelector('button[aria-label="Article History"]')).toBeNull()
+    expect(rail.querySelector('button[aria-label="Explorer"]')).not.toBeNull()
+    expect(rail.querySelector('button[aria-label="Search Workspace"]')).not.toBeNull()
+    expect(rail.querySelector('button[aria-label="Zen Focus Mode"]')).not.toBeNull()
+    expect(rail.querySelector('button[aria-label="Switch color theme"]')).not.toBeNull()
+    expect(rail.querySelector('button[aria-label="Help"]')).not.toBeNull()
+    expect(rail.querySelector('button[aria-label="Settings"]')).not.toBeNull()
+
+    // Bottom status bar omits duplicate About logo and file-scoped History button.
+    const footer = document.querySelector("footer")
+    expect(footer?.querySelector('button[aria-label="About Loreloom"]')).toBeNull()
+  })
+
   it("shows a dismissible large-folder warning banner and guards beforeunload when dirty", () => {
     const session = new ArticleDocumentSession({
       writeFile: async (path, content) => ({ path, content, mtimeMs: 1, hash: "h2" }),

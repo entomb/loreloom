@@ -1,5 +1,6 @@
-import { useMemo } from "react"
-import { Command } from "cmdk"
+import { useCallback, useMemo, useState } from "react"
+import type { KeyboardEvent } from "react"
+import { Command, defaultFilter } from "cmdk"
 import {
   BookOpen,
   Check,
@@ -189,6 +190,59 @@ function CommandPaletteBody({
   }, [files, openTabs, recentFilePaths])
 
   const openTabSet = useMemo(() => new Set(openTabs), [openTabs])
+  const [inputValue, setInputValue] = useState("")
+  const [prefixEnteredCommands, setPrefixEnteredCommands] = useState(false)
+
+  const handleInputValueChange = useCallback(
+    (nextValue: string): void => {
+      if (mode === "files" && nextValue.startsWith(">")) {
+        setPrefixEnteredCommands(true)
+        onModeChange("commands")
+      } else if (mode === "commands" && prefixEnteredCommands && !nextValue.startsWith(">")) {
+        setPrefixEnteredCommands(false)
+        onModeChange("files")
+      }
+      setInputValue(nextValue)
+    },
+    [mode, onModeChange, prefixEnteredCommands]
+  )
+
+  const handleSelectMode = useCallback(
+    (nextMode: PaletteMode): void => {
+      setPrefixEnteredCommands(false)
+      if (nextMode !== "commands" && inputValue.startsWith(">")) {
+        setInputValue(inputValue.slice(1).trimStart())
+      }
+      onModeChange(nextMode)
+    },
+    [inputValue, onModeChange]
+  )
+
+  const handleSearchKeyDown = useCallback((event: KeyboardEvent<HTMLInputElement>): void => {
+    // Allow native input text-selection/cursor navigation instead of cmdk jumping list focus on Home/End.
+    if (
+      event.key === "Home" ||
+      event.key === "End" ||
+      (event.shiftKey &&
+        (event.key === "ArrowLeft" ||
+          event.key === "ArrowRight" ||
+          event.key === "ArrowUp" ||
+          event.key === "ArrowDown"))
+    ) {
+      event.stopPropagation()
+    }
+  }, [])
+
+  const commandFilter = useCallback(
+    (value: string, search: string, keywords?: string[]): number => {
+      if (mode === "commands" && search.startsWith(">")) {
+        const stripped = search.slice(1).trimStart()
+        return stripped.length === 0 ? 1 : defaultFilter(value, stripped, keywords)
+      }
+      return defaultFilter(value, search, keywords)
+    },
+    [mode]
+  )
 
   const runAndClose = (action: () => void): void => {
     action()
@@ -196,7 +250,7 @@ function CommandPaletteBody({
   }
 
   return (
-    <Command key={mode} className="flex flex-col bg-surface text-foreground">
+    <Command filter={commandFilter} className="flex flex-col bg-surface text-foreground">
       <div className="flex items-center gap-2 border-b border-border px-3">
         {mode === "files" ? (
           <FileSearch className="size-3.5 shrink-0 text-accent-warm" />
@@ -207,8 +261,15 @@ function CommandPaletteBody({
         )}
         <Command.Input
           autoFocus
+          value={inputValue}
+          onValueChange={handleInputValueChange}
+          onKeyDown={handleSearchKeyDown}
           placeholder={
-            mode === "files" ? "Open a file..." : mode === "themes" ? "Search themes..." : "Type a command..."
+            mode === "files"
+              ? "Open a file... (type > for commands)"
+              : mode === "themes"
+                ? "Search themes..."
+                : "Type a command..."
           }
           className="h-10 w-full bg-transparent text-sm text-foreground placeholder:text-foreground-subtle/50 focus:outline-none"
         />
@@ -223,7 +284,7 @@ function CommandPaletteBody({
             type="button"
             role="tab"
             aria-selected={mode === "files"}
-            onClick={() => onModeChange("files")}
+            onClick={() => handleSelectMode("files")}
             className={cn(
               "rounded-xs px-1.5 py-0.5 transition-colors",
               mode === "files" ? "bg-surface text-foreground" : "text-muted-foreground hover:text-foreground"
@@ -235,7 +296,7 @@ function CommandPaletteBody({
             type="button"
             role="tab"
             aria-selected={mode === "commands"}
-            onClick={() => onModeChange("commands")}
+            onClick={() => handleSelectMode("commands")}
             className={cn(
               "rounded-xs px-1.5 py-0.5 transition-colors",
               mode === "commands" ? "bg-surface text-foreground" : "text-muted-foreground hover:text-foreground"
@@ -247,7 +308,7 @@ function CommandPaletteBody({
             type="button"
             role="tab"
             aria-selected={mode === "themes"}
-            onClick={() => onModeChange("themes")}
+            onClick={() => handleSelectMode("themes")}
             className={cn(
               "rounded-xs px-1.5 py-0.5 transition-colors",
               mode === "themes" ? "bg-surface text-foreground" : "text-muted-foreground hover:text-foreground"

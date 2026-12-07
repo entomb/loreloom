@@ -5,22 +5,17 @@ import {
   BookOpen,
   Check,
   ChevronDown,
-  Command as CommandIcon,
   Cpu,
   Download,
   FolderOpen,
-  History,
-  Maximize2,
   Minimize2,
   Minus,
-  Moon,
   PanelLeft,
   PanelRight,
   Plus,
   RefreshCw,
-  Settings,
+  Search,
   Sparkles,
-  Sun,
   Terminal,
   X,
 } from "lucide-react"
@@ -42,7 +37,6 @@ import { SearchPane } from "@/components/workspace/search-pane"
 import type { SearchMatchSelection } from "@/components/workspace/search-pane"
 import { SettingsModal } from "@/components/settings/settings-modal"
 import type { SettingsSectionTarget } from "@/components/settings/settings-modal"
-import { ThemeQuickPicker } from "@/components/shell/theme-quick-picker"
 import { WorkspacePane } from "@/components/workspace/workspace-pane"
 import type { WorkspaceTab } from "@/components/workspace/workspace-pane"
 import { WorkspacePickerModal } from "@/components/workspace/workspace-picker-modal"
@@ -69,7 +63,6 @@ import {
 import { clearPersistedDiffReviewSplitLayout } from "@/lib/diff-review-layout"
 import { copyArticleHtml, copyCleanMarkdown, downloadMarkdownFile } from "@/lib/export-article"
 import { formatVersionTag, getBasename } from "@/lib/studio-format"
-import { getThemeDefinition } from "@/lib/themes/themes"
 import { cn } from "@/lib/utils"
 
 const DEFAULT_LAYOUT = {
@@ -104,32 +97,6 @@ function StatusBarDocumentMetrics({ isWorkspaceInitialized }: { isWorkspaceIniti
         </span>
       </Tooltip>
       <span className="hidden text-border-strong sm:inline">|</span>
-    </>
-  )
-}
-
-/** Leaf status-bar history button subscribing narrowly to revision count. */
-function StatusBarHistoryButton({ activeTab }: { activeTab: WorkspaceTab }) {
-  const { entries, historyOpen, toggleHistory } = useArticleHistory()
-
-  return (
-    <>
-      <span className="hidden text-border-strong md:inline">|</span>
-      <Tooltip content="Article History (⌘H)" side="top">
-        <button
-          type="button"
-          onClick={toggleHistory}
-          className={cn(
-            "hidden items-center gap-1 rounded px-1.5 py-0.5 transition-colors hover:bg-surface-hover hover:text-foreground md:inline-flex",
-            historyOpen && "bg-surface-hover text-foreground"
-          )}
-        >
-          <History className="size-2.5 text-accent-warm" />
-          <span className="capitalize">{activeTab}</span>
-          <span className="text-border-strong">·</span>
-          <span>{entries.length > 0 ? `${entries.length} ${entries.length === 1 ? "rev" : "revs"}` : "Git"}</span>
-        </button>
-      </Tooltip>
     </>
   )
 }
@@ -198,8 +165,6 @@ export function IdeShell() {
   const { agentStatus, isLoadingStatus, isReconnecting, reconnectAgent } = useAgentRuntime()
   const { historyOpen, toggleHistory } = useArticleHistory()
   const chatOpenRequestNonce = useChatOpenRequestNonce()
-
-  const activeThemeDef = getThemeDefinition(settings.theme)
 
   const isWorkspaceInitialized = Boolean(workspace?.initialized)
   const [manualTab, setManualTab] = useState<WorkspaceTab | null>(null)
@@ -866,7 +831,7 @@ export function IdeShell() {
                   className="flex max-w-52 items-center gap-1.5 rounded-md border border-transparent px-1.5 py-1 font-mono text-xs text-muted-foreground/85 transition-colors hover:border-border/60 hover:bg-surface-hover/70 hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
                 >
                   <FolderOpen className="size-3 shrink-0 text-accent-warm" />
-                  <span className="truncate">{workspace ? workspace.name : "Open workspace..."}</span>
+                  <span className="truncate">{workspace ? workspace.name : "Open folder..."}</span>
                   <ChevronDown className="size-3 shrink-0 opacity-70" />
                 </button>
               </Tooltip>
@@ -878,7 +843,7 @@ export function IdeShell() {
               className="hidden h-7 w-72 items-center justify-between rounded-md border border-border/60 bg-background/55 px-2.5 text-sm text-foreground-subtle/70 transition-colors hover:border-border-strong hover:bg-background/80 hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring md:flex"
             >
               <span className="flex items-center gap-1.5">
-                <CommandIcon className="size-3" />
+                <Search className="size-3" />
                 <span>Search files or commands...</span>
               </span>
               <span className="flex items-center gap-1">
@@ -911,41 +876,6 @@ export function IdeShell() {
                   className={cn(!isChatCollapsed && "bg-surface-hover/55 text-foreground")}
                 >
                   <PanelRight className="size-3.5" />
-                </Button>
-              </Tooltip>
-
-              <Tooltip content={`Zen Focus Mode (${ZEN_MODE_SHORTCUT_LABEL})`}>
-                <Button variant="ghost" size="icon" aria-label="Enter Zen Focus Mode" onClick={handleToggleZenMode}>
-                  <Maximize2 className="size-3.5" />
-                </Button>
-              </Tooltip>
-
-              <ThemeQuickPicker
-                activeTheme={settings.theme}
-                onSelectTheme={handleSelectTheme}
-                onOpenThemeStudio={() => handleOpenSettings("appearance")}
-                tooltip={`Theme: ${activeThemeDef.name}`}
-                tooltipSide="bottom"
-                side="bottom"
-                align="end"
-                triggerLabel="Switch color theme"
-                triggerClassName="relative inline-flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors outline-none hover:bg-surface-hover hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring"
-              >
-                {activeThemeDef.mode === "dark" ? (
-                  <Moon className="size-3.5" />
-                ) : (
-                  <Sun className="size-3.5 text-accent-warm" />
-                )}
-              </ThemeQuickPicker>
-
-              <Tooltip content="Studio Settings (⌘,)">
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  aria-label="Open Studio Settings"
-                  onClick={() => handleOpenSettings("appearance")}
-                >
-                  <Settings className="size-3.5" />
                 </Button>
               </Tooltip>
             </div>
@@ -1053,13 +983,9 @@ export function IdeShell() {
             <ActivityRail
               sidebarView={sidebarView}
               isSidebarCollapsed={isExplorerCollapsed}
-              isHistoryOpen={historyOpen}
-              isWorkspaceInitialized={isWorkspaceInitialized}
-              hasActiveFile={Boolean(activeFilePath)}
               isZenMode={isZenMode}
               activeTheme={settings.theme}
               onSelectSidebarView={handleSelectSidebarView}
-              onToggleHistory={toggleHistory}
               onToggleZenMode={handleToggleZenMode}
               onSelectTheme={handleSelectTheme}
               onOpenSettings={() => handleOpenSettings("appearance")}
@@ -1187,7 +1113,7 @@ export function IdeShell() {
         {/* Interactive Bottom Status Bar */}
         {!isZenMode ? (
           <footer className="flex h-7 shrink-0 items-center justify-between gap-2 border-t border-border/60 bg-chrome-titlebar px-2.5 font-mono text-xs text-muted-foreground/85 select-none">
-            {/* Left Group: Connection, Host Runtime, Workspace & Git History */}
+            {/* Left Group: Connection, Host Runtime & Workspace */}
             <div className="flex min-w-0 items-center gap-2">
               <Tooltip
                 content={`Local studio · 127.0.0.1${health ? ` · ${formatVersionTag(health.version)}` : ""}`}
@@ -1243,11 +1169,9 @@ export function IdeShell() {
                   </Tooltip>
                 </>
               ) : null}
-
-              {activeFile && isWorkspaceInitialized ? <StatusBarHistoryButton activeTab={activeTab} /> : null}
             </div>
 
-            {/* Right Group: Document Counters, Skills, Providers, Version/Updates & About */}
+            {/* Right Group: Document Counters, Skills, Providers, Version/Updates & Zoom */}
             <div className="flex shrink-0 items-center gap-1.5">
               {activeFile ? <StatusBarDocumentMetrics isWorkspaceInitialized={isWorkspaceInitialized} /> : null}
 
@@ -1368,24 +1292,6 @@ export function IdeShell() {
                   </button>
                 </Tooltip>
               </div>
-
-              <span className="text-border-strong">|</span>
-
-              <Tooltip content="About Loreloom" side="top">
-                <button
-                  type="button"
-                  aria-label="About Loreloom"
-                  onClick={() => handleOpenSettings("about")}
-                  className="group inline-flex size-5 shrink-0 items-center justify-center rounded transition-colors hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-                >
-                  <img
-                    src="/logo.png"
-                    alt=""
-                    aria-hidden="true"
-                    className="size-3.5 shrink-0 rounded-full opacity-85 transition-opacity group-hover:opacity-100"
-                  />
-                </button>
-              </Tooltip>
             </div>
           </footer>
         ) : null}

@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react"
+import { useEffect, useRef, useState } from "react"
 import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import type {
@@ -35,6 +35,59 @@ import {
 
 const noop = () => {}
 const noopAsync = async () => {}
+
+function ControlledPaletteHarness() {
+  const [mode, setMode] = useState<PaletteMode>("files")
+  return (
+    <CommandPalette
+      open
+      onOpenChange={noop}
+      mode={mode}
+      onModeChange={setMode}
+      activeTheme="obsidian"
+      uiScale={100}
+      isExplorerCollapsed={false}
+      isChatCollapsed={false}
+      isHistoryOpen={false}
+      isZenMode={false}
+      hasActiveFile
+      isWorkspaceInitialized
+      activeFilePath="posts/launch.md"
+      openTabs={["posts/launch.md"]}
+      recentFilePaths={["posts/launch.md"]}
+      activeTab="split"
+      tree={[
+        { path: "posts/launch.md", name: "launch.md", kind: "file", parentPath: null },
+        { path: "posts/notes.md", name: "notes.md", kind: "file", parentPath: null },
+      ]}
+      recents={[]}
+      onSelectTab={noop}
+      onToggleExplorer={noop}
+      onOpenSearch={noop}
+      onToggleChat={noop}
+      onToggleHistory={noop}
+      onToggleZenMode={noop}
+      onCloseActiveTab={noop}
+      onExportMarkdown={noopAsync}
+      onExportHtml={noopAsync}
+      onDownloadMarkdown={noop}
+      onSaveAs={noop}
+      onOpenSettings={noop}
+      onCheckForUpdates={noop}
+      onResetLayout={noop}
+      onZoomIn={noop}
+      onZoomOut={noop}
+      onResetZoom={noop}
+      onSelectTheme={noop}
+      onToggleThemeMode={noop}
+      onOpenWorkspacePicker={noop}
+      onOpenFile={noop}
+      onInitializeWorkspace={noop}
+      onOpenRecentWorkspace={noopAsync}
+      onSelectFile={noopAsync}
+    />
+  )
+}
 
 function MetricsLeaf() {
   const { wordCount } = useDraftMetrics()
@@ -864,5 +917,27 @@ describe("Task 22 render isolation, performance, and accessibility", () => {
     expect(getByText("npm install -g @opencode/cli")).not.toBeNull()
     expect(getByText("opencode auth login")).not.toBeNull()
     expect(queryByText("curl -fsSL https://opencode.ai/install | bash")).toBeNull()
+  })
+
+  it("switches CommandPalette from Files to Commands on '>' prefix, returns on backspace, and preserves Home/End selection keys", () => {
+    const { getByPlaceholderText, getByRole, getByText } = render(<ControlledPaletteHarness />)
+    const input = getByPlaceholderText("Open a file... (type > for commands)") as HTMLInputElement
+
+    expect(getByRole("tab", { name: "Files" }).getAttribute("aria-selected")).toBe("true")
+
+    // Typing `>` switches seamlessly to Commands mode and filters commands after `>`.
+    fireEvent.change(input, { target: { value: ">zen" } })
+    expect(getByRole("tab", { name: "Commands" }).getAttribute("aria-selected")).toBe("true")
+    expect(getByText("Enter Zen Focus Mode")).not.toBeNull()
+
+    // Home / Shift+Home must not be defaultPrevented by cmdk's root keyboard listener.
+    const homeEvent = new KeyboardEvent("keydown", { key: "Home", shiftKey: true, bubbles: true, cancelable: true })
+    input.dispatchEvent(homeEvent)
+    expect(homeEvent.defaultPrevented).toBe(false)
+
+    // Backspacing `>` returns to Files mode without remounting the input.
+    fireEvent.change(input, { target: { value: "" } })
+    expect(getByRole("tab", { name: "Files" }).getAttribute("aria-selected")).toBe("true")
+    expect(getByText("notes.md")).not.toBeNull()
   })
 })

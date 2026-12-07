@@ -1,6 +1,6 @@
 import { createElement } from "react"
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react"
-import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { DirectoryBrowseResponse, WorkspaceFileResponse, WorkspaceStateResponse } from "@shared/api-contracts"
 import { WorkspacePickerModal } from "@/components/workspace/workspace-picker-modal"
 import { useWorkspace } from "@/hooks/use-workspace"
@@ -325,5 +325,54 @@ describe("WorkspacePickerModal directory navigation sequencing (NEW-7)", () => {
 
     expect(screen.getByText("inside-beta")).not.toBeNull()
     expect(screen.queryByText("stale-alpha-child")).toBeNull()
+  })
+
+  it("navigates to a typed or pasted path on Enter without opening the workspace", async () => {
+    const onOpenWorkspace = vi.fn<(path: string) => Promise<void>>(async () => {})
+    const browsedPaths: Array<string | undefined> = []
+    const transport = createFakeTransport({
+      browseDirectory: async dirPath => {
+        browsedPaths.push(dirPath)
+        if (dirPath === "/tmp/projects") {
+          return {
+            currentPath: "/tmp/projects",
+            parentPath: "/tmp",
+            homePath: "/home/user",
+            directories: [{ name: "blog", path: "/tmp/projects/blog", isWorkspace: true }],
+            files: [{ name: "README.md", path: "/tmp/projects/README.md" }],
+          }
+        }
+        return {
+          currentPath: "/root",
+          parentPath: "/",
+          homePath: "/home/user",
+          directories: [],
+          files: [],
+        }
+      },
+    })
+    const wrapper = createClientTestWrapper({ transport, autoStartSse: false })
+
+    render(
+      createElement(WorkspacePickerModal, {
+        open: true,
+        onOpenChange: noop,
+        currentWorkspace: { path: "/root", name: "root", openedAt: "2026-01-01T00:00:00.000Z", initialized: true },
+        recents: [],
+        onOpenWorkspace,
+      }),
+      { wrapper }
+    )
+
+    const input = await screen.findByLabelText("Folder or Markdown file path")
+    fireEvent.change(input, { target: { value: "/tmp/projects" } })
+    fireEvent.submit(input.closest("form")!)
+
+    await waitFor(() => {
+      expect(screen.getByText("blog")).not.toBeNull()
+      expect(screen.getByText("README.md")).not.toBeNull()
+    })
+    expect(browsedPaths).toContain("/tmp/projects")
+    expect(onOpenWorkspace).not.toHaveBeenCalled()
   })
 })
