@@ -172,6 +172,7 @@ export function DraftEditor({
 }: DraftEditorProps) {
   const doc = useSyncExternalStore(session.subscribe, session.getSnapshot, session.getSnapshot)
   const filePath = doc.key?.filePath ?? ""
+  const sourceDocumentKey = doc.key ? `${doc.key.workspacePath}::${doc.key.filePath}` : filePath
   const mode = doc.editorMode
   const sourceGuardReasons = doc.lossyReasons
   const draftContent = doc.draftContent
@@ -319,8 +320,12 @@ export function DraftEditor({
     }
   }, [chatTargetNodeId, highlightedNodeId, mode, sectionGutter])
 
+  // Normalize CRLF to LF before computing match offsets so ranges match CodeMirror 6 `state.doc` 1:1.
   const sourceFindMatches = useMemo(
-    () => (findOpen && mode === "source" ? findTextMatchesInString(draftContent, findQuery, findCaseSensitive) : []),
+    () =>
+      findOpen && mode === "source"
+        ? findTextMatchesInString(normalizeBodyForRich(draftContent), findQuery, findCaseSensitive)
+        : [],
     [draftContent, findCaseSensitive, findOpen, findQuery, mode]
   )
 
@@ -432,21 +437,9 @@ export function DraftEditor({
     if (!target) {
       return
     }
-    const nextContent = draftContent.slice(0, target.start) + replaceQuery + draftContent.slice(target.end)
-    draftContentRef.current = nextContent
     setPendingRichSwitch(null)
-    session.applyLocalEdit(nextContent)
-  }, [
-    clampedFindIndex,
-    draftContent,
-    findMatchCount,
-    findQuery,
-    mode,
-    replaceQuery,
-    richFindMatches,
-    session,
-    sourceFindMatches,
-  ])
+    sourceEditorRef.current?.replaceRange(target.start, target.end, replaceQuery)
+  }, [clampedFindIndex, findMatchCount, findQuery, mode, replaceQuery, richFindMatches, sourceFindMatches])
 
   const handleReplaceAll = useCallback((): void => {
     if (!findQuery || findMatchCount === 0 || mode === "preview") {
@@ -463,18 +456,10 @@ export function DraftEditor({
     if (sourceFindMatches.length === 0) {
       return
     }
-    let nextContent = ""
-    let cursor = 0
-    for (const match of sourceFindMatches) {
-      nextContent += draftContent.slice(cursor, match.start) + replaceQuery
-      cursor = match.end
-    }
-    nextContent += draftContent.slice(cursor)
-    draftContentRef.current = nextContent
     setPendingRichSwitch(null)
-    session.applyLocalEdit(nextContent)
+    sourceEditorRef.current?.replaceRanges(sourceFindMatches, replaceQuery)
     setFindActiveIndex(0)
-  }, [draftContent, findMatchCount, findQuery, mode, replaceQuery, richFindMatches, session, sourceFindMatches])
+  }, [findMatchCount, findQuery, mode, replaceQuery, richFindMatches, sourceFindMatches])
 
   const performSave = useCallback(
     async (options: { force?: boolean; saveSource?: "manual" | "autosave" } = {}): Promise<void> => {
@@ -618,7 +603,7 @@ export function DraftEditor({
 
   const handleModeSwitch = (nextMode: EditorMode): void => {
     if (nextMode === mode) {
-      if (nextMode === "source") {
+      if (nextMode !== "rich") {
         setPendingRichSwitch(null)
       }
       return
@@ -1035,7 +1020,7 @@ export function DraftEditor({
         />
       ) : null}
 
-      {mode === "source" && pendingRichSwitchReasons !== null ? (
+      {mode !== "rich" && pendingRichSwitchReasons !== null ? (
         <div
           role="alert"
           className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-status-warn/40 bg-accent-warm-soft px-4 py-2 text-sm text-foreground"
@@ -1049,7 +1034,7 @@ export function DraftEditor({
           </div>
           <div className="flex shrink-0 items-center gap-1.5">
             <Button variant="secondary" size="xs" onClick={() => setPendingRichSwitch(null)}>
-              Stay in Source
+              {mode === "preview" ? "Stay in Preview" : "Stay in Source"}
             </Button>
             <Button variant="outline" size="xs" onClick={() => enterRichMode(true)}>
               Switch to Rich anyway
@@ -1152,6 +1137,7 @@ export function DraftEditor({
             {mode === "source" ? (
               <SourceCodeMirrorEditor
                 ref={sourceEditorRef}
+                documentKey={sourceDocumentKey}
                 value={draftContent}
                 filePath={filePath}
                 showLineNumbers={showSourceLineNumbers}

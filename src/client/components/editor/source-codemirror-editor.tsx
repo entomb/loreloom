@@ -15,7 +15,7 @@ import {
   placeholder as cmPlaceholder,
 } from "@codemirror/view"
 import type { DecorationSet } from "@codemirror/view"
-import { useEffect, useImperativeHandle, useRef } from "react"
+import { useCallback, useEffect, useImperativeHandle, useRef } from "react"
 import type { Ref } from "react"
 import { createSourceMarkdownLanguage } from "@/lib/codemirror/source-languages"
 import { SOURCE_THEME_EXTENSIONS } from "@/lib/codemirror/source-theme"
@@ -38,10 +38,14 @@ export interface SourceCodeMirrorHandle {
   focusLine: (startLine: number, options?: { column?: number; matchLength?: number }) => void
   scrollLineIntoViewPassive: (startLine: number) => void
   revealRange: (start: number, end: number) => void
+  replaceRange: (from: number, to: number, text: string) => void
+  replaceRanges: (matches: readonly StringMatchRange[], text: string) => void
 }
 
 export interface SourceCodeMirrorEditorProps {
   ref?: Ref<SourceCodeMirrorHandle>
+  /** Stable per-file identity; changing it resets `EditorState` so Undo never leaks across files. */
+  documentKey: string
   value: string
   filePath: string
   showLineNumbers: boolean
@@ -51,6 +55,10 @@ export interface SourceCodeMirrorEditorProps {
   placeholder?: string
   onChange: (nextValue: string) => void
   onSelectionChange?: (selectedText: string) => void
+}
+
+function detectLineSeparator(value: string): "\r\n" | "\n" {
+  return value.includes("\r\n") ? "\r\n" : "\n"
 }
 
 class SectionGutterMarker extends GutterMarker {
@@ -128,30 +136,33 @@ const sectionGutterClasses = gutterLineClass.compute([sectionRangeField], state 
   return builder.finish()
 })
 
+function buildFindHighlightDecorations(docLen: number, highlight: SourceFindHighlightState): DecorationSet {
+  const { matches, activeIndex } = highlight
+  if (matches.length === 0) {
+    return Decoration.none
+  }
+  const clampedActive = ((activeIndex % matches.length) + matches.length) % matches.length
+  const ranges: Range<Decoration>[] = []
+  matches.forEach((match, idx) => {
+    const from = Math.max(0, Math.min(docLen, match.start))
+    const to = Math.max(from, Math.min(docLen, match.end))
+    if (to > from) {
+      ranges.push(
+        Decoration.mark({
+          class: idx === clampedActive ? `${FIND_MATCH_CLASS} ${FIND_MATCH_ACTIVE_CLASS}` : FIND_MATCH_CLASS,
+        }).range(from, to)
+      )
+    }
+  })
+  return Decoration.set(ranges, true)
+}
+
 const findHighlightField = StateField.define<DecorationSet>({
   create: () => Decoration.none,
   update(decorations, tr) {
     for (const effect of tr.effects) {
       if (effect.is(setFindHighlightEffect)) {
-        const { matches, activeIndex } = effect.value
-        if (matches.length === 0) {
-          return Decoration.none
-        }
-        const docLen = tr.state.doc.length
-        const clampedActive = ((activeIndex % matches.length) + matches.length) % matches.length
-        const ranges: Range<Decoration>[] = []
-        matches.forEach((match, idx) => {
-          const from = Math.max(0, Math.min(docLen, match.start))
-          const to = Math.max(from, Math.min(docLen, match.end))
-          if (to > from) {
-            ranges.push(
-              Decoration.mark({
-                class: idx === clampedActive ? `${FIND_MATCH_CLASS} ${FIND_MATCH_ACTIVE_CLASS}` : FIND_MATCH_CLASS,
-              }).range(from, to)
-            )
-          }
-        })
-        return Decoration.set(ranges, true)
+        return buildFindHighlightDecorations(tr.state.doc.length, effect.value)
       }
     }
     if (tr.docChanged) {
@@ -163,12 +174,14 @@ const findHighlightField = StateField.define<DecorationSet>({
 })
 
 /**
- * CodeMirror 6 Source mode editor for Loreloom, reusing the CodeMirror packages pulled in by Milkdown Crepe.
- * Provides Markdown syntax highlighting (with lazy-loaded fenced code block languages), native soft-wrapped
- * line numbers, live 24-theme switching, Blueprint section highlights, and inline Find/Replace match decorations.
+ * CodeMirror 6 Source mode editor for Loreloom, sharing the curated lazy language registry and
+ * CSS-variable syntax theme with Milkdown Rich code blocks. Preserves CRLF/LF line endings via
+ * `EditorState.lineSeparator` + `sliceDoc()`, isolates undo history per `documentKey`, and applies
+ * Find & Replace edits as single undoable CodeMirror transactions.
  */
 export function SourceCodeMirrorEditor({
   ref,
+  documentKey,
   value,
   filePath,
   showLineNumbers,
@@ -184,12 +197,19 @@ export function SourceCodeMirrorEditor({
   const isApplyingExternalRef = useRef(false)
   const onChangeRef = useRef(onChange)
   const onSelectionChangeRef = useRef(onSelectionChange)
-  const initialValueRef = useRef(value)
-  const initialLineNumbersRef = useRef(showLineNumbers)
-  const initialWordWrapRef = useRef(wordWrap)
-  const initialFilePathRef = useRef(filePath)
-  const initialPlaceholderRef = useRef(placeholder)
+  const latestPropsRef = useRef({
+    documentKey,
+    value,
+    filePath,
+    showLineNumbers,
+    wordWrap,
+    sectionHighlights,
+    findHighlight,
+    placeholder,
+  })
+  const mountedDocumentKeyRef = useRef(documentKey)
 
+  const lineSeparatorCompartmentRef = useRef(new Compartment())
   const lineNumbersCompartmentRef = useRef(new Compartment())
   const wrapCompartmentRef = useRef(new Compartment())
   const ariaLabelCompartmentRef = useRef(new Compartment())
@@ -197,7 +217,78 @@ export function SourceCodeMirrorEditor({
   useEffect(() => {
     onChangeRef.current = onChange
     onSelectionChangeRef.current = onSelectionChange
-  }, [onChange, onSelectionChange])
+    latestPropsRef.current = {
+      documentKey,
+      value,
+      filePath,
+      showLineNumbers,
+      wordWrap,
+      sectionHighlights,
+      findHighlight,
+      placeholder,
+    }
+  }, [
+    documentKey,
+    filePath,
+    findHighlight,
+    onChange,
+    onSelectionChange,
+    placeholder,
+    sectionHighlights,
+    showLineNumbers,
+    value,
+    wordWrap,
+  ])
+
+  const createState = useCallback(
+    (params: {
+      docValue: string
+      filePath: string
+      showLineNumbers: boolean
+      wordWrap: boolean
+      placeholder: string
+    }): EditorState =>
+      EditorState.create({
+        doc: params.docValue,
+        extensions: [
+          lineSeparatorCompartmentRef.current.of(EditorState.lineSeparator.of(detectLineSeparator(params.docValue))),
+          history(),
+          drawSelection(),
+          indentOnInput(),
+          bracketMatching(),
+          highlightActiveLine(),
+          highlightActiveLineGutter(),
+          keymap.of([...defaultKeymap, ...historyKeymap, indentWithTab]),
+          createSourceMarkdownLanguage(),
+          cmPlaceholder(params.placeholder),
+          sectionRangeField,
+          sectionLineDecorations,
+          sectionGutterClasses,
+          findHighlightField,
+          ...SOURCE_THEME_EXTENSIONS,
+          lineNumbersCompartmentRef.current.of(params.showLineNumbers ? lineNumbers() : []),
+          wrapCompartmentRef.current.of(params.wordWrap ? EditorView.lineWrapping : []),
+          ariaLabelCompartmentRef.current.of(
+            EditorView.contentAttributes.of({
+              "aria-label": `Markdown source for ${params.filePath}`,
+              spellcheck: "false",
+            })
+          ),
+          EditorView.updateListener.of(update => {
+            if (update.docChanged && !isApplyingExternalRef.current) {
+              // Use `sliceDoc()` so `EditorState.lineSeparator` (`\r\n` vs `\n`) is preserved verbatim.
+              onChangeRef.current(update.state.sliceDoc())
+            }
+            if (update.selectionSet || update.docChanged) {
+              const { from, to } = update.state.selection.main
+              const selected = to > from ? update.state.sliceDoc(from, to).trim() : ""
+              onSelectionChangeRef.current?.(selected)
+            }
+          }),
+        ],
+      }),
+    []
+  )
 
   // Mount CodeMirror 6 once per Source session (cleanly destroyed on unmount / StrictMode replay).
   useEffect(() => {
@@ -205,51 +296,25 @@ export function SourceCodeMirrorEditor({
     if (!host) {
       return
     }
+    const initial = latestPropsRef.current
+    mountedDocumentKeyRef.current = initial.documentKey
 
-    const lineNumbersCompartment = lineNumbersCompartmentRef.current
-    const wrapCompartment = wrapCompartmentRef.current
-    const ariaLabelCompartment = ariaLabelCompartmentRef.current
-
-    const state = EditorState.create({
-      doc: initialValueRef.current,
-      extensions: [
-        history(),
-        drawSelection(),
-        indentOnInput(),
-        bracketMatching(),
-        highlightActiveLine(),
-        highlightActiveLineGutter(),
-        keymap.of([...defaultKeymap, ...historyKeymap, indentWithTab]),
-        createSourceMarkdownLanguage(),
-        cmPlaceholder(initialPlaceholderRef.current),
-        sectionRangeField,
-        sectionLineDecorations,
-        sectionGutterClasses,
-        findHighlightField,
-        ...SOURCE_THEME_EXTENSIONS,
-        lineNumbersCompartment.of(initialLineNumbersRef.current ? lineNumbers() : []),
-        wrapCompartment.of(initialWordWrapRef.current ? EditorView.lineWrapping : []),
-        ariaLabelCompartment.of(
-          EditorView.contentAttributes.of({
-            "aria-label": `Markdown source for ${initialFilePathRef.current}`,
-            spellcheck: "false",
-          })
-        ),
-        EditorView.updateListener.of(update => {
-          if (update.docChanged && !isApplyingExternalRef.current) {
-            onChangeRef.current(update.state.doc.toString())
-          }
-          if (update.selectionSet || update.docChanged) {
-            const { from, to } = update.state.selection.main
-            const selected = to > from ? update.state.sliceDoc(from, to).trim() : ""
-            onSelectionChangeRef.current?.(selected)
-          }
-        }),
-      ],
+    const state = createState({
+      docValue: initial.value,
+      filePath: initial.filePath,
+      showLineNumbers: initial.showLineNumbers,
+      wordWrap: initial.wordWrap,
+      placeholder: initial.placeholder,
     })
 
     const view = new EditorView({ state, parent: host })
     viewRef.current = view
+    view.dispatch({
+      effects: [
+        setSectionHighlightEffect.of(initial.sectionHighlights),
+        setFindHighlightEffect.of(initial.findHighlight),
+      ],
+    })
 
     return () => {
       if (viewRef.current === view) {
@@ -257,22 +322,52 @@ export function SourceCodeMirrorEditor({
       }
       view.destroy()
     }
-  }, [])
+  }, [createState])
 
-  // Synchronize external value updates (file open, SSE reload, Replace All) without resetting cursor when identical.
+  // Recreate `EditorState` on file switch so Undo history and lineSeparator stay isolated per document.
+  useEffect(() => {
+    const view = viewRef.current
+    if (!view || mountedDocumentKeyRef.current === documentKey) {
+      return
+    }
+    mountedDocumentKeyRef.current = documentKey
+    const next = latestPropsRef.current
+    isApplyingExternalRef.current = true
+    try {
+      view.setState(
+        createState({
+          docValue: value,
+          filePath: next.filePath,
+          showLineNumbers: next.showLineNumbers,
+          wordWrap: next.wordWrap,
+          placeholder: next.placeholder,
+        })
+      )
+      view.dispatch({
+        effects: [setSectionHighlightEffect.of(next.sectionHighlights), setFindHighlightEffect.of(next.findHighlight)],
+      })
+    } finally {
+      isApplyingExternalRef.current = false
+    }
+  }, [createState, documentKey, value])
+
+  // Synchronize external value updates on the active file (SSE reload, discard) while preserving CRLF/LF.
   useEffect(() => {
     const view = viewRef.current
     if (!view) {
       return
     }
-    const current = view.state.doc.toString()
-    if (current === value) {
+    if (view.state.sliceDoc() === value) {
       return
     }
+    const nextSeparator = detectLineSeparator(value)
     isApplyingExternalRef.current = true
     try {
       view.dispatch({
-        changes: { from: 0, to: current.length, insert: value },
+        changes: { from: 0, to: view.state.doc.length, insert: value },
+        ...(nextSeparator !== view.state.lineBreak
+          ? { effects: lineSeparatorCompartmentRef.current.reconfigure(EditorState.lineSeparator.of(nextSeparator)) }
+          : {}),
       })
     } finally {
       isApplyingExternalRef.current = false
@@ -395,6 +490,35 @@ export function SourceCodeMirrorEditor({
         view.dispatch({
           selection: { anchor, head },
           effects: EditorView.scrollIntoView(anchor, { y: "center" }),
+        })
+      },
+      replaceRange: (from, to, text) => {
+        const view = viewRef.current
+        if (!view) {
+          return
+        }
+        const docLen = view.state.doc.length
+        const safeFrom = Math.max(0, Math.min(docLen, from))
+        const safeTo = Math.max(safeFrom, Math.min(docLen, to))
+        view.dispatch({
+          changes: { from: safeFrom, to: safeTo, insert: text },
+          selection: { anchor: safeFrom + text.length },
+          effects: EditorView.scrollIntoView(safeFrom, { y: "center" }),
+        })
+      },
+      replaceRanges: (matches, text) => {
+        const view = viewRef.current
+        if (!view || matches.length === 0) {
+          return
+        }
+        const docLen = view.state.doc.length
+        // Dispatch all replacements in a single transaction so one Undo reverts Replace All cleanly.
+        view.dispatch({
+          changes: matches.map(match => {
+            const safeFrom = Math.max(0, Math.min(docLen, match.start))
+            const safeTo = Math.max(safeFrom, Math.min(docLen, match.end))
+            return { from: safeFrom, to: safeTo, insert: text }
+          }),
         })
       },
     }),

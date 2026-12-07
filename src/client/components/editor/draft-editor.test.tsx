@@ -567,4 +567,109 @@ describe("DraftEditor CodeMirror 6 Source mode & Milkdown Rich mode", () => {
     expect(safeLink.getAttribute("href")).toBe("https://example.com")
     expect(queryByRole("link", { name: "Bad" })).toBeNull()
   })
+
+  it("preserves CRLF, aligns Find highlights on multi-line CRLF files, and reverts Source Replace All in one Undo", () => {
+    const crlfSource = "Line 1\r\nLine 2 target\r\nLine 3 target\r\n"
+    const session = makeSession(crlfSource, "source")
+    const { container, contentEl, getByLabelText, getByRole, getByText } = renderSourceEditor(session)
+
+    expect(session.getSnapshot().draftContent).toBe(crlfSource)
+    expect(session.getSnapshot().isDirty).toBe(false)
+
+    fireEvent.click(getByRole("button", { name: "Find and replace" }))
+    fireEvent.change(getByLabelText("Find in file"), { target: { value: "target" } })
+    expect(getByText("1 / 2")).not.toBeNull()
+
+    // Every highlight span must cover the exact matched word with zero CRLF offset drift.
+    const matchSpans = [...container.querySelectorAll(".loreloom-find-match")]
+    expect(matchSpans.map(span => span.textContent)).toEqual(["target", "target"])
+
+    fireEvent.click(getByRole("button", { name: "Show replace" }))
+    fireEvent.change(getByLabelText("Replace text"), { target: { value: "fixed" } })
+    fireEvent.click(getByRole("button", { name: "Replace all" }))
+
+    expect(session.getSnapshot().draftContent).toBe("Line 1\r\nLine 2 fixed\r\nLine 3 fixed\r\n")
+
+    // Single Undo inside CodeMirror reverts the entire Replace All atomically while keeping CRLF intact.
+    fireEvent.keyDown(contentEl, { key: "z", ctrlKey: true })
+    expect(session.getSnapshot().draftContent).toBe(crlfSource)
+  })
+
+  it("resets CodeMirror EditorState on file switch so Undo never leaks previous file contents", () => {
+    const session = new ArticleDocumentSession({
+      writeFile: async (path, content) => ({ path, content, mtimeMs: 2, hash: "h_saved" }),
+    })
+    session.open(
+      { workspacePath: "/tmp/ws", filePath: "posts/file-a.md" },
+      { path: "posts/file-a.md", content: "# File A\n\nAlpha prose.\n", mtimeMs: 1, hash: "h_a" }
+    )
+    session.setEditorMode("source")
+
+    const { getByLabelText, getByRole } = render(
+      <TooltipProvider>
+        <DraftEditor session={session} autosaveEnabled={false} />
+      </TooltipProvider>
+    )
+
+    // Edit File A in Source mode so it has a non-empty undo stack.
+    fireEvent.click(getByRole("button", { name: "Find and replace" }))
+    fireEvent.change(getByLabelText("Find in file"), { target: { value: "Alpha" } })
+    fireEvent.click(getByRole("button", { name: "Show replace" }))
+    fireEvent.change(getByLabelText("Replace text"), { target: { value: "Edited Alpha" } })
+    fireEvent.click(getByRole("button", { name: "Replace all" }))
+    expect(session.getSnapshot().draftContent).toBe("# File A\n\nEdited Alpha prose.\n")
+
+    // Switch to File B (with CRLF) while staying in Source mode.
+    const fileBContent = "# File B\r\n\r\nBeta prose.\r\n"
+    act(() => {
+      session.open(
+        { workspacePath: "/tmp/ws", filePath: "posts/file-b.md" },
+        { path: "posts/file-b.md", content: fileBContent, mtimeMs: 2, hash: "h_b" }
+      )
+      session.setEditorMode("source")
+    })
+
+    const fileBEditor = getByLabelText("Markdown source for posts/file-b.md")
+    fireEvent.keyDown(fileBEditor, { key: "z", ctrlKey: true })
+    expect(session.getSnapshot().draftContent).toBe(fileBContent)
+
+    // Editing File B preserves its CRLF separator.
+    fireEvent.change(getByLabelText("Find in file"), { target: { value: "Beta" } })
+    fireEvent.change(getByLabelText("Replace text"), { target: { value: "Edited Beta" } })
+    fireEvent.click(getByRole("button", { name: "Replace all" }))
+    expect(session.getSnapshot().draftContent).toBe("# File B\r\n\r\nEdited Beta prose.\r\n")
+  })
+
+  it("shows the lossy Rich confirmation banner when switching Preview -> Rich on reference-link files", () => {
+    const lossyMarkdown = "Read the [architecture guide][arch].\n\n[arch]: https://example.com/arch\n"
+    const session = new ArticleDocumentSession({
+      writeFile: async (path, content) => ({ path, content, mtimeMs: 2, hash: "h_saved" }),
+    })
+    session.open(
+      { workspacePath: "/tmp/ws", filePath: "posts/lossy.md" },
+      { path: "posts/lossy.md", content: lossyMarkdown, mtimeMs: 1, hash: "h_lossy" }
+    )
+    expect(session.getSnapshot().editorMode).toBe("source")
+
+    const { getByRole, queryByRole } = render(
+      <TooltipProvider>
+        <DraftEditor session={session} autosaveEnabled={false} />
+      </TooltipProvider>
+    )
+
+    fireEvent.click(getByRole("button", { name: "Preview" }))
+    expect(session.getSnapshot().editorMode).toBe("preview")
+
+    fireEvent.click(getByRole("button", { name: "Rich" }))
+    expect(session.getSnapshot().editorMode).toBe("preview")
+    expect(getByRole("alert").textContent).toContain("reference links")
+
+    fireEvent.click(getByRole("button", { name: "Stay in Preview" }))
+    expect(queryByRole("alert")).toBeNull()
+    expect(session.getSnapshot().editorMode).toBe("preview")
+
+    fireEvent.click(getByRole("button", { name: "Rich" }))
+    fireEvent.click(getByRole("button", { name: "Switch to Rich anyway" }))
+    expect(session.getSnapshot().editorMode).toBe("rich")
+  })
 })
