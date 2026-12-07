@@ -287,19 +287,19 @@ describe("ArticleDocumentSession headless invariants", () => {
       writeFile: async (path, content) => makeFile(path, content, "h_saved"),
     })
 
-    const lossyMarkdown = "# Title\n\n<details>\n<summary>Notes</summary>\n\nHidden text.\n\n</details>\n"
-    session.open({ workspacePath: "/ws-a", filePath: "html.md" }, makeFile("html.md", lossyMarkdown, "h1"))
+    const lossyMarkdown = "# Title\n\nRead the [architecture guide][arch].\n\n[arch]: https://example.com/arch\n"
+    session.open({ workspacePath: "/ws-a", filePath: "refs.md" }, makeFile("refs.md", lossyMarkdown, "h1"))
 
     expect(session.getSnapshot().editorMode).toBe("source")
-    expect(session.getSnapshot().lossyReasons).toContain("HTML")
+    expect(session.getSnapshot().lossyReasons).toContain("reference links")
 
     // Unforced switch to Rich is blocked with explicit reasons.
     const blocked = session.setEditorMode("rich")
     expect(blocked.switched).toBe(false)
-    expect(blocked.reasons).toContain("HTML")
+    expect(blocked.reasons).toContain("reference links")
     expect(session.getSnapshot().editorMode).toBe("source")
 
-    // Own save after removing the raw HTML keeps Source mode while clearing lossyReasons.
+    // Own save after removing the reference link keeps Source mode while clearing lossyReasons.
     session.applyLocalEdit("# Title\n\nClean prose.\n")
     await session.flush({ saveSource: "manual" })
     expect(session.getSnapshot().editorMode).toBe("source")
@@ -308,8 +308,8 @@ describe("ArticleDocumentSession headless invariants", () => {
     // Authoritative replace for a different workspace or path is ignored (replaces global forceSyncNonce).
     expect(
       session.applyAuthoritativeReplace(
-        { workspacePath: "/ws-b", filePath: "html.md" },
-        makeFile("html.md", "# Wrong workspace", "h_wrong")
+        { workspacePath: "/ws-b", filePath: "refs.md" },
+        makeFile("refs.md", "# Wrong workspace", "h_wrong")
       )
     ).toBe(false)
     expect(session.getSnapshot().draftContent).toBe("# Title\n\nClean prose.\n")
@@ -317,8 +317,8 @@ describe("ArticleDocumentSession headless invariants", () => {
     // Matching composite key replaces cleanly.
     expect(
       session.applyAuthoritativeReplace(
-        { workspacePath: "/ws-a", filePath: "html.md" },
-        makeFile("html.md", "# Restored\n", "h_restored")
+        { workspacePath: "/ws-a", filePath: "refs.md" },
+        makeFile("refs.md", "# Restored\n", "h_restored")
       )
     ).not.toBe(false)
     expect(session.getSnapshot().draftContent).toBe("# Restored\n")
@@ -842,11 +842,7 @@ describe("WorkspacePane mount stability (NEW-2)", () => {
   })
 
   it("keeps DraftEditor and BlueprintTree stably mounted across Diff Review open/close and Draft <-> Split switches", () => {
-    const file = makeFile(
-      "posts/stable.md",
-      "# Title\n\n<details>\n<summary>Notes</summary>\n\nHidden.\n\n</details>\n",
-      "h1"
-    )
+    const file = makeFile("posts/stable.md", "# Title\n\nSee [notes][ref].\n\n[ref]: https://example.com/notes\n", "h1")
     const session = new ArticleDocumentSession({
       writeFile: async (path, content) => makeFile(path, content, "h2"),
     })

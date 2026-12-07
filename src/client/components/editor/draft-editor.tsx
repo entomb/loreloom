@@ -1,8 +1,5 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
-import type { FormEvent, ReactElement } from "react"
-import type { Editor, JSONContent } from "@tiptap/core"
-import { EditorContent, useEditor, useEditorState } from "@tiptap/react"
-import { BubbleMenu } from "@tiptap/react/menus"
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
+import type { FormEvent } from "react"
 import {
   AlertTriangle,
   ArrowDown,
@@ -43,30 +40,27 @@ import {
   WrapText,
   X,
 } from "lucide-react"
-import type { AutosaveDelayMs, NodeStatus, SectionGutterItem } from "@shared/domain-types"
+import type { AutosaveDelayMs, NodeStatus, SectionGutterItem, ThemeId } from "@shared/domain-types"
 import { formatSectionHeadingLabel } from "@shared/domain-types"
+import type { MilkdownRichEditorHandle, RichSelectionBubbleState } from "@/components/editor/milkdown-rich-editor"
+import { MilkdownRichEditor } from "@/components/editor/milkdown-rich-editor"
+import type { SourceCodeMirrorHandle, SourceHighlightRanges } from "@/components/editor/source-codemirror-editor"
+import { SourceCodeMirrorEditor } from "@/components/editor/source-codemirror-editor"
 import { Button } from "@/components/ui/button"
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "@/components/ui/menu"
 import { Tooltip } from "@/components/ui/tooltip"
 import type { ArticleDocumentSession, DocumentKey, EditorMode } from "@/lib/article-document-session"
 import { isSameDocumentKey } from "@/lib/article-document-session"
-import {
-  FindHighlightExtension,
-  dispatchFindHighlight,
-  findMatchesInProseMirrorDoc,
-  findTextMatchesInString,
-} from "@/lib/find-highlight-extension"
+import type { DocMatchRange, FindHighlightInput } from "@/lib/find-highlight-extension"
+import { findTextMatchesInString } from "@/lib/find-highlight-extension"
 import type { UnsupportedMarkdownConstruct } from "@/lib/markdown/codec"
-import { createMarkdownEditorExtensions, formatUnsupportedConstructList } from "@/lib/markdown/codec"
+import { formatUnsupportedConstructList } from "@/lib/markdown/codec"
 import { joinFrontMatter, splitFrontMatter } from "@/lib/markdown/front-matter"
 import { sanitizeMarkdownImageUrl, sanitizeMarkdownLinkUrl } from "@/lib/markdown/sanitize"
+import { readActiveDocumentThemeId } from "@/lib/milkdown/codemirror-theme"
+import type { RichToolbarState } from "@/lib/milkdown/editor-commands"
+import { EMPTY_RICH_TOOLBAR_STATE, milkdownCommands } from "@/lib/milkdown/editor-commands"
 import type { SectionHighlightInput } from "@/lib/section-highlight-extension"
-import {
-  SectionHighlightExtension,
-  collectSectionHeadings,
-  matchSectionHeading,
-  syncSectionHighlight,
-} from "@/lib/section-highlight-extension"
 import { cn } from "@/lib/utils"
 
 interface PendingRichSwitchState {
@@ -74,148 +68,7 @@ interface PendingRichSwitchState {
   reasons: UnsupportedMarkdownConstruct[]
 }
 
-function resolveWorkspaceLocalImageUrl(rawSrc: string, fromFilePath: string | null): string {
-  const params = new URLSearchParams({ src: rawSrc })
-  if (fromFilePath) {
-    params.set("from", fromFilePath)
-  }
-  return `/api/workspace/asset?${params.toString()}`
-}
-
-function setEditorImageFromFilePath(editor: Editor, fromFilePath: string): void {
-  const imageStorage = (editor.storage as { image?: { fromFilePath: string | null } }).image
-  if (imageStorage) {
-    imageStorage.fromFilePath = fromFilePath
-  }
-}
-
-const NO_LINES: string[] = []
-
-/** Measured wrapped height (px) of one Source logical line, keyed by its text. */
-type WrappedLineHeightCache = Map<string, number>
-
-interface SourceWrapMeasureTarget {
-  textarea: HTMLTextAreaElement
-  gutter: HTMLElement
-  mirror: HTMLElement
-  probe: HTMLElement
-  sentinel: HTMLElement
-}
-
-function createSourceMirrorLine(text: string): HTMLDivElement {
-  const line = document.createElement("div")
-  // The textarea never shows the carriage return of a CRLF line break, so the mirror must not receive it either.
-  // A CR is a line-break character: an engine that honours it would give every line of a Windows-authored file an extra row.
-  const visibleText = text.endsWith("\r") ? text.slice(0, -1) : text
-  // Blank lines keep a non-breaking space so they still measure a full row.
-  line.textContent = visibleText.length > 0 ? visibleText : "\u00a0"
-  return line
-}
-
-/**
- * Keeps the Source line-number gutter aligned under soft wrap, where one logical line can span several visual rows.
- * Each line's wrapped height is measured once in a hidden mirror sized to the textarea's scrollport and remembered by
- * its text, so a keystroke only lays out the lines it touched. Forgetting happens whenever the scrollport width or the
- * font metrics change, since either can move every wrap point. It writes row heights to the DOM directly, so measuring
- * never cascades into another React render.
- */
-class SourceWrapMeasurer {
-  private cache: WrappedLineHeightCache = new Map()
-  private cacheWidth = Number.NaN
-  private lines: readonly string[] = NO_LINES
-  private heights: number[] = []
-  private appliedHeights: number[] = []
-
-  /** Wrapped height of each logical line from the last `measure()` call; empty before the first call. */
-  getLineHeights(): readonly number[] {
-    return this.heights
-  }
-
-  /** Drops every measurement and clears inline wrapped heights when the gutter stays mounted unwrapped. */
-  reset(gutter?: HTMLElement | null): void {
-    if (gutter) {
-      for (const child of gutter.children) {
-        const row = child as HTMLElement
-        if (row.style.height) {
-          row.style.height = ""
-        }
-      }
-    }
-    this.cache.clear()
-    this.cacheWidth = Number.NaN
-    this.lines = NO_LINES
-    this.heights = []
-    this.appliedHeights = []
-  }
-
-  /** Re-measures the lines from the last `measure()` call. Only pass `true` when the font metrics moved. */
-  remeasure(target: SourceWrapMeasureTarget, fontMetricsChanged: boolean): void {
-    if (this.lines.length > 0) {
-      this.measure(target, this.lines, fontMetricsChanged)
-    }
-  }
-
-  measure(target: SourceWrapMeasureTarget, lines: readonly string[], forgetCachedHeights: boolean): void {
-    // The scrollport is the padding box minus any classic scrollbar.
-    // `clientWidth` alone rounds to whole pixels, which is enough to flip a wrap point and skew a line's row count.
-    const scrollportWidth =
-      target.textarea.getBoundingClientRect().width - (target.textarea.offsetWidth - target.textarea.clientWidth)
-    if (forgetCachedHeights || scrollportWidth !== this.cacheWidth) {
-      this.cache.clear()
-      this.cacheWidth = scrollportWidth
-    }
-    target.mirror.style.width = `${scrollportWidth}px`
-
-    // Only lines without a known height enter the mirror, so a keystroke lays out one line rather than the document.
-    const unmeasured = new Set<string>()
-    for (const line of lines) {
-      if (!this.cache.has(line)) {
-        unmeasured.add(line)
-      }
-    }
-    if (unmeasured.size > 0) {
-      const mirrorLines = [...unmeasured]
-      target.probe.replaceChildren(...mirrorLines.map(line => createSourceMirrorLine(line)))
-      // Keep heights fractional: rows are ~22.75px tall.
-      // Rounding each line would drift the gutter by a full row within roughly 20 wrapped lines.
-      const probeLines = target.probe.children
-      mirrorLines.forEach((line, probeIdx) => {
-        this.cache.set(line, (probeLines[probeIdx] as HTMLElement).getBoundingClientRect().height)
-      })
-      target.probe.replaceChildren()
-    }
-
-    const heights = lines.map(line => this.cache.get(line) ?? 0)
-    this.lines = lines
-    this.heights = heights
-
-    // Typing keeps adding intermediate line texts, so cap the cache at a small multiple of the document.
-    if (this.cache.size > lines.length * 2 + 64) {
-      this.cache = new Map(lines.map((line, index) => [line, heights[index] ?? 0]))
-    }
-
-    // Rows are index-keyed, so a changed line count shifts every row after the edit and all of them must be rewritten.
-    const previous = this.appliedHeights
-    const rewriteAll = previous.length !== lines.length
-    const rows = target.gutter.children
-    for (const [idx, height] of heights.entries()) {
-      if (!rewriteAll && previous[idx] === height) {
-        continue
-      }
-      const row = rows[idx] as HTMLElement | null
-      if (row) {
-        row.style.height = height > 0 ? `${height}px` : ""
-      }
-    }
-    this.appliedHeights = heights
-
-    // Re-measured rows can change the gutter's scroll extent, so re-pin it to the textarea.
-    target.gutter.scrollTop = target.textarea.scrollTop
-  }
-}
-
 const DEFAULT_AUTOSAVE_DEBOUNCE_MS: AutosaveDelayMs = 1200
-const EMPTY_SOURCE_LINE_ROWS: readonly ReactElement[] = []
 
 const GUTTER_STATUS_DOT: Record<NodeStatus, { dotClass: string; label: string }> = {
   synced: { dotClass: "bg-status-ok", label: "Synced" },
@@ -257,7 +110,7 @@ export interface DraftEditorProps {
   autosaveDelayMs?: AutosaveDelayMs
   /** Displays synchronized line numbers alongside raw Markdown in Source mode. */
   showSourceLineNumbers?: boolean
-  /** Soft-wraps long lines in Source mode; the gutter stretches each number across its wrapped rows. */
+  /** Soft-wraps long lines in Source mode; CodeMirror 6 keeps line numbers natively aligned to wrapped rows. */
   sourceWordWrap?: boolean
   /** Blueprint section focused in the Blueprint pane; gets a faint highlight and a passive scroll into view. */
   highlightedNodeId?: string | null
@@ -274,92 +127,43 @@ function resolveSectionLineRange(item: SectionGutterItem | undefined): [number, 
   return item && item.startLine !== null && item.endLine !== null ? [item.startLine, item.endLine] : null
 }
 
-function isLineInRange(line: number, range: [number, number] | null): boolean {
-  return range !== null && line >= range[0] && line <= range[1]
-}
-
-/** Resolves vertical offset and row height for a 1-based Source line, preferring measured wrapped heights when available. */
-function resolveSourceLineMetrics({
-  lineCount,
-  clampedLine,
-  scrollHeight,
-  measuredHeights,
-}: {
-  lineCount: number
-  clampedLine: number
-  scrollHeight: number
-  measuredHeights: readonly number[]
-}): { lineTop: number; lineHeight: number } {
-  if (measuredHeights.length === lineCount && measuredHeights.some(height => height > 0)) {
-    let lineTop = 0
-    for (let idx = 0; idx < clampedLine - 1; idx += 1) {
-      lineTop += measuredHeights[idx] ?? 0
-    }
-    return { lineTop, lineHeight: measuredHeights[clampedLine - 1] ?? 0 }
-  }
-  const lineRatio = lineCount > 1 ? (clampedLine - 1) / lineCount : 0
-  return {
-    lineTop: lineRatio * scrollHeight,
-    lineHeight: scrollHeight / lineCount,
-  }
-}
-
-/** Gutter row styling for a Source line number; the chat target wins when both highlights cover the line. */
-function getSourceLineNumberClassName(
-  line: number,
-  focusRange: [number, number] | null,
-  targetRange: [number, number] | null
-): string | null {
-  if (isLineInRange(line, targetRange)) {
-    return "bg-accent-warm-soft text-accent-warm font-semibold"
-  }
-  return isLineInRange(line, focusRange) ? "bg-surface-hover/80 text-foreground" : null
-}
-
 function formatSerializedMarkdown(markdown: string): string {
-  // TipTap's table serializer prepends a leading newline; strip it when a table begins the document body.
-  const normalized = markdown.replace(/^\n+(?=\|)/, "")
-  if (normalized.length === 0) {
+  if (markdown.length === 0) {
     return ""
   }
-  return normalized.endsWith("\n") ? normalized : `${normalized}\n`
+  return markdown.endsWith("\n") ? markdown : `${markdown}\n`
 }
 
-function extractRichSelectionExcerpt(editor: Editor, fullMarkdown: string): string {
-  const { from, to, empty } = editor.state.selection
-  if (empty || from >= to) {
-    return ""
-  }
+/** Tracks the active Loreloom `ThemeId` on `document.documentElement` so Milkdown & CodeMirror re-theme live. */
+function useDocumentThemeId(): ThemeId {
+  const [themeId, setThemeId] = useState<ThemeId>(() => readActiveDocumentThemeId())
 
-  const plainText = editor.state.doc.textBetween(from, to, "\n\n").trim()
-  if (!plainText) {
-    return ""
-  }
-
-  // Prefer verbatim Markdown serialization so inline marks (**bold**, `code`, links) match the `.md` file on disk.
-  try {
-    const slice = editor.state.doc.slice(from, to)
-    const sliceJson = slice.content.toJSON() as JSONContent[] | null
-    if (sliceJson && sliceJson.length > 0 && editor.markdown) {
-      const hasOnlyInline = sliceJson.every(node => node.type === "text" || node.type === "hardBreak")
-      const docJson: JSONContent = hasOnlyInline
-        ? { type: "doc", content: [{ type: "paragraph", content: sliceJson }] }
-        : { type: "doc", content: sliceJson }
-      const serialized = editor.markdown.serialize(docJson).trim()
-      if (serialized && fullMarkdown.includes(serialized)) {
-        return serialized
-      }
+  useEffect(() => {
+    const sync = () => {
+      const next = readActiveDocumentThemeId()
+      setThemeId(prev => (prev === next ? prev : next))
     }
-  } catch {
-    // Fall back to plain ProseMirror text extraction below.
-  }
+    sync()
+    if (typeof MutationObserver === "undefined") {
+      return
+    }
+    const observer = new MutationObserver(sync)
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["data-theme", "data-mode", "class"],
+    })
+    return () => {
+      observer.disconnect()
+    }
+  }, [])
 
-  return plainText
+  return themeId
 }
 
 /**
- * TipTap v3 OSS Markdown editor bound to `ArticleDocumentSession`, with Rich/Source toggle,
- * lossless Markdown compatibility guard, debounced autosave + Cmd/Ctrl+S, and non-destructive conflict UI.
+ * Milkdown (`CrepeBuilder`) + CodeMirror 6 Markdown editor bound to `ArticleDocumentSession`,
+ * with Rich/Source toggle, lossless Markdown preservation (`preserveSource: true`), debounced autosave,
+ * in-file Find & Replace, Blueprint section highlights, and non-destructive conflict UI.
  */
 export function DraftEditor({
   session,
@@ -388,7 +192,12 @@ export function DraftEditor({
   const saveError = doc.saveError
   const conflictFile = doc.conflictFile
 
+  const activeThemeId = useDocumentThemeId()
+
   const [pendingRichSwitch, setPendingRichSwitch] = useState<PendingRichSwitchState | null>(null)
+  const [toolbarState, setToolbarState] = useState<RichToolbarState>(EMPTY_RICH_TOOLBAR_STATE)
+  const [selectionBubble, setSelectionBubble] = useState<RichSelectionBubbleState | null>(null)
+  const [richFindMatches, setRichFindMatches] = useState<readonly DocMatchRange[]>([])
   const [linkBarOpen, setLinkBarOpen] = useState(false)
   const [linkUrlInput, setLinkUrlInput] = useState("")
   const [linkError, setLinkError] = useState<string | null>(null)
@@ -438,83 +247,18 @@ export function DraftEditor({
   const sessionRef = useRef(session)
   const lastDocKeyRef = useRef<DocumentKey | null>(doc.key)
   const lastSyncedVersionRef = useRef(doc.externalSyncVersion)
-  const isSyncingFromExternalRef = useRef(false)
   const autosaveTimerRef = useRef<number | null>(null)
   const linkInputRef = useRef<HTMLInputElement | null>(null)
   const imageInputRef = useRef<HTMLInputElement | null>(null)
   const findInputRef = useRef<HTMLInputElement | null>(null)
-  const sourceTextareaRef = useRef<HTMLTextAreaElement | null>(null)
-  const sourceLineNumbersRef = useRef<HTMLDivElement | null>(null)
-  const sourceWrapMirrorRef = useRef<HTMLDivElement | null>(null)
-  const sourceWrapProbeRef = useRef<HTMLDivElement | null>(null)
-  const sourceWrapSentinelRef = useRef<HTMLDivElement | null>(null)
-  const sourceWrapMeasurer = useMemo(() => new SourceWrapMeasurer(), [])
+  const richEditorRef = useRef<MilkdownRichEditorHandle | null>(null)
+  const sourceEditorRef = useRef<SourceCodeMirrorHandle | null>(null)
 
   useEffect(() => {
     modeRef.current = mode
     draftContentRef.current = draftContent
     sessionRef.current = session
   }, [draftContent, mode, session])
-
-  // Section and find highlights stay out of the shared codec: they are view-only and must never reach serialization.
-  const extensions = useMemo(
-    () => [
-      ...createMarkdownEditorExtensions({
-        placeholder: "Start writing...",
-        resolveLocalImageSrc: resolveWorkspaceLocalImageUrl,
-        initialFromFilePath: filePath,
-      }),
-      SectionHighlightExtension,
-      FindHighlightExtension,
-    ],
-    [filePath]
-  )
-
-  const editor = useEditor({
-    extensions,
-    content: mode === "rich" ? splitFrontMatter(draftContent).body : "",
-    contentType: "markdown",
-    editorProps: {
-      attributes: {
-        class: "tiptap focus:outline-none",
-        spellcheck: "true",
-      },
-    },
-    onUpdate: ({ editor: currentEditor }) => {
-      if (isSyncingFromExternalRef.current || modeRef.current !== "rich") {
-        return
-      }
-      const serializedBody = formatSerializedMarkdown(currentEditor.getMarkdown())
-      const serialized = joinFrontMatter(preservedFrontMatterRef.current, serializedBody)
-      draftContentRef.current = serialized
-      sessionRef.current.applyLocalEdit(serialized)
-    },
-  })
-
-  const toolbarState = useEditorState({
-    editor,
-    selector: snapshot => {
-      const current = snapshot.editor
-      return {
-        h1: current.isActive("heading", { level: 1 }),
-        h2: current.isActive("heading", { level: 2 }),
-        h3: current.isActive("heading", { level: 3 }),
-        h4: current.isActive("heading", { level: 4 }),
-        bold: current.isActive("bold"),
-        italic: current.isActive("italic"),
-        code: current.isActive("code"),
-        link: current.isActive("link"),
-        bulletList: current.isActive("bulletList"),
-        orderedList: current.isActive("orderedList"),
-        taskList: current.isActive("taskList"),
-        blockquote: current.isActive("blockquote"),
-        codeBlock: current.isActive("codeBlock"),
-        table: current.isActive("table"),
-        canUndo: current.can().undo(),
-        canRedo: current.can().redo(),
-      }
-    },
-  })
 
   const clearAutosaveTimer = useCallback(() => {
     if (autosaveTimerRef.current !== null) {
@@ -523,22 +267,13 @@ export function DraftEditor({
     }
   }, [])
 
-  const syncEditorMarkdown = useCallback(
-    (markdown: string) => {
-      const { frontMatter, body } = splitFrontMatter(markdown)
-      preservedFrontMatterRef.current = frontMatter
-      setEditorImageFromFilePath(editor, filePath)
-      isSyncingFromExternalRef.current = true
-      try {
-        editor.commands.setContent(body, { contentType: "markdown", emitUpdate: false })
-      } finally {
-        isSyncingFromExternalRef.current = false
-      }
-    },
-    [editor, filePath]
-  )
+  const syncRichEditorMarkdown = useCallback((markdown: string) => {
+    const { frontMatter, body } = splitFrontMatter(markdown)
+    preservedFrontMatterRef.current = frontMatter
+    richEditorRef.current?.setBodyMarkdown(body)
+  }, [])
 
-  // Synchronize TipTap document only when session applies a file open, external reload, discard, or authoritative replace.
+  // Synchronize Milkdown Rich editor only when session applies a file open, external reload, discard, or authoritative replace.
   useEffect(() => {
     if (doc.externalSyncVersion === lastSyncedVersionRef.current) {
       return
@@ -555,137 +290,98 @@ export function DraftEditor({
       setImageError(null)
       setFrontMatterExpanded(false)
       setSourceSelection("")
+      setSelectionBubble(null)
     }
 
     if (doc.editorMode === "rich") {
-      setEditorImageFromFilePath(editor, filePath)
-      syncEditorMarkdown(doc.draftContent)
+      syncRichEditorMarkdown(doc.draftContent)
     } else {
       preservedFrontMatterRef.current = splitFrontMatter(doc.draftContent).frontMatter
     }
-  }, [
-    clearAutosaveTimer,
-    doc.draftContent,
-    doc.editorMode,
-    doc.externalSyncVersion,
-    doc.key,
-    editor,
-    filePath,
-    syncEditorMarkdown,
-  ])
+  }, [clearAutosaveTimer, doc.draftContent, doc.editorMode, doc.externalSyncVersion, doc.key, syncRichEditorMarkdown])
 
-  useEffect(() => {
-    setEditorImageFromFilePath(editor, filePath)
-  }, [editor, filePath])
+  const handleRichBodyMarkdownChange = useCallback((nextBodyMarkdown: string) => {
+    if (modeRef.current !== "rich") {
+      return
+    }
+    const serializedBody = formatSerializedMarkdown(nextBodyMarkdown)
+    const serialized = joinFrontMatter(preservedFrontMatterRef.current, serializedBody)
+    draftContentRef.current = serialized
+    sessionRef.current.applyLocalEdit(serialized)
+  }, [])
 
   const sectionHighlightInput = useMemo<SectionHighlightInput>(
     () => ({ focusedNodeId: highlightedNodeId, chatTargetNodeId, sectionGutter }),
     [chatTargetNodeId, highlightedNodeId, sectionGutter]
   )
 
-  // Rich-mode highlights live in ProseMirror plugin state, so they follow every edit without touching the document.
-  useEffect(() => {
-    syncSectionHighlight(editor, sectionHighlightInput)
-  }, [editor, sectionHighlightInput])
+  const sourceSectionHighlights = useMemo<SourceHighlightRanges>(() => {
+    if (mode !== "source") {
+      return { focusRange: null, targetRange: null }
+    }
+    return {
+      focusRange: resolveSectionLineRange(sectionGutter.find(item => item.nodeId === highlightedNodeId)),
+      targetRange: resolveSectionLineRange(sectionGutter.find(item => item.nodeId === chatTargetNodeId)),
+    }
+  }, [chatTargetNodeId, highlightedNodeId, mode, sectionGutter])
 
-  // Compute in-file Find matches for the active mode; Rich mode matches also drive ProseMirror decorations.
   const sourceFindMatches = useMemo(
     () => (findOpen && mode === "source" ? findTextMatchesInString(draftContent, findQuery, findCaseSensitive) : []),
     [draftContent, findCaseSensitive, findOpen, findQuery, mode]
   )
 
-  const richDoc = mode === "rich" && !editor.isDestroyed ? editor.state.doc : null
-  const richFindMatches = useMemo(() => {
-    if (!findOpen || !richDoc) {
-      return []
-    }
-    return findMatchesInProseMirrorDoc(richDoc, findQuery, findCaseSensitive)
-  }, [findCaseSensitive, findOpen, findQuery, richDoc])
-
   const findMatchCount = mode === "rich" ? richFindMatches.length : sourceFindMatches.length
   const clampedFindIndex =
     findMatchCount > 0 ? ((findActiveIndex % findMatchCount) + findMatchCount) % findMatchCount : 0
 
-  useEffect(() => {
-    if (editor.isDestroyed) {
-      return
-    }
-    if (findOpen && mode === "rich" && findQuery.length > 0) {
-      dispatchFindHighlight(editor, {
-        query: findQuery,
-        caseSensitive: findCaseSensitive,
-        activeIndex: clampedFindIndex,
-      })
-    } else {
-      dispatchFindHighlight(editor, { query: "", caseSensitive: false, activeIndex: 0 })
-    }
-  }, [clampedFindIndex, editor, findCaseSensitive, findOpen, findQuery, mode])
+  const richFindHighlightInput = useMemo<FindHighlightInput>(
+    () =>
+      findOpen && mode === "rich" && findQuery.length > 0
+        ? { query: findQuery, caseSensitive: findCaseSensitive, activeIndex: clampedFindIndex }
+        : { query: "", caseSensitive: false, activeIndex: 0 },
+    [clampedFindIndex, findCaseSensitive, findOpen, findQuery, mode]
+  )
+
+  const sourceFindHighlight = useMemo(
+    () => ({
+      matches: sourceFindMatches,
+      activeIndex: clampedFindIndex,
+    }),
+    [clampedFindIndex, sourceFindMatches]
+  )
 
   const revealFindMatchAtIndex = useCallback(
     (index: number): void => {
       if (mode === "rich") {
-        if (editor.isDestroyed || richFindMatches.length === 0) {
+        if (richFindMatches.length === 0) {
           return
         }
         const safeIdx = ((index % richFindMatches.length) + richFindMatches.length) % richFindMatches.length
         const target = richFindMatches[safeIdx]
-        if (!target) {
-          return
-        }
-        dispatchFindHighlight(editor, {
-          query: findQuery,
-          caseSensitive: findCaseSensitive,
-          activeIndex: safeIdx,
-        })
-        try {
-          const domPos = editor.view.domAtPos(target.from)
-          const el = domPos.node instanceof HTMLElement ? domPos.node : domPos.node.parentElement
-          el?.scrollIntoView({ behavior: "smooth", block: "center" })
-        } catch {
-          // Ignore stale position if the doc mutated concurrently.
+        if (target) {
+          richEditorRef.current?.revealFindMatch(target)
         }
         return
       }
 
-      const textarea = sourceTextareaRef.current
-      if (!textarea || sourceFindMatches.length === 0) {
+      if (sourceFindMatches.length === 0) {
         return
       }
       const safeIdx = ((index % sourceFindMatches.length) + sourceFindMatches.length) % sourceFindMatches.length
-      // Compute match index against `textarea.value` (LF-normalized) so selection aligns on CRLF files too.
-      const normalizedMatches = findTextMatchesInString(textarea.value, findQuery, findCaseSensitive)
-      const target = normalizedMatches[safeIdx]
-      if (!target) {
-        return
+      const target = sourceFindMatches[safeIdx]
+      if (target) {
+        sourceEditorRef.current?.revealRange(target.start, target.end)
       }
-      const linesBefore = textarea.value.slice(0, target.start).split("\n").length - 1
-      const computedLineHeight = Number.parseFloat(window.getComputedStyle(textarea).lineHeight)
-      const lineHeight = Number.isFinite(computedLineHeight) && computedLineHeight > 0 ? computedLineHeight : 22
-      const nextScrollTop = Math.max(0, linesBefore * lineHeight - textarea.clientHeight * 0.35)
-      textarea.scrollTop = nextScrollTop
-      if (sourceLineNumbersRef.current) {
-        sourceLineNumbersRef.current.scrollTop = nextScrollTop
-      }
-      textarea.setSelectionRange(target.start, target.end)
     },
-    [editor, findCaseSensitive, findQuery, mode, richFindMatches, sourceFindMatches]
+    [mode, richFindMatches, sourceFindMatches]
   )
 
   const openFindBar = useCallback(
     (withReplace: boolean): void => {
-      // Pre-fill Find with a short single-line editor selection when available.
-      let selected = ""
-      if (mode === "source") {
-        const textarea = sourceTextareaRef.current
-        if (textarea) {
-          selected = textarea.value.slice(textarea.selectionStart, textarea.selectionEnd)
-        }
-      } else if (!editor.isDestroyed) {
-        const { from, to } = editor.state.selection
-        if (to > from) {
-          selected = editor.state.doc.textBetween(from, to, "\n")
-        }
-      }
+      const selected =
+        mode === "source"
+          ? (sourceEditorRef.current?.getSelectedText() ?? "")
+          : (richEditorRef.current?.getSelectedPlainText() ?? "")
       if (selected.length > 0 && selected.length <= 120 && !selected.includes("\n")) {
         setFindQuery(selected)
         setFindActiveIndex(0)
@@ -699,17 +395,17 @@ export function DraftEditor({
         findInputRef.current?.select()
       })
     },
-    [editor, mode]
+    [mode]
   )
 
   const closeFindBar = useCallback((): void => {
     setFindOpen(false)
     if (mode === "source") {
-      sourceTextareaRef.current?.focus()
-    } else if (!editor.isDestroyed) {
-      editor.commands.focus()
+      sourceEditorRef.current?.focus()
+    } else {
+      richEditorRef.current?.focus()
     }
-  }, [editor, mode])
+  }, [mode])
 
   const stepFindMatch = useCallback(
     (delta: 1 | -1): void => {
@@ -729,10 +425,9 @@ export function DraftEditor({
     }
     if (mode === "rich") {
       const target = richFindMatches[clampedFindIndex]
-      if (!target || editor.isDestroyed) {
-        return
+      if (target) {
+        richEditorRef.current?.replaceRange(target.from, target.to, replaceQuery)
       }
-      editor.chain().insertContentAt({ from: target.from, to: target.to }, replaceQuery).run()
       return
     }
 
@@ -747,7 +442,6 @@ export function DraftEditor({
   }, [
     clampedFindIndex,
     draftContent,
-    editor,
     findMatchCount,
     findQuery,
     mode,
@@ -762,18 +456,10 @@ export function DraftEditor({
       return
     }
     if (mode === "rich") {
-      if (editor.isDestroyed || richFindMatches.length === 0) {
+      if (richFindMatches.length === 0) {
         return
       }
-      // Apply replacements from back to front in one transaction so a single Undo reverts Replace All.
-      const tr = editor.state.tr
-      for (let i = richFindMatches.length - 1; i >= 0; i -= 1) {
-        const match = richFindMatches[i]
-        if (match) {
-          tr.insertText(replaceQuery, match.from, match.to)
-        }
-      }
-      editor.view.dispatch(tr)
+      richEditorRef.current?.replaceRanges(richFindMatches, replaceQuery)
       setFindActiveIndex(0)
       return
     }
@@ -792,7 +478,7 @@ export function DraftEditor({
     setPendingRichSwitch(null)
     session.applyLocalEdit(nextContent)
     setFindActiveIndex(0)
-  }, [draftContent, editor, findMatchCount, findQuery, mode, replaceQuery, richFindMatches, session, sourceFindMatches])
+  }, [draftContent, findMatchCount, findQuery, mode, replaceQuery, richFindMatches, session, sourceFindMatches])
 
   const performSave = useCallback(
     async (options: { force?: boolean; saveSource?: "manual" | "autosave" } = {}): Promise<void> => {
@@ -855,7 +541,6 @@ export function DraftEditor({
       }
 
       if (key === "f" && !event.shiftKey) {
-        // Ignore when a modal dialog (Command Palette, Settings, Picker) is open above the editor.
         if (document.querySelector('[role="dialog"]') !== null) {
           return
         }
@@ -875,11 +560,7 @@ export function DraftEditor({
 
       if (key === "l" && event.shiftKey && onTargetSelection) {
         if (mode === "source") {
-          const textarea = sourceTextareaRef.current
-          if (!textarea) {
-            return
-          }
-          const selected = textarea.value.slice(textarea.selectionStart, textarea.selectionEnd).trim()
+          const selected = (sourceEditorRef.current?.getSelectedText() ?? "").trim()
           if (selected.length > 0) {
             event.preventDefault()
             onTargetSelection(selected)
@@ -887,7 +568,7 @@ export function DraftEditor({
           return
         }
 
-        const excerpt = extractRichSelectionExcerpt(editor, draftContentRef.current)
+        const excerpt = richEditorRef.current?.extractSelectionExcerpt(draftContentRef.current) ?? ""
         if (excerpt.length > 0) {
           event.preventDefault()
           onTargetSelection(excerpt)
@@ -899,7 +580,7 @@ export function DraftEditor({
     return () => {
       window.removeEventListener("keydown", handleKeyDown)
     }
-  }, [editor, mode, onTargetSelection, openFindBar, performSave])
+  }, [mode, onTargetSelection, openFindBar, performSave])
 
   useEffect(() => {
     if (linkBarOpen) {
@@ -927,8 +608,9 @@ export function DraftEditor({
     setImageBarOpen(false)
     setImageError(null)
     setSourceSelection("")
+    setSelectionBubble(null)
     modeRef.current = "rich"
-    syncEditorMarkdown(session.getSnapshot().draftContent)
+    preservedFrontMatterRef.current = splitFrontMatter(session.getSnapshot().draftContent).frontMatter
     return true
   }
 
@@ -949,6 +631,7 @@ export function DraftEditor({
     setImageBarOpen(false)
     setImageError(null)
     setSourceSelection("")
+    setSelectionBubble(null)
     modeRef.current = "source"
     session.setEditorMode("source")
   }
@@ -969,21 +652,11 @@ export function DraftEditor({
     setPendingRichSwitch(null)
   }
 
-  const syncSourceSelection = (): void => {
-    const textarea = sourceTextareaRef.current
-    if (!textarea) {
-      setSourceSelection("")
-      return
-    }
-    const selected = textarea.value.slice(textarea.selectionStart, textarea.selectionEnd).trim()
-    setSourceSelection(selected)
-  }
-
   const handleAskAiAboutRichSelection = (): void => {
     if (!onTargetSelection) {
       return
     }
-    const excerpt = extractRichSelectionExcerpt(editor, draftContentRef.current)
+    const excerpt = richEditorRef.current?.extractSelectionExcerpt(draftContentRef.current) ?? ""
     if (excerpt.length > 0) {
       onTargetSelection(excerpt)
     }
@@ -996,11 +669,14 @@ export function DraftEditor({
     onTargetSelection(sourceSelection)
   }
 
-  const handleSourceChange = (nextContent: string): void => {
-    draftContentRef.current = nextContent
-    setPendingRichSwitch(null)
-    session.applyLocalEdit(nextContent)
-  }
+  const handleSourceChange = useCallback(
+    (nextContent: string): void => {
+      draftContentRef.current = nextContent
+      setPendingRichSwitch(null)
+      session.applyLocalEdit(nextContent)
+    },
+    [session]
+  )
 
   const handleReloadFromDisk = (): void => {
     clearAutosaveTimer()
@@ -1014,7 +690,7 @@ export function DraftEditor({
   }
 
   const handleOpenLinkBar = (): void => {
-    const existingHref = (editor.getAttributes("link").href as string | undefined) ?? ""
+    const existingHref = richEditorRef.current?.getActiveLinkHref() ?? ""
     setLinkUrlInput(existingHref)
     setLinkError(null)
     setImageBarOpen(false)
@@ -1043,7 +719,9 @@ export function DraftEditor({
       setImageError("Only relative workspace paths and http/https image URLs are allowed.")
       return
     }
-    editor.chain().focus().setImage({ src: safeUrl, alt: imageAltInput.trim() }).run()
+    richEditorRef.current?.runAction(ctx =>
+      milkdownCommands.insertImage(ctx, { src: safeUrl, alt: imageAltInput.trim() })
+    )
     setImageError(null)
     setImageBarOpen(false)
   }
@@ -1052,7 +730,7 @@ export function DraftEditor({
     event.preventDefault()
     const trimmed = linkUrlInput.trim()
     if (!trimmed) {
-      editor.chain().focus().extendMarkRange("link").unsetLink().run()
+      richEditorRef.current?.runAction(milkdownCommands.removeLink)
       setLinkError(null)
       setLinkBarOpen(false)
       return
@@ -1062,13 +740,13 @@ export function DraftEditor({
       setLinkError("Only http, https, mailto, relative paths (/), and # anchors are allowed.")
       return
     }
-    editor.chain().focus().extendMarkRange("link").setLink({ href: sanitizedUrl }).run()
+    richEditorRef.current?.runAction(ctx => milkdownCommands.applyLink(ctx, sanitizedUrl))
     setLinkError(null)
     setLinkBarOpen(false)
   }
 
   const handleRemoveLink = (): void => {
-    editor.chain().focus().extendMarkRange("link").unsetLink().run()
+    richEditorRef.current?.runAction(milkdownCommands.removeLink)
     setLinkError(null)
     setLinkBarOpen(false)
   }
@@ -1080,118 +758,27 @@ export function DraftEditor({
       }
 
       if (mode === "source") {
-        const textarea = sourceTextareaRef.current
-        if (!textarea || target.startLine === null) {
+        if (target.startLine === null) {
           return
         }
-        // HTML `<textarea>` normalizes CRLF to LF in `.value`, so selection indices must be computed on `.value`.
-        const lines = textarea.value.split("\n")
-        const clampedLine = Math.max(1, Math.min(lines.length, target.startLine))
-        let offset = 0
-        for (let idx = 0; idx < clampedLine - 1; idx += 1) {
-          offset += (lines[idx]?.length ?? 0) + 1
-        }
-        const lineLength = lines[clampedLine - 1]?.length ?? 0
-        const { column, matchLength } = target
-        const selStart =
-          typeof column === "number" && column >= 1 && typeof matchLength === "number" && matchLength > 0
-            ? offset + Math.min(lineLength, column - 1)
-            : offset
-        const selEnd =
-          typeof column === "number" && column >= 1 && typeof matchLength === "number" && matchLength > 0
-            ? Math.min(offset + lineLength, selStart + matchLength)
-            : offset + lineLength
-        textarea.focus()
-        textarea.setSelectionRange(selStart, selEnd)
-        // Wrapped rows make line ratios a poor proxy for scroll offset, so prefer measured heights when they cover the document.
-        const { lineTop } = resolveSourceLineMetrics({
-          lineCount: lines.length,
-          clampedLine,
-          scrollHeight: textarea.scrollHeight,
-          measuredHeights: sourceWrapMeasurer.getLineHeights(),
+        sourceEditorRef.current?.focusLine(target.startLine, {
+          ...(target.column !== undefined ? { column: target.column } : {}),
+          ...(target.matchLength !== undefined ? { matchLength: target.matchLength } : {}),
         })
-        const nextScrollTop = Math.max(0, lineTop - textarea.clientHeight * 0.25)
-        textarea.scrollTop = nextScrollTop
-        if (sourceLineNumbersRef.current) {
-          sourceLineNumbersRef.current.scrollTop = nextScrollTop
-        }
         return
       }
 
-      // Rich mode search-match jump: locate matching text node and scroll smoothly into view.
-      const searchText = target.searchText
-      if (searchText) {
-        const needleLower = searchText.toLowerCase()
-        const lineHint = target.title
-          .replace(/^#+\s*/, "")
-          .trim()
-          .toLowerCase()
-        const candidates: Array<{ from: number; to: number; exact: boolean }> = []
-
-        editor.state.doc.descendants((node, pos) => {
-          if (!node.isTextblock) {
-            return true
-          }
-          const blockText = node.textContent
-          const matchIdx = blockText.toLowerCase().indexOf(needleLower)
-          if (matchIdx === -1) {
-            return false
-          }
-
-          // Map character offset inside the textblock to exact ProseMirror position.
-          let charCursor = 0
-          let rangeFrom = pos + 1
-          let rangeTo = pos + 1
-          node.descendants((child, childRelPos) => {
-            if (!child.isText || !child.text) {
-              return true
-            }
-            const childEnd = charCursor + child.text.length
-            if (matchIdx >= charCursor && matchIdx < childEnd) {
-              rangeFrom = pos + 1 + childRelPos + (matchIdx - charCursor)
-              rangeTo = Math.min(pos + 1 + childRelPos + child.text.length, rangeFrom + searchText.length)
-              return false
-            }
-            charCursor = childEnd
-            return true
-          })
-
-          const isExactLine =
-            lineHint.length > 0 && blockText.toLowerCase().includes(lineHint.slice(0, Math.min(32, lineHint.length)))
-          candidates.push({ from: rangeFrom, to: rangeTo, exact: isExactLine })
-          return false
-        })
-
-        const chosen = candidates.find(item => item.exact) ?? candidates[0] ?? null
-        if (chosen) {
-          editor.chain().focus().setTextSelection({ from: chosen.from, to: chosen.to }).run()
-          const resolvedDom = editor.view.domAtPos(chosen.from).node
-          const scrollEl = resolvedDom instanceof HTMLElement ? resolvedDom : (resolvedDom.parentElement ?? null)
-          scrollEl?.scrollIntoView({ behavior: "smooth", block: "center" })
-        }
+      if (target.searchText) {
+        richEditorRef.current?.focusSearchText(target.searchText, target.title)
         return
       }
 
-      // Rich mode: locate the matching heading node in ProseMirror by section index or normalized title.
-      const matched = matchSectionHeading(collectSectionHeadings(editor.state.doc), target)
-      if (!matched) {
-        return
-      }
-
-      editor
-        .chain()
-        .focus()
-        .setTextSelection(matched.pos + 1)
-        .run()
-      const domNode = editor.view.nodeDOM(matched.pos)
-      if (domNode instanceof HTMLElement) {
-        domNode.scrollIntoView({ behavior: "smooth", block: "center" })
-      }
+      richEditorRef.current?.focusHeading(target)
     },
-    [editor, mode, sourceWrapMeasurer]
+    [mode]
   )
 
-  // Scrolls the Draft to a Blueprint section without moving the selection or focus, so Blueprint inputs keep typing.
+  // Scrolls the Draft to a Blueprint section without moving selection or focus, so Blueprint inputs keep typing.
   const scrollSectionIntoViewPassive = (nodeId: string): void => {
     const gutterItem = sectionGutter.find(item => item.nodeId === nodeId)
     if (!gutterItem || gutterItem.startLine === null) {
@@ -1200,38 +787,11 @@ export function DraftEditor({
     setActiveGutterNodeId(nodeId)
 
     if (mode === "source") {
-      const textarea = sourceTextareaRef.current
-      if (!textarea) {
-        return
-      }
-      const lineCount = draftContentRef.current.split("\n").length
-      const clampedLine = Math.max(1, Math.min(lineCount, gutterItem.startLine))
-      const { lineTop, lineHeight } = resolveSourceLineMetrics({
-        lineCount,
-        clampedLine,
-        scrollHeight: textarea.scrollHeight,
-        measuredHeights: sourceWrapMeasurer.getLineHeights(),
-      })
-      const isFullyVisible =
-        lineTop >= textarea.scrollTop && lineTop + lineHeight <= textarea.scrollTop + textarea.clientHeight
-      if (!isFullyVisible) {
-        const nextScrollTop = Math.max(0, lineTop - textarea.clientHeight * 0.25)
-        textarea.scrollTop = nextScrollTop
-        if (sourceLineNumbersRef.current) {
-          sourceLineNumbersRef.current.scrollTop = nextScrollTop
-        }
-      }
+      sourceEditorRef.current?.scrollLineIntoViewPassive(gutterItem.startLine)
       return
     }
 
-    if (editor.isDestroyed) {
-      return
-    }
-    const heading = matchSectionHeading(collectSectionHeadings(editor.state.doc), gutterItem)
-    const domNode = heading ? editor.view.nodeDOM(heading.pos) : undefined
-    if (domNode instanceof HTMLElement) {
-      domNode.scrollIntoView({ behavior: "smooth", block: "nearest" })
-    }
+    richEditorRef.current?.scrollHeadingIntoViewPassive(gutterItem)
   }
   const scrollSectionIntoViewPassiveRef = useRef(scrollSectionIntoViewPassive)
   useEffect(() => {
@@ -1239,7 +799,6 @@ export function DraftEditor({
   })
 
   // Follow the focused Blueprint section when the node or editor mode changes (each mode starts at the top).
-  // An outline refresh, for example after saving Blueprint notes, is not a trigger and never yanks the Draft back.
   const sectionFollowRequest = useMemo(
     () => (highlightedNodeId === null ? null : { nodeId: highlightedNodeId, mode }),
     [highlightedNodeId, mode]
@@ -1248,7 +807,6 @@ export function DraftEditor({
     if (!sectionFollowRequest) {
       return
     }
-    // Defer slightly so the editor content finishes mounting after a tab, file, or mode switch.
     const frame = window.requestAnimationFrame(() => {
       scrollSectionIntoViewPassiveRef.current(sectionFollowRequest.nodeId)
     })
@@ -1258,102 +816,6 @@ export function DraftEditor({
   }, [sectionFollowRequest])
 
   const lastHandledJumpNonceRef = useRef<number>(0)
-
-  // Soft wrap decouples visual rows from logical lines, so the gutter needs measured per-line heights from a hidden mirror.
-  const hasWrappedSourceGutter = mode === "source" && showSourceLineNumbers && sourceWordWrap
-
-  // Memoize source line count and gutter rows so typing on the same line never reallocates the gutter.
-  const sourceLineCount = useMemo(() => {
-    if (mode !== "source" || !showSourceLineNumbers) {
-      return 1
-    }
-    let count = 1
-    for (let idx = 0; idx < draftContent.length; idx += 1) {
-      if (draftContent.charCodeAt(idx) === 10) {
-        count += 1
-      }
-    }
-    return count
-  }, [draftContent, mode, showSourceLineNumbers])
-
-  // One row per line so Blueprint/chat highlights can tint exact line ranges and wrapped heights can stretch each row.
-  const sourceLineNumberRows = useMemo(() => {
-    if (mode !== "source" || !showSourceLineNumbers) {
-      return EMPTY_SOURCE_LINE_ROWS
-    }
-    const focusRange = resolveSectionLineRange(sectionGutter.find(item => item.nodeId === highlightedNodeId))
-    const targetRange = resolveSectionLineRange(sectionGutter.find(item => item.nodeId === chatTargetNodeId))
-    // Rows are positional (line N is always row N), so index keys let React reuse rows when lines shift.
-    return Array.from({ length: sourceLineCount }, (_, index) => {
-      const line = index + 1
-      return (
-        <div key={index} className={cn("pr-2.5", getSourceLineNumberClassName(line, focusRange, targetRange))}>
-          {line}
-        </div>
-      )
-    })
-  }, [chatTargetNodeId, highlightedNodeId, mode, sectionGutter, showSourceLineNumbers, sourceLineCount])
-
-  const sourceLines = useMemo(
-    () => (hasWrappedSourceGutter ? draftContent.split("\n") : NO_LINES),
-    [draftContent, hasWrappedSourceGutter]
-  )
-
-  const getSourceWrapTarget = useCallback((): SourceWrapMeasureTarget | null => {
-    const textarea = sourceTextareaRef.current
-    const gutter = sourceLineNumbersRef.current
-    const mirror = sourceWrapMirrorRef.current
-    const probe = sourceWrapProbeRef.current
-    const sentinel = sourceWrapSentinelRef.current
-    return textarea && gutter && mirror && probe && sentinel ? { textarea, gutter, mirror, probe, sentinel } : null
-  }, [])
-
-  // Re-measure on every content change before paint so the gutter never shows stale rows.
-  useLayoutEffect(() => {
-    const target = hasWrappedSourceGutter ? getSourceWrapTarget() : null
-    if (target) {
-      sourceWrapMeasurer.measure(target, sourceLines, false)
-    } else {
-      // Clear any inline wrapped heights on the shared gutter rows when soft wrap turns off.
-      sourceWrapMeasurer.reset(sourceLineNumbersRef.current)
-    }
-  }, [getSourceWrapTarget, hasWrappedSourceGutter, sourceLines, sourceWrapMeasurer])
-
-  // Width and font changes (window/panel resizes, scrollbar appearing, font swaps) re-wrap lines without a content change.
-  // The sentinel is a fixed text sample in the editor font, so its box moves whenever that font's metrics do.
-  useEffect(() => {
-    const target = getSourceWrapTarget()
-    if (!hasWrappedSourceGutter || !target || typeof ResizeObserver === "undefined") {
-      return
-    }
-    // ResizeObserver notifications arrive after layout but before paint, so direct DOM writes land in the same frame.
-    const readSentinelSize = (): string => {
-      const { width, height } = target.sentinel.getBoundingClientRect()
-      return `${width}x${height}`
-    }
-    // It reports each observed element once when observation starts, and that first report carries the size just measured.
-    let sentinelSize = readSentinelSize()
-    const observer = new ResizeObserver(entries => {
-      // Only a font metric move (seen on the sentinel) invalidates every cached height outright.
-      // A textarea resize is judged by `measure()` instead: it compares the scrollport width, so a height-only change
-      // (the selection strip, the window height) re-measures nothing.
-      const fontMetricsChanged = entries.some(entry => {
-        if (entry.target !== target.sentinel) {
-          return false
-        }
-        const nextSize = readSentinelSize()
-        const changed = nextSize !== sentinelSize
-        sentinelSize = nextSize
-        return changed
-      })
-      sourceWrapMeasurer.remeasure(target, fontMetricsChanged)
-    })
-    observer.observe(target.textarea)
-    observer.observe(target.sentinel)
-    return () => {
-      observer.disconnect()
-    }
-  }, [getSourceWrapTarget, hasWrappedSourceGutter, sourceWrapMeasurer])
 
   useEffect(() => {
     if (!jumpTarget) {
@@ -1366,7 +828,6 @@ export function DraftEditor({
       return
     }
     // Defer slightly so editor content finishes mounting after a tab or file switch.
-    // The jump is marked handled once its frame fires, so a cancelled frame (StrictMode replay) is rescheduled.
     const frame = window.requestAnimationFrame(() => {
       lastHandledJumpNonceRef.current = jumpTarget.nonce
       focusHeadingInEditor(jumpTarget)
@@ -1393,6 +854,8 @@ export function DraftEditor({
       : toolbarState.taskList
         ? "task"
         : null
+
+  const initialRichBody = mode === "rich" ? splitFrontMatter(draftContent).body : ""
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
@@ -1672,7 +1135,7 @@ export function DraftEditor({
                 if (event.key === "Escape") {
                   setLinkError(null)
                   setLinkBarOpen(false)
-                  editor.commands.focus()
+                  richEditorRef.current?.focus()
                 }
               }}
               placeholder="https://example.com"
@@ -1735,7 +1198,7 @@ export function DraftEditor({
                 if (event.key === "Escape") {
                   setImageError(null)
                   setImageBarOpen(false)
-                  editor.commands.focus()
+                  richEditorRef.current?.focus()
                 }
               }}
               placeholder="./images/diagram.png"
@@ -1754,7 +1217,7 @@ export function DraftEditor({
                 if (event.key === "Escape") {
                   setImageError(null)
                   setImageBarOpen(false)
-                  editor.commands.focus()
+                  richEditorRef.current?.focus()
                 }
               }}
               placeholder="Alt text (optional)"
@@ -1793,23 +1256,43 @@ export function DraftEditor({
           className="flex shrink-0 flex-wrap items-center gap-1 border-b border-border/60 bg-panel/30 px-3 py-1 text-xs"
         >
           <span className="mr-1 font-mono text-xs text-foreground-subtle/70">Table</span>
-          <Button type="button" variant="ghost" size="xs" onClick={() => editor.chain().focus().addRowAfter().run()}>
+          <Button
+            type="button"
+            variant="ghost"
+            size="xs"
+            onClick={() => richEditorRef.current?.runAction(milkdownCommands.addTableRowAfter)}
+          >
             Add row
           </Button>
-          <Button type="button" variant="ghost" size="xs" onClick={() => editor.chain().focus().addColumnAfter().run()}>
+          <Button
+            type="button"
+            variant="ghost"
+            size="xs"
+            onClick={() => richEditorRef.current?.runAction(milkdownCommands.addTableColumnAfter)}
+          >
             Add column
           </Button>
-          <Button type="button" variant="ghost" size="xs" onClick={() => editor.chain().focus().deleteRow().run()}>
+          <Button
+            type="button"
+            variant="ghost"
+            size="xs"
+            onClick={() => richEditorRef.current?.runAction(milkdownCommands.deleteTableRow)}
+          >
             Remove row
           </Button>
-          <Button type="button" variant="ghost" size="xs" onClick={() => editor.chain().focus().deleteColumn().run()}>
+          <Button
+            type="button"
+            variant="ghost"
+            size="xs"
+            onClick={() => richEditorRef.current?.runAction(milkdownCommands.deleteTableColumn)}
+          >
             Remove column
           </Button>
           <Button
             type="button"
             variant="ghost"
             size="xs"
-            onClick={() => editor.chain().focus().deleteTable().run()}
+            onClick={() => richEditorRef.current?.runAction(milkdownCommands.deleteTable)}
             className="text-destructive hover:text-destructive"
           >
             Delete table
@@ -2016,35 +1499,43 @@ export function DraftEditor({
                 </Tooltip>
 
                 <MenuContent align="start" className="w-40">
-                  <MenuItem onClick={() => editor.chain().focus().setParagraph().run()}>
+                  <MenuItem onClick={() => richEditorRef.current?.runAction(milkdownCommands.setParagraph)}>
                     <span className="flex items-center gap-2">
                       <Type className="size-3.5 text-muted-foreground" />
                       <span>Normal text</span>
                     </span>
                     {activeHeadingLabel === "Text" ? <Check className="size-3 text-accent-warm" /> : null}
                   </MenuItem>
-                  <MenuItem onClick={() => editor.chain().focus().toggleHeading({ level: 1 }).run()}>
+                  <MenuItem
+                    onClick={() => richEditorRef.current?.runAction(ctx => milkdownCommands.toggleHeading(ctx, 1))}
+                  >
                     <span className="flex items-center gap-2">
                       <Heading1 className="size-3.5 text-muted-foreground" />
                       <span>Heading 1</span>
                     </span>
                     {toolbarState.h1 ? <Check className="size-3 text-accent-warm" /> : null}
                   </MenuItem>
-                  <MenuItem onClick={() => editor.chain().focus().toggleHeading({ level: 2 }).run()}>
+                  <MenuItem
+                    onClick={() => richEditorRef.current?.runAction(ctx => milkdownCommands.toggleHeading(ctx, 2))}
+                  >
                     <span className="flex items-center gap-2">
                       <Heading2 className="size-3.5 text-muted-foreground" />
                       <span>Heading 2</span>
                     </span>
                     {toolbarState.h2 ? <Check className="size-3 text-accent-warm" /> : null}
                   </MenuItem>
-                  <MenuItem onClick={() => editor.chain().focus().toggleHeading({ level: 3 }).run()}>
+                  <MenuItem
+                    onClick={() => richEditorRef.current?.runAction(ctx => milkdownCommands.toggleHeading(ctx, 3))}
+                  >
                     <span className="flex items-center gap-2">
                       <Heading3 className="size-3.5 text-muted-foreground" />
                       <span>Heading 3</span>
                     </span>
                     {toolbarState.h3 ? <Check className="size-3 text-accent-warm" /> : null}
                   </MenuItem>
-                  <MenuItem onClick={() => editor.chain().focus().toggleHeading({ level: 4 }).run()}>
+                  <MenuItem
+                    onClick={() => richEditorRef.current?.runAction(ctx => milkdownCommands.toggleHeading(ctx, 4))}
+                  >
                     <span className="flex items-center gap-2">
                       <Heading4 className="size-3.5 text-muted-foreground" />
                       <span>Heading 4</span>
@@ -2062,7 +1553,7 @@ export function DraftEditor({
                   size="icon-sm"
                   aria-label="Bold"
                   aria-pressed={toolbarState.bold}
-                  onClick={() => editor.chain().focus().toggleBold().run()}
+                  onClick={() => richEditorRef.current?.runAction(milkdownCommands.toggleBold)}
                   className={cn(toolbarState.bold && "bg-surface-hover text-foreground")}
                 >
                   <Bold className="size-3.5" />
@@ -2075,7 +1566,7 @@ export function DraftEditor({
                   size="icon-sm"
                   aria-label="Italic"
                   aria-pressed={toolbarState.italic}
-                  onClick={() => editor.chain().focus().toggleItalic().run()}
+                  onClick={() => richEditorRef.current?.runAction(milkdownCommands.toggleItalic)}
                   className={cn(toolbarState.italic && "bg-surface-hover text-foreground")}
                 >
                   <Italic className="size-3.5" />
@@ -2088,7 +1579,7 @@ export function DraftEditor({
                   size="icon-sm"
                   aria-label="Inline code"
                   aria-pressed={toolbarState.code}
-                  onClick={() => editor.chain().focus().toggleCode().run()}
+                  onClick={() => richEditorRef.current?.runAction(milkdownCommands.toggleCode)}
                   className={cn(toolbarState.code && "bg-surface-hover text-foreground")}
                 >
                   <Code className="size-3.5" />
@@ -2144,21 +1635,21 @@ export function DraftEditor({
                 </Tooltip>
 
                 <MenuContent align="start" className="w-40">
-                  <MenuItem onClick={() => editor.chain().focus().toggleBulletList().run()}>
+                  <MenuItem onClick={() => richEditorRef.current?.runAction(milkdownCommands.toggleBulletList)}>
                     <span className="flex items-center gap-2">
                       <List className="size-3.5 text-muted-foreground" />
                       <span>Bullet list</span>
                     </span>
                     {toolbarState.bulletList ? <Check className="size-3 text-accent-warm" /> : null}
                   </MenuItem>
-                  <MenuItem onClick={() => editor.chain().focus().toggleOrderedList().run()}>
+                  <MenuItem onClick={() => richEditorRef.current?.runAction(milkdownCommands.toggleOrderedList)}>
                     <span className="flex items-center gap-2">
                       <ListOrdered className="size-3.5 text-muted-foreground" />
                       <span>Numbered list</span>
                     </span>
                     {toolbarState.orderedList ? <Check className="size-3 text-accent-warm" /> : null}
                   </MenuItem>
-                  <MenuItem onClick={() => editor.chain().focus().toggleTaskList().run()}>
+                  <MenuItem onClick={() => richEditorRef.current?.runAction(milkdownCommands.toggleTaskList)}>
                     <span className="flex items-center gap-2">
                       <ListTodo className="size-3.5 text-muted-foreground" />
                       <span>Task list</span>
@@ -2174,7 +1665,7 @@ export function DraftEditor({
                   size="icon-sm"
                   aria-label="Blockquote"
                   aria-pressed={toolbarState.blockquote}
-                  onClick={() => editor.chain().focus().toggleBlockquote().run()}
+                  onClick={() => richEditorRef.current?.runAction(milkdownCommands.toggleBlockquote)}
                   className={cn(toolbarState.blockquote && "bg-surface-hover text-foreground")}
                 >
                   <Quote className="size-3.5" />
@@ -2187,7 +1678,7 @@ export function DraftEditor({
                   size="icon-sm"
                   aria-label="Code block"
                   aria-pressed={toolbarState.codeBlock}
-                  onClick={() => editor.chain().focus().toggleCodeBlock().run()}
+                  onClick={() => richEditorRef.current?.runAction(milkdownCommands.toggleCodeBlock)}
                   className={cn(toolbarState.codeBlock && "bg-surface-hover text-foreground")}
                 >
                   <FileCode2 className="size-3.5" />
@@ -2200,7 +1691,7 @@ export function DraftEditor({
                   size="icon-sm"
                   aria-label="Insert table"
                   aria-pressed={toolbarState.table}
-                  onClick={() => editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()}
+                  onClick={() => richEditorRef.current?.runAction(milkdownCommands.insertTable)}
                   className={cn(toolbarState.table && "bg-surface-hover text-foreground")}
                 >
                   <Table2 className="size-3.5" />
@@ -2212,7 +1703,7 @@ export function DraftEditor({
                   variant="ghost"
                   size="icon-sm"
                   aria-label="Horizontal rule"
-                  onClick={() => editor.chain().focus().setHorizontalRule().run()}
+                  onClick={() => richEditorRef.current?.runAction(milkdownCommands.setHorizontalRule)}
                 >
                   <Minus className="size-3.5" />
                 </Button>
@@ -2226,7 +1717,7 @@ export function DraftEditor({
                   size="icon-sm"
                   aria-label="Undo"
                   disabled={!toolbarState.canUndo}
-                  onClick={() => editor.chain().focus().undo().run()}
+                  onClick={() => richEditorRef.current?.runAction(milkdownCommands.undo)}
                 >
                   <Undo2 className="size-3.5" />
                 </Button>
@@ -2238,7 +1729,7 @@ export function DraftEditor({
                   size="icon-sm"
                   aria-label="Redo"
                   disabled={!toolbarState.canRedo}
-                  onClick={() => editor.chain().focus().redo().run()}
+                  onClick={() => richEditorRef.current?.runAction(milkdownCommands.redo)}
                 >
                   <Redo2 className="size-3.5" />
                 </Button>
@@ -2248,62 +1739,20 @@ export function DraftEditor({
 
           <div className={cn("min-h-0 flex-1", mode === "source" ? "overflow-hidden" : "overflow-y-auto")}>
             {mode === "source" ? (
-              <div className="relative flex h-full min-h-0 w-full flex-col">
-                <div className="flex min-h-0 flex-1 overflow-hidden bg-surface/40">
-                  {/* Line-number gutter: while wrapping, each logical line gets its own block so measured heights can stretch it. */}
-                  {showSourceLineNumbers ? (
-                    <div
-                      ref={sourceLineNumbersRef}
-                      aria-hidden="true"
-                      className="w-11 shrink-0 select-none overflow-hidden border-r border-border/70 bg-panel/60 py-3 text-right loreloom-content-mono leading-relaxed text-muted-foreground/70"
-                    >
-                      {sourceLineNumberRows}
-                    </div>
-                  ) : null}
-                  <textarea
-                    ref={sourceTextareaRef}
-                    value={draftContent}
-                    onChange={event => handleSourceChange(event.target.value)}
-                    onScroll={event => {
-                      if (sourceLineNumbersRef.current) {
-                        sourceLineNumbersRef.current.scrollTop = event.currentTarget.scrollTop
-                      }
-                    }}
-                    onSelect={syncSourceSelection}
-                    onMouseUp={syncSourceSelection}
-                    onKeyUp={syncSourceSelection}
-                    wrap={sourceWordWrap ? "soft" : "off"}
-                    spellCheck={false}
-                    autoCapitalize="off"
-                    autoCorrect="off"
-                    aria-label={`Markdown source for ${filePath}`}
-                    placeholder="Start writing..."
-                    className={cn(
-                      "h-full w-full flex-1 resize-none bg-transparent px-4 py-3 loreloom-content-mono leading-relaxed text-foreground placeholder:text-foreground-subtle/50 outline-none",
-                      sourceWordWrap
-                        ? "whitespace-pre-wrap break-words overflow-x-hidden"
-                        : "whitespace-pre overflow-x-auto"
-                    )}
-                  />
-                </div>
-
-                {/* Hidden measurement mirror: sized to the textarea's scrollport, it lays out lines whose wrapped height
-                  is not known yet. The sentinel tracks the editor font's metrics for the ResizeObserver above. */}
-                {hasWrappedSourceGutter ? (
-                  <div
-                    ref={sourceWrapMirrorRef}
-                    aria-hidden="true"
-                    className="pointer-events-none invisible absolute top-0 left-0 -z-10 box-border overflow-hidden whitespace-pre-wrap break-words px-4 py-3 loreloom-content-mono leading-relaxed select-none"
-                  >
-                    <div ref={sourceWrapSentinelRef} className="w-max">
-                      MM MM MM MM MM MM MM MM
-                    </div>
-                    <div ref={sourceWrapProbeRef} />
-                  </div>
-                ) : null}
-              </div>
+              <SourceCodeMirrorEditor
+                ref={sourceEditorRef}
+                value={draftContent}
+                filePath={filePath}
+                themeId={activeThemeId}
+                showLineNumbers={showSourceLineNumbers}
+                wordWrap={sourceWordWrap}
+                sectionHighlights={sourceSectionHighlights}
+                findHighlight={sourceFindHighlight}
+                onChange={handleSourceChange}
+                onSelectionChange={setSourceSelection}
+              />
             ) : (
-              <div className="loreloom-editor mx-auto w-full px-6 py-6 sm:px-9 sm:py-8">
+              <div className="loreloom-editor relative mx-auto w-full px-6 py-6 sm:px-9 sm:py-8">
                 {richFrontMatter !== null ? (
                   <div
                     role="region"
@@ -2339,21 +1788,14 @@ export function DraftEditor({
                     ) : null}
                   </div>
                 ) : null}
-                {onTargetSelection ? (
-                  <BubbleMenu
-                    editor={editor}
-                    options={{ placement: "top", offset: 8 }}
-                    shouldShow={({ editor: currentEditor, state, from, to }) => {
-                      if (!currentEditor.isEditable || state.selection.empty || from >= to) {
-                        return false
-                      }
-                      return state.doc.textBetween(from, to, " ").trim().length > 0
-                    }}
-                  >
+
+                <div className="relative">
+                  {onTargetSelection && selectionBubble ? (
                     <div
                       role="toolbar"
                       aria-label="Selection actions"
-                      className="flex items-center gap-1 rounded-md border border-border-strong bg-panel/95 px-1.5 py-1 shadow-lg backdrop-blur-xs"
+                      style={{ top: `${selectionBubble.top}px`, left: `${selectionBubble.left}px` }}
+                      className="absolute z-30 flex -translate-x-1/2 items-center gap-1 rounded-md border border-border-strong bg-panel/95 px-1.5 py-1 shadow-lg backdrop-blur-xs"
                     >
                       <button
                         type="button"
@@ -2369,7 +1811,7 @@ export function DraftEditor({
                         type="button"
                         aria-label="Bold selection"
                         onMouseDown={event => event.preventDefault()}
-                        onClick={() => editor.chain().focus().toggleBold().run()}
+                        onClick={() => richEditorRef.current?.runAction(milkdownCommands.toggleBold)}
                         className={cn(
                           "rounded p-1 text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground",
                           toolbarState.bold && "bg-surface-hover text-foreground"
@@ -2381,7 +1823,7 @@ export function DraftEditor({
                         type="button"
                         aria-label="Italic selection"
                         onMouseDown={event => event.preventDefault()}
-                        onClick={() => editor.chain().focus().toggleItalic().run()}
+                        onClick={() => richEditorRef.current?.runAction(milkdownCommands.toggleItalic)}
                         className={cn(
                           "rounded p-1 text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground",
                           toolbarState.italic && "bg-surface-hover text-foreground"
@@ -2393,7 +1835,7 @@ export function DraftEditor({
                         type="button"
                         aria-label="Inline code selection"
                         onMouseDown={event => event.preventDefault()}
-                        onClick={() => editor.chain().focus().toggleCode().run()}
+                        onClick={() => richEditorRef.current?.runAction(milkdownCommands.toggleCode)}
                         className={cn(
                           "rounded p-1 text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground",
                           toolbarState.code && "bg-surface-hover text-foreground"
@@ -2402,9 +1844,22 @@ export function DraftEditor({
                         <Code className="size-3" />
                       </button>
                     </div>
-                  </BubbleMenu>
-                ) : null}
-                <EditorContent editor={editor} />
+                  ) : null}
+
+                  <MilkdownRichEditor
+                    ref={richEditorRef}
+                    initialBodyMarkdown={initialRichBody}
+                    filePath={filePath}
+                    themeId={activeThemeId}
+                    sectionHighlight={sectionHighlightInput}
+                    findHighlight={richFindHighlightInput}
+                    showSelectionBubble={Boolean(onTargetSelection)}
+                    onBodyMarkdownChange={handleRichBodyMarkdownChange}
+                    onToolbarStateChange={setToolbarState}
+                    onSelectionBubbleChange={setSelectionBubble}
+                    onFindMatchesChange={setRichFindMatches}
+                  />
+                </div>
               </div>
             )}
           </div>

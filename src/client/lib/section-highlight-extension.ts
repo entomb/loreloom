@@ -1,8 +1,8 @@
-import type { Editor } from "@tiptap/core"
-import { Extension } from "@tiptap/core"
-import type { Node as ProseMirrorNode } from "@tiptap/pm/model"
-import { Plugin, PluginKey } from "@tiptap/pm/state"
-import { Decoration, DecorationSet } from "@tiptap/pm/view"
+import type { Node as ProseMirrorNode } from "@milkdown/kit/prose/model"
+import { Plugin, PluginKey } from "@milkdown/kit/prose/state"
+import type { EditorView } from "@milkdown/kit/prose/view"
+import { Decoration, DecorationSet } from "@milkdown/kit/prose/view"
+import { $prose } from "@milkdown/kit/utils"
 import type { SectionGutterItem } from "@shared/domain-types"
 
 export const SECTION_HIGHLIGHT_FOCUS_CLASS = "loreloom-section-highlight-focus"
@@ -218,16 +218,16 @@ function isSameSectionHighlightInput(left: SectionHighlightInput, right: Section
 }
 
 /** Pushes new highlight inputs into the Draft's plugin through a document-free, history-free transaction. */
-export function syncSectionHighlight(editor: Editor, input: SectionHighlightInput): void {
-  if (editor.isDestroyed) {
+export function syncSectionHighlight(view: EditorView | null | undefined, input: SectionHighlightInput): void {
+  if (!view || view.isDestroyed) {
     return
   }
-  const current = SECTION_HIGHLIGHT_META_KEY.getState(editor.state)?.input
+  const current = SECTION_HIGHLIGHT_META_KEY.getState(view.state)?.input
   if (current && isSameSectionHighlightInput(current, input)) {
     return
   }
-  editor.view.dispatch(
-    editor.state.tr
+  view.dispatch(
+    view.state.tr
       .setMeta(SECTION_HIGHLIGHT_META_KEY, input)
       .setMeta("addToHistory", false)
       .setMeta("skipTrailingNode", true)
@@ -235,12 +235,7 @@ export function syncSectionHighlight(editor: Editor, input: SectionHighlightInpu
 }
 
 /**
- * View-only Draft highlights for the focused and chat-targeted Blueprint sections. Registered only on the
- * interactive `DraftEditor`, never on the headless `MarkdownEditorCodec`, so serialization stays untouched.
+ * View-only Milkdown ProseMirror plugin for the focused and chat-targeted Blueprint sections.
+ * Decorates top-level DOM nodes without touching document content or Markdown serialization.
  */
-export const SectionHighlightExtension = Extension.create({
-  name: "sectionHighlight",
-  addProseMirrorPlugins() {
-    return [createSectionHighlightPlugin()]
-  },
-})
+export const sectionHighlightPlugin = $prose(() => createSectionHighlightPlugin())

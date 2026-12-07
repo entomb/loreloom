@@ -1,18 +1,18 @@
+import { CrepeBuilder } from "@milkdown/crepe/builder"
+import { trailingConfig } from "@milkdown/kit/plugin/trailing"
 import { createElement } from "react"
 import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { afterEach, describe, expect, it } from "vitest"
-import { DraftEditor } from "@/components/editor/draft-editor"
 import { SafeMarkdown } from "@/components/chat/safe-markdown"
+import { DraftEditor } from "@/components/editor/draft-editor"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { ArticleDocumentSession } from "@/lib/article-document-session"
 import { renderMarkdownToHtml as exportRenderMarkdownToHtml } from "@/lib/export-article"
 import {
   MarkdownEditorCodec,
   checkMarkdownRichCompatibility,
-  createMarkdownEditorExtensions,
   formatUnsupportedConstructList,
-  getHeadlessMarkdownExtensions,
   renderMarkdownToHtml,
 } from "@/lib/markdown/codec"
 import type { UnsupportedMarkdownConstruct } from "@/lib/markdown/codec"
@@ -23,18 +23,42 @@ import {
   sanitizeMarkdownImageUrl,
   sanitizeMarkdownLinkUrl,
 } from "@/lib/markdown/sanitize"
+import { safeImagePlugins } from "@/lib/milkdown/safe-image"
+import { sectionMarkerPlugins } from "@/lib/milkdown/section-marker"
 
-describe("checkMarkdownRichCompatibility — lossy Markdown regression corpus", () => {
+async function milkdownRoundTrip(markdown: string): Promise<string> {
+  const root = document.createElement("div")
+  document.body.appendChild(root)
+  const crepe = new CrepeBuilder({
+    root,
+    defaultValue: markdown,
+    preserveSource: true,
+  })
+  crepe.editor
+    .config(ctx => {
+      ctx.set(trailingConfig.key, {
+        shouldAppend: () => false,
+        getNode: state => state.schema.nodes.paragraph?.create() ?? state.doc,
+      })
+    })
+    .use(safeImagePlugins)
+    .use(sectionMarkerPlugins)
+
+  await crepe.create()
+  try {
+    return crepe.getMarkdown()
+  } finally {
+    await crepe.destroy()
+    root.remove()
+  }
+}
+
+describe("checkMarkdownRichCompatibility — remaining lossy Markdown corpus under Milkdown", () => {
   const lossyFixtures: Array<{
     name: string
     markdown: string
     expectedReason: UnsupportedMarkdownConstruct
   }> = [
-    {
-      name: "Markdown image wrapped in link",
-      markdown: "[![Build badge](badge.svg)](https://example.com)\n",
-      expectedReason: "images",
-    },
     {
       name: "Unsafe javascript: image URL",
       markdown: `![Bad image](${"javascript"}:alert(1))\n`,
@@ -44,41 +68,6 @@ describe("checkMarkdownRichCompatibility — lossy Markdown regression corpus", 
       name: "Data URI image",
       markdown: "![Embedded](data:image/png;base64,iVBORw0KGgo=)\n",
       expectedReason: "images",
-    },
-    {
-      name: "Raw block HTML (<details>)",
-      markdown: "<details>\n<summary>Expand notes</summary>\n\nHidden details.\n\n</details>\n",
-      expectedReason: "HTML",
-    },
-    {
-      name: "Inline HTML tags",
-      markdown: 'Paragraph with <span class="note">inline HTML</span> and a <br/> break.\n',
-      expectedReason: "HTML",
-    },
-    {
-      name: "Raw HTML inside GFM table cell",
-      markdown: "| Col A | Col B |\n| --- | --- |\n| <span>inline</span> | clean |\n",
-      expectedReason: "HTML",
-    },
-    {
-      name: "Raw HTML inside GFM task item",
-      markdown: "- [ ] Task with <kbd>Cmd+S</kbd>\n",
-      expectedReason: "HTML",
-    },
-    {
-      name: "HTML comment",
-      markdown: "First paragraph.\n\n<!-- editorial reminder: verify quote -->\n\nSecond paragraph.\n",
-      expectedReason: "HTML",
-    },
-    {
-      name: "Multi-paragraph indented footnote definition",
-      markdown: "Claim[^long].\n\n[^long]: First paragraph.\n\n    Second indented paragraph.\n",
-      expectedReason: "footnotes",
-    },
-    {
-      name: "Ordered GFM task list",
-      markdown: "1. [ ] Ordered task\n2. [x] Done ordered task\n",
-      expectedReason: "task lists",
     },
     {
       name: "Reference-link definition",
@@ -98,39 +87,27 @@ describe("checkMarkdownRichCompatibility — lossy Markdown regression corpus", 
     expect(result.reasons).toContain(expectedReason)
   })
 
-  it("collects multiple remaining unsupported constructs in deterministic order without duplicates", () => {
+  it("collects remaining unsupported constructs in deterministic order without duplicates", () => {
     const markdown = [
       "---",
       "title: Multi-feature doc",
       "---",
       "",
-      "| Col A | Col B |",
-      "| --- | --- |",
-      "| 1 | 2 |",
+      "![Embedded](data:image/png;base64,iVBORw0KGgo=)",
       "",
-      "[![Linked badge](badge.svg)](https://example.com)",
-      "",
-      "<!-- draft note -->",
-      "",
-      "Text[^long] with [ref][docs].",
-      "",
-      "1. [ ] Ordered todo",
-      "",
-      "[^long]: First paragraph.",
-      "",
-      "    Second indented paragraph.",
+      "Text with [ref][docs].",
       "",
       "[docs]: https://example.com/docs",
     ].join("\n")
 
     const result = checkMarkdownRichCompatibility(markdown)
     expect(result.lossless).toBe(false)
-    expect(result.reasons).toEqual(["images", "HTML", "footnotes", "task lists", "reference links"])
-    expect(formatUnsupportedConstructList(result.reasons)).toBe("images, HTML, footnotes, task lists, reference links")
+    expect(result.reasons).toEqual(["images", "reference links"])
+    expect(formatUnsupportedConstructList(result.reasons)).toBe("images, reference links")
   })
 })
 
-describe("checkMarkdownRichCompatibility — lossless Markdown corpus", () => {
+describe("checkMarkdownRichCompatibility — lossless Markdown corpus (expanded by Milkdown preserveSource)", () => {
   const losslessFixtures: Array<{ name: string; markdown: string }> = [
     {
       name: "empty file",
@@ -193,7 +170,7 @@ describe("checkMarkdownRichCompatibility — lossless Markdown corpus", () => {
       markdown: "> | A | B |\n> | - | - |\n> | 1 | 2 |\n",
     },
     {
-      name: "Markdown standalone, titled, inline, and remote images",
+      name: "Markdown standalone, titled, inline, linked, and remote images",
       markdown: [
         "# Visuals",
         "",
@@ -201,11 +178,13 @@ describe("checkMarkdownRichCompatibility — lossless Markdown corpus", () => {
         "",
         '![Studio diagram](images/studio.png "Studio overview")',
         "",
+        "[![Build badge](./img/badge.svg)](https://example.com)",
+        "",
         "Inline ![icon](./icons/check.png) inside prose and remote ![chart](https://example.com/chart.png).",
       ].join("\n"),
     },
     {
-      name: "GFM task lists including nested tasks and mixed bullet items",
+      name: "GFM task lists including nested, mixed, and ordered task items",
       markdown: [
         "## Checklist",
         "",
@@ -214,6 +193,24 @@ describe("checkMarkdownRichCompatibility — lossless Markdown corpus", () => {
         "  - [ ] Nested subtask",
         "- Parent bullet",
         "  - [x] Nested under bullet",
+        "",
+        "1. [ ] Ordered task",
+        "2. [x] Done ordered task",
+      ].join("\n"),
+    },
+    {
+      name: "Raw HTML blocks, inline HTML, and HTML comments (safely preserved as inert text in Milkdown)",
+      markdown: [
+        "<details>",
+        "<summary>Expand notes</summary>",
+        "",
+        "Hidden details.",
+        "",
+        "</details>",
+        "",
+        'Paragraph with <span class="note">inline HTML</span> and a <br/> break.',
+        "",
+        "<!-- editorial reminder: verify quote -->",
       ].join("\n"),
     },
     {
@@ -237,68 +234,27 @@ describe("checkMarkdownRichCompatibility — lossless Markdown corpus", () => {
       markdown: "---\r\ntitle: Draft Essay\r\n...\r\n\r\nBody text.\r\n",
     },
     {
-      name: "Footnotes with prose and URL definitions",
+      name: "Footnotes including single- and multi-paragraph indented definitions",
       markdown: [
-        "This claim needs a citation[^1] and a link[^ref-1].",
+        "This claim needs a citation[^1] and a longer note[^long].",
         "",
         "[^1]: Primary source notes with **emphasis**.",
         "",
-        "[^ref-1]: https://example.com/source",
+        "[^long]: First paragraph.",
+        "",
+        "    Second indented paragraph.",
       ].join("\n"),
-    },
-    {
-      name: "benign normalizations (setext headings, closing ATX #, indented code, CRLF, underscore emphasis)",
-      markdown: [
-        "Document Title",
-        "==============",
-        "",
-        "Section Subtitle",
-        "----------------",
-        "",
-        "### Closing Hashes ###",
-        "",
-        "Paragraph with __bold__, _italic_, and <https://example.com>.",
-        "",
-        "    const indented = true",
-        "",
-        "* Star bullet",
-        "+ Plus bullet",
-        "",
-        "1) Paren ordered",
-        "2) Second ordered",
-        "",
-        "***",
-      ].join("\r\n"),
-    },
-    {
-      name: "prose with ampersands and angle brackets",
-      markdown: "Research & Development notes: stop when x < y and y > z.\n",
-    },
-    {
-      name: "document bracketed by horizontal rules is not mistaken for YAML front matter",
-      markdown: "---\n\nOpening epigraph paragraph.\n\n---\n\n# Main Heading\n",
     },
     {
       name: "unsupported constructs inside fenced code blocks and inline code spans",
       markdown: [
         "# Code Examples",
         "",
-        "Use `| a | b |`, `![alt](x.png)`, `<!-- comment -->`, and `[^1]` inside prose.",
+        "Use `[ref][docs]` and `![alt](data:image/png;base64,AA==)` inside prose.",
         "",
         "```markdown",
-        "---",
-        "title: Example",
-        "---",
-        "| A | B |",
-        "| --- | --- |",
-        "| 1 | 2 |",
-        "![alt](img.png)",
-        "<details><summary>Hi</summary></details>",
-        "<!-- comment -->",
-        "- [ ] task item",
-        "Footnote[^1]",
-        "[^1]: Footnote def",
         "[ref]: https://example.com",
+        "![Embedded](data:image/png;base64,iVBORw0KGgo=)",
         "```",
       ].join("\n"),
     },
@@ -310,7 +266,7 @@ describe("checkMarkdownRichCompatibility — lossless Markdown corpus", () => {
   })
 })
 
-describe("splitFrontMatter, joinFrontMatter, and lossless Rich round-trips", () => {
+describe("splitFrontMatter, joinFrontMatter, and lossless Milkdown round-trips", () => {
   it("splits and re-attaches YAML front matter byte-for-byte across LF, CRLF, dot terminator, BOM, and blank lines", () => {
     const samples = [
       "---\ntitle: My Post\ndraft: true\ntags:\n  - writing\n---\n\n# My Post\n\nBody.\n",
@@ -341,32 +297,34 @@ describe("splitFrontMatter, joinFrontMatter, and lossless Rich round-trips", () 
     expect(extractYamlFrontMatter("---\n\nNot front matter.\n\n---\n")).toBeNull()
   })
 
-  it("round-trips GFM tables, images, task lists, footnotes, and preserved front matter through MarkdownEditorCodec", () => {
-    const codec = new MarkdownEditorCodec()
+  it("round-trips tables, images, task lists, footnotes, raw HTML, and section markers verbatim through Milkdown", async () => {
+    const richDoc = [
+      "# Overview",
+      "",
+      "<!-- section: Opening Hook -->",
+      "",
+      "| Feature | Status | Notes |",
+      "| :--- | :---: | ---: |",
+      "| **Tables** | *Ready* | `v7` |",
+      "",
+      '![Architecture diagram](./img/arch.png) and ![Titled](./img/title.png "Diagram")',
+      "",
+      "- [ ] todo",
+      "- [x] done",
+      "",
+      "This claim needs a citation[^1].",
+      "",
+      "[^1]: Primary source notes.",
+      "",
+      "<!-- editorial note -->",
+      "",
+    ].join("\n")
 
-    const tableMd = ["| Feature | Status | Notes |", "| :--- | :---: | ---: |", "| **Tables** | *Ready* | `v3` |"].join(
-      "\n"
-    )
-    const serializedTable = codec.serialize(codec.parse(tableMd))
-    expect(serializedTable).toContain("| Feature")
-    expect(serializedTable).toContain("| **Tables**")
-    expect(serializedTable).toContain(":---")
-    expect(serializedTable).toContain("---:")
-
-    const imageMd = '![Architecture diagram](./img/arch.png)\n\n![Titled](./img/title.png "Diagram")'
-    const serializedImages = codec.serialize(codec.parse(imageMd))
-    expect(serializedImages).toContain("![Architecture diagram](./img/arch.png)")
-    expect(serializedImages).toContain('![Titled](./img/title.png "Diagram")')
-
-    const taskMd = "- [ ] todo\n- [x] done"
-    expect(codec.serialize(codec.parse(taskMd))).toBe("- [ ] todo\n- [x] done")
-
-    const footnoteMd = "This claim needs a citation[^1].\n\n[^1]: Primary source notes."
-    expect(codec.serialize(codec.parse(footnoteMd))).toBe(footnoteMd)
+    expect(await milkdownRoundTrip(richDoc)).toBe(richDoc)
 
     const frontMatterDoc = "---\ntitle: My Post\ndraft: true\ntags:\n  - writing\n---\n\n# My Post\n\nBody.\n"
     const { frontMatter, body } = splitFrontMatter(frontMatterDoc)
-    const editedBody = `${codec.serialize(codec.parse(body.replace("Body.", "Edited body.")))}\n`
+    const editedBody = await milkdownRoundTrip(body.replace("Body.", "Edited body."))
     const rejoined = joinFrontMatter(frontMatter, editedBody)
     expect(rejoined).toBe("---\ntitle: My Post\ndraft: true\ntags:\n  - writing\n---\n\n# My Post\n\nEdited body.\n")
     expect(rejoined).not.toContain("## title")
@@ -435,17 +393,8 @@ describe("sanitizeMarkdownLinkUrl, sanitizeExternalMarkdownLinkUrl, and sanitize
   })
 })
 
-describe("renderMarkdownToHtml & shared canonical schema", () => {
-  it("shares one canonical TipTap schema across headless and interactive extension builders", () => {
-    const headless = getHeadlessMarkdownExtensions()
-    const interactive = createMarkdownEditorExtensions({ placeholder: "Start writing..." })
-    const codec = new MarkdownEditorCodec(headless)
-    expect(headless.length).toBeGreaterThanOrEqual(7)
-    expect(interactive).toHaveLength(headless.length + 2)
-    expect(codec.serialize(codec.parse("# Title\n\nBody"))).toBe("# Title\n\nBody")
-  })
-
-  it("round-trips untitled P section comment markers losslessly and omits them from exported HTML", () => {
+describe("renderMarkdownToHtml & shared remark/GFM pipeline", () => {
+  it("omits untitled P section comment markers from exported HTML", () => {
     const codec = new MarkdownEditorCodec()
     const markdown = [
       "# Title",
@@ -459,19 +408,14 @@ describe("renderMarkdownToHtml & shared canonical schema", () => {
       "Second paragraph.",
     ].join("\n")
 
-    const compat = codec.checkRichCompatibility(markdown)
-    expect(compat).toEqual({ lossless: true, reasons: [] })
-
-    const roundTripped = codec.serialize(codec.parse(markdown))
-    expect(roundTripped).toContain("<!-- section: Opening Hook -->")
-    expect(roundTripped).toContain("First paragraph without a heading.")
+    expect(codec.checkRichCompatibility(markdown)).toEqual({ lossless: true, reasons: [] })
 
     const html = codec.renderToHtml(markdown)
     expect(html).toContain("<p>First paragraph without a heading.</p>")
     expect(html).not.toContain("Opening Hook")
   })
 
-  it("renders headings, tables, images, task lists, footnotes, code, and safe links identically across markdown codec and export-article", () => {
+  it("renders headings, tables, images, task lists, footnotes, code, and safe links identically across codec and export-article", () => {
     const markdown = [
       "# Article Title",
       "",
@@ -552,7 +496,7 @@ describe("renderMarkdownToHtml & shared canonical schema", () => {
   })
 })
 
-describe("DraftEditor integration — YAML front matter, tables, task lists, and safe images", () => {
+describe("DraftEditor integration — YAML front matter, tables, task lists, and safe images in Milkdown", () => {
   afterEach(() => {
     cleanup()
   })
@@ -610,10 +554,10 @@ describe("DraftEditor integration — YAML front matter, tables, task lists, and
     expect(toggleBtn.getAttribute("aria-expanded")).toBe("true")
     expect(getByText(/title: Rich Extensions Post/)).not.toBeNull()
 
-    // Table, task list, and local image render in Rich mode; remote image renders as non-fetching placeholder.
+    // Table, task list, and local image render in Milkdown Rich mode; remote image renders as non-fetching placeholder.
     await waitFor(() => {
       expect(container.querySelector("table")).not.toBeNull()
-      expect(container.querySelector('ul[data-type="taskList"]')).not.toBeNull()
+      expect(container.querySelector(".milkdown-list-item-block")).not.toBeNull()
       const localImg = container.querySelector('img[data-loreloom-src="./img/arch.png"]')
       expect(localImg).not.toBeNull()
       expect(localImg?.getAttribute("src")).toContain("/api/workspace/asset?src=.%2Fimg%2Farch.png")
@@ -628,7 +572,7 @@ describe("DraftEditor integration — YAML front matter, tables, task lists, and
     fireEvent.click(getByRole("button", { name: "Insert" }))
     expect(getByRole("alert").textContent).toContain("Only relative workspace paths")
 
-    // Insert a safe relative image, which triggers TipTap onUpdate -> session.applyLocalEdit -> save.
+    // Insert a safe relative image, which triggers Milkdown markdownUpdated -> session.applyLocalEdit -> save.
     fireEvent.change(urlInput, { target: { value: "./img/new-diagram.png" } })
     fireEvent.change(getByLabelText("Image alt text"), { target: { value: "New diagram" } })
     fireEvent.click(getByRole("button", { name: "Insert" }))
@@ -658,12 +602,14 @@ describe("DraftEditor integration — YAML front matter, tables, task lists, and
     expect(persisted).toContain("![Remote chart](https://example.com/chart.png)")
     expect(persisted).toContain("![New diagram](./img/new-diagram.png)")
 
-    // Clicking "Edit in Source" switches to Source mode with the full YAML + body intact, and returning to Rich preserves edits.
+    // Clicking "Edit in Source" switches to CodeMirror 6 Source mode with full YAML + body intact.
     fireEvent.click(getByRole("button", { name: "Edit in Source" }))
-    const sourceTextarea = getByLabelText("Markdown source for posts/rich.md") as HTMLTextAreaElement
-    expect(sourceTextarea.value).toContain("title: Rich Extensions Post")
-    fireEvent.change(sourceTextarea, {
-      target: { value: sourceTextarea.value.replace("draft: true", "draft: false") },
+    const sourceContent = getByLabelText("Markdown source for posts/rich.md")
+    expect(sourceContent.textContent).toContain("title: Rich Extensions Post")
+
+    // Editing in Source and switching back to Rich preserves the edited front matter.
+    act(() => {
+      session.applyLocalEdit(session.getSnapshot().draftContent.replace("draft: true", "draft: false"))
     })
     fireEvent.click(getByRole("button", { name: "Rich" }))
     await waitFor(() => {

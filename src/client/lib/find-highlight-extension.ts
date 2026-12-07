@@ -1,8 +1,8 @@
-import type { Editor } from "@tiptap/core"
-import { Extension } from "@tiptap/core"
-import type { Node as ProseMirrorNode } from "@tiptap/pm/model"
-import { Plugin, PluginKey } from "@tiptap/pm/state"
-import { Decoration, DecorationSet } from "@tiptap/pm/view"
+import type { Node as ProseMirrorNode } from "@milkdown/kit/prose/model"
+import { Plugin, PluginKey } from "@milkdown/kit/prose/state"
+import type { EditorView } from "@milkdown/kit/prose/view"
+import { Decoration, DecorationSet } from "@milkdown/kit/prose/view"
+import { $prose } from "@milkdown/kit/utils"
 
 export const FIND_MATCH_CLASS = "loreloom-find-match"
 export const FIND_MATCH_ACTIVE_CLASS = "loreloom-find-match-active"
@@ -137,43 +137,41 @@ function buildFindState(doc: ProseMirrorNode, input: FindHighlightInput): FindHi
   }
 }
 
-/** View-only TipTap extension that renders inline Find/Replace match decorations in Rich mode. */
-export const FindHighlightExtension = Extension.create({
-  name: "loreloomFindHighlight",
-
-  addProseMirrorPlugins() {
-    return [
-      new Plugin<FindHighlightState>({
-        key: FIND_HIGHLIGHT_META_KEY,
-        state: {
-          init: (_config, state) => buildFindState(state.doc, EMPTY_INPUT),
-          apply: (tr, prev) => {
-            const nextInput = tr.getMeta(FIND_HIGHLIGHT_META_KEY) as FindHighlightInput | undefined
-            if (nextInput) {
-              return buildFindState(tr.doc, nextInput)
-            }
-            if (tr.docChanged && prev.input.query.length > 0) {
-              return buildFindState(tr.doc, prev.input)
-            }
-            return prev
-          },
+/** View-only Milkdown ProseMirror plugin that renders inline Find/Replace match decorations in Rich mode. */
+export const findHighlightPlugin = $prose(
+  () =>
+    new Plugin<FindHighlightState>({
+      key: FIND_HIGHLIGHT_META_KEY,
+      state: {
+        init: (_config, state) => buildFindState(state.doc, EMPTY_INPUT),
+        apply: (tr, prev) => {
+          const nextInput = tr.getMeta(FIND_HIGHLIGHT_META_KEY) as FindHighlightInput | undefined
+          if (nextInput) {
+            return buildFindState(tr.doc, nextInput)
+          }
+          if (tr.docChanged && prev.input.query.length > 0) {
+            return buildFindState(tr.doc, prev.input)
+          }
+          return prev
         },
-        props: {
-          decorations(state) {
-            return FIND_HIGHLIGHT_META_KEY.getState(state)?.decorations ?? DecorationSet.empty
-          },
+      },
+      props: {
+        decorations(state) {
+          return FIND_HIGHLIGHT_META_KEY.getState(state)?.decorations ?? DecorationSet.empty
         },
-      }),
-    ]
-  },
-})
+      },
+    })
+)
 
-/** Updates the active Find highlight query and index inside a live TipTap editor. */
-export function dispatchFindHighlight(editor: Editor, input: FindHighlightInput): FindHighlightState | null {
-  if (editor.isDestroyed) {
+/** Updates the active Find highlight query and index inside a live Milkdown ProseMirror view. */
+export function dispatchFindHighlight(
+  view: EditorView | null | undefined,
+  input: FindHighlightInput
+): FindHighlightState | null {
+  if (!view || view.isDestroyed) {
     return null
   }
-  const current = FIND_HIGHLIGHT_META_KEY.getState(editor.state)
+  const current = FIND_HIGHLIGHT_META_KEY.getState(view.state)
   if (
     current &&
     current.input.query === input.query &&
@@ -182,18 +180,18 @@ export function dispatchFindHighlight(editor: Editor, input: FindHighlightInput)
   ) {
     return current
   }
-  const tr = editor.state.tr
+  const tr = view.state.tr
     .setMeta(FIND_HIGHLIGHT_META_KEY, input)
     .setMeta("addToHistory", false)
     .setMeta("skipTrailingNode", true)
-  editor.view.dispatch(tr)
-  return FIND_HIGHLIGHT_META_KEY.getState(editor.state) ?? null
+  view.dispatch(tr)
+  return FIND_HIGHLIGHT_META_KEY.getState(view.state) ?? null
 }
 
-/** Reads the current FindHighlight plugin state from a live TipTap editor. */
-export function getFindHighlightState(editor: Editor): FindHighlightState | null {
-  if (editor.isDestroyed) {
+/** Reads the current FindHighlight plugin state from a live Milkdown ProseMirror view. */
+export function getFindHighlightState(view: EditorView | null | undefined): FindHighlightState | null {
+  if (!view || view.isDestroyed) {
     return null
   }
-  return FIND_HIGHLIGHT_META_KEY.getState(editor.state) ?? null
+  return FIND_HIGHLIGHT_META_KEY.getState(view.state) ?? null
 }

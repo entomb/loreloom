@@ -63,6 +63,27 @@ export default defineConfig({
           if (id.includes("node_modules/@tiptap") || id.includes("node_modules/linkifyjs")) {
             return "tiptap-vendor"
           }
+          if (id.includes("node_modules/@milkdown")) {
+            return "milkdown-vendor"
+          }
+          if (id.includes("node_modules/@vue") || id.includes("node_modules/vue/")) {
+            return "vue-vendor"
+          }
+          if (
+            id.includes("node_modules/@codemirror/state") ||
+            id.includes("node_modules/@codemirror/view") ||
+            id.includes("node_modules/@codemirror/language/") ||
+            id.includes("node_modules/@codemirror/commands") ||
+            id.includes("node_modules/@codemirror/autocomplete") ||
+            id.includes("node_modules/@codemirror/search") ||
+            id.includes("node_modules/@codemirror/lint") ||
+            id.includes("node_modules/codemirror/") ||
+            id.includes("node_modules/@lezer/common") ||
+            id.includes("node_modules/@lezer/highlight") ||
+            id.includes("node_modules/@lezer/lr")
+          ) {
+            return "codemirror-vendor"
+          }
           if (
             id.includes("node_modules/marked") ||
             id.includes("node_modules/react-markdown") ||

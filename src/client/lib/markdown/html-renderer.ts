@@ -1,4 +1,4 @@
-import type { JSONContent } from "@tiptap/core"
+import type { AlignType, Nodes as MdastNode, Root, TableRow } from "mdast"
 import {
   escapeHtml,
   sanitizeExternalMarkdownLinkUrl,
@@ -6,218 +6,155 @@ import {
   sanitizeMarkdownLinkUrl,
 } from "@/lib/markdown/sanitize"
 
-function getMarkHtmlRank(type: string): number {
-  switch (type) {
-    case "code": {
-      return 0
-    }
-    case "italic": {
-      return 1
-    }
-    case "bold": {
-      return 2
-    }
-    case "strike": {
-      return 3
-    }
-    case "link": {
-      return 4
-    }
-    default: {
-      return 5
-    }
-  }
-}
+const SECTION_MARKER_HTML_RE = /^<!--\s*section:\s*.+?\s*-->$/i
 
-function renderMarkWrappedHtml(innerHtml: string, marks: NonNullable<JSONContent["marks"]>): string {
-  // Apply inline code innermost and links outermost so exported markup is always cleanly nested.
-  const ordered = marks.toSorted((a, b) => getMarkHtmlRank(a.type) - getMarkHtmlRank(b.type))
-
-  let html = innerHtml
-  for (const mark of ordered) {
-    switch (mark.type) {
-      case "code": {
-        html = `<code>${html}</code>`
-        break
-      }
-      case "bold": {
-        html = `<strong>${html}</strong>`
-        break
-      }
-      case "italic": {
-        html = `<em>${html}</em>`
-        break
-      }
-      case "strike": {
-        html = `<s>${html}</s>`
-        break
-      }
-      case "link": {
-        const rawHref = typeof mark.attrs?.href === "string" ? mark.attrs.href : ""
-        const safeHref = sanitizeMarkdownLinkUrl(rawHref, { allowRelative: true, allowAutoHttps: false })
-        if (!safeHref) {
-          // Strip unsafe link protocols to plain escaped text instead of emitting dangerous `href`s.
-          break
-        }
-        const title =
-          typeof mark.attrs?.title === "string" && mark.attrs.title.length > 0
-            ? ` title="${escapeHtml(mark.attrs.title)}"`
-            : ""
-        const isExternal = sanitizeExternalMarkdownLinkUrl(safeHref) !== null
-        const targetAttrs = isExternal ? ' target="_blank" rel="noopener noreferrer"' : ""
-        html = `<a href="${escapeHtml(safeHref)}"${targetAttrs}${title}>${html}</a>`
-        break
-      }
-      default: {
-        break
-      }
-    }
-  }
-  return html
-}
-
-function renderTableCellToHtml(node: JSONContent, tag: "th" | "td"): string {
-  const attrs: string[] = []
-  const align = node.attrs?.align
-  if (align === "left" || align === "center" || align === "right") {
-    attrs.push(`style="text-align:${align}"`)
-  }
-  if (typeof node.attrs?.colspan === "number" && node.attrs.colspan > 1) {
-    attrs.push(`colspan="${Math.round(node.attrs.colspan)}"`)
-  }
-  if (typeof node.attrs?.rowspan === "number" && node.attrs.rowspan > 1) {
-    attrs.push(`rowspan="${Math.round(node.attrs.rowspan)}"`)
-  }
-  const attrString = attrs.length > 0 ? ` ${attrs.join(" ")}` : ""
-  const children = node.content ?? []
-  const innerHtml =
-    children.length === 1 && children[0]?.type === "paragraph"
-      ? renderJsonContentArrayToHtml(children[0].content)
-      : renderJsonContentArrayToHtml(children)
-  return `<${tag}${attrString}>${innerHtml}</${tag}>`
-}
-
-function renderJsonContentArrayToHtml(nodes: readonly JSONContent[] | undefined): string {
-  if (!nodes || nodes.length === 0) {
+function renderChildren(children: readonly MdastNode[] | undefined): string {
+  if (!children || children.length === 0) {
     return ""
   }
-  return nodes.map(renderJsonNodeToHtml).join("")
+  return children.map(renderMdastNodeToHtml).join("")
 }
 
-/** Renders a canonical TipTap `JSONContent` tree into clean, sanitized semantic HTML. */
-export function renderJsonNodeToHtml(node: JSONContent): string {
+function renderTableCell(cell: TableRow["children"][number], tag: "th" | "td", align: AlignType): string {
+  const alignAttr = align === "left" || align === "center" || align === "right" ? ` style="text-align:${align}"` : ""
+  return `<${tag}${alignAttr}>${renderChildren(cell.children)}</${tag}>`
+}
+
+/**
+ * Renders a remark/GFM MDAST node into clean, sanitized semantic HTML.
+ * Shares the same remark parser ecosystem used by Milkdown and SafeMarkdown,
+ * omitting Loreloom `<!-- section: ... -->` markers and stripping unsafe URL schemes.
+ */
+export function renderMdastNodeToHtml(node: MdastNode): string {
   switch (node.type) {
-    case "doc": {
-      return renderJsonContentArrayToHtml(node.content)
+    case "root": {
+      return renderChildren(node.children)
     }
     case "paragraph": {
-      return `<p>${renderJsonContentArrayToHtml(node.content)}</p>`
+      return `<p>${renderChildren(node.children)}</p>`
     }
     case "heading": {
-      const rawLevel = typeof node.attrs?.level === "number" ? node.attrs.level : 1
-      const level = Math.max(1, Math.min(6, Math.round(rawLevel)))
-      return `<h${level}>${renderJsonContentArrayToHtml(node.content)}</h${level}>`
-    }
-    case "sectionMarker": {
-      // Untitled (`P`) Blueprint comment markers are editor-only structure hints and never render in exported HTML.
-      return ""
-    }
-    case "bulletList": {
-      return `<ul>${renderJsonContentArrayToHtml(node.content)}</ul>`
-    }
-    case "orderedList": {
-      const start = typeof node.attrs?.start === "number" && node.attrs.start !== 1 ? node.attrs.start : null
-      const startAttr = start !== null ? ` start="${start}"` : ""
-      return `<ol${startAttr}>${renderJsonContentArrayToHtml(node.content)}</ol>`
-    }
-    case "listItem": {
-      return `<li>${renderJsonContentArrayToHtml(node.content)}</li>`
-    }
-    case "taskList": {
-      return `<ul data-type="taskList">${renderJsonContentArrayToHtml(node.content)}</ul>`
-    }
-    case "taskItem": {
-      const checked = Boolean(node.attrs?.checked)
-      const checkedAttr = checked ? " checked" : ""
-      return `<li data-type="taskItem" data-checked="${checked ? "true" : "false"}"><input type="checkbox" disabled${checkedAttr}>${renderJsonContentArrayToHtml(node.content)}</li>`
-    }
-    case "table": {
-      const rows = node.content ?? []
-      const headerRows: JSONContent[] = []
-      const bodyRows: JSONContent[] = []
-      let readingHeader = true
-      for (const row of rows) {
-        const cells = row.content ?? []
-        const isHeaderRow = cells.length > 0 && cells.every(cell => cell.type === "tableHeader")
-        if (readingHeader && isHeaderRow) {
-          headerRows.push(row)
-        } else {
-          readingHeader = false
-          bodyRows.push(row)
-        }
-      }
-      const thead = headerRows.length > 0 ? `<thead>${renderJsonContentArrayToHtml(headerRows)}</thead>` : ""
-      const tbody = bodyRows.length > 0 ? `<tbody>${renderJsonContentArrayToHtml(bodyRows)}</tbody>` : ""
-      return `<table>${thead}${tbody}</table>`
-    }
-    case "tableRow": {
-      return `<tr>${renderJsonContentArrayToHtml(node.content)}</tr>`
-    }
-    case "tableHeader": {
-      return renderTableCellToHtml(node, "th")
-    }
-    case "tableCell": {
-      return renderTableCellToHtml(node, "td")
-    }
-    case "image": {
-      const rawSrc = typeof node.attrs?.src === "string" ? node.attrs.src : ""
-      const alt = typeof node.attrs?.alt === "string" ? node.attrs.alt : ""
-      const safeSrc = sanitizeMarkdownImageUrl(rawSrc)
-      if (!safeSrc) {
-        // Strip unsafe image schemes to plain escaped alt text instead of emitting dangerous `src` attributes.
-        return escapeHtml(alt)
-      }
-      const titleAttr =
-        typeof node.attrs?.title === "string" && node.attrs.title.length > 0
-          ? ` title="${escapeHtml(node.attrs.title)}"`
-          : ""
-      return `<img src="${escapeHtml(safeSrc)}" alt="${escapeHtml(alt)}"${titleAttr}>`
-    }
-    case "footnoteRef": {
-      const label = typeof node.attrs?.label === "string" ? node.attrs.label : ""
-      return `<sup data-footnote-ref="${escapeHtml(label)}">[${escapeHtml(label)}]</sup>`
-    }
-    case "footnoteDef": {
-      const label = typeof node.attrs?.label === "string" ? node.attrs.label : ""
-      return `<div data-footnote-def="${escapeHtml(label)}"><span>[${escapeHtml(label)}]</span> ${renderJsonContentArrayToHtml(node.content)}</div>`
+      const level = Math.max(1, Math.min(6, Math.round(node.depth)))
+      return `<h${level}>${renderChildren(node.children)}</h${level}>`
     }
     case "blockquote": {
-      return `<blockquote>${renderJsonContentArrayToHtml(node.content)}</blockquote>`
+      return `<blockquote>${renderChildren(node.children)}</blockquote>`
     }
-    case "codeBlock": {
-      const rawCode = (node.content ?? []).map(child => child.text ?? "").join("")
-      const language = typeof node.attrs?.language === "string" ? node.attrs.language.trim() : ""
-      const classAttr = language.length > 0 ? ` class="language-${escapeHtml(language)}"` : ""
-      return `<pre><code${classAttr}>${escapeHtml(rawCode)}</code></pre>`
+    case "list": {
+      const isTaskList = !node.ordered && node.children.some(item => typeof item.checked === "boolean")
+      if (isTaskList) {
+        return `<ul data-type="taskList">${renderChildren(node.children)}</ul>`
+      }
+      if (node.ordered) {
+        const startAttr = typeof node.start === "number" && node.start !== 1 ? ` start="${node.start}"` : ""
+        return `<ol${startAttr}>${renderChildren(node.children)}</ol>`
+      }
+      return `<ul>${renderChildren(node.children)}</ul>`
     }
-    case "horizontalRule": {
+    case "listItem": {
+      if (typeof node.checked === "boolean") {
+        const checked = node.checked
+        const checkedAttr = checked ? " checked" : ""
+        return `<li data-type="taskItem" data-checked="${checked ? "true" : "false"}"><input type="checkbox" disabled${checkedAttr}>${renderChildren(node.children)}</li>`
+      }
+      return `<li>${renderChildren(node.children)}</li>`
+    }
+    case "table": {
+      const alignList = node.align ?? []
+      const [headerRow, ...bodyRows] = node.children
+      const thead = headerRow
+        ? `<thead><tr>${headerRow.children.map((cell, idx) => renderTableCell(cell, "th", alignList[idx] ?? null)).join("")}</tr></thead>`
+        : ""
+      const tbody =
+        bodyRows.length > 0
+          ? `<tbody>${bodyRows
+              .map(
+                row =>
+                  `<tr>${row.children.map((cell, idx) => renderTableCell(cell, "td", alignList[idx] ?? null)).join("")}</tr>`
+              )
+              .join("")}</tbody>`
+          : ""
+      return `<table>${thead}${tbody}</table>`
+    }
+    case "code": {
+      const lang = (node.lang ?? "").trim()
+      const classAttr = lang.length > 0 ? ` class="language-${escapeHtml(lang)}"` : ""
+      return `<pre><code${classAttr}>${escapeHtml(node.value)}</code></pre>`
+    }
+    case "thematicBreak": {
       return "<hr>"
     }
-    case "hardBreak": {
+    case "break": {
       return "<br>"
     }
-    case "text": {
-      const escaped = escapeHtml(node.text ?? "")
-      if (node.marks && node.marks.length > 0) {
-        return renderMarkWrappedHtml(escaped, node.marks)
+    case "strong": {
+      return `<strong>${renderChildren(node.children)}</strong>`
+    }
+    case "emphasis": {
+      return `<em>${renderChildren(node.children)}</em>`
+    }
+    case "delete": {
+      return `<s>${renderChildren(node.children)}</s>`
+    }
+    case "inlineCode": {
+      return `<code>${escapeHtml(node.value)}</code>`
+    }
+    case "link": {
+      const innerHtml = renderChildren(node.children)
+      const safeHref = sanitizeMarkdownLinkUrl(node.url, { allowRelative: true, allowAutoHttps: false })
+      if (!safeHref) {
+        return innerHtml
       }
-      return escaped
+      const titleAttr = node.title ? ` title="${escapeHtml(node.title)}"` : ""
+      const isExternal = sanitizeExternalMarkdownLinkUrl(safeHref) !== null
+      const targetAttrs = isExternal ? ' target="_blank" rel="noopener noreferrer"' : ""
+      return `<a href="${escapeHtml(safeHref)}"${targetAttrs}${titleAttr}>${innerHtml}</a>`
+    }
+    case "image": {
+      const alt = node.alt ?? ""
+      const safeSrc = sanitizeMarkdownImageUrl(node.url)
+      if (!safeSrc) {
+        return escapeHtml(alt)
+      }
+      const titleAttr = node.title ? ` title="${escapeHtml(node.title)}"` : ""
+      return `<img src="${escapeHtml(safeSrc)}" alt="${escapeHtml(alt)}"${titleAttr}>`
+    }
+    case "footnoteReference": {
+      const label = node.label ?? node.identifier
+      return `<sup data-footnote-ref="${escapeHtml(label)}">[${escapeHtml(label)}]</sup>`
+    }
+    case "footnoteDefinition": {
+      const label = node.label ?? node.identifier
+      const firstChild = node.children[0]
+      const bodyHtml =
+        node.children.length === 1 && firstChild?.type === "paragraph"
+          ? renderChildren(firstChild.children)
+          : renderChildren(node.children)
+      return `<div data-footnote-def="${escapeHtml(label)}"><span>[${escapeHtml(label)}]</span> ${bodyHtml}</div>`
+    }
+    case "html": {
+      // Untitled (`P`) Blueprint section markers are editor-only hints and never emit into exported HTML.
+      if (SECTION_MARKER_HTML_RE.test(node.value.trim())) {
+        return ""
+      }
+      return escapeHtml(node.value)
+    }
+    case "text": {
+      return escapeHtml(node.value)
     }
     default: {
-      if (node.content && node.content.length > 0) {
-        return renderJsonContentArrayToHtml(node.content)
+      if ("children" in node && Array.isArray(node.children)) {
+        return renderChildren(node.children as MdastNode[])
       }
-      return node.text ? escapeHtml(node.text) : ""
+      if ("value" in node && typeof node.value === "string") {
+        return escapeHtml(node.value)
+      }
+      return ""
     }
   }
+}
+
+/** Renders a parsed remark/GFM MDAST root tree to clean, sanitized semantic HTML. */
+export function renderMdastRootToHtml(root: Root): string {
+  return renderMdastNodeToHtml(root)
 }

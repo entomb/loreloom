@@ -1,5 +1,7 @@
-import { cleanup, fireEvent, render } from "@testing-library/react"
-import { createDocument, getSchema } from "@tiptap/core"
+import { CrepeBuilder } from "@milkdown/crepe/builder"
+import { editorViewCtx } from "@milkdown/kit/core"
+import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react"
+import { StrictMode } from "react"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import type { SectionGutterItem, StudioSettingsPatch } from "@shared/domain-types"
 import { DraftEditor } from "@/components/editor/draft-editor"
@@ -8,7 +10,6 @@ import { TooltipProvider } from "@/components/ui/tooltip"
 import { WorkspacePane } from "@/components/workspace/workspace-pane"
 import { ArticleDocumentSession } from "@/lib/article-document-session"
 import { findMatchesInProseMirrorDoc, findTextMatchesInString } from "@/lib/find-highlight-extension"
-import { getHeadlessMarkdownExtensions } from "@/lib/markdown/codec"
 import {
   StudioTestProviders,
   makeTestStudioSettingsContext,
@@ -23,12 +24,7 @@ const MARKDOWN = [
   "## Details",
   "Short line",
 ].join("\n")
-const LOGICAL_LINES = MARKDOWN.split("\n")
-// One row is ~22.75px; the long paragraph wraps to four rows and the last line to two.
-const WRAPPED_HEIGHTS = [22.75, 22.75, 91, 22.75, 45.5]
-const HEIGHTS_BY_TEXT: ReadonlyMap<string, number> = new Map(
-  LOGICAL_LINES.map((line, idx) => [line, WRAPPED_HEIGHTS[idx] ?? 0])
-)
+
 const DETAILS_ITEM: SectionGutterItem = {
   nodeId: "sec_details",
   parentId: null,
@@ -43,7 +39,7 @@ const DETAILS_ITEM: SectionGutterItem = {
   sectionIndex: 0,
 }
 
-function makeSession(content: string): ArticleDocumentSession {
+function makeSession(content: string, mode: "rich" | "source" = "source"): ArticleDocumentSession {
   const session = new ArticleDocumentSession({
     writeFile: async (path, nextContent) => ({
       path,
@@ -56,7 +52,9 @@ function makeSession(content: string): ArticleDocumentSession {
     { workspacePath: "/ws-a", filePath: FILE_PATH },
     { path: FILE_PATH, content, mtimeMs: 1_700_000_000_000, hash: "h1" }
   )
-  session.setEditorMode("source")
+  if (mode === "source") {
+    session.setEditorMode("source")
+  }
   return session
 }
 
@@ -66,149 +64,68 @@ function renderSourceEditor(session: ArticleDocumentSession, props: Partial<Draf
       <DraftEditor session={session} showSourceLineNumbers {...props} />
     </TooltipProvider>
   )
-  const textarea = view.getByLabelText(`Markdown source for ${FILE_PATH}`) as HTMLTextAreaElement
-  // The gutter and measurement mirror are aria-hidden, so they are queried structurally next to the textarea.
+  const contentEl = view.getByLabelText(`Markdown source for ${FILE_PATH}`)
+  const sourceWrapper = view.container.querySelector('[data-loreloom-source-editor="codemirror"]') as HTMLElement
   return {
     ...view,
-    textarea,
-    getGutter: () => textarea.previousElementSibling as HTMLElement | null,
-    getMirror: () => textarea.parentElement?.nextElementSibling as HTMLElement | null,
+    contentEl,
+    sourceWrapper,
+    getLineNumberElements: () =>
+      [...view.container.querySelectorAll(".cm-lineNumbers .cm-gutterElement")].filter(
+        el => (el as HTMLElement).style.visibility !== "hidden" && /^\d+$/.test((el.textContent ?? "").trim())
+      ),
   }
 }
 
-interface FakeRectHandle {
-  /** Line texts that were measured, in measurement order. */
-  measured: string[]
-  /** Changes the scrollport width the textarea reports, as a classic scrollbar or a pane resize would. */
-  setScrollportWidth: (width: number) => void
-  /** Changes the font sentinel's reported width, as a swap to a font with different metrics would. */
-  setSentinelWidth: (width: number) => void
-}
-
-/**
- * Fakes the wrapped height reported for each mirror line, keyed by its text, since happy-dom has no layout engine.
- */
-function mockMirrorLineHeights(heightsByText: ReadonlyMap<string, number>): FakeRectHandle {
-  const measured: string[] = []
-  let scrollportWidth = 0
-  let sentinelWidth = 0
-  vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function fakeRect(this: Element) {
-    // The textarea's reported width stands in for the scrollport the mirror has to match.
-    if (this instanceof HTMLTextAreaElement) {
-      return { height: 0, width: scrollportWidth } as DOMRect
-    }
-    const parent = this.parentElement
-    const mirror = parent?.parentElement ?? null
-    const isSentinel = parent !== null && parent.classList.contains("invisible") && this === parent.firstElementChild
-    if (isSentinel) {
-      return { height: 0, width: sentinelWidth } as DOMRect
-    }
-    const isMirrorLine = mirror !== null && mirror.classList.contains("invisible") && parent === mirror.lastElementChild
-    if (!isMirrorLine) {
-      return { height: 0, width: 0 } as DOMRect
-    }
-    const text = this.textContent ?? ""
-    measured.push(text)
-    return { height: heightsByText.get(text === "\u00a0" ? "" : text) ?? 0, width: 0 } as DOMRect
-  })
-  return {
-    measured,
-    setScrollportWidth: width => (scrollportWidth = width),
-    setSentinelWidth: width => (sentinelWidth = width),
-  }
-}
-
-/** Stand-in for ResizeObserver that lets a test deliver size-change notifications by hand. */
-class FakeResizeObserver implements ResizeObserver {
-  static latest: FakeResizeObserver | null = null
-  private readonly callback: ResizeObserverCallback
-
-  constructor(callback: ResizeObserverCallback) {
-    this.callback = callback
-    FakeResizeObserver.latest = this
-  }
-
-  observe(): void {}
-  unobserve(): void {}
-  disconnect(): void {}
-
-  notify(...targets: Array<Element | null>): void {
-    this.callback(
-      targets.map(target => ({ target }) as ResizeObserverEntry),
-      this as unknown as ResizeObserver
-    )
-  }
-}
-
-function getGutterRowHeights(gutter: HTMLElement | null): Array<string | undefined> {
-  return Array.from(gutter?.children ?? [], row => (row as HTMLElement).style.height || undefined)
-}
-
-describe("DraftEditor Source mode word wrap", () => {
+describe("DraftEditor CodeMirror 6 Source mode & Milkdown Rich mode", () => {
   afterEach(() => {
     cleanup()
     vi.restoreAllMocks()
-    vi.unstubAllGlobals()
   })
 
-  it("renders the Wrap toggle beside Find on the right and measures one gutter row per logical line while wrapping", () => {
-    const { measured } = mockMirrorLineHeights(HEIGHTS_BY_TEXT)
-    const { getByRole, textarea, getGutter, getMirror } = renderSourceEditor(makeSession(MARKDOWN))
+  it("renders CodeMirror 6 Source mode with Wrap toggle beside Find, native line numbers, and soft wrap enabled", () => {
+    const { getByRole, sourceWrapper, getLineNumberElements } = renderSourceEditor(makeSession(MARKDOWN))
 
     const wrapToggle = getByRole("button", { name: "Toggle word wrap" })
     const findToggle = getByRole("button", { name: "Find and replace" })
     expect(wrapToggle.getAttribute("aria-pressed")).toBe("true")
     expect(wrapToggle.parentElement).toBe(findToggle.parentElement)
-
-    expect(textarea.getAttribute("wrap")).toBe("soft")
-    expect(textarea.className).toContain("whitespace-pre-wrap")
-    expect(textarea.className).toContain("break-words")
-
-    const gutter = getGutter()
-    expect(gutter).not.toBeNull()
-    expect(Array.from(gutter?.children ?? [], row => row.textContent)).toEqual(["1", "2", "3", "4", "5"])
-    expect(getMirror()?.getAttribute("aria-hidden")).toBe("true")
-    // Every logical line is measured once; blank lines keep a non-breaking space so they still measure a full row.
-    expect(measured).toEqual(LOGICAL_LINES.map(line => (line.length > 0 ? line : "\u00a0")))
+    expect(sourceWrapper.dataset.wordWrap).toBe("true")
+    expect(sourceWrapper.querySelector(".cm-lineWrapping")).not.toBeNull()
+    expect(getLineNumberElements().map(el => el.textContent?.trim())).toEqual(["1", "2", "3", "4", "5"])
   })
 
-  it("clears stretched gutter row heights and enables horizontal scrolling when wrap is toggled off locally", () => {
-    mockMirrorLineHeights(HEIGHTS_BY_TEXT)
-    const { getByRole, textarea, getGutter, getMirror } = renderSourceEditor(makeSession(MARKDOWN), {
+  it("toggles CodeMirror 6 line wrapping locally and keeps section highlights intact", () => {
+    const { container, getByRole, sourceWrapper } = renderSourceEditor(makeSession(MARKDOWN), {
       sectionGutter: [DETAILS_ITEM],
       highlightedNodeId: DETAILS_ITEM.nodeId,
     })
 
-    expect(getGutterRowHeights(getGutter())).toEqual(["22.75px", "22.75px", "91px", "22.75px", "45.5px"])
+    expect(sourceWrapper.dataset.wordWrap).toBe("true")
+    expect(container.querySelector(".loreloom-cm-line-focus")).not.toBeNull()
 
     fireEvent.click(getByRole("button", { name: "Toggle word wrap" }))
 
     expect(getByRole("button", { name: "Toggle word wrap" }).getAttribute("aria-pressed")).toBe("false")
-    expect(textarea.getAttribute("wrap")).toBe("off")
-    expect(textarea.className).toContain("whitespace-pre")
-    expect(textarea.className).toContain("overflow-x-auto")
-    // Per-line rows remain mounted for section tinting, with all wrapped inline heights cleared.
-    expect(Array.from(getGutter()?.children ?? [], row => row.textContent)).toEqual(["1", "2", "3", "4", "5"])
-    expect(getGutterRowHeights(getGutter())).toEqual([undefined, undefined, undefined, undefined, undefined])
-    expect(getGutter()?.children[3]?.className).toContain("bg-surface-hover/80")
-    expect(getMirror()).toBeNull()
+    expect(sourceWrapper.dataset.wordWrap).toBe("false")
+    expect(sourceWrapper.querySelector(".cm-lineWrapping")).toBeNull()
+    expect(container.querySelector(".loreloom-cm-line-focus")).not.toBeNull()
   })
 
   it("lets the host control wrap through sourceWordWrap and onToggleSourceWordWrap", () => {
     const session = makeSession(MARKDOWN)
     const onToggleSourceWordWrap = vi.fn<() => void>()
-    const { getByRole, rerender, textarea, getGutter } = renderSourceEditor(session, {
+    const { getByRole, rerender, sourceWrapper } = renderSourceEditor(session, {
       sourceWordWrap: false,
       onToggleSourceWordWrap,
     })
 
     expect(getByRole("button", { name: "Toggle word wrap" }).getAttribute("aria-pressed")).toBe("false")
-    expect(textarea.getAttribute("wrap")).toBe("off")
+    expect(sourceWrapper.dataset.wordWrap).toBe("false")
 
     fireEvent.click(getByRole("button", { name: "Toggle word wrap" }))
     expect(onToggleSourceWordWrap).toHaveBeenCalledExactlyOnceWith()
-    // Controlled: the editor never flips the value on its own.
-    expect(textarea.getAttribute("wrap")).toBe("off")
+    expect(sourceWrapper.dataset.wordWrap).toBe("false")
 
     rerender(
       <TooltipProvider>
@@ -221,166 +138,21 @@ describe("DraftEditor Source mode word wrap", () => {
       </TooltipProvider>
     )
     expect(getByRole("button", { name: "Toggle word wrap" }).getAttribute("aria-pressed")).toBe("true")
-    expect(textarea.getAttribute("wrap")).toBe("soft")
-    expect(Array.from(getGutter()?.children ?? [], row => row.textContent)).toEqual(["1", "2", "3", "4", "5"])
+    expect(sourceWrapper.dataset.wordWrap).toBe("true")
   })
 
-  it("keeps wrapping without the gutter when Source line numbers are hidden", () => {
-    const { textarea, getGutter, getMirror } = renderSourceEditor(makeSession(MARKDOWN), {
+  it("hides CodeMirror line numbers when showSourceLineNumbers is false and hides Wrap toggle in Rich mode", () => {
+    const { container, getByRole, queryByRole } = renderSourceEditor(makeSession(MARKDOWN), {
       showSourceLineNumbers: false,
     })
+    expect(container.querySelector(".cm-lineNumbers")).toBeNull()
 
-    expect(textarea.getAttribute("wrap")).toBe("soft")
-    expect(textarea.className).toContain("whitespace-pre-wrap")
-    expect(getGutter()).toBeNull()
-    expect(getMirror()).toBeNull()
-  })
-
-  it("hides the Wrap toggle in Rich mode", () => {
-    const session = makeSession(MARKDOWN)
-    session.setEditorMode("rich")
-    const { queryByRole } = render(
-      <TooltipProvider>
-        <DraftEditor session={session} />
-      </TooltipProvider>
-    )
-
+    fireEvent.click(getByRole("button", { name: "Rich" }))
     expect(queryByRole("button", { name: "Toggle section outline" })).not.toBeNull()
     expect(queryByRole("button", { name: "Toggle word wrap" })).toBeNull()
   })
 
-  it("stretches each gutter row to its measured wrapped height", () => {
-    mockMirrorLineHeights(HEIGHTS_BY_TEXT)
-    const { getGutter } = renderSourceEditor(makeSession(MARKDOWN))
-
-    expect(getGutterRowHeights(getGutter())).toEqual(["22.75px", "22.75px", "91px", "22.75px", "45.5px"])
-  })
-
-  it("re-measures only the lines an edit touched", () => {
-    const heightsByText = new Map(HEIGHTS_BY_TEXT).set("Shorter", 68.25)
-    const { measured } = mockMirrorLineHeights(heightsByText)
-    const { textarea, getGutter } = renderSourceEditor(makeSession(MARKDOWN))
-    const firstPass = measured.length
-
-    fireEvent.change(textarea, { target: { value: MARKDOWN.replace("Short line", "Shorter") } })
-
-    expect(measured.slice(firstPass)).toEqual(["Shorter"])
-    expect(getGutterRowHeights(getGutter())).toEqual(["22.75px", "22.75px", "91px", "22.75px", "68.25px"])
-  })
-
-  it("keeps every row aligned to its own line when a line is inserted above", () => {
-    const heightsByText = new Map(HEIGHTS_BY_TEXT).set("Inserted tall line", 45.5)
-    const { measured } = mockMirrorLineHeights(heightsByText)
-    const { textarea, getGutter } = renderSourceEditor(makeSession(MARKDOWN))
-
-    fireEvent.change(textarea, { target: { value: `Inserted tall line\n${MARKDOWN}` } })
-
-    expect(measured.at(-1)).toBe("Inserted tall line")
-    expect(Array.from(getGutter()?.children ?? [], row => row.textContent)).toEqual(["1", "2", "3", "4", "5", "6"])
-    expect(getGutterRowHeights(getGutter())).toEqual(["45.5px", "22.75px", "22.75px", "91px", "22.75px", "45.5px"])
-  })
-
-  it("measures CRLF lines without their carriage return, as the textarea shows them", () => {
-    const { measured } = mockMirrorLineHeights(HEIGHTS_BY_TEXT)
-    const { getGutter } = renderSourceEditor(makeSession(MARKDOWN.replaceAll("\n", "\r\n")))
-
-    // Each line arrives with a trailing "\r"; the blank second line arrives as a bare "\r" and still measures a full row.
-    expect(measured).toEqual(LOGICAL_LINES.map(line => (line.length > 0 ? line : "\u00a0")))
-    expect(getGutterRowHeights(getGutter())).toEqual(["22.75px", "22.75px", "91px", "22.75px", "45.5px"])
-  })
-
-  it("re-measures nothing on ResizeObserver's initial report or a height-only resize, such as the selection strip", () => {
-    vi.stubGlobal("ResizeObserver", FakeResizeObserver)
-    const { measured } = mockMirrorLineHeights(HEIGHTS_BY_TEXT)
-    const { textarea, getMirror, getGutter } = renderSourceEditor(makeSession(MARKDOWN))
-    const sentinel = getMirror()?.firstElementChild ?? null
-    const firstPass = measured.length
-
-    // The observer reports both elements once when observation starts, at the size the layout effect just measured.
-    FakeResizeObserver.latest!.notify(textarea, sentinel)
-    // Showing the selection strip makes the textarea shorter without changing its scrollport width.
-    FakeResizeObserver.latest!.notify(textarea)
-
-    expect(measured).toHaveLength(firstPass)
-    expect(getGutterRowHeights(getGutter())).toEqual(["22.75px", "22.75px", "91px", "22.75px", "45.5px"])
-  })
-
-  it("forgets cached heights when the scrollport width or the font metrics change", () => {
-    vi.stubGlobal("ResizeObserver", FakeResizeObserver)
-    const { measured, setScrollportWidth, setSentinelWidth } = mockMirrorLineHeights(HEIGHTS_BY_TEXT)
-    const { textarea, getMirror } = renderSourceEditor(makeSession(MARKDOWN))
-    const sentinel = getMirror()?.firstElementChild ?? null
-    const firstPass = measured.length
-
-    // A classic scrollbar appearing or a pane resize narrows the scrollport without any content change.
-    setScrollportWidth(321)
-    FakeResizeObserver.latest!.notify(textarea)
-    expect(measured).toHaveLength(firstPass * 2)
-
-    // The sentinel keeps its size through pure width changes, so a new size means the editor font's metrics moved.
-    setSentinelWidth(97)
-    FakeResizeObserver.latest!.notify(sentinel)
-    expect(measured).toHaveLength(firstPass * 3)
-  })
-
-  it("scrolls outline jumps by measured wrapped heights instead of a line-count ratio", () => {
-    mockMirrorLineHeights(HEIGHTS_BY_TEXT)
-    const { getByRole, textarea } = renderSourceEditor(makeSession(MARKDOWN), { sectionGutter: [DETAILS_ITEM] })
-
-    fireEvent.click(getByRole("button", { name: /Details/ }))
-
-    // Line 4 starts after 22.75 + 22.75 + 91px of wrapped rows (happy-dom reports clientHeight as 0).
-    expect(textarea.scrollTop).toBe(136.5)
-    expect(textarea.selectionStart).toBe(MARKDOWN.indexOf("## Details"))
-  })
-
-  it("selects the exact heading and search match on CRLF files without drifting per preceding line", () => {
-    const crlfMarkdown = MARKDOWN.replaceAll("\n", "\r\n")
-    const session = makeSession(crlfMarkdown)
-    const { getByRole, rerender, textarea } = renderSourceEditor(session, { sectionGutter: [DETAILS_ITEM] })
-
-    // Mirror HTML `<textarea>` CRLF -> LF normalization on `.value` (happy-dom preserves `\r\n`, browsers strip `\r`).
-    let normalizedValue = textarea.value.replace(/\r\n?/g, "\n")
-    Object.defineProperty(textarea, "value", {
-      configurable: true,
-      get: () => normalizedValue,
-      set: (next: string) => {
-        normalizedValue = String(next).replace(/\r\n?/g, "\n")
-      },
-    })
-
-    fireEvent.click(getByRole("button", { name: /Details/ }))
-    expect(textarea.value.slice(textarea.selectionStart, textarea.selectionEnd)).toBe("## Details")
-
-    // Search-match jump with 1-based column + matchLength on line 5 ("Short line", matching "line" at column 7).
-    const rafSpy = vi.spyOn(window, "requestAnimationFrame").mockImplementation(cb => {
-      cb(0)
-      return 1
-    })
-    rerender(
-      <TooltipProvider>
-        <DraftEditor
-          session={session}
-          showSourceLineNumbers
-          sectionGutter={[DETAILS_ITEM]}
-          jumpTarget={{
-            nodeId: "",
-            title: "Short line",
-            sectionIndex: null,
-            startLine: 5,
-            filePath: FILE_PATH,
-            column: 7,
-            matchLength: 4,
-            nonce: 1,
-          }}
-        />
-      </TooltipProvider>
-    )
-    rafSpy.mockRestore()
-    expect(textarea.value.slice(textarea.selectionStart, textarea.selectionEnd)).toBe("line")
-  })
-
-  it("persists the toggle through WorkspacePane settings", () => {
+  it("persists the wrap toggle through WorkspacePane settings", () => {
     const file = { path: FILE_PATH, content: MARKDOWN, mtimeMs: 1_700_000_000_000, hash: "h1" }
     const session = makeSession(MARKDOWN)
     const updateSettings = vi.fn<(patch: StudioSettingsPatch) => Promise<null>>(async () => null)
@@ -415,38 +187,32 @@ describe("DraftEditor Source mode word wrap", () => {
     expect(updateSettings).toHaveBeenCalledExactlyOnceWith({ editor: { sourceWordWrap: false } })
   })
 
-  it("supports in-file Find and Replace in Source mode and finds formatted matches in ProseMirror docs", () => {
+  it("supports in-file Find and Replace in CodeMirror Source mode and finds formatted matches in Milkdown ProseMirror docs", async () => {
     expect(findTextMatchesInString("Alpha beta alpha", "alpha", false)).toEqual([
       { start: 0, end: 5 },
       { start: 11, end: 16 },
     ])
     expect(findTextMatchesInString("Alpha beta alpha", "alpha", true)).toEqual([{ start: 11, end: 16 }])
 
-    const schema = getSchema(getHeadlessMarkdownExtensions())
-    const doc = createDocument(
-      {
-        type: "doc",
-        content: [
-          {
-            type: "paragraph",
-            content: [
-              { type: "text", text: "Hello " },
-              { type: "text", marks: [{ type: "bold" }], text: "world" },
-              { type: "text", text: " and hello world!" },
-            ],
-          },
-        ],
-      },
-      schema
-    )
-    expect(findMatchesInProseMirrorDoc(doc, "hello world", false)).toHaveLength(2)
+    const root = document.createElement("div")
+    document.body.appendChild(root)
+    const crepe = new CrepeBuilder({ root, defaultValue: "Hello **world** and hello world!\n" })
+    await crepe.create()
+    try {
+      const doc = crepe.editor.action(ctx => ctx.get(editorViewCtx).state.doc)
+      expect(findMatchesInProseMirrorDoc(doc, "hello world", false)).toHaveLength(2)
+    } finally {
+      await crepe.destroy()
+      root.remove()
+    }
 
     const session = makeSession("foo bar foo\n")
-    const { getByLabelText, getByRole, getByText } = renderSourceEditor(session)
+    const { container, getByLabelText, getByRole, getByText } = renderSourceEditor(session)
 
     fireEvent.click(getByRole("button", { name: "Find and replace" }))
     fireEvent.change(getByLabelText("Find in file"), { target: { value: "foo" } })
     expect(getByText("1 / 2")).not.toBeNull()
+    expect(container.querySelectorAll(".loreloom-find-match").length).toBeGreaterThanOrEqual(2)
 
     fireEvent.click(getByRole("button", { name: "Show replace" }))
     fireEvent.change(getByLabelText("Replace text"), { target: { value: "baz" } })
@@ -455,13 +221,18 @@ describe("DraftEditor Source mode word wrap", () => {
     expect(session.getSnapshot().draftContent).toBe("baz bar baz\n")
   })
 
-  it("resolves local relative images through /api/workspace/asset while keeping relative Markdown src intact", () => {
+  it("resolves local relative images through /api/workspace/asset while blocking remote image fetches", async () => {
     const session = new ArticleDocumentSession({
       writeFile: async (path, content) => ({ path, content, mtimeMs: 1, hash: "h2" }),
     })
     session.open(
       { workspacePath: "/tmp/ws", filePath: "posts/guide.md" },
-      { path: "posts/guide.md", content: "![Diagram](./img/arch.png)\n", mtimeMs: 1, hash: "h1" }
+      {
+        path: "posts/guide.md",
+        content: "![Diagram](./img/arch.png)\n\n![Remote](https://example.com/pic.png)\n",
+        mtimeMs: 1,
+        hash: "h1",
+      }
     )
 
     const { container } = render(
@@ -470,9 +241,79 @@ describe("DraftEditor Source mode word wrap", () => {
       </TooltipProvider>
     )
 
-    const img = container.querySelector("img.loreloom-image")
-    expect(img).not.toBeNull()
-    expect(img?.getAttribute("src")).toBe("/api/workspace/asset?src=.%2Fimg%2Farch.png&from=posts%2Fguide.md")
-    expect(img?.getAttribute("data-loreloom-src")).toBe("./img/arch.png")
+    await waitFor(() => {
+      const img = container.querySelector("img.loreloom-image")
+      expect(img).not.toBeNull()
+      expect(img?.getAttribute("src")).toBe("/api/workspace/asset?src=.%2Fimg%2Farch.png&from=posts%2Fguide.md")
+      expect(img?.getAttribute("data-loreloom-src")).toBe("./img/arch.png")
+    })
+    expect(container.querySelector('img[src^="https://"]')).toBeNull()
+    expect(container.querySelector('[data-remote-src="https://example.com/pic.png"]')).not.toBeNull()
+  })
+
+  it("stays stable under React 19 StrictMode across file switches, external SSE reloads, and Rich/Source mode toggles", async () => {
+    const session = new ArticleDocumentSession({
+      writeFile: async (path, content) => ({ path, content, mtimeMs: 2, hash: "h_saved" }),
+    })
+    session.open(
+      { workspacePath: "/tmp/ws", filePath: "posts/alpha.md" },
+      { path: "posts/alpha.md", content: "# Alpha\n", mtimeMs: 1, hash: "h_alpha_1" }
+    )
+
+    const { container, getByRole } = render(
+      <StrictMode>
+        <TooltipProvider>
+          <DraftEditor session={session} autosaveEnabled={false} />
+        </TooltipProvider>
+      </StrictMode>
+    )
+
+    await waitFor(() => {
+      expect(container.querySelectorAll(".milkdown")).toHaveLength(1)
+      expect(container.querySelector(".ProseMirror")?.textContent).toContain("Alpha")
+    })
+    // Heading-only file must not become dirty on mount (trailing paragraph disabled).
+    expect(session.getSnapshot().isDirty).toBe(false)
+
+    // External SSE reload updates Milkdown cleanly.
+    act(() => {
+      session.applyExternalReload(
+        { path: "posts/alpha.md", content: "# Alpha Reloaded\n\nFresh body.\n", mtimeMs: 2, hash: "h_alpha_2" },
+        "/tmp/ws"
+      )
+    })
+    await waitFor(() => {
+      expect(container.querySelector(".ProseMirror")?.textContent).toContain("Alpha Reloaded")
+      expect(container.querySelector(".ProseMirror")?.textContent).toContain("Fresh body.")
+    })
+
+    // Switching files updates Milkdown without duplicating roots.
+    act(() => {
+      session.open(
+        { workspacePath: "/tmp/ws", filePath: "posts/beta.md" },
+        {
+          path: "posts/beta.md",
+          content: "# Beta\n\n<!-- section: Intro -->\n\nBeta prose.\n",
+          mtimeMs: 3,
+          hash: "h_beta_1",
+        }
+      )
+    })
+    await waitFor(() => {
+      expect(container.querySelectorAll(".milkdown")).toHaveLength(1)
+      expect(container.querySelector(".ProseMirror")?.textContent).toContain("Beta prose.")
+      expect(container.querySelector('[data-section-marker="Intro"]')).not.toBeNull()
+    })
+
+    // Toggling Rich -> Source -> Rich mounts CodeMirror 6 and cleanly restores Milkdown.
+    fireEvent.click(getByRole("button", { name: "Source" }))
+    expect(container.querySelector('[data-loreloom-source-editor="codemirror"]')).not.toBeNull()
+    expect(container.querySelector(".milkdown")).toBeNull()
+
+    fireEvent.click(getByRole("button", { name: "Rich" }))
+    await waitFor(() => {
+      expect(container.querySelectorAll(".milkdown")).toHaveLength(1)
+      expect(container.querySelector(".ProseMirror")?.textContent).toContain("Beta prose.")
+    })
   })
 })

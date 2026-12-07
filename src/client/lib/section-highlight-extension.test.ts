@@ -1,17 +1,22 @@
+import { CrepeBuilder } from "@milkdown/crepe/builder"
+import { commandsCtx, editorViewCtx } from "@milkdown/kit/core"
+import { undoCommand } from "@milkdown/kit/plugin/history"
+import { trailingConfig } from "@milkdown/kit/plugin/trailing"
+import { undoDepth } from "@milkdown/kit/prose/history"
+import type { Node as ProseMirrorNode } from "@milkdown/kit/prose/model"
+import type { EditorView } from "@milkdown/kit/prose/view"
 import { cleanup } from "@testing-library/react"
-import { Editor } from "@tiptap/core"
-import type { Node as ProseMirrorNode } from "@tiptap/pm/model"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import type { SectionGutterItem } from "@shared/domain-types"
-import { createMarkdownEditorExtensions } from "@/lib/markdown/codec"
+import { sectionMarkerPlugins } from "@/lib/milkdown/section-marker"
 import {
   SECTION_HIGHLIGHT_FOCUS_CLASS,
   SECTION_HIGHLIGHT_META_KEY,
   SECTION_HIGHLIGHT_TARGET_CLASS,
-  SectionHighlightExtension,
   collectSectionHeadings,
   matchSectionHeading,
   resolveSectionBlockRanges,
+  sectionHighlightPlugin,
   syncSectionHighlight,
 } from "@/lib/section-highlight-extension"
 
@@ -70,16 +75,37 @@ const GUTTER: readonly SectionGutterItem[] = [
   makeGutterItem("unlinked", "Nowhere", null),
 ]
 
-const editors: Editor[] = []
+interface FixtureEditor {
+  crepe: CrepeBuilder
+  root: HTMLDivElement
+  view: EditorView
+}
 
-function createFixtureEditor(markdown = ARTICLE_MARKDOWN): Editor {
-  const editor = new Editor({
-    extensions: [...createMarkdownEditorExtensions(), SectionHighlightExtension],
-    content: markdown,
-    contentType: "markdown",
+const fixtures: FixtureEditor[] = []
+
+async function createFixtureEditor(markdown = ARTICLE_MARKDOWN): Promise<FixtureEditor> {
+  const root = document.createElement("div")
+  document.body.appendChild(root)
+  const crepe = new CrepeBuilder({
+    root,
+    defaultValue: markdown,
+    preserveSource: true,
   })
-  editors.push(editor)
-  return editor
+  crepe.editor
+    .config(ctx => {
+      ctx.set(trailingConfig.key, {
+        shouldAppend: () => false,
+        getNode: state => state.schema.nodes.paragraph?.create() ?? state.doc,
+      })
+    })
+    .use(sectionMarkerPlugins)
+    .use(sectionHighlightPlugin)
+
+  await crepe.create()
+  const view = crepe.editor.action(ctx => ctx.get(editorViewCtx))
+  const fixture = { crepe, root, view }
+  fixtures.push(fixture)
+  return fixture
 }
 
 function topLevelBlocks(doc: ProseMirrorNode) {
@@ -95,17 +121,34 @@ function spans(blocks: ReturnType<typeof topLevelBlocks>) {
 }
 
 /** Tag names of decorated elements, in document order. */
-function decoratedTags(editor: Editor, className: string) {
-  return Array.from(editor.view.dom.querySelectorAll(`.${className}`), element => element.tagName)
+function decoratedTags(view: EditorView, className: string) {
+  return Array.from(view.dom.querySelectorAll(`.${className}`), element => element.tagName)
 }
 
-function sync(editor: Editor, focusedNodeId: string | null, chatTargetNodeId: string | null) {
-  syncSectionHighlight(editor, { focusedNodeId, chatTargetNodeId, sectionGutter: GUTTER })
+function sync(view: EditorView, focusedNodeId: string | null, chatTargetNodeId: string | null) {
+  syncSectionHighlight(view, { focusedNodeId, chatTargetNodeId, sectionGutter: GUTTER })
+}
+
+async function cleanupFixtures() {
+  while (fixtures.length > 0) {
+    const fixture = fixtures.pop()
+    if (fixture) {
+      await fixture.crepe.destroy()
+      fixture.root.remove()
+    }
+  }
 }
 
 describe("section highlight heading matcher", () => {
-  it("collects headings in document order and drops a single leading H1 article title", () => {
-    const { doc } = createFixtureEditor().state
+  afterEach(async () => {
+    cleanup()
+    await cleanupFixtures()
+    vi.restoreAllMocks()
+  })
+
+  it("collects headings in document order and drops a single leading H1 article title", async () => {
+    const { view } = await createFixtureEditor()
+    const { doc } = view.state
     const headings = collectSectionHeadings(doc)
     const headingBlocks = topLevelBlocks(doc).filter(block => block.type === "heading")
 
@@ -114,25 +157,38 @@ describe("section highlight heading matcher", () => {
     expect(headings.map(heading => heading.pos)).toEqual(headingBlocks.slice(1).map(block => block.from))
   })
 
-  it("keeps every heading when there is no lone leading H1 title and ignores headings inside code fences", () => {
-    const { doc } = createFixtureEditor(
+  it("keeps every heading when there is no lone leading H1 title and ignores headings inside code fences", async () => {
+    const { view } = await createFixtureEditor(
       ["Intro prose first.", "", "# One", "", "```md", "## Not a heading", "```", "", "# Two"].join("\n")
-    ).state
+    )
 
-    expect(collectSectionHeadings(doc).map(heading => heading.text)).toEqual(["One", "Two"])
+    expect(collectSectionHeadings(view.state.doc).map(heading => heading.text)).toEqual(["One", "Two"])
   })
 
-  it("keeps a lone H1 when prose precedes it and ignores headings nested inside blockquotes", () => {
-    const { doc } = createFixtureEditor(
+  it("keeps a lone H1 when prose precedes it and ignores headings nested inside blockquotes", async () => {
+    const { view } = await createFixtureEditor(
       ["Intro prose before H1.", "", "# Only H1", "", "> ## Quoted heading", "", "## Real section"].join("\n")
-    ).state
+    )
 
-    expect(collectSectionHeadings(doc).map(heading => heading.text)).toEqual(["Only H1", "Real section"])
+    expect(collectSectionHeadings(view.state.doc).map(heading => heading.text)).toEqual(["Only H1", "Real section"])
   })
 
-  it("matches by section index and falls back to a normalized title when the index disagrees", () => {
-    const { doc } = createFixtureEditor().state
-    const headings = collectSectionHeadings(doc)
+  it("collects untitled P section markers (<!-- section: Title -->) alongside headings", async () => {
+    const { view } = await createFixtureEditor(
+      ["# Title", "", "<!-- section: Opening Hook -->", "", "Hook prose.", "", "## Body", "", "Body prose."].join("\n")
+    )
+
+    expect(
+      collectSectionHeadings(view.state.doc).map(heading => ({ text: heading.text, level: heading.level }))
+    ).toEqual([
+      { text: "Opening Hook", level: 0 },
+      { text: "Body", level: 2 },
+    ])
+  })
+
+  it("matches by section index and falls back to a normalized title when the index disagrees", async () => {
+    const { view } = await createFixtureEditor()
+    const headings = collectSectionHeadings(view.state.doc)
 
     expect(matchSectionHeading(headings, { sectionIndex: 2, title: "Methods" })?.text).toBe("Methods")
     expect(matchSectionHeading(headings, { sectionIndex: 0, title: "  CLOSING " })?.text).toBe("Closing")
@@ -143,8 +199,14 @@ describe("section highlight heading matcher", () => {
 })
 
 describe("section block ranges", () => {
-  it("maps each linked section to its heading and the blocks up to the next section heading", () => {
-    const { doc } = createFixtureEditor().state
+  afterEach(async () => {
+    cleanup()
+    await cleanupFixtures()
+  })
+
+  it("maps each linked section to its heading and the blocks up to the next section heading", async () => {
+    const { view } = await createFixtureEditor()
+    const { doc } = view.state
     const blocks = topLevelBlocks(doc)
 
     expect(blocks.map(block => block.type)).toEqual([
@@ -153,7 +215,7 @@ describe("section block ranges", () => {
       "heading",
       "paragraph",
       "heading",
-      "bulletList",
+      "bullet_list",
       "heading",
       "blockquote",
       "heading",
@@ -175,15 +237,17 @@ describe("section block ranges", () => {
     expect(ranges.get("closing")).toEqual({ headingPos: blocks[10]!.from, blocks: spans(blocks.slice(10, 12)) })
   })
 
-  it("returns no ranges when the gutter is empty or only holds unlinked items", () => {
-    const { doc } = createFixtureEditor().state
+  it("returns no ranges when the gutter is empty or only holds unlinked items", async () => {
+    const { view } = await createFixtureEditor()
+    const { doc } = view.state
 
     expect(resolveSectionBlockRanges(doc, []).size).toBe(0)
     expect(resolveSectionBlockRanges(doc, [GUTTER[5]!]).size).toBe(0)
   })
 
-  it("ends a section at the next heading in the document even when the gutter lists no later section", () => {
-    const { doc } = createFixtureEditor().state
+  it("ends a section at the next heading in the document even when the gutter lists no later section", async () => {
+    const { view } = await createFixtureEditor()
+    const { doc } = view.state
     const blocks = topLevelBlocks(doc)
 
     const partial = resolveSectionBlockRanges(doc, [GUTTER[0]!])
@@ -191,8 +255,9 @@ describe("section block ranges", () => {
     expect(partial.get("opening")).toEqual({ headingPos: blocks[2]!.from, blocks: spans(blocks.slice(2, 4)) })
   })
 
-  it("keeps the indexed heading when the title does not match and no heading shares the title", () => {
-    const { doc } = createFixtureEditor().state
+  it("keeps the indexed heading when the title does not match and no heading shares the title", async () => {
+    const { view } = await createFixtureEditor()
+    const { doc } = view.state
     const blocks = topLevelBlocks(doc)
 
     const renamed = resolveSectionBlockRanges(doc, [makeGutterItem("ghost", "Renamed in outline", 0)])
@@ -201,102 +266,107 @@ describe("section block ranges", () => {
   })
 })
 
-describe("section highlight extension", () => {
-  afterEach(() => {
+describe("section highlight Milkdown plugin", () => {
+  afterEach(async () => {
     cleanup()
-    while (editors.length > 0) {
-      editors.pop()?.destroy()
-    }
+    await cleanupFixtures()
     vi.restoreAllMocks()
   })
 
-  it("decorates the focused section faintly and the chat target more strongly, with the target winning", () => {
-    const editor = createFixtureEditor()
-    const htmlBefore = editor.getHTML()
+  it("decorates the focused section faintly and the chat target more strongly, with the target winning", async () => {
+    const { view } = await createFixtureEditor()
 
-    sync(editor, null, null)
-    expect(decoratedTags(editor, SECTION_HIGHLIGHT_FOCUS_CLASS)).toEqual([])
-    expect(decoratedTags(editor, SECTION_HIGHLIGHT_TARGET_CLASS)).toEqual([])
+    sync(view, null, null)
+    expect(decoratedTags(view, SECTION_HIGHLIGHT_FOCUS_CLASS)).toEqual([])
+    expect(decoratedTags(view, SECTION_HIGHLIGHT_TARGET_CLASS)).toEqual([])
 
-    sync(editor, "opening", null)
-    expect(decoratedTags(editor, SECTION_HIGHLIGHT_FOCUS_CLASS)).toEqual(["H2", "P"])
-    expect(decoratedTags(editor, SECTION_HIGHLIGHT_TARGET_CLASS)).toEqual([])
+    sync(view, "opening", null)
+    expect(decoratedTags(view, SECTION_HIGHLIGHT_FOCUS_CLASS)).toEqual(["H2", "P"])
+    expect(decoratedTags(view, SECTION_HIGHLIGHT_TARGET_CLASS)).toEqual([])
 
-    sync(editor, "opening", "hook")
-    expect(decoratedTags(editor, SECTION_HIGHLIGHT_FOCUS_CLASS)).toEqual(["H2", "P"])
-    expect(decoratedTags(editor, SECTION_HIGHLIGHT_TARGET_CLASS)).toEqual(["H3", "UL"])
+    sync(view, "opening", "hook")
+    expect(decoratedTags(view, SECTION_HIGHLIGHT_FOCUS_CLASS)).toEqual(["H2", "P"])
+    expect(decoratedTags(view, SECTION_HIGHLIGHT_TARGET_CLASS)).toEqual(["H3", "UL"])
 
     // Both on one section: only the deeper chat-target highlight remains.
-    sync(editor, "hook", "hook")
-    expect(decoratedTags(editor, SECTION_HIGHLIGHT_FOCUS_CLASS)).toEqual([])
-    expect(decoratedTags(editor, SECTION_HIGHLIGHT_TARGET_CLASS)).toEqual(["H3", "UL"])
+    sync(view, "hook", "hook")
+    expect(decoratedTags(view, SECTION_HIGHLIGHT_FOCUS_CLASS)).toEqual([])
+    expect(decoratedTags(view, SECTION_HIGHLIGHT_TARGET_CLASS)).toEqual(["H3", "UL"])
 
-    // Table sections decorate exactly one element per block (the table wrapper node view).
-    sync(editor, null, "setup")
-    expect(decoratedTags(editor, SECTION_HIGHLIGHT_TARGET_CLASS)).toHaveLength(2)
+    // Table sections decorate both heading and table block.
+    sync(view, null, "setup")
+    expect(decoratedTags(view, SECTION_HIGHLIGHT_TARGET_CLASS)).toHaveLength(2)
 
-    sync(editor, null, null)
-    expect(decoratedTags(editor, SECTION_HIGHLIGHT_FOCUS_CLASS)).toEqual([])
-    expect(decoratedTags(editor, SECTION_HIGHLIGHT_TARGET_CLASS)).toEqual([])
-
-    expect(editor.getHTML()).toBe(htmlBefore)
+    sync(view, null, null)
+    expect(decoratedTags(view, SECTION_HIGHLIGHT_FOCUS_CLASS)).toEqual([])
+    expect(decoratedTags(view, SECTION_HIGHLIGHT_TARGET_CLASS)).toEqual([])
   })
 
-  it("ignores unknown, unlinked, and non-node highlight requests", () => {
-    const editor = createFixtureEditor()
+  it("ignores unknown, unlinked, and non-node highlight requests", async () => {
+    const { view } = await createFixtureEditor()
 
-    sync(editor, "unlinked", "missing-node")
-    expect(decoratedTags(editor, SECTION_HIGHLIGHT_FOCUS_CLASS)).toEqual([])
-    expect(decoratedTags(editor, SECTION_HIGHLIGHT_TARGET_CLASS)).toEqual([])
-    expect(SECTION_HIGHLIGHT_META_KEY.getState(editor.state)?.input.focusedNodeId).toBe("unlinked")
+    sync(view, "unlinked", "missing-node")
+    expect(decoratedTags(view, SECTION_HIGHLIGHT_FOCUS_CLASS)).toEqual([])
+    expect(decoratedTags(view, SECTION_HIGHLIGHT_TARGET_CLASS)).toEqual([])
+    expect(SECTION_HIGHLIGHT_META_KEY.getState(view.state)?.input.focusedNodeId).toBe("unlinked")
   })
 
-  it("leaves Markdown serialization byte-for-byte unchanged while decorations are active", () => {
-    const plain = createFixtureEditor()
-    const decorated = createFixtureEditor()
-    sync(decorated, "methods", "closing")
+  it("leaves Markdown serialization byte-for-byte unchanged while decorations are active", async () => {
+    const plain = await createFixtureEditor()
+    const decorated = await createFixtureEditor()
+    sync(decorated.view, "methods", "closing")
 
-    expect(decorated.getMarkdown()).toBe(plain.getMarkdown())
+    expect(decorated.crepe.getMarkdown()).toBe(plain.crepe.getMarkdown())
 
     // Identical edits on both editors must still serialize identically.
-    for (const editor of [plain, decorated]) {
-      editor.commands.insertContentAt(topLevelBlocks(editor.state.doc)[7]!.to, "Added inside Methods.")
+    for (const fixture of [plain, decorated]) {
+      const insertPos = topLevelBlocks(fixture.view.state.doc)[7]!.to
+      const paragraph = fixture.view.state.schema.nodes.paragraph!.create(
+        null,
+        fixture.view.state.schema.text("Added inside Methods.")
+      )
+      fixture.view.dispatch(fixture.view.state.tr.insert(insertPos, paragraph))
     }
-    expect(decorated.getMarkdown()).toBe(plain.getMarkdown())
-    expect(decoratedTags(decorated, SECTION_HIGHLIGHT_FOCUS_CLASS)).toEqual(["H2", "BLOCKQUOTE", "P"])
-    expect(decoratedTags(decorated, SECTION_HIGHLIGHT_TARGET_CLASS)).toEqual(["H2", "P"])
+    expect(decorated.crepe.getMarkdown()).toBe(plain.crepe.getMarkdown())
+    expect(decoratedTags(decorated.view, SECTION_HIGHLIGHT_FOCUS_CLASS)).toEqual(["H2", "BLOCKQUOTE", "P"])
+    expect(decoratedTags(decorated.view, SECTION_HIGHLIGHT_TARGET_CLASS)).toEqual(["H2", "P"])
   })
 
-  it("recomputes decorations on document changes without touching the transaction history", () => {
-    const editor = createFixtureEditor()
-    sync(editor, "opening", null)
+  it("recomputes decorations on document changes without touching the transaction history", async () => {
+    const { crepe, view } = await createFixtureEditor()
+    sync(view, "opening", null)
 
-    editor.commands.insertContentAt(topLevelBlocks(editor.state.doc)[3]!.to, "Second opening paragraph.")
-    expect(decoratedTags(editor, SECTION_HIGHLIGHT_FOCUS_CLASS)).toEqual(["H2", "P", "P"])
+    const insertPos = topLevelBlocks(view.state.doc)[3]!.to
+    const paragraph = view.state.schema.nodes.paragraph!.create(
+      null,
+      view.state.schema.text("Second opening paragraph.")
+    )
+    view.dispatch(view.state.tr.insert(insertPos, paragraph))
+    expect(decoratedTags(view, SECTION_HIGHLIGHT_FOCUS_CLASS)).toEqual(["H2", "P", "P"])
 
     // Decoration sync is history-free: one undo removes only the inserted paragraph.
-    editor.commands.undo()
-    expect(decoratedTags(editor, SECTION_HIGHLIGHT_FOCUS_CLASS)).toEqual(["H2", "P"])
-    expect(editor.can().undo()).toBe(false)
+    crepe.editor.action(ctx => ctx.get(commandsCtx).call(undoCommand.key))
+    expect(decoratedTags(view, SECTION_HIGHLIGHT_FOCUS_CLASS)).toEqual(["H2", "P"])
+    expect(undoDepth(view.state)).toBe(0)
   })
 
-  it("skips the dispatch when the highlight inputs are unchanged", () => {
-    const editor = createFixtureEditor()
-    const dispatch = vi.spyOn(editor.view, "dispatch")
+  it("skips the dispatch when the highlight inputs are unchanged", async () => {
+    const { view } = await createFixtureEditor()
+    const dispatch = vi.spyOn(view, "dispatch")
 
-    sync(editor, "opening", "hook")
+    sync(view, "opening", "hook")
     expect(dispatch).toHaveBeenCalledExactlyOnceWith(expect.anything())
-    expect(SECTION_HIGHLIGHT_META_KEY.getState(editor.state)?.input).toEqual({
+    expect(SECTION_HIGHLIGHT_META_KEY.getState(view.state)?.input).toEqual({
       focusedNodeId: "opening",
       chatTargetNodeId: "hook",
       sectionGutter: GUTTER,
     })
 
-    sync(editor, "opening", "hook")
+    sync(view, "opening", "hook")
     expect(dispatch).toHaveBeenCalledExactlyOnceWith(expect.anything())
 
     // Equal gutter contents in a fresh array are still "unchanged" (React fallback arrays).
-    syncSectionHighlight(editor, {
+    syncSectionHighlight(view, {
       focusedNodeId: "opening",
       chatTargetNodeId: "hook",
       sectionGutter: GUTTER.map(item => ({ ...item })),

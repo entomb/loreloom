@@ -1,4 +1,11 @@
 @import "tailwindcss";
+@import "@milkdown/crepe/theme/common/prosemirror.css";
+@import "@milkdown/crepe/theme/common/code-mirror.css";
+@import "@milkdown/crepe/theme/common/table.css";
+@import "@milkdown/crepe/theme/common/list-item.css";
+@import "@milkdown/crepe/theme/common/link-tooltip.css";
+@import "@milkdown/crepe/theme/common/placeholder.css";
+@import "@milkdown/crepe/theme/common/cursor.css";
 
 @custom-variant dark (&:is(.dark *, [data-mode="dark"] *));
 
@@ -399,30 +406,59 @@
   background-color: var(--diff-remove-highlight);
 }
 
-/* TipTap Markdown editor typography driven by live StudioSettings CSS custom properties */
+/* Milkdown Crepe + ProseMirror Markdown editor typography driven by live StudioSettings CSS custom properties */
 .loreloom-editor {
   max-width: var(--editor-prose-max-width, 72ch);
 }
 
+/* Bind every Crepe semantic token directly to Loreloom's active 24-theme CSS custom properties. */
+.loreloom-editor .milkdown {
+  position: relative;
+  --crepe-color-background: var(--background);
+  --crepe-color-on-background: var(--foreground);
+  --crepe-color-surface: var(--code-bg);
+  --crepe-color-surface-low: var(--panel);
+  --crepe-color-on-surface: var(--foreground);
+  --crepe-color-on-surface-variant: var(--foreground-muted);
+  --crepe-color-outline: var(--border-strong);
+  --crepe-color-primary: var(--accent-warm);
+  --crepe-color-secondary: var(--secondary);
+  --crepe-color-on-secondary: var(--secondary-foreground);
+  --crepe-color-inverse: var(--foreground);
+  --crepe-color-on-inverse: var(--background);
+  --crepe-color-inline-code: var(--accent-warm);
+  --crepe-color-error: var(--destructive);
+  --crepe-color-hover: var(--surface-hover);
+  --crepe-color-selected: var(--selection-bg);
+  --crepe-color-inline-area: var(--code-bg);
+  --crepe-base-font-size: var(--editor-font-size, 1rem);
+  --crepe-font-title: var(--editor-font-family, var(--font-serif));
+  --crepe-font-default: var(--ui-font-family, var(--font-sans));
+  --crepe-font-code: var(--editor-mono-font-family, var(--font-mono));
+  --crepe-shadow-1: var(--shadow-card);
+  --crepe-shadow-2: var(--shadow-elevated);
+}
+
 /* Zero-specificity baseline reset so top-level rhythm rules apply to paragraphs as well as blocks. */
-:where(.loreloom-editor .tiptap) :is(p, ul, ol, blockquote, pre, table, h1, h2, h3, h4, hr) {
+:where(.loreloom-editor .ProseMirror) :is(p, ul, ol, blockquote, pre, table, h1, h2, h3, h4, h5, h6, hr) {
   margin: 0;
 }
 
-.loreloom-editor .tiptap {
+.loreloom-editor .ProseMirror {
   min-height: 60vh;
   font-family: var(--editor-font-family, var(--font-serif));
   font-size: var(--editor-font-size, 1rem);
   line-height: 1.75;
   color: var(--foreground);
   caret-color: var(--accent-warm);
+  outline: none;
 }
 
-.loreloom-editor .tiptap > * + * {
+.loreloom-editor .ProseMirror > * + * {
   margin-top: 0.9em;
 }
 
-.loreloom-editor .tiptap h1 {
+.loreloom-editor .ProseMirror h1 {
   font-family: var(--editor-font-family, var(--font-serif));
   font-size: 2em;
   font-weight: 500;
@@ -432,7 +468,7 @@
   margin-top: 0.4em;
 }
 
-.loreloom-editor .tiptap h2 {
+.loreloom-editor .ProseMirror h2 {
   font-family: var(--editor-font-family, var(--font-serif));
   font-size: 1.5em;
   font-weight: 500;
@@ -444,7 +480,7 @@
   border-bottom: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
 }
 
-.loreloom-editor .tiptap h3 {
+.loreloom-editor .ProseMirror h3 {
   font-family: var(--editor-font-family, var(--font-serif));
   font-size: 1.25em;
   font-weight: 500;
@@ -453,7 +489,7 @@
   margin-top: 1.25em;
 }
 
-.loreloom-editor .tiptap h4 {
+.loreloom-editor .ProseMirror h4 {
   font-family: var(--font-sans);
   font-size: 0.95em;
   font-weight: 600;
@@ -462,68 +498,77 @@
   margin-top: 1.1em;
 }
 
-.loreloom-editor .tiptap > :first-child {
+.loreloom-editor .ProseMirror > :first-child {
   margin-top: 0;
 }
 
-.loreloom-editor .tiptap p.is-editor-empty:first-child::before {
-  content: attr(data-placeholder);
-  float: left;
-  height: 0;
-  pointer-events: none;
-  color: var(--foreground-subtle);
-  opacity: 0.5;
-}
-
-.loreloom-editor .tiptap strong {
+.loreloom-editor .ProseMirror strong {
   font-weight: 600;
   color: var(--foreground);
 }
 
-.loreloom-editor .tiptap em {
+.loreloom-editor .ProseMirror em {
   font-style: italic;
 }
 
-.loreloom-editor .tiptap a {
+.loreloom-editor .ProseMirror a {
   color: var(--accent-warm);
   text-decoration: underline;
   text-underline-offset: 3px;
   cursor: pointer;
 }
 
-.loreloom-editor .tiptap a:hover {
+.loreloom-editor .ProseMirror a:hover {
   opacity: 0.85;
 }
 
-.loreloom-editor .tiptap ul,
-.loreloom-editor .tiptap ol {
-  padding-left: 1.5rem;
+.loreloom-editor .ProseMirror ul,
+.loreloom-editor .ProseMirror ol {
+  padding-left: 0.35rem;
+  list-style: none;
 }
 
-.loreloom-editor .tiptap ul {
-  list-style-type: disc;
+.loreloom-editor .ProseMirror .milkdown-list-item-block li {
+  gap: 0.45rem;
 }
 
-.loreloom-editor .tiptap ol {
-  list-style-type: decimal;
+.loreloom-editor .ProseMirror .milkdown-list-item-block li .label-wrapper {
+  height: 1.75em;
+  width: 1.35rem;
+  color: var(--muted-foreground);
 }
 
-.loreloom-editor .tiptap li + li {
-  margin-top: 0.35em;
+.loreloom-editor .ProseMirror .milkdown-list-item-block li .label-wrapper .label {
+  height: 1.75em;
+  padding: 0;
+  width: 1.35rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 }
 
-.loreloom-editor .tiptap li > p {
-  margin: 0;
+.loreloom-editor .ProseMirror .milkdown-list-item-block li .label-wrapper svg {
+  fill: var(--accent-warm);
 }
 
-.loreloom-editor .tiptap blockquote {
+.loreloom-editor .ProseMirror .milkdown-list-item-block[data-checked="true"] > .list-item > .children > p {
+  color: var(--muted-foreground);
+  text-decoration: line-through;
+}
+
+.loreloom-editor .ProseMirror li + li,
+.loreloom-editor .ProseMirror .milkdown-list-item-block + .milkdown-list-item-block {
+  margin-top: 0.3em;
+}
+
+.loreloom-editor .ProseMirror blockquote {
   border-left: 2px solid color-mix(in srgb, var(--accent-warm) 75%, transparent);
   padding-left: 1rem;
   font-style: italic;
   color: var(--muted-foreground);
 }
 
-.loreloom-editor .tiptap code {
+.loreloom-editor .ProseMirror code {
   border-radius: 4px;
   background-color: var(--code-bg);
   padding: 0.12em 0.38em;
@@ -532,7 +577,15 @@
   color: var(--foreground);
 }
 
-.loreloom-editor .tiptap pre {
+.loreloom-editor .ProseMirror .milkdown-code-block {
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background-color: var(--code-bg);
+  padding: 0.55rem 0.85rem 0.75rem;
+  margin: 0.9em 0;
+}
+
+.loreloom-editor .ProseMirror pre {
   overflow-x: auto;
   border-radius: var(--radius-md);
   border: 1px solid var(--border);
@@ -544,30 +597,32 @@
   color: var(--foreground);
 }
 
-.loreloom-editor .tiptap pre code {
+.loreloom-editor .ProseMirror pre code {
   background: transparent;
   padding: 0;
   font-size: inherit;
   color: inherit;
 }
 
-.loreloom-editor .tiptap hr {
+.loreloom-editor .ProseMirror hr {
   border: none;
   border-top: 1px solid var(--border);
   margin: 1.5rem 0;
 }
 
-.loreloom-editor .tiptap table {
-  width: 100%;
-  border-collapse: collapse;
+.loreloom-editor .ProseMirror .milkdown-table-block {
   margin: 1.15em 0;
-  font-size: 0.92em;
-  line-height: 1.55;
-  overflow-x: auto;
 }
 
-.loreloom-editor .tiptap th,
-.loreloom-editor .tiptap td {
+.loreloom-editor .ProseMirror table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.92em;
+  line-height: 1.55;
+}
+
+.loreloom-editor .ProseMirror th,
+.loreloom-editor .ProseMirror td {
   border: 1px solid var(--border);
   padding: 0.45rem 0.7rem;
   text-align: left;
@@ -575,61 +630,22 @@
   min-width: 4.5rem;
 }
 
-.loreloom-editor .tiptap th {
+.loreloom-editor .ProseMirror th {
   background-color: color-mix(in srgb, var(--surface) 72%, var(--panel));
   font-weight: 600;
   color: var(--foreground);
 }
 
-.loreloom-editor .tiptap th > p,
-.loreloom-editor .tiptap td > p {
+.loreloom-editor .ProseMirror th > p,
+.loreloom-editor .ProseMirror td > p {
   margin: 0;
 }
 
-.loreloom-editor .tiptap .selectedCell {
+.loreloom-editor .ProseMirror .selectedCell {
   background-color: var(--accent-warm-soft);
 }
 
-.loreloom-editor .tiptap ul[data-type="taskList"] {
-  list-style: none;
-  padding-left: 0.25rem;
-}
-
-.loreloom-editor .tiptap ul[data-type="taskList"] ul[data-type="taskList"] {
-  padding-left: 1.35rem;
-  margin-top: 0.35em;
-}
-
-.loreloom-editor .tiptap li[data-type="taskItem"] {
-  display: flex;
-  align-items: flex-start;
-  gap: 0.55rem;
-}
-
-.loreloom-editor .tiptap li[data-type="taskItem"] > label {
-  flex: 0 0 auto;
-  margin-top: 0.26em;
-  user-select: none;
-}
-
-.loreloom-editor .tiptap li[data-type="taskItem"] > label input[type="checkbox"] {
-  width: 0.95em;
-  height: 0.95em;
-  accent-color: var(--accent-warm);
-  cursor: pointer;
-}
-
-.loreloom-editor .tiptap li[data-type="taskItem"] > div {
-  flex: 1 1 auto;
-  min-width: 0;
-}
-
-.loreloom-editor .tiptap li[data-type="taskItem"][data-checked="true"] > div > p {
-  color: var(--muted-foreground);
-  text-decoration: line-through;
-}
-
-.loreloom-editor .tiptap img.loreloom-image {
+.loreloom-editor .ProseMirror img.loreloom-image {
   display: inline-block;
   max-width: 100%;
   height: auto;
@@ -638,7 +654,7 @@
   vertical-align: middle;
 }
 
-.loreloom-editor .tiptap .loreloom-image-placeholder {
+.loreloom-editor .ProseMirror .loreloom-image-placeholder {
   display: inline-flex;
   align-items: center;
   max-width: 100%;
@@ -653,42 +669,61 @@
   word-break: break-all;
 }
 
-.loreloom-editor .tiptap .loreloom-image-blocked {
+.loreloom-editor .ProseMirror .loreloom-image-blocked {
   border-color: color-mix(in srgb, var(--destructive) 55%, var(--border));
   color: var(--destructive);
 }
 
-.loreloom-editor .tiptap img.ProseMirror-selectednode,
-.loreloom-editor .tiptap .loreloom-image-placeholder.ProseMirror-selectednode {
+.loreloom-editor .ProseMirror img.ProseMirror-selectednode,
+.loreloom-editor .ProseMirror .loreloom-image-placeholder.ProseMirror-selectednode {
   outline: 2px solid var(--accent-warm);
   outline-offset: 2px;
 }
 
-.loreloom-editor .tiptap sup[data-footnote-ref] {
+/* Raw HTML tokens preserved safely by Milkdown as inert text spans */
+.loreloom-editor .ProseMirror span[data-type="html"] {
+  display: inline-block;
+  border-radius: var(--radius-sm);
+  border: 1px dashed var(--border-strong);
+  background-color: var(--panel);
+  padding: 0.04rem 0.35rem;
+  font-family: var(--editor-mono-font-family, var(--font-mono));
+  font-size: 0.78em;
+  color: var(--foreground-muted);
+}
+
+/* Milkdown GFM footnote references & definitions */
+.loreloom-editor .ProseMirror sup[data-type="footnote_reference"] {
   font-family: var(--font-mono);
   font-size: 0.72em;
   color: var(--accent-warm);
   padding: 0 0.12em;
-  cursor: default;
 }
 
-.loreloom-editor .tiptap div[data-footnote-def] {
+.loreloom-editor .ProseMirror dl[data-type="footnote_definition"] {
+  display: flex;
+  gap: 0.5rem;
   font-size: 0.88em;
   color: var(--muted-foreground);
   padding-left: 0.75rem;
   border-left: 2px solid var(--border);
 }
 
-.loreloom-editor .tiptap div[data-footnote-def]::before {
-  content: "[^" attr(data-footnote-def) "]: ";
+.loreloom-editor .ProseMirror dl[data-type="footnote_definition"] > dt {
   font-family: var(--font-mono);
   font-size: 0.85em;
   color: var(--foreground-subtle);
   user-select: none;
 }
 
+.loreloom-editor .ProseMirror dl[data-type="footnote_definition"] > dd {
+  margin: 0;
+  min-width: 0;
+  flex: 1;
+}
+
 /* Untitled (`P`) Blueprint section comment marker in Rich mode */
-.loreloom-editor .tiptap .loreloom-section-marker {
+.loreloom-editor .ProseMirror .loreloom-section-marker {
   display: flex;
   align-items: center;
   gap: 0.45rem;
@@ -700,13 +735,13 @@
   user-select: none;
 }
 
-.loreloom-editor .tiptap .loreloom-section-marker::after {
+.loreloom-editor .ProseMirror .loreloom-section-marker::after {
   content: "";
   flex: 1;
   border-top: 1px dashed color-mix(in srgb, var(--border-strong) 55%, transparent);
 }
 
-.loreloom-editor .tiptap .loreloom-section-marker-badge {
+.loreloom-editor .ProseMirror .loreloom-section-marker-badge {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -719,14 +754,14 @@
   font-weight: 500;
 }
 
-.loreloom-editor .tiptap .loreloom-section-marker-label {
+.loreloom-editor .ProseMirror .loreloom-section-marker-label {
   max-width: 60%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.loreloom-editor .tiptap .loreloom-section-marker.ProseMirror-selectednode {
+.loreloom-editor .ProseMirror .loreloom-section-marker.ProseMirror-selectednode {
   outline: 1px solid color-mix(in srgb, var(--accent-warm) 65%, transparent);
   outline-offset: 2px;
   border-radius: 3px;
@@ -734,34 +769,63 @@
 
 /* Blueprint → Draft section highlights (ProseMirror node decorations; view-only, never serialized).
    Outset into the horizontal gutter so the left accent stripe never touches prose text. */
-.loreloom-editor .tiptap :is(.loreloom-section-highlight-focus, .loreloom-section-highlight-target) {
+.loreloom-editor .ProseMirror :is(.loreloom-section-highlight-focus, .loreloom-section-highlight-target) {
   margin-inline: -0.85rem;
   padding-inline: 0.85rem;
   padding-block: 0.25em;
   border-radius: 3px;
 }
 
-.loreloom-editor .tiptap :is(ul, ol):is(.loreloom-section-highlight-focus, .loreloom-section-highlight-target) {
-  padding-left: calc(1.5rem + 0.85rem);
+.loreloom-editor .ProseMirror :is(ul, ol):is(.loreloom-section-highlight-focus, .loreloom-section-highlight-target) {
+  padding-left: calc(0.35rem + 0.85rem);
 }
 
-.loreloom-editor .tiptap blockquote:is(.loreloom-section-highlight-focus, .loreloom-section-highlight-target) {
+.loreloom-editor .ProseMirror blockquote:is(.loreloom-section-highlight-focus, .loreloom-section-highlight-target) {
   padding-left: calc(1rem + 0.85rem);
 }
 
-.loreloom-editor .tiptap pre:is(.loreloom-section-highlight-focus, .loreloom-section-highlight-target) {
+.loreloom-editor .ProseMirror pre:is(.loreloom-section-highlight-focus, .loreloom-section-highlight-target) {
   padding: 0.85rem 1rem;
   margin-inline: -0.85rem;
 }
 
-.loreloom-editor .tiptap .loreloom-section-highlight-focus {
+.loreloom-editor .ProseMirror .loreloom-section-highlight-focus {
   background-color: color-mix(in srgb, var(--accent-warm) 5%, transparent);
   box-shadow: inset 2px 0 0 color-mix(in srgb, var(--accent-warm) 35%, transparent);
 }
 
-.loreloom-editor .tiptap .loreloom-section-highlight-target {
+.loreloom-editor .ProseMirror .loreloom-section-highlight-target {
   background-color: var(--accent-warm-soft);
   box-shadow: inset 3px 0 0 var(--accent-warm);
+}
+
+/* CodeMirror 6 Source Mode full-pane layout & Blueprint section gutter/line highlights */
+.loreloom-cm-source .cm-editor {
+  height: 100%;
+  outline: none;
+}
+
+.loreloom-cm-source .cm-scroller {
+  overflow: auto;
+}
+
+.loreloom-cm-source .cm-gutterElement.loreloom-cm-gutter-focus {
+  background-color: color-mix(in srgb, var(--surface-hover) 80%, transparent);
+  color: var(--foreground);
+}
+
+.loreloom-cm-source .cm-gutterElement.loreloom-cm-gutter-target {
+  background-color: var(--accent-warm-soft);
+  color: var(--accent-warm);
+  font-weight: 600;
+}
+
+.loreloom-cm-source .cm-line.loreloom-cm-line-focus {
+  background-color: color-mix(in srgb, var(--accent-warm) 4%, transparent);
+}
+
+.loreloom-cm-source .cm-line.loreloom-cm-line-target {
+  background-color: color-mix(in srgb, var(--accent-warm) 10%, transparent);
 }
 
 /* Read-only Markdown typography shared by chat messages and help articles.

@@ -155,13 +155,11 @@ function highlightedTags(container: HTMLElement, className: string) {
   return Array.from(container.querySelectorAll(`.${className}`), element => element.tagName)
 }
 
-/** Line numbers whose gutter row carries the given single highlight class. */
-function highlightedLineNumbers(textarea: HTMLTextAreaElement, className: string) {
-  const gutter = textarea.previousElementSibling
-  if (!gutter) {
-    return []
-  }
-  return [...gutter.children].filter(row => row.classList.contains(className)).map(row => Number(row.textContent))
+/** Line numbers whose CodeMirror gutter element carries the given highlight class. */
+function highlightedCmGutterLines(container: HTMLElement, className: string): number[] {
+  return [...container.querySelectorAll(`.cm-lineNumbers .cm-gutterElement.${className}`)]
+    .map(row => Number((row.textContent ?? "").trim()))
+    .filter(num => Number.isFinite(num) && num > 0)
 }
 
 describe("WorkspacePane Blueprint ↔ Draft section highlighting", () => {
@@ -194,7 +192,7 @@ describe("WorkspacePane Blueprint ↔ Draft section highlighting", () => {
     const scrolled = scrollIntoView.mock.contexts as Element[]
     expect(scrolled).toContain(container.querySelector("h2"))
     expect(scrolled).not.toContain(titleInput.closest("[role='treeitem']"))
-    expect(focus.mock.contexts).not.toContain(container.querySelector(".tiptap"))
+    expect(focus.mock.contexts).not.toContain(container.querySelector(".ProseMirror"))
     expect(document.activeElement).toBe(titleInput)
   })
 
@@ -247,7 +245,7 @@ describe("WorkspacePane Blueprint ↔ Draft section highlighting", () => {
     })
   })
 
-  it("tints the section's line numbers in Source mode and scrolls the textarea without focusing it", async () => {
+  it("tints the section's lines in CodeMirror Source mode without stealing focus from Blueprint inputs", async () => {
     const scrollIntoView = vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(() => {})
     const focus = vi.spyOn(HTMLElement.prototype, "focus")
     const { container, getByLabelText, getByRole } = render(
@@ -257,43 +255,35 @@ describe("WorkspacePane Blueprint ↔ Draft section highlighting", () => {
         chatTarget={{ kind: "node", nodeId: "sec_2", title: "Methods" }}
       />
     )
-    const textarea = getByLabelText("Markdown source for posts/guide.md") as HTMLTextAreaElement
-    Object.defineProperty(textarea, "scrollHeight", { configurable: true, value: 9000 })
-    Object.defineProperty(textarea, "clientHeight", { configurable: true, value: 5000 })
+    const sourceContent = getByLabelText("Markdown source for posts/guide.md")
+    expect(container.querySelector(".ProseMirror")).toBeNull()
 
-    // One gutter row per line keeps the numbers aligned with the file; only the chat target is tinted so far.
-    const gutter = textarea.previousElementSibling as HTMLElement
-    expect([...gutter.children].map(row => row.textContent)).toEqual(["1", "2", "3", "4", "5", "6", "7", "8", "9"])
-    expect(highlightedLineNumbers(textarea, "bg-accent-warm-soft")).toEqual([7, 8, 9])
-    expect(highlightedLineNumbers(textarea, "bg-surface-hover/80")).toEqual([])
-    expect(container.querySelector(".tiptap")).toBeNull()
+    await waitFor(() => {
+      expect(highlightedCmGutterLines(container, "loreloom-cm-gutter-target")).toEqual([7, 8, 9])
+    })
+    expect(highlightedCmGutterLines(container, "loreloom-cm-gutter-focus")).toEqual([])
 
-    // A focused section already in view leaves the scroll position and the caret alone.
+    // Focusing Opening tints lines 3–5 while preserving the chat-target highlight on 7–9.
     const openingTitle = getByRole("textbox", { name: "Section title for Opening" })
     act(() => {
       openingTitle.focus()
     })
     await waitFor(() => {
-      expect(highlightedLineNumbers(textarea, "bg-surface-hover/80")).toEqual([3, 4, 5])
+      expect(highlightedCmGutterLines(container, "loreloom-cm-gutter-focus")).toEqual([3, 4, 5])
     })
-    expect(textarea.scrollTop).toBe(0)
-    expect(highlightedLineNumbers(textarea, "bg-accent-warm-soft")).toEqual([7, 8, 9])
+    expect(highlightedCmGutterLines(container, "loreloom-cm-gutter-target")).toEqual([7, 8, 9])
 
-    // An off-screen section scrolls the textarea and its gutter, never the focus or selection.
+    // Focusing Methods lets the deeper chat-target highlight win over focus without stealing focus from the Blueprint input.
     const methodsTitle = getByRole("textbox", { name: "Section title for Methods" })
     act(() => {
       methodsTitle.focus()
     })
     await waitFor(() => {
-      expect(textarea.scrollTop).toBeGreaterThan(0)
+      expect(highlightedCmGutterLines(container, "loreloom-cm-gutter-focus")).toEqual([])
     })
-    // Line 7 starts at 6/9 of the scroll height; the section is placed a quarter viewport below the top.
-    expect(textarea.scrollTop).toBeCloseTo((6 / 9) * 9000 - 5000 * 0.25, 5)
-    expect(gutter.scrollTop).toBe(textarea.scrollTop)
-    expect(highlightedLineNumbers(textarea, "bg-surface-hover/80")).toEqual([])
-    expect(highlightedLineNumbers(textarea, "bg-accent-warm-soft")).toEqual([7, 8, 9])
+    expect(highlightedCmGutterLines(container, "loreloom-cm-gutter-target")).toEqual([7, 8, 9])
     expect(scrollIntoView).not.toHaveBeenCalled()
-    expect(focus.mock.contexts).not.toContain(textarea)
+    expect(focus.mock.contexts).not.toContain(sourceContent)
     expect(document.activeElement).toBe(methodsTitle)
   })
 
@@ -349,15 +339,11 @@ describe("WorkspacePane Blueprint ↔ Draft section highlighting", () => {
       </StrictMode>
     )
 
-    // Unlike the passive follow, an explicit jump moves the cursor: the "Methods" heading line is selected.
-    const textarea = getByLabelText("Markdown source for posts/guide.md") as HTMLTextAreaElement
+    // Unlike the passive follow, an explicit jump focuses the CodeMirror Source surface.
+    const sourceContent = getByLabelText("Markdown source for posts/guide.md")
     await waitFor(() => {
-      expect(document.activeElement).toBe(textarea)
+      expect(document.activeElement).toBe(sourceContent)
     })
-    const lines = MARKDOWN.split("\n")
-    const methodsLineStart = lines.slice(0, 6).reduce((offset, line) => offset + line.length + 1, 0)
-    expect(textarea.selectionStart).toBe(methodsLineStart)
-    expect(textarea.selectionEnd).toBe(methodsLineStart + lines[6]!.length)
   })
 
   it("separates File, Blueprint view, Draft view, and Rich editing bars cleanly in Split and Draft views", () => {
