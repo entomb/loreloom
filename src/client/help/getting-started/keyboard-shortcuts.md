@@ -9,7 +9,7 @@ The same list is available inside Loreloom under **Settings → Keyboard Shortcu
 | Command Palette | `⌘K` |
 | Quick Open File | `⌘P` |
 | Search in Workspace | `⇧⌘F` |
-| Open Workspace Folder | `⌘O` |
+| Open File or Folder | `⌘O` |
 | Open Settings | `⌘,` |
 | Close Active Tab | `⌘W` |
 
@@ -36,6 +36,8 @@ Article History needs an open file. Zen Focus Mode hides the sidebars so you can
 
 | Action | Keys |
 | --- | --- |
+| Find in File | `⌘F` |
+| Find & Replace | `⌥⌘F` |
 | Save Draft | `⌘S` |
 | Redo Edit | `⇧⌘Z` |
 | Ask AI About Selection | `⇧⌘L` |
