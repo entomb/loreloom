@@ -4,6 +4,8 @@ import {
   Check,
   ChevronDown,
   Code,
+  Columns2,
+  Columns2PlusRight,
   FileCode2,
   Heading1,
   Heading2,
@@ -18,7 +20,10 @@ import {
   Minus,
   Quote,
   Redo2,
+  Rows2,
+  Rows2PlusBottom,
   Table2,
+  Trash2,
   Type,
   Undo2,
   Unlink,
@@ -193,45 +198,75 @@ export function DraftRichInlineStrips({
         <div
           role="toolbar"
           aria-label="Table controls"
-          className="flex shrink-0 flex-wrap items-center gap-1 border-b border-border/60 bg-panel/30 px-3 py-1 text-xs"
+          className="flex shrink-0 flex-wrap items-center gap-0.5 border-b border-border/60 bg-panel/30 px-3 py-1 text-xs"
         >
-          <span className="mr-1 font-mono text-xs text-foreground-subtle/70">Table</span>
-          <Button
-            type="button"
-            variant="ghost"
-            size="xs"
-            onClick={() => onRunCommand(milkdownCommands.addTableRowAfter)}
-          >
-            Add row
-          </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            size="xs"
-            onClick={() => onRunCommand(milkdownCommands.addTableColumnAfter)}
-          >
-            Add column
-          </Button>
-          <Button type="button" variant="ghost" size="xs" onClick={() => onRunCommand(milkdownCommands.deleteTableRow)}>
-            Remove row
-          </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            size="xs"
-            onClick={() => onRunCommand(milkdownCommands.deleteTableColumn)}
-          >
-            Remove column
-          </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            size="xs"
-            onClick={() => onRunCommand(milkdownCommands.deleteTable)}
-            className="text-destructive hover:text-destructive"
-          >
-            Delete table
-          </Button>
+          <span className="mr-1.5 inline-flex items-center gap-1 font-mono text-xs text-foreground-subtle/75">
+            <Table2 className="size-3" />
+            <span>Table</span>
+          </span>
+          <Tooltip content="Add row below" side="bottom">
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              aria-label="Add row"
+              onClick={() => onRunCommand(milkdownCommands.addTableRowAfter)}
+            >
+              <Rows2PlusBottom className="size-3.5" />
+            </Button>
+          </Tooltip>
+          <Tooltip content="Add column right" side="bottom">
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              aria-label="Add column"
+              onClick={() => onRunCommand(milkdownCommands.addTableColumnAfter)}
+            >
+              <Columns2PlusRight className="size-3.5" />
+            </Button>
+          </Tooltip>
+          <Tooltip content="Remove row" side="bottom">
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              aria-label="Remove row"
+              onClick={() => onRunCommand(milkdownCommands.deleteTableRow)}
+            >
+              <span className="relative inline-flex items-center justify-center">
+                <Rows2 className="size-3.5" />
+                <Minus className="absolute -right-1 -bottom-0.5 size-2.5 rounded-full bg-panel stroke-[3] text-destructive" />
+              </span>
+            </Button>
+          </Tooltip>
+          <Tooltip content="Remove column" side="bottom">
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              aria-label="Remove column"
+              onClick={() => onRunCommand(milkdownCommands.deleteTableColumn)}
+            >
+              <span className="relative inline-flex items-center justify-center">
+                <Columns2 className="size-3.5" />
+                <Minus className="absolute -right-1 -bottom-0.5 size-2.5 rounded-full bg-panel stroke-[3] text-destructive" />
+              </span>
+            </Button>
+          </Tooltip>
+          <div className="mx-1 h-3.5 w-px shrink-0 bg-border/70" />
+          <Tooltip content="Delete table" side="bottom">
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              aria-label="Delete table"
+              onClick={() => onRunCommand(milkdownCommands.deleteTable)}
+              className="text-destructive hover:bg-destructive/15 hover:text-destructive"
+            >
+              <Trash2 className="size-3.5" />
+            </Button>
+          </Tooltip>
         </div>
       ) : null}
     </>

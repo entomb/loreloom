@@ -247,14 +247,20 @@ describe("BlueprintCard Draft navigation and focus reporting", () => {
     expect(props.onToggleChatTargetNode).not.toHaveBeenCalled()
   })
 
-  it("shows a neutral border cue on the focused card unless it is the chat target", () => {
+  it("shows a thin primary border on the focused card and a thicker primary ring when chat-targeted", () => {
     const { getByRole, rerender } = render(wrapCard(makeCardProps({ isFocused: true })))
-    expect([...getByRole("treeitem").classList]).toContain("border-border-strong")
+    const focusedCard = getByRole("treeitem")
+    expect(focusedCard.getAttribute("data-focused")).toBe("true")
+    expect([...focusedCard.classList]).toContain("border-accent-warm/75")
+    expect([...focusedCard.classList]).not.toContain("ring-2")
 
     rerender(wrapCard(makeCardProps({ isFocused: true, isActiveChatTarget: true })))
-    const targetedClasses = [...getByRole("treeitem").classList]
-    expect(targetedClasses).not.toContain("border-border-strong")
+    const targetedCard = getByRole("treeitem")
+    expect(targetedCard.getAttribute("data-active-chat-target")).toBe("true")
+    const targetedClasses = [...targetedCard.classList]
+    expect(targetedClasses).not.toContain("border-accent-warm/75")
     expect(targetedClasses).toContain("border-accent-warm")
+    expect(targetedClasses).toContain("ring-2")
   })
 
   it("renders a section type picker switching between depth-derived heading and untitled P text section", () => {

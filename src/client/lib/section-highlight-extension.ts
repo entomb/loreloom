@@ -199,6 +199,155 @@ export function resolveSectionNodeIdForSourceLine(
   return bestNodeId
 }
 
+const PREVIEW_HIGHLIGHT_CLASSES = [
+  SECTION_HIGHLIGHT_FOCUS_CLASS,
+  SECTION_HIGHLIGHT_TARGET_CLASS,
+  SECTION_HIGHLIGHT_FIRST_CLASS,
+  SECTION_HIGHLIGHT_CONT_CLASS,
+  SECTION_HIGHLIGHT_LAST_CLASS,
+] as const
+
+interface PreviewSectionHeading extends SectionHeading {
+  element: HTMLElement
+  childIndex: number
+}
+
+function collectPreviewSectionHeadings(container: HTMLElement): PreviewSectionHeading[] {
+  const children = [...container.children].filter((el): el is HTMLElement => el instanceof HTMLElement)
+  const headings: PreviewSectionHeading[] = []
+  let firstNonEmptyIndex: number | null = null
+
+  children.forEach((el, childIndex) => {
+    const markerTitle = el.getAttribute("data-section-marker")
+    const isEmptyParagraph = el.tagName === "P" && (el.textContent ?? "").trim().length === 0
+    if (firstNonEmptyIndex === null && (!isEmptyParagraph || markerTitle !== null)) {
+      firstNonEmptyIndex = childIndex
+    }
+    if (/^H[1-6]$/.test(el.tagName)) {
+      headings.push({
+        pos: childIndex,
+        childIndex,
+        element: el,
+        text: (el.textContent ?? "").trim(),
+        level: Number(el.tagName[1]),
+      })
+    } else if (markerTitle !== null) {
+      headings.push({
+        pos: childIndex,
+        childIndex,
+        element: el,
+        text: markerTitle.trim(),
+        level: 0,
+      })
+    }
+  })
+
+  const h1Count = headings.filter(heading => heading.level === 1).length
+  const firstHeading = headings[0]
+  return h1Count === 1 && firstHeading?.level === 1 && firstHeading.childIndex === firstNonEmptyIndex
+    ? headings.slice(1)
+    : headings
+}
+
+/** Locates a linked section heading or untitled `P` marker DOM element inside Draft Preview mode. */
+export function findPreviewSectionHeadingElement(
+  container: HTMLElement | null,
+  target: { sectionIndex: number | null; title: string }
+): HTMLElement | null {
+  if (!container) {
+    return null
+  }
+  const headings = collectPreviewSectionHeadings(container)
+  const matched = matchSectionHeading(headings, target)
+  return matched ? ((matched as PreviewSectionHeading).element ?? null) : null
+}
+
+/**
+ * Tags direct block children in Preview mode with `data-loreloom-section-node-id` for click-to-sync
+ * and applies continuous focus/chat-target section highlight classes without mutating Markdown.
+ */
+export function syncPreviewSectionHighlights(container: HTMLElement | null, input: SectionHighlightInput): void {
+  if (!container) {
+    return
+  }
+  const children = [...container.children].filter((el): el is HTMLElement => el instanceof HTMLElement)
+  for (const el of children) {
+    el.classList.remove(...PREVIEW_HIGHLIGHT_CLASSES)
+    delete el.dataset.loreloomSectionNodeId
+  }
+  if (input.sectionGutter.length === 0 || children.length === 0) {
+    return
+  }
+
+  const headings = collectPreviewSectionHeadings(container)
+  if (headings.length === 0) {
+    return
+  }
+
+  const headingIndexByPos = new Map(headings.map((heading, idx) => [heading.pos, idx]))
+  const nodeIdByHeadingIndex = new Map<number, string>()
+  const headingIndexByNodeId = new Map<string, number>()
+
+  for (const item of input.sectionGutter) {
+    if (item.sectionIndex === null) {
+      continue
+    }
+    const matched = matchSectionHeading(headings, item)
+    const headingIdx = matched ? headingIndexByPos.get(matched.pos) : undefined
+    if (headingIdx !== undefined) {
+      nodeIdByHeadingIndex.set(headingIdx, item.nodeId)
+      headingIndexByNodeId.set(item.nodeId, headingIdx)
+    }
+  }
+
+  const blocksByNodeId = new Map<string, HTMLElement[]>()
+  for (let headingIdx = 0; headingIdx < headings.length; headingIdx += 1) {
+    const nodeId = nodeIdByHeadingIndex.get(headingIdx)
+    const startIdx = headings[headingIdx]?.childIndex
+    if (!nodeId || startIdx === undefined) {
+      continue
+    }
+    const endIdx = headings[headingIdx + 1]?.childIndex ?? children.length
+    const sectionBlocks: HTMLElement[] = []
+    for (let childIdx = startIdx; childIdx < endIdx; childIdx += 1) {
+      const child = children[childIdx]
+      if (!child) {
+        continue
+      }
+      child.dataset.loreloomSectionNodeId = nodeId
+      // Skip zero-height section marker anchors when assigning visible highlight boxes so the first real block gets top radius.
+      if (!child.classList.contains("loreloom-preview-section-anchor")) {
+        sectionBlocks.push(child)
+      }
+    }
+    blocksByNodeId.set(nodeId, sectionBlocks)
+  }
+
+  // Apply focus first so explicit chat-target highlight always wins on the same section.
+  for (const [nodeId, baseClass] of [
+    [input.focusedNodeId, SECTION_HIGHLIGHT_FOCUS_CLASS],
+    [input.chatTargetNodeId, SECTION_HIGHLIGHT_TARGET_CLASS],
+  ] as const) {
+    if (nodeId === null || !headingIndexByNodeId.has(nodeId)) {
+      continue
+    }
+    const blocks = blocksByNodeId.get(nodeId) ?? []
+    const lastIndex = blocks.length - 1
+    blocks.forEach((el, index) => {
+      el.classList.remove(...PREVIEW_HIGHLIGHT_CLASSES)
+      el.classList.add(baseClass)
+      if (index === 0) {
+        el.classList.add(SECTION_HIGHLIGHT_FIRST_CLASS)
+      } else {
+        el.classList.add(SECTION_HIGHLIGHT_CONT_CLASS)
+      }
+      if (index === lastIndex) {
+        el.classList.add(SECTION_HIGHLIGHT_LAST_CLASS)
+      }
+    })
+  }
+}
+
 function buildSectionDecorations(doc: ProseMirrorNode, input: SectionHighlightInput): DecorationSet {
   if ((input.focusedNodeId === null && input.chatTargetNodeId === null) || input.sectionGutter.length === 0) {
     return DecorationSet.empty

@@ -3,6 +3,7 @@ import type { ComponentPropsWithoutRef } from "react"
 import Markdown from "react-markdown"
 import type { Components, ExtraProps, Options } from "react-markdown"
 import remarkGfm from "remark-gfm"
+import { parseSectionMarkerLine } from "@shared/domain-types"
 import { isHelpWikiLink } from "@shared/help-links"
 import {
   isRemoteImageUrl,
@@ -25,6 +26,11 @@ export interface SafeMarkdownProps {
    * Keep unset on untrusted AI chat output so model replies never probe workspace assets.
    */
   localImageFromFilePath?: string | null
+  /**
+   * Opt-in flag (Draft Preview only) that turns untitled `<!-- section: Title -->` comments into
+   * zero-height inert anchor `<div>` nodes via MDAST without enabling raw HTML.
+   */
+  preserveSectionMarkers?: boolean
 }
 
 type SafeAnchorProps = ComponentPropsWithoutRef<"a"> & ExtraProps
@@ -46,19 +52,46 @@ interface MdastNode {
   type?: string
   value?: unknown
   children?: MdastNode[]
+  data?: {
+    hName?: string
+    hProperties?: Record<string, string>
+  }
 }
 
-/** Strips HTML comments (including `<!-- section: Title -->` markers) from MDAST so Preview/Blueprint/Chat stay clean. */
-function stripHtmlCommentsFromTree(node: MdastNode): void {
+/**
+ * Strips HTML comments from MDAST so read-only surfaces never leak raw comment text.
+ * When `preserveSectionMarkers` is true (Draft Preview only), converts `<!-- section: Title -->`
+ * into an inert, zero-height `<div data-section-marker="...">` anchor without enabling raw HTML.
+ */
+function transformHtmlCommentsInTree(node: MdastNode, preserveSectionMarkers: boolean): void {
   if (!Array.isArray(node.children)) {
     return
   }
   const filtered: MdastNode[] = []
   for (const child of node.children) {
-    if (child.type === "html" && typeof child.value === "string" && HTML_COMMENT_ONLY_RE.test(child.value.trim())) {
-      continue
+    if (child.type === "html" && typeof child.value === "string") {
+      const trimmed = child.value.trim()
+      if (HTML_COMMENT_ONLY_RE.test(trimmed)) {
+        if (preserveSectionMarkers) {
+          const markerTitle = parseSectionMarkerLine(trimmed)
+          if (markerTitle !== null) {
+            filtered.push({
+              type: "loreloomSectionAnchor",
+              data: {
+                hName: "div",
+                hProperties: {
+                  className: "loreloom-preview-section-anchor",
+                  "data-section-marker": markerTitle,
+                  "aria-hidden": "true",
+                },
+              },
+            })
+          }
+        }
+        continue
+      }
     }
-    stripHtmlCommentsFromTree(child)
+    transformHtmlCommentsInTree(child, preserveSectionMarkers)
     filtered.push(child)
   }
   node.children = filtered
@@ -66,12 +99,19 @@ function stripHtmlCommentsFromTree(node: MdastNode): void {
 
 function remarkStripHtmlComments() {
   return (tree: MdastNode): void => {
-    stripHtmlCommentsFromTree(tree)
+    transformHtmlCommentsInTree(tree, false)
   }
 }
 
-// Hoist plugin list and component map at module scope to avoid per-render allocations.
+function remarkPreviewSectionMarkers() {
+  return (tree: MdastNode): void => {
+    transformHtmlCommentsInTree(tree, true)
+  }
+}
+
+// Hoist plugin lists and component map at module scope to avoid per-render allocations.
 const REMARK_PLUGINS: NonNullable<Options["remarkPlugins"]> = [remarkGfm, remarkStripHtmlComments]
+const PREVIEW_REMARK_PLUGINS: NonNullable<Options["remarkPlugins"]> = [remarkGfm, remarkPreviewSectionMarkers]
 
 /** Carries opt-in wiki-link and local-image policy into hoisted components without recreating the map. */
 const SafeMarkdownPolicyContext = createContext<SafeMarkdownPolicy>(DEFAULT_POLICY)
@@ -199,15 +239,17 @@ const helpUrlTransform: NonNullable<Options["urlTransform"]> = (url, key) => {
  *   schemes (`javascript:`, `data:`, `file:`), and resolve relative workspace assets via `/api/workspace/asset`
  *   only when `localImageFromFilePath` is explicitly provided.
  */
-export function SafeMarkdown({ children, onWikiLink, localImageFromFilePath = null }: SafeMarkdownProps) {
+export function SafeMarkdown({
+  children,
+  onWikiLink,
+  localImageFromFilePath = null,
+  preserveSectionMarkers = false,
+}: SafeMarkdownProps) {
+  const remarkPlugins = preserveSectionMarkers ? PREVIEW_REMARK_PLUGINS : REMARK_PLUGINS
   const hasCustomPolicy = Boolean(onWikiLink) || localImageFromFilePath !== null
   if (!hasCustomPolicy) {
     return (
-      <Markdown
-        remarkPlugins={REMARK_PLUGINS}
-        components={SAFE_MARKDOWN_COMPONENTS}
-        urlTransform={externalUrlTransform}
-      >
+      <Markdown remarkPlugins={remarkPlugins} components={SAFE_MARKDOWN_COMPONENTS} urlTransform={externalUrlTransform}>
         {children}
       </Markdown>
     )
@@ -220,7 +262,7 @@ export function SafeMarkdown({ children, onWikiLink, localImageFromFilePath = nu
       }}
     >
       <Markdown
-        remarkPlugins={REMARK_PLUGINS}
+        remarkPlugins={remarkPlugins}
         components={SAFE_MARKDOWN_COMPONENTS}
         urlTransform={onWikiLink ? helpUrlTransform : externalUrlTransform}
       >

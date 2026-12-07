@@ -1,4 +1,5 @@
 import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react"
+import { EditorView as CmEditorView } from "@codemirror/view"
 import { StrictMode } from "react"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import type { ArticleSidecarResponse, WorkspaceFileResponse } from "@shared/api-contracts"
@@ -409,5 +410,67 @@ describe("WorkspacePane Blueprint ↔ Draft section highlighting", () => {
       expect(highlightedTags(container, SECTION_HIGHLIGHT_FOCUS_CLASS)).toEqual([])
       expect(highlightedTags(container, SECTION_HIGHLIGHT_TARGET_CLASS)).toEqual(["H2", "P"])
     })
+  })
+
+  it("syncs Draft cursor and Preview clicks back to the active Blueprint card with thin vs thick borders and no scroll bounce", async () => {
+    const scrollIntoView = vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(() => {})
+    const fixture = makeFixture("source")
+    const { container, findByLabelText, getByRole, getByText } = render(
+      <Harness tab="split" fixture={fixture} chatTarget={{ kind: "node", nodeId: "sec_1", title: "Opening" }} />
+    )
+
+    const sourceContent = await findByLabelText("Markdown source for posts/guide.md")
+    const openingCard = getByRole("textbox", { name: "Section title for Opening" }).closest(
+      "[role='treeitem']"
+    ) as HTMLElement
+    const methodsCard = getByRole("textbox", { name: "Section title for Methods" }).closest(
+      "[role='treeitem']"
+    ) as HTMLElement
+
+    // Chat-targeted Opening card uses the thick primary border + ring.
+    expect(openingCard.getAttribute("data-active-chat-target")).toBe("true")
+    expect(openingCard.className).toContain("border-accent-warm")
+    expect(openingCard.className).toContain("ring-2")
+
+    // Focusing Source and moving the cursor into Methods activates Methods in Blueprint without stealing focus.
+    const cmView = CmEditorView.findFromDOM(container.querySelector(".cm-editor") as HTMLElement)
+    expect(cmView).not.toBeNull()
+    scrollIntoView.mockClear()
+
+    act(() => {
+      const methodsBodyLine = cmView!.state.doc.line(9)
+      cmView!.dispatch({ selection: { anchor: methodsBodyLine.from } })
+    })
+    act(() => {
+      cmView!.focus()
+    })
+
+    await waitFor(() => {
+      expect(methodsCard.getAttribute("data-focused")).toBe("true")
+    })
+    // Active (non-targeted) card uses the thin 1px primary border without ring-2.
+    expect(methodsCard.className).toContain("border-accent-warm/75")
+    expect(methodsCard.className).not.toContain("ring-2")
+    expect(document.activeElement).toBe(sourceContent)
+    // Blueprint card scrolls passively into view (`block: "nearest"`).
+    expect(scrollIntoView).toHaveBeenCalledWith({ behavior: "smooth", block: "nearest" })
+    expect(scrollIntoView.mock.contexts).toContain(methodsCard)
+
+    // Switch to Preview mode and verify section highlights + click-to-sync without bouncing scroll back to Preview.
+    fireEvent.click(getByRole("button", { name: "Preview" }))
+    await waitFor(() => {
+      expect(highlightedTags(container, SECTION_HIGHLIGHT_TARGET_CLASS)).toEqual(["H2", "P"])
+      expect(highlightedTags(container, SECTION_HIGHLIGHT_FOCUS_CLASS)).toEqual(["H2", "P"])
+    })
+
+    scrollIntoView.mockClear()
+    fireEvent.click(getByText("Opening body."))
+    await waitFor(() => {
+      expect(openingCard.getAttribute("data-focused")).toBe("true")
+      expect(methodsCard.getAttribute("data-focused")).toBeNull()
+    })
+    const scrolledAfterPreviewClick = scrollIntoView.mock.contexts as Element[]
+    expect(scrolledAfterPreviewClick).toContain(openingCard)
+    expect(scrolledAfterPreviewClick).not.toContain(container.querySelector(".loreloom-preview-md h2"))
   })
 })

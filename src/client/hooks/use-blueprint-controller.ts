@@ -78,6 +78,8 @@ export interface UseBlueprintControllerOptions {
   activeFileHash: string
   /** Explicit jump; centers the card and flashes its transient ring. */
   jumpTarget?: BlueprintJumpTarget | null
+  /** Passively scrolls the active card into view (Draft -> Blueprint sync) without stealing focus or flashing. */
+  passiveScrollNodeId?: string | null
   pendingProposals?: EditProposal[]
   onClearError: () => void
   onUpdateBlueprint: (
@@ -207,6 +209,7 @@ export function useBlueprintController({
   workspacePath = null,
   activeFileHash,
   jumpTarget = null,
+  passiveScrollNodeId = null,
   pendingProposals = [],
   onClearError,
   onUpdateBlueprint,
@@ -736,6 +739,17 @@ export function useBlueprintController({
       window.clearTimeout(timer)
     }
   }, [jumpTarget])
+
+  // Passively keep the active Draft section's Blueprint card in view in Split mode without stealing focus.
+  useEffect(() => {
+    if (!passiveScrollNodeId) {
+      return
+    }
+    const card = cardRefs.current.get(passiveScrollNodeId)
+    if (card && typeof card.scrollIntoView === "function") {
+      card.scrollIntoView({ behavior: "smooth", block: "nearest" })
+    }
+  }, [passiveScrollNodeId])
 
   useEffect(() => {
     clearAutoExpandTimer()

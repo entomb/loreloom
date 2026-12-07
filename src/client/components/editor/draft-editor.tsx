@@ -1,5 +1,5 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
-import type { FormEvent } from "react"
+import type { FormEvent, MouseEvent } from "react"
 import {
   AlertTriangle,
   Bold,
@@ -45,7 +45,11 @@ import { sanitizeMarkdownImageUrl, sanitizeMarkdownLinkUrl } from "@/lib/markdow
 import type { RichToolbarState } from "@/lib/milkdown/editor-commands"
 import { EMPTY_RICH_TOOLBAR_STATE, milkdownCommands } from "@/lib/milkdown/editor-commands"
 import type { SectionHighlightInput } from "@/lib/section-highlight-extension"
-import { resolveSectionNodeIdForSourceLine } from "@/lib/section-highlight-extension"
+import {
+  findPreviewSectionHeadingElement,
+  resolveSectionNodeIdForSourceLine,
+  syncPreviewSectionHighlights,
+} from "@/lib/section-highlight-extension"
 import { cn } from "@/lib/utils"
 
 // Code-split CodeMirror Markdown grammar out of initial Rich-mode load.
@@ -94,10 +98,14 @@ export interface DraftEditorProps {
   showSourceLineNumbers?: boolean
   /** Soft-wraps long lines in Source mode; CodeMirror 6 keeps line numbers natively aligned to wrapped rows. */
   sourceWordWrap?: boolean
-  /** Blueprint section focused in the Blueprint pane; gets a faint highlight and a passive scroll into view. */
+  /** Blueprint section focused in the Blueprint pane; gets a faint highlight and optional passive scroll into view. */
   highlightedNodeId?: string | null
+  /** When false, updates the highlight without passively scrolling Draft (prevents Draft → Blueprint → Draft loops). */
+  followHighlightedSection?: boolean
   /** Blueprint section targeted in AI chat; gets a deeper highlight that wins over `highlightedNodeId`. */
   chatTargetNodeId?: string | null
+  /** Reports which linked Blueprint section the writer's cursor/click is currently inside across Rich/Source/Preview. */
+  onActiveSectionChange?: (nodeId: string | null) => void
   onJumpToBlueprintNode?: (nodeId: string) => void
   onTargetSelection?: (selectionText: string) => void
   /** Persists a Word Wrap toggle; when omitted the button falls back to local component state. */
@@ -124,40 +132,6 @@ function restoreBodyLineEndings(body: string, useCrlf: boolean): string {
   return useCrlf ? body.replace(/\r?\n/g, "\r\n") : body
 }
 
-/** Locates a section heading DOM element inside Preview mode matching Blueprint section ordering. */
-function findPreviewHeadingElement(
-  container: HTMLElement | null,
-  target: { sectionIndex: number | null; title: string }
-): HTMLElement | null {
-  if (!container) {
-    return null
-  }
-  const headingEls = [...container.querySelectorAll<HTMLElement>("h1, h2, h3, h4, h5, h6")]
-  if (headingEls.length === 0) {
-    return null
-  }
-  const h1Count = headingEls.filter(el => el.tagName === "H1").length
-  const sectionHeadings = h1Count === 1 && headingEls[0]?.tagName === "H1" ? headingEls.slice(1) : headingEls
-  const normalizedTarget = target.title.trim().toLowerCase()
-
-  if (target.sectionIndex !== null && target.sectionIndex >= 0 && target.sectionIndex < sectionHeadings.length) {
-    const indexed = sectionHeadings[target.sectionIndex]
-    if (indexed && (!normalizedTarget || (indexed.textContent ?? "").trim().toLowerCase() === normalizedTarget)) {
-      return indexed
-    }
-  }
-  if (normalizedTarget) {
-    const byTitle = sectionHeadings.find(el => (el.textContent ?? "").trim().toLowerCase() === normalizedTarget)
-    if (byTitle) {
-      return byTitle
-    }
-  }
-  if (target.sectionIndex !== null && target.sectionIndex >= 0 && target.sectionIndex < sectionHeadings.length) {
-    return sectionHeadings[target.sectionIndex] ?? null
-  }
-  return null
-}
-
 /**
  * Milkdown (`CrepeBuilder`) + CodeMirror 6 + `<SafeMarkdown>` Markdown editor bound to
  * `ArticleDocumentSession`, with Rich / Source / Preview modes, lossless `preserveSource` editing,
@@ -175,7 +149,9 @@ export function DraftEditor({
   showSourceLineNumbers = true,
   sourceWordWrap: sourceWordWrapProp = true,
   highlightedNodeId = null,
+  followHighlightedSection = true,
   chatTargetNodeId = null,
+  onActiveSectionChange,
   onJumpToBlueprintNode,
   onTargetSelection,
   onToggleSourceWordWrap,
@@ -674,6 +650,45 @@ export function DraftEditor({
     setSourceReadyNonce(nonce => nonce + 1)
   }, [])
 
+  const handleSourceCursorLineChange = useCallback(
+    (lineNumber: number): void => {
+      if (!onActiveSectionChange) {
+        return
+      }
+      onActiveSectionChange(resolveSectionNodeIdForSourceLine(lineNumber, sectionGutter))
+    },
+    [onActiveSectionChange, sectionGutter]
+  )
+
+  const handlePreviewClick = useCallback(
+    (event: MouseEvent<HTMLElement>): void => {
+      if (!onActiveSectionChange || !previewContainerRef.current) {
+        return
+      }
+      const targetEl = event.target instanceof HTMLElement ? event.target : null
+      const sectionEl = targetEl?.closest<HTMLElement>("[data-loreloom-section-node-id]") ?? null
+      const nodeId =
+        sectionEl && previewContainerRef.current.contains(sectionEl)
+          ? (sectionEl.dataset.loreloomSectionNodeId ?? null)
+          : null
+      onActiveSectionChange(nodeId)
+    },
+    [onActiveSectionChange]
+  )
+
+  // Synchronize Preview mode section highlights and click-to-sync node attributes whenever content or targets change.
+  useEffect(() => {
+    if (mode !== "preview") {
+      return
+    }
+    syncPreviewSectionHighlights(
+      previewContainerRef.current,
+      draftContent.length === 0
+        ? { focusedNodeId: null, chatTargetNodeId: null, sectionGutter: [] }
+        : sectionHighlightInput
+    )
+  }, [draftContent, mode, sectionHighlightInput])
+
   const handleSourceChange = useCallback(
     (nextContent: string): void => {
       draftContentRef.current = nextContent
@@ -772,7 +787,7 @@ export function DraftEditor({
         return
       }
       if (mode === "preview") {
-        findPreviewHeadingElement(previewContainerRef.current, target)?.scrollIntoView({
+        findPreviewSectionHeadingElement(previewContainerRef.current, target)?.scrollIntoView({
           behavior: "smooth",
           block: "center",
         })
@@ -799,7 +814,7 @@ export function DraftEditor({
       return
     }
     if (mode === "preview") {
-      findPreviewHeadingElement(previewContainerRef.current, gutterItem)?.scrollIntoView({
+      findPreviewSectionHeadingElement(previewContainerRef.current, gutterItem)?.scrollIntoView({
         behavior: "smooth",
         block: "nearest",
       })
@@ -812,10 +827,13 @@ export function DraftEditor({
     scrollSectionIntoViewPassiveRef.current = scrollSectionIntoViewPassive
   })
 
-  // Follow the focused Blueprint section when the node or editor mode changes (each mode starts at the top).
+  // Follow the focused Blueprint section only when focus originated from Blueprint (prevents cursor bounce loops).
   const sectionFollowRequest = useMemo(
-    () => (highlightedNodeId === null ? null : { nodeId: highlightedNodeId, mode, sourceReadyNonce }),
-    [highlightedNodeId, mode, sourceReadyNonce]
+    () =>
+      highlightedNodeId === null || !followHighlightedSection
+        ? null
+        : { nodeId: highlightedNodeId, mode, sourceReadyNonce },
+    [followHighlightedSection, highlightedNodeId, mode, sourceReadyNonce]
   )
   useEffect(() => {
     if (!sectionFollowRequest) {
@@ -1188,6 +1206,7 @@ export function DraftEditor({
                   findHighlight={sourceFindHighlight}
                   onChange={handleSourceChange}
                   onSelectionChange={setSourceSelection}
+                  onCursorLineChange={handleSourceCursorLineChange}
                   onReady={handleSourceEditorReady}
                 />
               </Suspense>
@@ -1234,9 +1253,12 @@ export function DraftEditor({
                     ref={previewContainerRef}
                     aria-label={`Markdown preview for ${filePath}`}
                     data-loreloom-preview="true"
+                    onClick={handlePreviewClick}
                     className="loreloom-preview-md"
                   >
-                    <SafeMarkdown localImageFromFilePath={filePath}>{splitDraft.body}</SafeMarkdown>
+                    <SafeMarkdown localImageFromFilePath={filePath} preserveSectionMarkers>
+                      {splitDraft.body}
+                    </SafeMarkdown>
                   </article>
                 ) : (
                   <div className="relative">
@@ -1245,16 +1267,16 @@ export function DraftEditor({
                         role="toolbar"
                         aria-label="Selection actions"
                         style={{ top: `${selectionBubble.top}px`, left: `${selectionBubble.left}px` }}
-                        className="absolute z-30 flex -translate-x-1/2 items-center gap-1 rounded-md border border-border-strong bg-panel/95 px-1.5 py-1 shadow-lg backdrop-blur-xs"
+                        className="absolute z-30 flex w-max -translate-x-1/2 items-center gap-1 whitespace-nowrap rounded-md border border-border-strong bg-panel/95 px-1.5 py-1 shadow-lg backdrop-blur-xs"
                       >
                         {onTargetSelection ? (
                           <button
                             type="button"
                             onMouseDown={event => event.preventDefault()}
                             onClick={handleAskAiAboutRichSelection}
-                            className="inline-flex items-center gap-1.5 rounded-sm bg-accent-warm-soft px-2 py-1 text-xs font-medium text-accent-warm transition-colors hover:bg-accent-warm/25"
+                            className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-sm bg-accent-warm-soft px-2 py-1 text-xs font-medium text-accent-warm transition-colors hover:bg-accent-warm/25"
                           >
-                            <Sparkles className="size-3" />
+                            <Sparkles className="size-3 shrink-0" />
                             <span>Ask AI</span>
                           </button>
                         ) : null}
@@ -1262,21 +1284,25 @@ export function DraftEditor({
                           <button
                             type="button"
                             onMouseDown={event => event.preventDefault()}
-                            onClick={() => onJumpToBlueprintNode(selectionBubble.nodeId!)}
-                            className="inline-flex items-center gap-1 rounded-sm px-2 py-1 text-xs font-medium text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground"
+                            onClick={() => {
+                              if (selectionBubble.nodeId) {
+                                onJumpToBlueprintNode(selectionBubble.nodeId)
+                              }
+                            }}
+                            className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-sm px-2 py-1 text-xs font-medium text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground"
                           >
-                            <GitBranch className="size-3" />
+                            <GitBranch className="size-3 shrink-0" />
                             <span>Blueprint</span>
                           </button>
                         ) : null}
-                        <div className="mx-0.5 h-4 w-px bg-border" />
+                        <div className="mx-0.5 h-4 w-px shrink-0 bg-border" />
                         <button
                           type="button"
                           aria-label="Bold selection"
                           onMouseDown={event => event.preventDefault()}
                           onClick={() => runRichCommand(milkdownCommands.toggleBold)}
                           className={cn(
-                            "rounded p-1 text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground",
+                            "shrink-0 rounded p-1 text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground",
                             toolbarState.bold && "bg-surface-hover text-foreground"
                           )}
                         >
@@ -1288,7 +1314,7 @@ export function DraftEditor({
                           onMouseDown={event => event.preventDefault()}
                           onClick={() => runRichCommand(milkdownCommands.toggleItalic)}
                           className={cn(
-                            "rounded p-1 text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground",
+                            "shrink-0 rounded p-1 text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground",
                             toolbarState.italic && "bg-surface-hover text-foreground"
                           )}
                         >
@@ -1300,7 +1326,7 @@ export function DraftEditor({
                           onMouseDown={event => event.preventDefault()}
                           onClick={() => runRichCommand(milkdownCommands.toggleCode)}
                           className={cn(
-                            "rounded p-1 text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground",
+                            "shrink-0 rounded p-1 text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground",
                             toolbarState.code && "bg-surface-hover text-foreground"
                           )}
                         >
@@ -1319,6 +1345,7 @@ export function DraftEditor({
                       onBodyMarkdownChange={handleRichBodyMarkdownChange}
                       onToolbarStateChange={setToolbarState}
                       onSelectionBubbleChange={setSelectionBubble}
+                      onActiveSectionChange={onActiveSectionChange}
                       onFindMatchesChange={setRichFindMatches}
                     />
                   </div>

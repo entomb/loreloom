@@ -630,6 +630,61 @@
   margin: 1.15em 0;
 }
 
+/* Polish Crepe's inline table drag/add/align handles to stay centered and legible across all 24 themes. */
+.loreloom-editor .milkdown .milkdown-table-block .cell-handle,
+.loreloom-editor .milkdown .milkdown-table-block .line-handle .add-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--border);
+  background-color: var(--surface);
+  color: var(--foreground-muted);
+}
+
+.loreloom-editor .milkdown .milkdown-table-block .cell-handle:hover,
+.loreloom-editor .milkdown .milkdown-table-block .line-handle .add-button:hover {
+  border-color: var(--border-strong);
+  background-color: var(--surface-hover);
+  color: var(--foreground);
+}
+
+.loreloom-editor .milkdown .milkdown-table-block svg {
+  fill: currentColor;
+}
+
+.loreloom-editor .milkdown .milkdown-table-block .milkdown-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.loreloom-editor .milkdown .milkdown-table-block .cell-handle .button-group {
+  top: -42px;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--border);
+  background-color: var(--surface);
+  border-radius: var(--radius-md);
+}
+
+.loreloom-editor .milkdown .milkdown-table-block .cell-handle .button-group button {
+  margin: 0;
+  padding: 4px;
+  border-radius: var(--radius-sm);
+  color: var(--foreground-muted);
+}
+
+.loreloom-editor .milkdown .milkdown-table-block .cell-handle .button-group button:hover {
+  border-radius: var(--radius-sm);
+  background-color: var(--surface-hover);
+  color: var(--foreground);
+}
+
+.loreloom-editor .milkdown .milkdown-table-block .cell-handle .button-group button svg {
+  width: 16px;
+  height: 16px;
+}
+
 :is(.loreloom-editor .ProseMirror, .loreloom-preview-md) table {
   width: 100%;
   border-collapse: collapse;
@@ -783,10 +838,11 @@ img.loreloom-image {
   border-radius: 3px;
 }
 
-/* Blueprint → Draft section highlights (ProseMirror node decorations; view-only, never serialized).
+/* Blueprint → Draft section highlights shared by Rich (ProseMirror node decorations) and Preview mode.
    Consecutive blocks within a section bridge margins into padding so the shaded band and left accent rail stay
    continuous with zero horizontal margin stripes. */
-.loreloom-editor .ProseMirror :is(.loreloom-section-highlight-focus, .loreloom-section-highlight-target) {
+:is(.loreloom-editor .ProseMirror, .loreloom-preview-md)
+  :is(.loreloom-section-highlight-focus, .loreloom-section-highlight-target) {
   margin-inline: -0.85rem;
   padding-inline: 0.85rem;
   padding-top: 0.45em;
@@ -794,23 +850,22 @@ img.loreloom-image {
   border-radius: 0;
 }
 
-.loreloom-editor .ProseMirror .loreloom-section-highlight-first {
+:is(.loreloom-editor .ProseMirror, .loreloom-preview-md) .loreloom-section-highlight-first {
   padding-top: 0.35em;
   border-top-left-radius: 4px;
   border-top-right-radius: 4px;
 }
 
-.loreloom-editor .ProseMirror .loreloom-section-highlight-cont {
+:is(.loreloom-editor .ProseMirror, .loreloom-preview-md) .loreloom-section-highlight-cont {
   margin-top: 0;
 }
 
-.loreloom-editor
-  .ProseMirror
+:is(.loreloom-editor .ProseMirror, .loreloom-preview-md)
   :is(.loreloom-section-highlight-focus, .loreloom-section-highlight-target):not(.loreloom-section-highlight-last) {
   margin-bottom: 0;
 }
 
-.loreloom-editor .ProseMirror .loreloom-section-highlight-last {
+:is(.loreloom-editor .ProseMirror, .loreloom-preview-md) .loreloom-section-highlight-last {
   padding-bottom: 0.35em;
   border-bottom-left-radius: 4px;
   border-bottom-right-radius: 4px;
@@ -820,21 +875,31 @@ img.loreloom-image {
   padding-left: calc(0.35rem + 0.85rem);
 }
 
-.loreloom-editor .ProseMirror blockquote:is(.loreloom-section-highlight-focus, .loreloom-section-highlight-target) {
+.loreloom-preview-md :is(ul, ol):is(.loreloom-section-highlight-focus, .loreloom-section-highlight-target) {
+  padding-left: calc(1.45rem + 0.85rem);
+}
+
+.loreloom-preview-md ul.contains-task-list:is(.loreloom-section-highlight-focus, .loreloom-section-highlight-target) {
+  padding-left: calc(0.25rem + 0.85rem);
+}
+
+:is(.loreloom-editor .ProseMirror, .loreloom-preview-md)
+  blockquote:is(.loreloom-section-highlight-focus, .loreloom-section-highlight-target) {
   padding-left: calc(1rem + 0.85rem);
 }
 
-.loreloom-editor .ProseMirror pre:is(.loreloom-section-highlight-focus, .loreloom-section-highlight-target) {
+:is(.loreloom-editor .ProseMirror, .loreloom-preview-md)
+  pre:is(.loreloom-section-highlight-focus, .loreloom-section-highlight-target) {
   padding: 0.85rem 1rem;
   margin-inline: -0.85rem;
 }
 
-.loreloom-editor .ProseMirror .loreloom-section-highlight-focus {
+:is(.loreloom-editor .ProseMirror, .loreloom-preview-md) .loreloom-section-highlight-focus {
   background-color: color-mix(in srgb, var(--accent-warm) 5%, transparent);
-  box-shadow: inset 2px 0 0 color-mix(in srgb, var(--accent-warm) 35%, transparent);
+  box-shadow: inset 2px 0 0 color-mix(in srgb, var(--accent-warm) 45%, transparent);
 }
 
-.loreloom-editor .ProseMirror .loreloom-section-highlight-target {
+:is(.loreloom-editor .ProseMirror, .loreloom-preview-md) .loreloom-section-highlight-target {
   background-color: var(--accent-warm-soft);
   box-shadow: inset 3px 0 0 var(--accent-warm);
 }
@@ -868,7 +933,23 @@ img.loreloom-image {
   background-color: color-mix(in srgb, var(--accent-warm) 10%, transparent);
 }
 
-/* Preview-only list, task checkbox, and footnote overrides (shared prose rules live above) */
+/* Preview-only inert section anchors, list, task checkbox, and footnote overrides (shared prose rules live above) */
+.loreloom-preview-md .loreloom-preview-section-anchor {
+  height: 0;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.loreloom-preview-md > .loreloom-preview-section-anchor + * {
+  margin-top: 0.9em;
+}
+
+.loreloom-preview-md > .loreloom-preview-section-anchor:first-child + * {
+  margin-top: 0;
+}
+
 .loreloom-preview-md ul,
 .loreloom-preview-md ol {
   padding-left: 1.45rem;

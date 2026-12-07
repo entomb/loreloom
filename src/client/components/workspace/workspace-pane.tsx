@@ -236,9 +236,13 @@ export function WorkspacePane({
 
   const api = useLoreloomApi()
   const [localJumpTarget, setLocalJumpTarget] = useState<DraftJumpTarget | null>(null)
-  // `focusedNodeId` is the section the writer is working on (card clicked or focused): it only highlights the
-  // Draft passively. Explicit Draft → Blueprint jumps are separate so they alone scroll the Blueprint pane.
-  const [focusedNodeId, setFocusedNodeId] = useState<string | null>(null)
+  /* Track both the focused section and which pane initiated it so Draft -> Blueprint sync highlights and scrolls Blueprint without bouncing a follow-scroll back into the Draft editor. */
+  const [focusedSection, setFocusedSection] = useState<{
+    nodeId: string | null
+    origin: "blueprint" | "draft"
+  }>({ nodeId: null, origin: "blueprint" })
+  const focusedNodeId = focusedSection.nodeId
+  const focusOrigin = focusedSection.origin
   const [blueprintJumpTarget, setBlueprintJumpTarget] = useState<BlueprintJumpTarget | null>(null)
   const [diffSplitLayout, setDiffSplitLayout] = useState<DiffReviewSplitLayout>(() => loadDiffReviewSplitLayout())
   const diffSplitGroupRef = useGroupRef()
@@ -285,7 +289,7 @@ export function WorkspacePane({
   useEffect(() => {
     if (prevActiveFilePathRef.current !== activeFilePath) {
       prevActiveFilePathRef.current = activeFilePath
-      setFocusedNodeId(null)
+      setFocusedSection({ nodeId: null, origin: "blueprint" })
       setBlueprintJumpTarget(null)
     }
   }, [activeFilePath])
@@ -421,7 +425,7 @@ export function WorkspacePane({
   const handleJumpToDraftSection = useCallback(
     (item: SectionGutterItem): void => {
       jumpNonceRef.current += 1
-      setFocusedNodeId(item.nodeId)
+      setFocusedSection({ nodeId: item.nodeId, origin: "blueprint" })
       setLocalJumpTarget({
         nodeId: item.nodeId,
         title: item.title,
@@ -441,13 +445,21 @@ export function WorkspacePane({
     (nodeId: string): void => {
       blueprintJumpNonceRef.current += 1
       setBlueprintJumpTarget({ nodeId, nonce: blueprintJumpNonceRef.current })
-      setFocusedNodeId(nodeId)
+      setFocusedSection({ nodeId, origin: "blueprint" })
       if (activeTab === "draft") {
         onTabChange("blueprint")
       }
     },
     [activeTab, onTabChange]
   )
+
+  const handleFocusBlueprintNode = useCallback((nodeId: string): void => {
+    setFocusedSection({ nodeId, origin: "blueprint" })
+  }, [])
+
+  const handleActiveDraftSectionChange = useCallback((nodeId: string | null): void => {
+    setFocusedSection(prev => (prev.nodeId === nodeId && prev.origin === "draft" ? prev : { nodeId, origin: "draft" }))
+  }, [])
 
   // Resolve the most recent jump target between local Blueprint clicks and external Search clicks.
   const activeJumpTarget = useMemo(() => {
@@ -496,11 +508,12 @@ export function WorkspacePane({
         error={articleError}
         focusedNodeId={focusedNodeId}
         jumpTarget={blueprintJumpTarget}
+        passiveScrollNodeId={effectiveTab === "split" && focusOrigin === "draft" ? focusedNodeId : null}
         activeChatTarget={activeChatTarget}
         pendingProposals={pendingProposals}
         isAgentReady={isAgentReady}
         isAgentBusy={isAgentBusy}
-        onFocusNode={setFocusedNodeId}
+        onFocusNode={handleFocusBlueprintNode}
         showOpenInDraftAction={activeTab === "blueprint"}
         onClearError={clearArticleError}
         onUpdateBlueprint={updateBlueprint}
@@ -573,11 +586,13 @@ export function WorkspacePane({
         autosaveDelayMs={autosaveDelayMs}
         showSourceLineNumbers={showSourceLineNumbers}
         highlightedNodeId={isWorkspaceInitialized && effectiveTab === "split" ? focusedNodeId : null}
+        followHighlightedSection={focusOrigin === "blueprint"}
         chatTargetNodeId={chatTargetNodeId}
         sourceWordWrap={sourceWordWrap}
         onToggleSourceWordWrap={() =>
           void settingsController.updateSettings({ editor: { sourceWordWrap: !sourceWordWrap } })
         }
+        onActiveSectionChange={isWorkspaceInitialized ? handleActiveDraftSectionChange : undefined}
         onJumpToBlueprintNode={isWorkspaceInitialized ? handleJumpToBlueprintNode : undefined}
         onTargetSelection={targetSelection}
       />

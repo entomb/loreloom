@@ -766,6 +766,12 @@ describe("DraftEditor CodeMirror 6 Source mode & Milkdown Rich mode", () => {
     await waitFor(() => {
       expect(getRichRole("toolbar", { name: "Selection actions" })).not.toBeNull()
     })
+    const richBubble = getRichRole("toolbar", { name: "Selection actions" })
+    expect(richBubble.className).toContain("w-max")
+    expect(richBubble.className).toContain("whitespace-nowrap")
+    expect(getRichRole("button", { name: "Ask AI" }).className).toContain("whitespace-nowrap")
+    expect(getRichRole("button", { name: "Blueprint" }).className).toContain("whitespace-nowrap")
+
     fireEvent.click(getRichRole("button", { name: "Blueprint" }))
     expect(onJumpToBlueprintNode).toHaveBeenCalledExactlyOnceWith("sec_details")
 
@@ -793,5 +799,142 @@ describe("DraftEditor CodeMirror 6 Source mode & Milkdown Rich mode", () => {
       expect(queryRichRole("button", { name: "Blueprint" })).toBeNull()
     })
     expect(getRichRole("button", { name: "Ask AI" })).not.toBeNull()
+  })
+
+  it("renders icon buttons in the Rich contextual table controls bar with accessible tooltips", async () => {
+    const tableDoc = ["# Table Doc", "", "| Col A | Col B |", "| --- | --- |", "| Alpha | Beta |", ""].join("\n")
+    const session = makeSession(tableDoc, "rich")
+    const { container, rerender, getByRole } = render(
+      <TooltipProvider>
+        <DraftEditor session={session} autosaveEnabled={false} />
+      </TooltipProvider>
+    )
+
+    await waitFor(() => {
+      expect(container.querySelector(".ProseMirror table")).not.toBeNull()
+    })
+
+    // Place selection inside a table cell so Milkdown reports `inTable: true`.
+    rerender(
+      <TooltipProvider>
+        <DraftEditor
+          session={session}
+          jumpTarget={{
+            nodeId: "",
+            title: "Table",
+            sectionIndex: null,
+            startLine: 5,
+            searchText: "Alpha",
+            nonce: 1,
+          }}
+          autosaveEnabled={false}
+        />
+      </TooltipProvider>
+    )
+
+    await waitFor(() => {
+      expect(getByRole("toolbar", { name: "Table controls" })).not.toBeNull()
+    })
+
+    for (const label of ["Add row", "Add column", "Remove row", "Remove column", "Delete table"]) {
+      const btn = getByRole("button", { name: label })
+      expect(btn.querySelector("svg")).not.toBeNull()
+      expect(btn.textContent?.trim()).toBe("")
+    }
+
+    expect(container.querySelectorAll(".ProseMirror tbody tr")).toHaveLength(2)
+    fireEvent.click(getByRole("button", { name: "Add row" }))
+    await waitFor(() => {
+      expect(container.querySelectorAll(".ProseMirror tbody tr")).toHaveLength(3)
+    })
+  })
+
+  it("highlights focused and chat-targeted sections in Preview mode (including untitled P markers) and syncs on click", () => {
+    const onActiveSectionChange = vi.fn<(nodeId: string | null) => void>()
+    const previewMarkdown = [
+      "# Preview Title",
+      "",
+      "<!-- section: Intro -->",
+      "",
+      "Untitled intro paragraph one.",
+      "",
+      "Untitled intro paragraph two.",
+      "",
+      "## Deep Dive",
+      "",
+      "Deep dive body.",
+      "",
+    ].join("\n")
+    const gutter: SectionGutterItem[] = [
+      {
+        nodeId: "sec_intro",
+        parentId: null,
+        order: 0,
+        depth: 0,
+        title: "Intro",
+        status: "synced",
+        headingLevel: 0,
+        headingPath: ["Intro"],
+        startLine: 3,
+        endLine: 7,
+        sectionIndex: 0,
+      },
+      {
+        nodeId: "sec_deep",
+        parentId: null,
+        order: 1,
+        depth: 0,
+        title: "Deep Dive",
+        status: "synced",
+        headingLevel: 2,
+        headingPath: ["Deep Dive"],
+        startLine: 9,
+        endLine: 11,
+        sectionIndex: 1,
+      },
+    ]
+
+    const session = makeSession(previewMarkdown, "source")
+    session.setEditorMode("preview")
+
+    const { container, getByText } = render(
+      <TooltipProvider>
+        <DraftEditor
+          session={session}
+          sectionGutter={gutter}
+          highlightedNodeId="sec_intro"
+          chatTargetNodeId="sec_deep"
+          onActiveSectionChange={onActiveSectionChange}
+          autosaveEnabled={false}
+        />
+      </TooltipProvider>
+    )
+
+    const previewEl = container.querySelector('[data-loreloom-preview="true"]') as HTMLElement
+    expect(previewEl).not.toBeNull()
+    expect(previewEl.textContent).not.toContain("<!-- section:")
+
+    // Untitled P section highlights its two prose paragraphs cleanly without highlighting the zero-height anchor.
+    const focusedBlocks = [...previewEl.querySelectorAll(".loreloom-section-highlight-focus")]
+    expect(focusedBlocks.map(el => el.tagName)).toEqual(["P", "P"])
+    expect(focusedBlocks[0]?.className).toContain("loreloom-section-highlight-first")
+    expect(focusedBlocks[1]?.className).toContain("loreloom-section-highlight-cont")
+    expect(focusedBlocks[1]?.className).toContain("loreloom-section-highlight-last")
+
+    // Chat-targeted heading section gets the stronger target highlight classes.
+    const targetedBlocks = [...previewEl.querySelectorAll(".loreloom-section-highlight-target")]
+    expect(targetedBlocks.map(el => el.tagName)).toEqual(["H2", "P"])
+    expect(targetedBlocks[0]?.className).toContain("loreloom-section-highlight-first")
+    expect(targetedBlocks[1]?.className).toContain("loreloom-section-highlight-last")
+
+    // Clicking inside each Preview section reports its Blueprint nodeId; clicking H1 reports null.
+    fireEvent.click(getByText("Deep dive body."))
+    expect(onActiveSectionChange).toHaveBeenLastCalledWith("sec_deep")
+
+    fireEvent.click(getByText("Untitled intro paragraph two."))
+    expect(onActiveSectionChange).toHaveBeenLastCalledWith("sec_intro")
+
+    fireEvent.click(getByText("Preview Title"))
+    expect(onActiveSectionChange).toHaveBeenLastCalledWith(null)
   })
 })

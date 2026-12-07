@@ -269,6 +269,8 @@ function BlueprintCardInner({
       onDragOver={event => onDragOver(event, node.id)}
       onDragLeave={event => onDragLeave(event, node.id)}
       onDrop={event => onDrop(event, node.id, item)}
+      data-focused={isFocused ? "true" : undefined}
+      data-active-chat-target={isActiveChatTarget ? "true" : undefined}
       style={{ marginLeft: isFiltered ? "0px" : `${level * BLUEPRINT_TREE_INDENT_PX}px` }}
       className={cn(
         "group relative rounded-md border bg-surface transition-[border-color,background-color,box-shadow,transform,opacity] duration-150 outline-none focus-visible:ring-1 focus-visible:ring-ring/60",
@@ -278,13 +280,13 @@ function BlueprintCardInner({
         isDropInside
           ? "border-accent-warm bg-accent-warm-soft/55 ring-2 ring-accent-warm/50 shadow-sm"
           : isActiveChatTarget
-            ? "elevation-active border-accent-warm bg-accent-warm/[0.06] ring-1 ring-accent-warm/35"
+            ? "elevation-active border-accent-warm bg-accent-warm/[0.06] ring-2 ring-accent-warm/50"
             : hasPendingDiff
               ? "elevation-card border-status-warn/55 bg-status-warn/[0.03] ring-1 ring-status-warn/20"
-              : "elevation-card border-border/55 hover:border-border-strong",
+              : isFocused
+                ? "elevation-card border-accent-warm/75 bg-surface"
+                : "elevation-card border-border/55 hover:border-border-strong",
         isTransientJump && !isActiveChatTarget && !isDropInside && "ring-1 ring-accent-warm/50",
-        // Pending-diff cards keep their warning border instead of the neutral focus cue.
-        isFocused && !isActiveChatTarget && !isDropInside && !hasPendingDiff && "border-border-strong bg-surface",
         isBeingDragged && "scale-[0.99] opacity-40"
       )}
     >

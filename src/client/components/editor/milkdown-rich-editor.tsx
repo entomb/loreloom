@@ -79,6 +79,7 @@ export interface MilkdownRichEditorProps {
   onBodyMarkdownChange: (nextBodyMarkdown: string) => void
   onToolbarStateChange: (nextState: RichToolbarState) => void
   onSelectionBubbleChange?: (bubble: RichSelectionBubbleState | null) => void
+  onActiveSectionChange?: (nodeId: string | null) => void
   onFindMatchesChange?: (matches: readonly DocMatchRange[]) => void
 }
 
@@ -122,9 +123,15 @@ function computeSelectionBubbleCoords(
     const hostRect = host.getBoundingClientRect()
     const centerX = (startCoords.left + endCoords.right) / 2 - hostRect.left
     const topY = Math.min(startCoords.top, endCoords.top) - hostRect.top - 42
+    // Keep the centered toolbar inside the editor bounds so buttons never squish or wrap near the edges.
+    const halfToolbarMargin = hostRect.width > 0 ? Math.min(136, Math.max(12, hostRect.width / 2)) : 12
+    const clampedLeft =
+      hostRect.width > 0
+        ? Math.max(halfToolbarMargin, Math.min(hostRect.width - halfToolbarMargin, centerX))
+        : Math.max(12, centerX)
     return {
       top: Math.max(4, topY),
-      left: Math.max(12, Math.min(Math.max(12, hostRect.width - 12), centerX)),
+      left: clampedLeft,
       nodeId,
     }
   } catch {
@@ -150,6 +157,7 @@ export function MilkdownRichEditor({
   onBodyMarkdownChange,
   onToolbarStateChange,
   onSelectionBubbleChange,
+  onActiveSectionChange,
   onFindMatchesChange,
 }: MilkdownRichEditorProps) {
   const hostRef = useRef<HTMLDivElement | null>(null)
@@ -164,10 +172,12 @@ export function MilkdownRichEditor({
   const findHighlightRef = useRef(findHighlight)
   const showSelectionBubbleRef = useRef(showSelectionBubble)
   const lastToolbarStateRef = useRef<RichToolbarState>(EMPTY_RICH_TOOLBAR_STATE)
+  const lastActiveSectionRef = useRef<string | null | undefined>(undefined)
 
   const onBodyMarkdownChangeRef = useRef(onBodyMarkdownChange)
   const onToolbarStateChangeRef = useRef(onToolbarStateChange)
   const onSelectionBubbleChangeRef = useRef(onSelectionBubbleChange)
+  const onActiveSectionChangeRef = useRef(onActiveSectionChange)
   const onFindMatchesChangeRef = useRef(onFindMatchesChange)
 
   useEffect(() => {
@@ -178,10 +188,12 @@ export function MilkdownRichEditor({
     onBodyMarkdownChangeRef.current = onBodyMarkdownChange
     onToolbarStateChangeRef.current = onToolbarStateChange
     onSelectionBubbleChangeRef.current = onSelectionBubbleChange
+    onActiveSectionChangeRef.current = onActiveSectionChange
     onFindMatchesChangeRef.current = onFindMatchesChange
   }, [
     filePath,
     findHighlight,
+    onActiveSectionChange,
     onBodyMarkdownChange,
     onFindMatchesChange,
     onSelectionBubbleChange,
@@ -290,6 +302,18 @@ export function MilkdownRichEditor({
       } else {
         onSelectionBubbleChangeRef.current?.(null)
       }
+      // Report cursor section only while Rich editor actually holds focus so Blueprint clicks never bounce back.
+      if (view.hasFocus() && onActiveSectionChangeRef.current) {
+        const activeNodeId = resolveSectionNodeIdForProseMirrorPos(
+          view.state.doc,
+          view.state.selection.from,
+          sectionHighlightRef.current.sectionGutter
+        )
+        if (activeNodeId !== lastActiveSectionRef.current) {
+          lastActiveSectionRef.current = activeNodeId
+          onActiveSectionChangeRef.current(activeNodeId)
+        }
+      }
     }
 
     crepe.on(listener => {
@@ -308,7 +332,11 @@ export function MilkdownRichEditor({
       listener.stateUpdated(ctx => {
         syncUiFromCtx(ctx)
       })
+      listener.focus(ctx => {
+        syncUiFromCtx(ctx)
+      })
       listener.blur(() => {
+        lastActiveSectionRef.current = undefined
         if (!disposed) {
           onSelectionBubbleChangeRef.current?.(null)
         }

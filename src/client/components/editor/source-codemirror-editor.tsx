@@ -62,6 +62,8 @@ export interface SourceCodeMirrorEditorProps {
   placeholder?: string
   onChange: (nextValue: string) => void
   onSelectionChange?: (selection: SourceSelectionInfo) => void
+  /** Reports the 1-based line under the active cursor while Source mode has focus. */
+  onCursorLineChange?: (lineNumber: number) => void
   /** Invoked once the CodeMirror view has mounted so deferred lazy jumps can run immediately. */
   onReady?: () => void
 }
@@ -207,6 +209,7 @@ export function SourceCodeMirrorEditor({
   placeholder = "Start writing...",
   onChange,
   onSelectionChange,
+  onCursorLineChange,
   onReady,
 }: SourceCodeMirrorEditorProps) {
   const hostRef = useRef<HTMLDivElement | null>(null)
@@ -214,7 +217,9 @@ export function SourceCodeMirrorEditor({
   const isApplyingExternalRef = useRef(false)
   const onChangeRef = useRef(onChange)
   const onSelectionChangeRef = useRef(onSelectionChange)
+  const onCursorLineChangeRef = useRef(onCursorLineChange)
   const onReadyRef = useRef(onReady)
+  const lastReportedCursorLineRef = useRef<number | null>(null)
   const latestPropsRef = useRef({
     documentKey,
     value,
@@ -235,6 +240,7 @@ export function SourceCodeMirrorEditor({
   useEffect(() => {
     onChangeRef.current = onChange
     onSelectionChangeRef.current = onSelectionChange
+    onCursorLineChangeRef.current = onCursorLineChange
     onReadyRef.current = onReady
     latestPropsRef.current = {
       documentKey,
@@ -251,6 +257,7 @@ export function SourceCodeMirrorEditor({
     filePath,
     findHighlight,
     onChange,
+    onCursorLineChange,
     onReady,
     onSelectionChange,
     placeholder,
@@ -304,6 +311,18 @@ export function SourceCodeMirrorEditor({
               const text = to > from ? update.state.sliceDoc(from, to).trim() : ""
               const startLine = text.length > 0 ? update.state.doc.lineAt(from).number : null
               onSelectionChangeRef.current?.({ text, startLine })
+            }
+            if (!update.view.hasFocus) {
+              lastReportedCursorLineRef.current = null
+            } else if (
+              (update.selectionSet || update.focusChanged || update.docChanged) &&
+              onCursorLineChangeRef.current
+            ) {
+              const cursorLine = update.state.doc.lineAt(update.state.selection.main.head).number
+              if (cursorLine !== lastReportedCursorLineRef.current) {
+                lastReportedCursorLineRef.current = cursorLine
+                onCursorLineChangeRef.current(cursorLine)
+              }
             }
           }),
         ],

@@ -31,6 +31,8 @@ export interface BlueprintTreeProps {
   focusedNodeId?: string | null
   /** Explicit Draft → Blueprint jump; centers the card and flashes its transient ring. */
   jumpTarget?: BlueprintJumpTarget | null
+  /** Passively scrolls the active card into view during Split cursor sync without stealing focus. */
+  passiveScrollNodeId?: string | null
   activeChatTarget?: ChatTarget
   pendingProposals?: EditProposal[]
   isAgentReady?: boolean
@@ -88,6 +90,7 @@ export function BlueprintTree({
   error,
   focusedNodeId = null,
   jumpTarget = null,
+  passiveScrollNodeId = null,
   activeChatTarget,
   pendingProposals = [],
   isAgentReady = false,
@@ -116,6 +119,7 @@ export function BlueprintTree({
     workspacePath,
     activeFileHash,
     jumpTarget,
+    passiveScrollNodeId,
     pendingProposals,
     onClearError,
     onUpdateBlueprint,
