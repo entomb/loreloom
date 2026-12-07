@@ -10,8 +10,8 @@ export interface DocumentKey {
   filePath: string
 }
 
-/** Active presentation mode for DraftEditor. */
-export type EditorMode = "rich" | "source"
+/** Active presentation mode for DraftEditor (`preview` is read-only). */
+export type EditorMode = "rich" | "source" | "preview"
 
 /** Options controlling a serialized `ArticleDocumentSession.flush()` operation. */
 export interface FlushOptions {
@@ -259,7 +259,8 @@ export class ArticleDocumentSession {
     }
 
     const compatibility = checkMarkdownRichCompatibility(file.content)
-    const nextMode: EditorMode = compatibility.lossless ? this.snapshot.editorMode : "source"
+    const nextMode: EditorMode =
+      this.snapshot.editorMode === "preview" ? "preview" : compatibility.lossless ? this.snapshot.editorMode : "source"
     const nextReasons: UnsupportedMarkdownConstruct[] = compatibility.lossless ? [] : compatibility.reasons
     const contentChanged = file.content !== this.snapshot.draftContent
 
@@ -292,7 +293,8 @@ export class ArticleDocumentSession {
     this.pendingFollowUp = null
 
     const compatibility = checkMarkdownRichCompatibility(file.content)
-    const nextMode: EditorMode = compatibility.lossless ? this.snapshot.editorMode : "source"
+    const nextMode: EditorMode =
+      this.snapshot.editorMode === "preview" ? "preview" : compatibility.lossless ? this.snapshot.editorMode : "source"
     const nextReasons: UnsupportedMarkdownConstruct[] = compatibility.lossless ? [] : compatibility.reasons
 
     this.commit({
@@ -332,7 +334,8 @@ export class ArticleDocumentSession {
     this.sessionEpoch += 1
     this.pendingFollowUp = null
     const compatibility = checkMarkdownRichCompatibility(latest.content)
-    const nextMode: EditorMode = compatibility.lossless ? this.snapshot.editorMode : "source"
+    const nextMode: EditorMode =
+      this.snapshot.editorMode === "preview" ? "preview" : compatibility.lossless ? this.snapshot.editorMode : "source"
     const nextReasons: UnsupportedMarkdownConstruct[] = compatibility.lossless ? [] : compatibility.reasons
 
     this.commit({
@@ -440,7 +443,7 @@ export class ArticleDocumentSession {
 
     this.commit({
       ...this.snapshot,
-      editorMode: "source",
+      editorMode: nextMode,
     })
     return { switched: true, reasons: [] }
   }

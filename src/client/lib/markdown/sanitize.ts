@@ -151,6 +151,15 @@ export function isRemoteImageUrl(rawUrl: string): boolean {
   return REMOTE_IMAGE_URL_RE.test(rawUrl.trim())
 }
 
+/** Resolves a safe relative workspace image path into Loreloom's local asset proxy URL. */
+export function resolveWorkspaceLocalImageUrl(rawSrc: string, fromFilePath: string | null): string {
+  const params = new URLSearchParams({ src: rawSrc })
+  if (fromFilePath) {
+    params.set("from", fromFilePath)
+  }
+  return `/api/workspace/asset?${params.toString()}`
+}
+
 /** Escapes HTML special characters for safe interpolation in exported HTML text and attributes. */
 export function escapeHtml(text: string): string {
   return text

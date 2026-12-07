@@ -3,21 +3,12 @@ import { imageSchema } from "@milkdown/kit/preset/commonmark"
 import type { Node as ProseMirrorNode } from "@milkdown/kit/prose/model"
 import type { NodeView } from "@milkdown/kit/prose/view"
 import { $ctx, $view } from "@milkdown/kit/utils"
-import { isRemoteImageUrl, sanitizeMarkdownImageUrl } from "@/lib/markdown/sanitize"
+import { isRemoteImageUrl, resolveWorkspaceLocalImageUrl, sanitizeMarkdownImageUrl } from "@/lib/markdown/sanitize"
 
 export interface SafeImageContextValue {
   /** Active article relative path used to resolve relative image URLs against `/api/workspace/asset`. */
   getFromFilePath: () => string | null
   resolveLocalImageSrc: (rawSrc: string, fromFilePath: string | null) => string
-}
-
-/** Resolves a safe relative workspace image path into Loreloom's local asset proxy URL. */
-export function resolveWorkspaceLocalImageUrl(rawSrc: string, fromFilePath: string | null): string {
-  const params = new URLSearchParams({ src: rawSrc })
-  if (fromFilePath) {
-    params.set("from", fromFilePath)
-  }
-  return `/api/workspace/asset?${params.toString()}`
 }
 
 export const safeImageConfig = $ctx<SafeImageContextValue, "loreloomSafeImage">(

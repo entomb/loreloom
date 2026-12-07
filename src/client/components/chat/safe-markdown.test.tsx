@@ -47,3 +47,41 @@ describe("SafeMarkdown wiki links", () => {
     expect(screen.getByText("Jump").tagName).toBe("SPAN")
   })
 })
+
+describe("SafeMarkdown image security across surfaces", () => {
+  afterEach(() => {
+    cleanup()
+  })
+
+  it("never emits <img src='http(s)://...'> and blocks unsafe image schemes in Chat and Help", () => {
+    const jsScheme = "javascript"
+    const markdown = [
+      "![Remote](https://example.com/tracker.png)",
+      "",
+      "![Local](./images/diagram.png)",
+      "",
+      `![Blocked](${jsScheme}:alert(1))`,
+    ].join("\n")
+
+    const { container } = render(<SafeMarkdown>{markdown}</SafeMarkdown>)
+
+    expect(container.querySelector("img")).toBeNull()
+    const remote = container.querySelector('[data-remote-src="https://example.com/tracker.png"]')
+    expect(remote).not.toBeNull()
+    expect(remote?.textContent).toContain("Remote")
+    expect(container.querySelector('[data-image-blocked="true"]')?.textContent).toContain("Blocked image")
+    expect(container.textContent).toContain("Local")
+  })
+
+  it("resolves relative workspace images via /api/workspace/asset only when localImageFromFilePath is provided", () => {
+    const markdown = "![Diagram](./img/arch.png)\n\n![Remote](https://example.com/remote.png)\n"
+    const { container } = render(<SafeMarkdown localImageFromFilePath="posts/guide.md">{markdown}</SafeMarkdown>)
+
+    const img = container.querySelector("img.loreloom-image")
+    expect(img).not.toBeNull()
+    expect(img?.getAttribute("src")).toBe("/api/workspace/asset?src=.%2Fimg%2Farch.png&from=posts%2Fguide.md")
+    expect(img?.getAttribute("data-loreloom-src")).toBe("./img/arch.png")
+    expect(container.querySelector('img[src^="https://"]')).toBeNull()
+    expect(container.querySelector('[data-remote-src="https://example.com/remote.png"]')).not.toBeNull()
+  })
+})

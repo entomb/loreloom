@@ -1,7 +1,5 @@
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands"
-import { markdown as markdownLang } from "@codemirror/lang-markdown"
 import { bracketMatching, indentOnInput } from "@codemirror/language"
-import { languages as codeMirrorLanguages } from "@codemirror/language-data"
 import { Compartment, EditorState, RangeSetBuilder, StateEffect, StateField } from "@codemirror/state"
 import type { Range } from "@codemirror/state"
 import {
@@ -19,10 +17,10 @@ import {
 import type { DecorationSet } from "@codemirror/view"
 import { useEffect, useImperativeHandle, useRef } from "react"
 import type { Ref } from "react"
-import type { ThemeId } from "@shared/domain-types"
+import { createSourceMarkdownLanguage } from "@/lib/codemirror/source-languages"
+import { SOURCE_THEME_EXTENSIONS } from "@/lib/codemirror/source-theme"
 import type { StringMatchRange } from "@/lib/find-highlight-extension"
 import { FIND_MATCH_ACTIVE_CLASS, FIND_MATCH_CLASS } from "@/lib/find-highlight-extension"
-import { createLoreloomCodeMirrorTheme } from "@/lib/milkdown/codemirror-theme"
 
 export interface SourceHighlightRanges {
   focusRange: [number, number] | null
@@ -46,7 +44,6 @@ export interface SourceCodeMirrorEditorProps {
   ref?: Ref<SourceCodeMirrorHandle>
   value: string
   filePath: string
-  themeId: ThemeId
   showLineNumbers: boolean
   wordWrap: boolean
   sectionHighlights: SourceHighlightRanges
@@ -174,7 +171,6 @@ export function SourceCodeMirrorEditor({
   ref,
   value,
   filePath,
-  themeId,
   showLineNumbers,
   wordWrap,
   sectionHighlights,
@@ -189,13 +185,11 @@ export function SourceCodeMirrorEditor({
   const onChangeRef = useRef(onChange)
   const onSelectionChangeRef = useRef(onSelectionChange)
   const initialValueRef = useRef(value)
-  const initialThemeIdRef = useRef(themeId)
   const initialLineNumbersRef = useRef(showLineNumbers)
   const initialWordWrapRef = useRef(wordWrap)
   const initialFilePathRef = useRef(filePath)
   const initialPlaceholderRef = useRef(placeholder)
 
-  const themeCompartmentRef = useRef(new Compartment())
   const lineNumbersCompartmentRef = useRef(new Compartment())
   const wrapCompartmentRef = useRef(new Compartment())
   const ariaLabelCompartmentRef = useRef(new Compartment())
@@ -212,7 +206,6 @@ export function SourceCodeMirrorEditor({
       return
     }
 
-    const themeCompartment = themeCompartmentRef.current
     const lineNumbersCompartment = lineNumbersCompartmentRef.current
     const wrapCompartment = wrapCompartmentRef.current
     const ariaLabelCompartment = ariaLabelCompartmentRef.current
@@ -227,13 +220,13 @@ export function SourceCodeMirrorEditor({
         highlightActiveLine(),
         highlightActiveLineGutter(),
         keymap.of([...defaultKeymap, ...historyKeymap, indentWithTab]),
-        markdownLang({ codeLanguages: codeMirrorLanguages }),
+        createSourceMarkdownLanguage(),
         cmPlaceholder(initialPlaceholderRef.current),
         sectionRangeField,
         sectionLineDecorations,
         sectionGutterClasses,
         findHighlightField,
-        themeCompartment.of(createLoreloomCodeMirrorTheme(initialThemeIdRef.current, { surface: "source" })),
+        ...SOURCE_THEME_EXTENSIONS,
         lineNumbersCompartment.of(initialLineNumbersRef.current ? lineNumbers() : []),
         wrapCompartment.of(initialWordWrapRef.current ? EditorView.lineWrapping : []),
         ariaLabelCompartment.of(
@@ -286,17 +279,7 @@ export function SourceCodeMirrorEditor({
     }
   }, [value])
 
-  // Reconfigure theme, line numbers, word wrap, and aria-label cleanly via CodeMirror Compartments.
-  useEffect(() => {
-    const view = viewRef.current
-    if (!view) {
-      return
-    }
-    view.dispatch({
-      effects: themeCompartmentRef.current.reconfigure(createLoreloomCodeMirrorTheme(themeId, { surface: "source" })),
-    })
-  }, [themeId])
-
+  // Reconfigure line numbers, word wrap, and aria-label cleanly via CodeMirror Compartments.
   useEffect(() => {
     const view = viewRef.current
     if (!view) {

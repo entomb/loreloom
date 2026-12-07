@@ -1,23 +1,22 @@
-import { languages as codeMirrorLanguages } from "@codemirror/language-data"
 import { CrepeBuilder } from "@milkdown/crepe/builder"
-import { codeMirror, setCodeMirrorTheme } from "@milkdown/crepe/feature/code-mirror"
+import { codeMirror } from "@milkdown/crepe/feature/code-mirror"
 import { cursor } from "@milkdown/crepe/feature/cursor"
 import { linkTooltip } from "@milkdown/crepe/feature/link-tooltip"
 import { listItem } from "@milkdown/crepe/feature/list-item"
 import { placeholder as crepePlaceholder } from "@milkdown/crepe/feature/placeholder"
 import { table } from "@milkdown/crepe/feature/table"
 import type { Ctx } from "@milkdown/kit/ctx"
-import { EditorStatus, editorViewCtx, editorViewOptionsCtx } from "@milkdown/kit/core"
+import { EditorStatus, editorViewCtx, editorViewOptionsCtx, remarkStringifyOptionsCtx } from "@milkdown/kit/core"
 import { listenerConfigCtx } from "@milkdown/kit/plugin/listener"
 import { trailingConfig } from "@milkdown/kit/plugin/trailing"
 import { TextSelection } from "@milkdown/kit/prose/state"
 import type { EditorView } from "@milkdown/kit/prose/view"
 import { useCallback, useEffect, useImperativeHandle, useRef } from "react"
 import type { Ref } from "react"
-import type { ThemeId } from "@shared/domain-types"
+import { SOURCE_CODE_LANGUAGES } from "@/lib/codemirror/source-languages"
+import { CODE_BLOCK_THEME_EXTENSIONS } from "@/lib/codemirror/source-theme"
 import type { DocMatchRange, FindHighlightInput } from "@/lib/find-highlight-extension"
 import { dispatchFindHighlight, findHighlightPlugin, findMatchesInProseMirrorDoc } from "@/lib/find-highlight-extension"
-import { createLoreloomCodeMirrorTheme } from "@/lib/milkdown/codemirror-theme"
 import type { RichToolbarState } from "@/lib/milkdown/editor-commands"
 import {
   EMPTY_RICH_TOOLBAR_STATE,
@@ -25,7 +24,8 @@ import {
   readActiveLinkHref,
   readMilkdownToolbarState,
 } from "@/lib/milkdown/editor-commands"
-import { resolveWorkspaceLocalImageUrl, safeImageConfig, safeImagePlugins } from "@/lib/milkdown/safe-image"
+import { resolveWorkspaceLocalImageUrl } from "@/lib/markdown/sanitize"
+import { safeImageConfig, safeImagePlugins } from "@/lib/milkdown/safe-image"
 import { sectionMarkerPlugins } from "@/lib/milkdown/section-marker"
 import type { SectionHighlightInput } from "@/lib/section-highlight-extension"
 import {
@@ -34,6 +34,16 @@ import {
   sectionHighlightPlugin,
   syncSectionHighlight,
 } from "@/lib/section-highlight-extension"
+
+/** Canonical Markdown serialization defaults matching Loreloom's server/AI output on edited blocks. */
+export const CANONICAL_REMARK_STRINGIFY_OPTIONS = {
+  bullet: "-",
+  emphasis: "*",
+  strong: "*",
+  fence: "`",
+  rule: "-",
+  listItemIndent: "one",
+} as const
 
 export interface RichSelectionBubbleState {
   top: number
@@ -60,7 +70,6 @@ export interface MilkdownRichEditorProps {
   ref?: Ref<MilkdownRichEditorHandle>
   initialBodyMarkdown: string
   filePath: string
-  themeId: ThemeId
   sectionHighlight: SectionHighlightInput
   findHighlight: FindHighlightInput
   showSelectionBubble?: boolean
@@ -126,7 +135,6 @@ export function MilkdownRichEditor({
   ref,
   initialBodyMarkdown,
   filePath,
-  themeId,
   sectionHighlight,
   findHighlight,
   showSelectionBubble = false,
@@ -143,7 +151,6 @@ export function MilkdownRichEditor({
 
   const initialBodyRef = useRef(initialBodyMarkdown)
   const filePathRef = useRef(filePath)
-  const themeIdRef = useRef(themeId)
   const sectionHighlightRef = useRef(sectionHighlight)
   const findHighlightRef = useRef(findHighlight)
   const showSelectionBubbleRef = useRef(showSelectionBubble)
@@ -156,7 +163,6 @@ export function MilkdownRichEditor({
 
   useEffect(() => {
     filePathRef.current = filePath
-    themeIdRef.current = themeId
     sectionHighlightRef.current = sectionHighlight
     findHighlightRef.current = findHighlight
     showSelectionBubbleRef.current = showSelectionBubble
@@ -173,7 +179,6 @@ export function MilkdownRichEditor({
     onToolbarStateChange,
     sectionHighlight,
     showSelectionBubble,
-    themeId,
   ])
 
   const getLiveView = useCallback((): EditorView | null => {
@@ -212,8 +217,8 @@ export function MilkdownRichEditor({
 
     crepe
       .addFeature(codeMirror, {
-        languages: [...codeMirrorLanguages],
-        theme: createLoreloomCodeMirrorTheme(themeIdRef.current, { surface: "code-block" }),
+        languages: [...SOURCE_CODE_LANGUAGES],
+        theme: CODE_BLOCK_THEME_EXTENSIONS,
       })
       .addFeature(table)
       .addFeature(listItem)
@@ -226,6 +231,11 @@ export function MilkdownRichEditor({
 
     crepe.editor
       .config(ctx => {
+        // Pin canonical Markdown serialization options so edited blocks match Loreloom's server/AI output.
+        ctx.update(remarkStringifyOptionsCtx, prev => ({
+          ...prev,
+          ...CANONICAL_REMARK_STRINGIFY_OPTIONS,
+        }))
         // Synchronous listener delivery avoids a 200ms stale window before Cmd+S / immediate flushes.
         ctx.set(listenerConfigCtx, { debounce: 0 })
         // Keep trailing-node disabled so opening heading/list/code/table-ended files never mutates them dirty.
@@ -346,15 +356,6 @@ export function MilkdownRichEditor({
       })
     }
   }, [])
-
-  // Live-update CodeMirror 6 code blocks inside Milkdown whenever Loreloom switches themes.
-  useEffect(() => {
-    const crepe = crepeRef.current
-    if (!crepe || !isReadyRef.current || crepe.editor.status !== EditorStatus.Created) {
-      return
-    }
-    crepe.editor.action(setCodeMirrorTheme(createLoreloomCodeMirrorTheme(themeId, { surface: "code-block" })))
-  }, [themeId])
 
   // Keep Blueprint focus & chat-target ProseMirror node decorations synchronized.
   useEffect(() => {

@@ -2,52 +2,33 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import type { FormEvent } from "react"
 import {
   AlertTriangle,
-  ArrowDown,
-  ArrowUp,
   Bold,
-  Check,
   ChevronDown,
   ChevronRight,
   Code,
   Code2,
-  FileCode2,
-  GitBranch,
-  Heading1,
-  Heading2,
-  Heading3,
-  Heading4,
-  Image as ImageIcon,
+  Eye,
   Italic,
-  Link2,
-  List,
-  ListOrdered,
-  ListTodo,
   ListTree,
-  Minus,
   PenLine,
-  Quote,
-  Redo2,
   RefreshCw,
-  Replace,
-  ReplaceAll,
   Save,
   Search,
   Sparkles,
-  Table2,
-  Type,
-  Undo2,
-  Unlink,
   WrapText,
   X,
 } from "lucide-react"
-import type { AutosaveDelayMs, NodeStatus, SectionGutterItem, ThemeId } from "@shared/domain-types"
-import { formatSectionHeadingLabel } from "@shared/domain-types"
+import type { Ctx } from "@milkdown/kit/ctx"
+import type { AutosaveDelayMs, SectionGutterItem } from "@shared/domain-types"
+import { SafeMarkdown } from "@/components/chat/safe-markdown"
+import { DraftFindBar } from "@/components/editor/draft-find-bar"
+import { DraftRichInlineStrips, DraftRichToolbar } from "@/components/editor/draft-rich-toolbar"
+import { DraftSectionOutline } from "@/components/editor/draft-section-outline"
 import type { MilkdownRichEditorHandle, RichSelectionBubbleState } from "@/components/editor/milkdown-rich-editor"
 import { MilkdownRichEditor } from "@/components/editor/milkdown-rich-editor"
 import type { SourceCodeMirrorHandle, SourceHighlightRanges } from "@/components/editor/source-codemirror-editor"
 import { SourceCodeMirrorEditor } from "@/components/editor/source-codemirror-editor"
 import { Button } from "@/components/ui/button"
-import { Menu, MenuContent, MenuItem, MenuTrigger } from "@/components/ui/menu"
 import { Tooltip } from "@/components/ui/tooltip"
 import type { ArticleDocumentSession, DocumentKey, EditorMode } from "@/lib/article-document-session"
 import { isSameDocumentKey } from "@/lib/article-document-session"
@@ -57,7 +38,6 @@ import type { UnsupportedMarkdownConstruct } from "@/lib/markdown/codec"
 import { formatUnsupportedConstructList } from "@/lib/markdown/codec"
 import { joinFrontMatter, splitFrontMatter } from "@/lib/markdown/front-matter"
 import { sanitizeMarkdownImageUrl, sanitizeMarkdownLinkUrl } from "@/lib/markdown/sanitize"
-import { readActiveDocumentThemeId } from "@/lib/milkdown/codemirror-theme"
 import type { RichToolbarState } from "@/lib/milkdown/editor-commands"
 import { EMPTY_RICH_TOOLBAR_STATE, milkdownCommands } from "@/lib/milkdown/editor-commands"
 import type { SectionHighlightInput } from "@/lib/section-highlight-extension"
@@ -69,14 +49,6 @@ interface PendingRichSwitchState {
 }
 
 const DEFAULT_AUTOSAVE_DEBOUNCE_MS: AutosaveDelayMs = 1200
-
-const GUTTER_STATUS_DOT: Record<NodeStatus, { dotClass: string; label: string }> = {
-  synced: { dotClass: "bg-status-ok", label: "Synced" },
-  draft: { dotClass: "bg-foreground/60", label: "Draft" },
-  empty: { dotClass: "bg-muted-foreground/45", label: "Empty" },
-  stale: { dotClass: "bg-status-warn", label: "Stale prompt" },
-  unlinked: { dotClass: "bg-destructive", label: "Unlinked from Draft" },
-}
 
 export interface DraftJumpTarget {
   nodeId: string
@@ -134,36 +106,52 @@ function formatSerializedMarkdown(markdown: string): string {
   return markdown.endsWith("\n") ? markdown : `${markdown}\n`
 }
 
-/** Tracks the active Loreloom `ThemeId` on `document.documentElement` so Milkdown & CodeMirror re-theme live. */
-function useDocumentThemeId(): ThemeId {
-  const [themeId, setThemeId] = useState<ThemeId>(() => readActiveDocumentThemeId())
+function normalizeBodyForRich(body: string): string {
+  return body.includes("\r\n") ? body.replace(/\r\n/g, "\n") : body
+}
 
-  useEffect(() => {
-    const sync = () => {
-      const next = readActiveDocumentThemeId()
-      setThemeId(prev => (prev === next ? prev : next))
-    }
-    sync()
-    if (typeof MutationObserver === "undefined") {
-      return
-    }
-    const observer = new MutationObserver(sync)
-    observer.observe(document.documentElement, {
-      attributes: true,
-      attributeFilter: ["data-theme", "data-mode", "class"],
-    })
-    return () => {
-      observer.disconnect()
-    }
-  }, [])
+function restoreBodyLineEndings(body: string, useCrlf: boolean): string {
+  return useCrlf ? body.replace(/\r?\n/g, "\r\n") : body
+}
 
-  return themeId
+/** Locates a section heading DOM element inside Preview mode matching Blueprint section ordering. */
+function findPreviewHeadingElement(
+  container: HTMLElement | null,
+  target: { sectionIndex: number | null; title: string }
+): HTMLElement | null {
+  if (!container) {
+    return null
+  }
+  const headingEls = [...container.querySelectorAll<HTMLElement>("h1, h2, h3, h4, h5, h6")]
+  if (headingEls.length === 0) {
+    return null
+  }
+  const h1Count = headingEls.filter(el => el.tagName === "H1").length
+  const sectionHeadings = h1Count === 1 && headingEls[0]?.tagName === "H1" ? headingEls.slice(1) : headingEls
+  const normalizedTarget = target.title.trim().toLowerCase()
+
+  if (target.sectionIndex !== null && target.sectionIndex >= 0 && target.sectionIndex < sectionHeadings.length) {
+    const indexed = sectionHeadings[target.sectionIndex]
+    if (indexed && (!normalizedTarget || (indexed.textContent ?? "").trim().toLowerCase() === normalizedTarget)) {
+      return indexed
+    }
+  }
+  if (normalizedTarget) {
+    const byTitle = sectionHeadings.find(el => (el.textContent ?? "").trim().toLowerCase() === normalizedTarget)
+    if (byTitle) {
+      return byTitle
+    }
+  }
+  if (target.sectionIndex !== null && target.sectionIndex >= 0 && target.sectionIndex < sectionHeadings.length) {
+    return sectionHeadings[target.sectionIndex] ?? null
+  }
+  return null
 }
 
 /**
- * Milkdown (`CrepeBuilder`) + CodeMirror 6 Markdown editor bound to `ArticleDocumentSession`,
- * with Rich/Source toggle, lossless Markdown preservation (`preserveSource: true`), debounced autosave,
- * in-file Find & Replace, Blueprint section highlights, and non-destructive conflict UI.
+ * Milkdown (`CrepeBuilder`) + CodeMirror 6 + `<SafeMarkdown>` Markdown editor bound to
+ * `ArticleDocumentSession`, with Rich / Source / Preview modes, lossless `preserveSource` editing,
+ * debounced autosave, in-file Find & Replace, Blueprint section highlights, and conflict recovery.
  */
 export function DraftEditor({
   session,
@@ -191,8 +179,6 @@ export function DraftEditor({
   const isSaving = doc.isSaving
   const saveError = doc.saveError
   const conflictFile = doc.conflictFile
-
-  const activeThemeId = useDocumentThemeId()
 
   const [pendingRichSwitch, setPendingRichSwitch] = useState<PendingRichSwitchState | null>(null)
   const [toolbarState, setToolbarState] = useState<RichToolbarState>(EMPTY_RICH_TOOLBAR_STATE)
@@ -228,10 +214,8 @@ export function DraftEditor({
       : sourceWordWrapProp
 
   const pendingRichSwitchReasons = pendingRichSwitch?.filePath === filePath ? pendingRichSwitch.reasons : null
-  const richFrontMatter = useMemo(
-    () => (mode === "rich" ? splitFrontMatter(draftContent).frontMatter : null),
-    [draftContent, mode]
-  )
+  const splitDraft = useMemo(() => splitFrontMatter(draftContent), [draftContent])
+  const preservedFrontMatter = mode === "rich" || mode === "preview" ? splitDraft.frontMatter : null
 
   const prevDefaultGutterOpenRef = useRef(defaultGutterOpen)
   useEffect(() => {
@@ -241,7 +225,8 @@ export function DraftEditor({
     }
   }, [defaultGutterOpen])
 
-  const preservedFrontMatterRef = useRef<string | null>(splitFrontMatter(draftContent).frontMatter)
+  const preservedFrontMatterRef = useRef<string | null>(splitDraft.frontMatter)
+  const bodyUsesCrlfRef = useRef(splitDraft.body.includes("\r\n"))
   const modeRef = useRef<EditorMode>(mode)
   const draftContentRef = useRef(draftContent)
   const sessionRef = useRef(session)
@@ -253,6 +238,7 @@ export function DraftEditor({
   const findInputRef = useRef<HTMLInputElement | null>(null)
   const richEditorRef = useRef<MilkdownRichEditorHandle | null>(null)
   const sourceEditorRef = useRef<SourceCodeMirrorHandle | null>(null)
+  const previewContainerRef = useRef<HTMLDivElement | null>(null)
 
   useEffect(() => {
     modeRef.current = mode
@@ -270,7 +256,8 @@ export function DraftEditor({
   const syncRichEditorMarkdown = useCallback((markdown: string) => {
     const { frontMatter, body } = splitFrontMatter(markdown)
     preservedFrontMatterRef.current = frontMatter
-    richEditorRef.current?.setBodyMarkdown(body)
+    bodyUsesCrlfRef.current = body.includes("\r\n")
+    richEditorRef.current?.setBodyMarkdown(normalizeBodyForRich(body))
   }, [])
 
   // Synchronize Milkdown Rich editor only when session applies a file open, external reload, discard, or authoritative replace.
@@ -296,7 +283,9 @@ export function DraftEditor({
     if (doc.editorMode === "rich") {
       syncRichEditorMarkdown(doc.draftContent)
     } else {
-      preservedFrontMatterRef.current = splitFrontMatter(doc.draftContent).frontMatter
+      const split = splitFrontMatter(doc.draftContent)
+      preservedFrontMatterRef.current = split.frontMatter
+      bodyUsesCrlfRef.current = split.body.includes("\r\n")
     }
   }, [clearAutosaveTimer, doc.draftContent, doc.editorMode, doc.externalSyncVersion, doc.key, syncRichEditorMarkdown])
 
@@ -304,10 +293,15 @@ export function DraftEditor({
     if (modeRef.current !== "rich") {
       return
     }
-    const serializedBody = formatSerializedMarkdown(nextBodyMarkdown)
-    const serialized = joinFrontMatter(preservedFrontMatterRef.current, serializedBody)
+    const formatted = formatSerializedMarkdown(nextBodyMarkdown)
+    const restored = restoreBodyLineEndings(formatted, bodyUsesCrlfRef.current)
+    const serialized = joinFrontMatter(preservedFrontMatterRef.current, restored)
     draftContentRef.current = serialized
     sessionRef.current.applyLocalEdit(serialized)
+  }, [])
+
+  const runRichCommand = useCallback((fn: (ctx: Ctx) => void): void => {
+    richEditorRef.current?.runAction(fn)
   }, [])
 
   const sectionHighlightInput = useMemo<SectionHighlightInput>(
@@ -330,7 +324,7 @@ export function DraftEditor({
     [draftContent, findCaseSensitive, findOpen, findQuery, mode]
   )
 
-  const findMatchCount = mode === "rich" ? richFindMatches.length : sourceFindMatches.length
+  const findMatchCount = mode === "rich" ? richFindMatches.length : mode === "source" ? sourceFindMatches.length : 0
   const clampedFindIndex =
     findMatchCount > 0 ? ((findActiveIndex % findMatchCount) + findMatchCount) % findMatchCount : 0
 
@@ -363,14 +357,15 @@ export function DraftEditor({
         }
         return
       }
-
-      if (sourceFindMatches.length === 0) {
-        return
-      }
-      const safeIdx = ((index % sourceFindMatches.length) + sourceFindMatches.length) % sourceFindMatches.length
-      const target = sourceFindMatches[safeIdx]
-      if (target) {
-        sourceEditorRef.current?.revealRange(target.start, target.end)
+      if (mode === "source") {
+        if (sourceFindMatches.length === 0) {
+          return
+        }
+        const safeIdx = ((index % sourceFindMatches.length) + sourceFindMatches.length) % sourceFindMatches.length
+        const target = sourceFindMatches[safeIdx]
+        if (target) {
+          sourceEditorRef.current?.revealRange(target.start, target.end)
+        }
       }
     },
     [mode, richFindMatches, sourceFindMatches]
@@ -378,6 +373,9 @@ export function DraftEditor({
 
   const openFindBar = useCallback(
     (withReplace: boolean): void => {
+      if (mode === "preview") {
+        return
+      }
       const selected =
         mode === "source"
           ? (sourceEditorRef.current?.getSelectedText() ?? "")
@@ -402,7 +400,7 @@ export function DraftEditor({
     setFindOpen(false)
     if (mode === "source") {
       sourceEditorRef.current?.focus()
-    } else {
+    } else if (mode === "rich") {
       richEditorRef.current?.focus()
     }
   }, [mode])
@@ -420,7 +418,7 @@ export function DraftEditor({
   )
 
   const handleReplaceCurrent = useCallback((): void => {
-    if (!findQuery || findMatchCount === 0) {
+    if (!findQuery || findMatchCount === 0 || mode === "preview") {
       return
     }
     if (mode === "rich") {
@@ -430,7 +428,6 @@ export function DraftEditor({
       }
       return
     }
-
     const target = sourceFindMatches[clampedFindIndex]
     if (!target) {
       return
@@ -452,7 +449,7 @@ export function DraftEditor({
   ])
 
   const handleReplaceAll = useCallback((): void => {
-    if (!findQuery || findMatchCount === 0) {
+    if (!findQuery || findMatchCount === 0 || mode === "preview") {
       return
     }
     if (mode === "rich") {
@@ -463,7 +460,6 @@ export function DraftEditor({
       setFindActiveIndex(0)
       return
     }
-
     if (sourceFindMatches.length === 0) {
       return
     }
@@ -539,8 +535,7 @@ export function DraftEditor({
         void performSave({ saveSource: "manual" })
         return
       }
-
-      if (key === "f" && !event.shiftKey) {
+      if (mode !== "preview" && key === "f" && !event.shiftKey) {
         if (document.querySelector('[role="dialog"]') !== null) {
           return
         }
@@ -548,8 +543,7 @@ export function DraftEditor({
         openFindBar(event.altKey)
         return
       }
-
-      if (key === "h" && !event.shiftKey && !event.altKey && !event.metaKey) {
+      if (mode !== "preview" && key === "h" && !event.shiftKey && !event.altKey && !event.metaKey) {
         if (document.querySelector('[role="dialog"]') !== null) {
           return
         }
@@ -557,7 +551,6 @@ export function DraftEditor({
         openFindBar(true)
         return
       }
-
       if (key === "l" && event.shiftKey && onTargetSelection) {
         if (mode === "source") {
           const selected = (sourceEditorRef.current?.getSelectedText() ?? "").trim()
@@ -567,7 +560,14 @@ export function DraftEditor({
           }
           return
         }
-
+        if (mode === "preview") {
+          const selected = (window.getSelection()?.toString() ?? "").trim()
+          if (selected.length > 0) {
+            event.preventDefault()
+            onTargetSelection(selected)
+          }
+          return
+        }
         const excerpt = richEditorRef.current?.extractSelectionExcerpt(draftContentRef.current) ?? ""
         if (excerpt.length > 0) {
           event.preventDefault()
@@ -602,6 +602,9 @@ export function DraftEditor({
       setPendingRichSwitch({ filePath, reasons: result.reasons })
       return false
     }
+    const split = splitFrontMatter(session.getSnapshot().draftContent)
+    preservedFrontMatterRef.current = split.frontMatter
+    bodyUsesCrlfRef.current = split.body.includes("\r\n")
     setPendingRichSwitch(null)
     setLinkBarOpen(false)
     setLinkError(null)
@@ -610,7 +613,6 @@ export function DraftEditor({
     setSourceSelection("")
     setSelectionBubble(null)
     modeRef.current = "rich"
-    preservedFrontMatterRef.current = splitFrontMatter(session.getSnapshot().draftContent).frontMatter
     return true
   }
 
@@ -632,12 +634,11 @@ export function DraftEditor({
     setImageError(null)
     setSourceSelection("")
     setSelectionBubble(null)
-    modeRef.current = "source"
-    session.setEditorMode("source")
-  }
-
-  const handleConfirmRichSwitch = (): void => {
-    enterRichMode(true)
+    if (nextMode === "preview") {
+      setFindOpen(false)
+    }
+    modeRef.current = nextMode
+    session.setEditorMode(nextMode)
   }
 
   const handleToggleSourceWordWrap = (): void => {
@@ -646,10 +647,6 @@ export function DraftEditor({
       return
     }
     setLocalSourceWordWrap({ prop: sourceWordWrapProp, value: !sourceWordWrap })
-  }
-
-  const handleCancelRichSwitch = (): void => {
-    setPendingRichSwitch(null)
   }
 
   const handleAskAiAboutRichSelection = (): void => {
@@ -756,7 +753,6 @@ export function DraftEditor({
       if (target.nodeId) {
         setActiveGutterNodeId(target.nodeId)
       }
-
       if (mode === "source") {
         if (target.startLine === null) {
           return
@@ -767,12 +763,17 @@ export function DraftEditor({
         })
         return
       }
-
+      if (mode === "preview") {
+        findPreviewHeadingElement(previewContainerRef.current, target)?.scrollIntoView({
+          behavior: "smooth",
+          block: "center",
+        })
+        return
+      }
       if (target.searchText) {
         richEditorRef.current?.focusSearchText(target.searchText, target.title)
         return
       }
-
       richEditorRef.current?.focusHeading(target)
     },
     [mode]
@@ -785,12 +786,17 @@ export function DraftEditor({
       return
     }
     setActiveGutterNodeId(nodeId)
-
     if (mode === "source") {
       sourceEditorRef.current?.scrollLineIntoViewPassive(gutterItem.startLine)
       return
     }
-
+    if (mode === "preview") {
+      findPreviewHeadingElement(previewContainerRef.current, gutterItem)?.scrollIntoView({
+        behavior: "smooth",
+        block: "nearest",
+      })
+      return
+    }
     richEditorRef.current?.scrollHeadingIntoViewPassive(gutterItem)
   }
   const scrollSectionIntoViewPassiveRef = useRef(scrollSectionIntoViewPassive)
@@ -816,7 +822,6 @@ export function DraftEditor({
   }, [sectionFollowRequest])
 
   const lastHandledJumpNonceRef = useRef<number>(0)
-
   useEffect(() => {
     if (!jumpTarget) {
       return
@@ -837,29 +842,11 @@ export function DraftEditor({
     }
   }, [filePath, focusHeadingInEditor, jumpTarget])
 
-  const activeHeadingLabel = toolbarState.h1
-    ? "H1"
-    : toolbarState.h2
-      ? "H2"
-      : toolbarState.h3
-        ? "H3"
-        : toolbarState.h4
-          ? "H4"
-          : "Text"
-
-  const activeListKind: "bullet" | "ordered" | "task" | null = toolbarState.bulletList
-    ? "bullet"
-    : toolbarState.orderedList
-      ? "ordered"
-      : toolbarState.taskList
-        ? "task"
-        : null
-
-  const initialRichBody = mode === "rich" ? splitFrontMatter(draftContent).body : ""
+  const initialRichBody = mode === "rich" ? normalizeBodyForRich(splitDraft.body) : ""
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-      {/* Draft View Layer Bar: Outline (Draft mode), Rich/Source, Wrap (Source), and Find */}
+      {/* Draft View Layer Bar: Outline, Rich / Source / Preview, Wrap (Source), and Find */}
       <div className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-border/80 bg-panel/40 px-3">
         <div className="flex min-w-0 items-center gap-1.5">
           {allowOutline ? (
@@ -880,7 +867,6 @@ export function DraftEditor({
             </Tooltip>
           ) : null}
 
-          {/* Rich / Source Segmented Toggle */}
           <div
             role="group"
             aria-label="Editor mode"
@@ -911,6 +897,20 @@ export function DraftEditor({
             >
               <Code2 className="size-3" />
               <span>Source</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => handleModeSwitch("preview")}
+              aria-pressed={mode === "preview"}
+              className={cn(
+                "inline-flex items-center gap-1 rounded-sm px-2 py-0.5 text-xs font-medium transition-colors",
+                mode === "preview"
+                  ? "bg-surface text-foreground shadow-xs"
+                  : "text-muted-foreground hover:text-foreground"
+              )}
+            >
+              <Eye className="size-3" />
+              <span>Preview</span>
             </button>
           </div>
         </div>
@@ -946,361 +946,95 @@ export function DraftEditor({
             </Tooltip>
           ) : null}
 
-          <Tooltip content="Find & Replace (⌘F)" side="bottom">
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              aria-label="Find and replace"
-              aria-pressed={findOpen}
-              onClick={() => (findOpen ? closeFindBar() : openFindBar(false))}
-              className={cn(findOpen && "bg-surface-hover text-foreground")}
-            >
-              <Search className="size-3.5" />
-            </Button>
-          </Tooltip>
+          {mode !== "preview" ? (
+            <Tooltip content="Find & Replace (⌘F)" side="bottom">
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                aria-label="Find and replace"
+                aria-pressed={findOpen}
+                onClick={() => (findOpen ? closeFindBar() : openFindBar(false))}
+                className={cn(findOpen && "bg-surface-hover text-foreground")}
+              >
+                <Search className="size-3.5" />
+              </Button>
+            </Tooltip>
+          ) : null}
         </div>
       </div>
 
-      {/* Inline Find & Replace Strip (works in both Rich and Source views) */}
-      {findOpen ? (
-        <div
-          role="search"
-          aria-label="Find and replace in file"
-          className="flex shrink-0 flex-col gap-1.5 border-b border-border bg-surface/95 px-3 py-1.5"
-        >
-          <div className="flex flex-wrap items-center gap-1.5">
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              aria-label={replaceOpen ? "Hide replace" : "Show replace"}
-              aria-expanded={replaceOpen}
-              onClick={() => setReplaceOpen(open => !open)}
-              className="size-6"
-            >
-              {replaceOpen ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
-            </Button>
-
-            <div className="flex min-w-44 flex-1 items-center gap-1 rounded border border-border bg-background px-2 py-0.5 focus-within:border-accent-warm/70">
-              <Search className="size-3 shrink-0 text-muted-foreground" />
-              <input
-                ref={findInputRef}
-                type="text"
-                value={findQuery}
-                onChange={event => {
-                  setFindQuery(event.target.value)
-                  setFindActiveIndex(0)
-                }}
-                onKeyDown={event => {
-                  if (event.key === "Escape") {
-                    event.preventDefault()
-                    closeFindBar()
-                    return
-                  }
-                  if (event.key === "Enter") {
-                    event.preventDefault()
-                    stepFindMatch(event.shiftKey ? -1 : 1)
-                  }
-                }}
-                placeholder="Find in file…"
-                aria-label="Find in file"
-                className="h-5 min-w-0 flex-1 bg-transparent text-sm text-foreground placeholder:text-foreground-subtle/50 outline-none"
-              />
-              <button
-                type="button"
-                aria-label="Match case"
-                aria-pressed={findCaseSensitive}
-                onClick={() => {
-                  setFindCaseSensitive(current => !current)
-                  setFindActiveIndex(0)
-                }}
-                className={cn(
-                  "rounded px-1 py-0.5 font-mono text-xs font-semibold transition-colors",
-                  findCaseSensitive
-                    ? "border border-accent-warm/40 bg-accent-warm-soft text-accent-warm"
-                    : "border border-transparent text-muted-foreground hover:bg-surface-hover hover:text-foreground"
-                )}
-              >
-                Aa
-              </button>
-            </div>
-
-            <span className="min-w-16 text-right font-mono text-xs text-muted-foreground tabular-nums">
-              {findQuery.length === 0
-                ? ""
-                : findMatchCount === 0
-                  ? "No results"
-                  : `${clampedFindIndex + 1} / ${findMatchCount}`}
-            </span>
-
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              aria-label="Previous match"
-              disabled={findMatchCount === 0}
-              onClick={() => stepFindMatch(-1)}
-              className="size-6"
-            >
-              <ArrowUp className="size-3.5" />
-            </Button>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              aria-label="Next match"
-              disabled={findMatchCount === 0}
-              onClick={() => stepFindMatch(1)}
-              className="size-6"
-            >
-              <ArrowDown className="size-3.5" />
-            </Button>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              aria-label="Close find bar"
-              onClick={closeFindBar}
-              className="size-6"
-            >
-              <X className="size-3.5" />
-            </Button>
-          </div>
-
-          {replaceOpen ? (
-            <div className="flex flex-wrap items-center gap-1.5 pl-7">
-              <input
-                type="text"
-                value={replaceQuery}
-                onChange={event => setReplaceQuery(event.target.value)}
-                onKeyDown={event => {
-                  if (event.key === "Escape") {
-                    event.preventDefault()
-                    closeFindBar()
-                    return
-                  }
-                  if (event.key === "Enter") {
-                    event.preventDefault()
-                    handleReplaceCurrent()
-                  }
-                }}
-                placeholder="Replace with…"
-                aria-label="Replace text"
-                className="h-6 min-w-44 flex-1 rounded border border-border bg-background px-2 text-sm text-foreground placeholder:text-foreground-subtle/50 outline-none focus:border-accent-warm/70"
-              />
-              <Button
-                type="button"
-                variant="outline"
-                size="xs"
-                disabled={findMatchCount === 0}
-                onClick={handleReplaceCurrent}
-              >
-                <Replace className="size-3" />
-                <span>Replace</span>
-              </Button>
-              <Button
-                type="button"
-                variant="outline"
-                size="xs"
-                disabled={findMatchCount === 0}
-                onClick={handleReplaceAll}
-              >
-                <ReplaceAll className="size-3" />
-                <span>Replace all</span>
-              </Button>
-            </div>
-          ) : null}
-        </div>
+      {findOpen && mode !== "preview" ? (
+        <DraftFindBar
+          findInputRef={findInputRef}
+          findQuery={findQuery}
+          replaceQuery={replaceQuery}
+          replaceOpen={replaceOpen}
+          caseSensitive={findCaseSensitive}
+          matchCount={findMatchCount}
+          activeMatchIndex={clampedFindIndex}
+          onFindQueryChange={nextQuery => {
+            setFindQuery(nextQuery)
+            setFindActiveIndex(0)
+          }}
+          onReplaceQueryChange={setReplaceQuery}
+          onToggleReplace={() => setReplaceOpen(open => !open)}
+          onToggleCaseSensitive={() => {
+            setFindCaseSensitive(current => !current)
+            setFindActiveIndex(0)
+          }}
+          onStepMatch={stepFindMatch}
+          onReplaceCurrent={handleReplaceCurrent}
+          onReplaceAll={handleReplaceAll}
+          onClose={closeFindBar}
+        />
       ) : null}
 
-      {/* Inline Link Input Strip */}
-      {mode === "rich" && linkBarOpen ? (
-        <form
-          onSubmit={handleApplyLink}
-          className="flex shrink-0 flex-col gap-1 border-b border-border bg-surface/90 px-3 py-1.5"
-        >
-          <div className="flex items-center gap-2">
-            <Link2 className="size-3.5 shrink-0 text-muted-foreground" />
-            <input
-              ref={linkInputRef}
-              type="text"
-              value={linkUrlInput}
-              onChange={event => {
-                setLinkUrlInput(event.target.value)
-                if (linkError) {
-                  setLinkError(null)
-                }
-              }}
-              onKeyDown={event => {
-                if (event.key === "Escape") {
-                  setLinkError(null)
-                  setLinkBarOpen(false)
-                  richEditorRef.current?.focus()
-                }
-              }}
-              placeholder="https://example.com"
-              aria-label="Link URL"
-              aria-invalid={Boolean(linkError)}
-              className={cn(
-                "h-6 min-w-0 flex-1 rounded border bg-background px-2 font-mono text-sm text-foreground placeholder:text-foreground-subtle/50 outline-none focus:border-ring",
-                linkError ? "border-destructive" : "border-border"
-              )}
-            />
-            <Button type="submit" variant="default" size="xs">
-              Apply
-            </Button>
-            {toolbarState.link ? (
-              <Button type="button" variant="ghost" size="xs" onClick={handleRemoveLink}>
-                <Unlink className="size-3" />
-                <span>Unlink</span>
-              </Button>
-            ) : null}
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              aria-label="Close link editor"
-              onClick={() => {
-                setLinkError(null)
-                setLinkBarOpen(false)
-              }}
-            >
-              <X className="size-3" />
-            </Button>
-          </div>
-          {linkError ? (
-            <p role="alert" className="pl-5 text-xs text-destructive">
-              {linkError}
-            </p>
-          ) : null}
-        </form>
+      {mode === "rich" ? (
+        <DraftRichInlineStrips
+          toolbarState={toolbarState}
+          linkBarOpen={linkBarOpen}
+          linkUrlInput={linkUrlInput}
+          linkError={linkError}
+          linkInputRef={linkInputRef}
+          imageBarOpen={imageBarOpen}
+          imageUrlInput={imageUrlInput}
+          imageAltInput={imageAltInput}
+          imageError={imageError}
+          imageInputRef={imageInputRef}
+          onLinkUrlChange={value => {
+            setLinkUrlInput(value)
+            if (linkError) {
+              setLinkError(null)
+            }
+          }}
+          onApplyLink={handleApplyLink}
+          onRemoveLink={handleRemoveLink}
+          onCloseLinkBar={focusEditor => {
+            setLinkError(null)
+            setLinkBarOpen(false)
+            if (focusEditor) {
+              richEditorRef.current?.focus()
+            }
+          }}
+          onImageUrlChange={value => {
+            setImageUrlInput(value)
+            if (imageError) {
+              setImageError(null)
+            }
+          }}
+          onImageAltChange={setImageAltInput}
+          onApplyImage={handleApplyImage}
+          onCloseImageBar={focusEditor => {
+            setImageError(null)
+            setImageBarOpen(false)
+            if (focusEditor) {
+              richEditorRef.current?.focus()
+            }
+          }}
+          onRunCommand={runRichCommand}
+        />
       ) : null}
 
-      {/* Inline Image Input Strip */}
-      {mode === "rich" && imageBarOpen ? (
-        <form
-          onSubmit={handleApplyImage}
-          className="flex shrink-0 flex-col gap-1 border-b border-border bg-surface/90 px-3 py-1.5"
-        >
-          <div className="flex flex-wrap items-center gap-2">
-            <ImageIcon className="size-3.5 shrink-0 text-muted-foreground" />
-            <input
-              ref={imageInputRef}
-              type="text"
-              value={imageUrlInput}
-              onChange={event => {
-                setImageUrlInput(event.target.value)
-                if (imageError) {
-                  setImageError(null)
-                }
-              }}
-              onKeyDown={event => {
-                if (event.key === "Escape") {
-                  setImageError(null)
-                  setImageBarOpen(false)
-                  richEditorRef.current?.focus()
-                }
-              }}
-              placeholder="./images/diagram.png"
-              aria-label="Image URL"
-              aria-invalid={Boolean(imageError)}
-              className={cn(
-                "h-6 min-w-44 flex-1 rounded border bg-background px-2 font-mono text-sm text-foreground placeholder:text-foreground-subtle/50 outline-none focus:border-ring",
-                imageError ? "border-destructive" : "border-border"
-              )}
-            />
-            <input
-              type="text"
-              value={imageAltInput}
-              onChange={event => setImageAltInput(event.target.value)}
-              onKeyDown={event => {
-                if (event.key === "Escape") {
-                  setImageError(null)
-                  setImageBarOpen(false)
-                  richEditorRef.current?.focus()
-                }
-              }}
-              placeholder="Alt text (optional)"
-              aria-label="Image alt text"
-              className="h-6 w-40 rounded border border-border bg-background px-2 text-sm text-foreground placeholder:text-foreground-subtle/50 outline-none focus:border-ring"
-            />
-            <Button type="submit" variant="default" size="xs">
-              Insert
-            </Button>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              aria-label="Close image editor"
-              onClick={() => {
-                setImageError(null)
-                setImageBarOpen(false)
-              }}
-            >
-              <X className="size-3" />
-            </Button>
-          </div>
-          {imageError ? (
-            <p role="alert" className="pl-5 text-xs text-destructive">
-              {imageError}
-            </p>
-          ) : null}
-        </form>
-      ) : null}
-
-      {/* Contextual Table Controls Bar (visible only while editing inside a table) */}
-      {mode === "rich" && toolbarState.table && !linkBarOpen && !imageBarOpen ? (
-        <div
-          role="toolbar"
-          aria-label="Table controls"
-          className="flex shrink-0 flex-wrap items-center gap-1 border-b border-border/60 bg-panel/30 px-3 py-1 text-xs"
-        >
-          <span className="mr-1 font-mono text-xs text-foreground-subtle/70">Table</span>
-          <Button
-            type="button"
-            variant="ghost"
-            size="xs"
-            onClick={() => richEditorRef.current?.runAction(milkdownCommands.addTableRowAfter)}
-          >
-            Add row
-          </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            size="xs"
-            onClick={() => richEditorRef.current?.runAction(milkdownCommands.addTableColumnAfter)}
-          >
-            Add column
-          </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            size="xs"
-            onClick={() => richEditorRef.current?.runAction(milkdownCommands.deleteTableRow)}
-          >
-            Remove row
-          </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            size="xs"
-            onClick={() => richEditorRef.current?.runAction(milkdownCommands.deleteTableColumn)}
-          >
-            Remove column
-          </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            size="xs"
-            onClick={() => richEditorRef.current?.runAction(milkdownCommands.deleteTable)}
-            className="text-destructive hover:text-destructive"
-          >
-            Delete table
-          </Button>
-        </div>
-      ) : null}
-
-      {/* Explicit Confirmation Bar Before Switching Lossy Markdown Into Rich View */}
       {mode === "source" && pendingRichSwitchReasons !== null ? (
         <div
           role="alert"
@@ -1314,17 +1048,16 @@ export function DraftEditor({
             </span>
           </div>
           <div className="flex shrink-0 items-center gap-1.5">
-            <Button variant="secondary" size="xs" onClick={handleCancelRichSwitch}>
+            <Button variant="secondary" size="xs" onClick={() => setPendingRichSwitch(null)}>
               Stay in Source
             </Button>
-            <Button variant="outline" size="xs" onClick={handleConfirmRichSwitch}>
+            <Button variant="outline" size="xs" onClick={() => enterRichMode(true)}>
               Switch to Rich anyway
             </Button>
           </div>
         </div>
       ) : null}
 
-      {/* Quiet Source-Mode Compatibility Hint */}
       {mode === "source" && sourceGuardReasons.length > 0 && pendingRichSwitchReasons === null ? (
         <div
           role="status"
@@ -1337,7 +1070,6 @@ export function DraftEditor({
         </div>
       ) : null}
 
-      {/* Non-Destructive External Edit Conflict Banner */}
       {conflictFile ? (
         <div
           role="alert"
@@ -1364,7 +1096,6 @@ export function DraftEditor({
         </div>
       ) : null}
 
-      {/* Save Error Banner */}
       {saveError ? (
         <div
           role="alert"
@@ -1387,354 +1118,34 @@ export function DraftEditor({
         </div>
       ) : null}
 
-      {/* Editor Surface + Collapsible Blueprint Section Gutter */}
       <div className="flex min-h-0 flex-1 overflow-hidden">
         {allowOutline && gutterOpen ? (
-          <aside
-            aria-label="Draft section outline"
-            className="hidden w-52 shrink-0 flex-col border-r border-border bg-panel/45 sm:flex"
-          >
-            <div className="flex h-8 shrink-0 items-center justify-between border-b border-border/70 px-2.5">
-              <span className="font-mono text-xs font-semibold uppercase tracking-[0.08em] text-muted-foreground">
-                {showBlueprintStatuses ? "Sections" : "Outline"}
-              </span>
-              <span className="font-mono text-xs text-muted-foreground">{sectionGutter.length}</span>
-            </div>
-
-            <div className="min-h-0 flex-1 overflow-y-auto px-1.5 py-1.5">
-              {sectionGutter.length === 0 ? (
-                <p className="px-2 py-4 text-xs leading-relaxed text-foreground-subtle/65">No headings yet.</p>
-              ) : (
-                <ul className="space-y-0.5">
-                  {sectionGutter.map(item => {
-                    const statusDot = GUTTER_STATUS_DOT[item.status]
-                    const isLinked = item.startLine !== null
-                    const isActive = activeGutterNodeId === item.nodeId
-
-                    return (
-                      <li key={item.nodeId} className="group flex items-center gap-0.5">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (isLinked) {
-                              focusHeadingInEditor({
-                                nodeId: item.nodeId,
-                                title: item.title,
-                                sectionIndex: item.sectionIndex,
-                                startLine: item.startLine,
-                              })
-                            } else {
-                              onJumpToBlueprintNode?.(item.nodeId)
-                            }
-                          }}
-                          style={{ paddingLeft: `${Math.min(item.depth, 3) * 10 + 6}px` }}
-                          title={
-                            showBlueprintStatuses
-                              ? isLinked
-                                ? `${item.title} (${statusDot.label} · line ${item.startLine})`
-                                : `${item.title} (${statusDot.label} · open in Blueprint)`
-                              : `${item.title} (line ${item.startLine})`
-                          }
-                          className={cn(
-                            "flex min-w-0 flex-1 items-center gap-1.5 rounded-sm py-1 pr-1.5 text-left text-xs transition-colors",
-                            isActive
-                              ? "bg-accent-warm-soft/80 font-medium text-foreground"
-                              : "text-foreground/80 hover:bg-surface-hover/75 hover:text-foreground",
-                            !isLinked && "italic text-muted-foreground"
-                          )}
-                        >
-                          {showBlueprintStatuses ? (
-                            <span
-                              aria-label={statusDot.label}
-                              className={cn("size-1.5 shrink-0 rounded-full", statusDot.dotClass)}
-                            />
-                          ) : null}
-                          <span className="shrink-0 font-mono text-xs text-muted-foreground">
-                            {formatSectionHeadingLabel(item.headingLevel)}
-                          </span>
-                          <span className="truncate">{item.title || "Untitled"}</span>
-                        </button>
-
-                        {onJumpToBlueprintNode ? (
-                          <Tooltip content="Open card in Blueprint" side="right">
-                            <button
-                              type="button"
-                              aria-label={`Open ${item.title} in Blueprint`}
-                              onClick={() => onJumpToBlueprintNode(item.nodeId)}
-                              className="shrink-0 rounded p-1 text-muted-foreground opacity-0 transition-opacity hover:bg-surface hover:text-accent-warm group-hover:opacity-100 focus-visible:opacity-100"
-                            >
-                              <GitBranch className="size-3" />
-                            </button>
-                          </Tooltip>
-                        ) : null}
-                      </li>
-                    )
-                  })}
-                </ul>
-              )}
-            </div>
-          </aside>
+          <DraftSectionOutline
+            sectionGutter={sectionGutter}
+            activeNodeId={activeGutterNodeId}
+            showBlueprintStatuses={showBlueprintStatuses}
+            onFocusSection={item =>
+              focusHeadingInEditor({
+                nodeId: item.nodeId,
+                title: item.title,
+                sectionIndex: item.sectionIndex,
+                startLine: item.startLine,
+              })
+            }
+            {...(onJumpToBlueprintNode ? { onJumpToBlueprintNode } : {})}
+          />
         ) : null}
 
         <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-          {/* Editing Layer Bar: Compact Single-Row WYSIWYG Controls (Rich Mode Only, inside editor column) */}
           {mode === "rich" ? (
-            <div
-              role="toolbar"
-              aria-label="Rich text formatting"
-              className="flex h-8 shrink-0 items-center gap-0.5 overflow-x-auto border-b border-border/60 bg-background px-3"
-            >
-              <Menu>
-                <Tooltip content="Text style & headings" side="bottom">
-                  <MenuTrigger
-                    aria-label="Heading level"
-                    className={cn(
-                      "inline-flex h-6 shrink-0 items-center gap-1 rounded-md px-1.5 font-mono text-xs font-medium transition-colors outline-none hover:bg-surface-hover hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring",
-                      activeHeadingLabel !== "Text" ? "bg-surface-hover text-foreground" : "text-muted-foreground"
-                    )}
-                  >
-                    <span>{activeHeadingLabel}</span>
-                    <ChevronDown className="size-3 opacity-70" />
-                  </MenuTrigger>
-                </Tooltip>
-
-                <MenuContent align="start" className="w-40">
-                  <MenuItem onClick={() => richEditorRef.current?.runAction(milkdownCommands.setParagraph)}>
-                    <span className="flex items-center gap-2">
-                      <Type className="size-3.5 text-muted-foreground" />
-                      <span>Normal text</span>
-                    </span>
-                    {activeHeadingLabel === "Text" ? <Check className="size-3 text-accent-warm" /> : null}
-                  </MenuItem>
-                  <MenuItem
-                    onClick={() => richEditorRef.current?.runAction(ctx => milkdownCommands.toggleHeading(ctx, 1))}
-                  >
-                    <span className="flex items-center gap-2">
-                      <Heading1 className="size-3.5 text-muted-foreground" />
-                      <span>Heading 1</span>
-                    </span>
-                    {toolbarState.h1 ? <Check className="size-3 text-accent-warm" /> : null}
-                  </MenuItem>
-                  <MenuItem
-                    onClick={() => richEditorRef.current?.runAction(ctx => milkdownCommands.toggleHeading(ctx, 2))}
-                  >
-                    <span className="flex items-center gap-2">
-                      <Heading2 className="size-3.5 text-muted-foreground" />
-                      <span>Heading 2</span>
-                    </span>
-                    {toolbarState.h2 ? <Check className="size-3 text-accent-warm" /> : null}
-                  </MenuItem>
-                  <MenuItem
-                    onClick={() => richEditorRef.current?.runAction(ctx => milkdownCommands.toggleHeading(ctx, 3))}
-                  >
-                    <span className="flex items-center gap-2">
-                      <Heading3 className="size-3.5 text-muted-foreground" />
-                      <span>Heading 3</span>
-                    </span>
-                    {toolbarState.h3 ? <Check className="size-3 text-accent-warm" /> : null}
-                  </MenuItem>
-                  <MenuItem
-                    onClick={() => richEditorRef.current?.runAction(ctx => milkdownCommands.toggleHeading(ctx, 4))}
-                  >
-                    <span className="flex items-center gap-2">
-                      <Heading4 className="size-3.5 text-muted-foreground" />
-                      <span>Heading 4</span>
-                    </span>
-                    {toolbarState.h4 ? <Check className="size-3 text-accent-warm" /> : null}
-                  </MenuItem>
-                </MenuContent>
-              </Menu>
-
-              <div className="mx-1 h-3.5 w-px shrink-0 bg-border/70" />
-
-              <Tooltip content="Bold (⌘B)" side="bottom">
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label="Bold"
-                  aria-pressed={toolbarState.bold}
-                  onClick={() => richEditorRef.current?.runAction(milkdownCommands.toggleBold)}
-                  className={cn(toolbarState.bold && "bg-surface-hover text-foreground")}
-                >
-                  <Bold className="size-3.5" />
-                </Button>
-              </Tooltip>
-
-              <Tooltip content="Italic (⌘I)" side="bottom">
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label="Italic"
-                  aria-pressed={toolbarState.italic}
-                  onClick={() => richEditorRef.current?.runAction(milkdownCommands.toggleItalic)}
-                  className={cn(toolbarState.italic && "bg-surface-hover text-foreground")}
-                >
-                  <Italic className="size-3.5" />
-                </Button>
-              </Tooltip>
-
-              <Tooltip content="Inline Code (⌘E)" side="bottom">
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label="Inline code"
-                  aria-pressed={toolbarState.code}
-                  onClick={() => richEditorRef.current?.runAction(milkdownCommands.toggleCode)}
-                  className={cn(toolbarState.code && "bg-surface-hover text-foreground")}
-                >
-                  <Code className="size-3.5" />
-                </Button>
-              </Tooltip>
-
-              <Tooltip content="Insert / Edit Link" side="bottom">
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label="Insert or edit link"
-                  aria-pressed={toolbarState.link || linkBarOpen}
-                  onClick={handleOpenLinkBar}
-                  className={cn((toolbarState.link || linkBarOpen) && "bg-surface-hover text-foreground")}
-                >
-                  <Link2 className="size-3.5" />
-                </Button>
-              </Tooltip>
-
-              <Tooltip content="Insert Image" side="bottom">
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label="Insert image"
-                  aria-pressed={imageBarOpen}
-                  onClick={handleOpenImageBar}
-                  className={cn(imageBarOpen && "bg-surface-hover text-foreground")}
-                >
-                  <ImageIcon className="size-3.5" />
-                </Button>
-              </Tooltip>
-
-              <div className="mx-1 h-3.5 w-px shrink-0 bg-border/70" />
-
-              <Menu>
-                <Tooltip content="Lists" side="bottom">
-                  <MenuTrigger
-                    aria-label="List style"
-                    className={cn(
-                      "inline-flex h-6 shrink-0 items-center gap-0.5 rounded-md px-1.5 transition-colors outline-none hover:bg-surface-hover hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring",
-                      activeListKind !== null ? "bg-surface-hover text-foreground" : "text-muted-foreground"
-                    )}
-                  >
-                    {activeListKind === "ordered" ? (
-                      <ListOrdered className="size-3.5" />
-                    ) : activeListKind === "task" ? (
-                      <ListTodo className="size-3.5" />
-                    ) : (
-                      <List className="size-3.5" />
-                    )}
-                    <ChevronDown className="size-3 opacity-70" />
-                  </MenuTrigger>
-                </Tooltip>
-
-                <MenuContent align="start" className="w-40">
-                  <MenuItem onClick={() => richEditorRef.current?.runAction(milkdownCommands.toggleBulletList)}>
-                    <span className="flex items-center gap-2">
-                      <List className="size-3.5 text-muted-foreground" />
-                      <span>Bullet list</span>
-                    </span>
-                    {toolbarState.bulletList ? <Check className="size-3 text-accent-warm" /> : null}
-                  </MenuItem>
-                  <MenuItem onClick={() => richEditorRef.current?.runAction(milkdownCommands.toggleOrderedList)}>
-                    <span className="flex items-center gap-2">
-                      <ListOrdered className="size-3.5 text-muted-foreground" />
-                      <span>Numbered list</span>
-                    </span>
-                    {toolbarState.orderedList ? <Check className="size-3 text-accent-warm" /> : null}
-                  </MenuItem>
-                  <MenuItem onClick={() => richEditorRef.current?.runAction(milkdownCommands.toggleTaskList)}>
-                    <span className="flex items-center gap-2">
-                      <ListTodo className="size-3.5 text-muted-foreground" />
-                      <span>Task list</span>
-                    </span>
-                    {toolbarState.taskList ? <Check className="size-3 text-accent-warm" /> : null}
-                  </MenuItem>
-                </MenuContent>
-              </Menu>
-
-              <Tooltip content="Blockquote" side="bottom">
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label="Blockquote"
-                  aria-pressed={toolbarState.blockquote}
-                  onClick={() => richEditorRef.current?.runAction(milkdownCommands.toggleBlockquote)}
-                  className={cn(toolbarState.blockquote && "bg-surface-hover text-foreground")}
-                >
-                  <Quote className="size-3.5" />
-                </Button>
-              </Tooltip>
-
-              <Tooltip content="Code Block" side="bottom">
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label="Code block"
-                  aria-pressed={toolbarState.codeBlock}
-                  onClick={() => richEditorRef.current?.runAction(milkdownCommands.toggleCodeBlock)}
-                  className={cn(toolbarState.codeBlock && "bg-surface-hover text-foreground")}
-                >
-                  <FileCode2 className="size-3.5" />
-                </Button>
-              </Tooltip>
-
-              <Tooltip content="Insert Table" side="bottom">
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label="Insert table"
-                  aria-pressed={toolbarState.table}
-                  onClick={() => richEditorRef.current?.runAction(milkdownCommands.insertTable)}
-                  className={cn(toolbarState.table && "bg-surface-hover text-foreground")}
-                >
-                  <Table2 className="size-3.5" />
-                </Button>
-              </Tooltip>
-
-              <Tooltip content="Horizontal Rule" side="bottom">
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label="Horizontal rule"
-                  onClick={() => richEditorRef.current?.runAction(milkdownCommands.setHorizontalRule)}
-                >
-                  <Minus className="size-3.5" />
-                </Button>
-              </Tooltip>
-
-              <div className="mx-1 h-3.5 w-px shrink-0 bg-border/70" />
-
-              <Tooltip content="Undo (⌘Z)" side="bottom">
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label="Undo"
-                  disabled={!toolbarState.canUndo}
-                  onClick={() => richEditorRef.current?.runAction(milkdownCommands.undo)}
-                >
-                  <Undo2 className="size-3.5" />
-                </Button>
-              </Tooltip>
-
-              <Tooltip content="Redo (⇧⌘Z)" side="bottom">
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label="Redo"
-                  disabled={!toolbarState.canRedo}
-                  onClick={() => richEditorRef.current?.runAction(milkdownCommands.redo)}
-                >
-                  <Redo2 className="size-3.5" />
-                </Button>
-              </Tooltip>
-            </div>
+            <DraftRichToolbar
+              toolbarState={toolbarState}
+              linkBarOpen={linkBarOpen}
+              imageBarOpen={imageBarOpen}
+              onOpenLinkBar={handleOpenLinkBar}
+              onOpenImageBar={handleOpenImageBar}
+              onRunCommand={runRichCommand}
+            />
           ) : null}
 
           <div className={cn("min-h-0 flex-1", mode === "source" ? "overflow-hidden" : "overflow-y-auto")}>
@@ -1743,7 +1154,6 @@ export function DraftEditor({
                 ref={sourceEditorRef}
                 value={draftContent}
                 filePath={filePath}
-                themeId={activeThemeId}
                 showLineNumbers={showSourceLineNumbers}
                 wordWrap={sourceWordWrap}
                 sectionHighlights={sourceSectionHighlights}
@@ -1753,7 +1163,7 @@ export function DraftEditor({
               />
             ) : (
               <div className="loreloom-editor relative mx-auto w-full px-6 py-6 sm:px-9 sm:py-8">
-                {richFrontMatter !== null ? (
+                {preservedFrontMatter !== null ? (
                   <div
                     role="region"
                     aria-label="Preserved YAML front matter"
@@ -1783,83 +1193,93 @@ export function DraftEditor({
                     </div>
                     {frontMatterExpanded ? (
                       <pre className="overflow-x-auto border-t border-border/50 px-3 py-2 loreloom-content-mono leading-relaxed text-foreground-subtle/80">
-                        {richFrontMatter.trimEnd()}
+                        {preservedFrontMatter.trimEnd()}
                       </pre>
                     ) : null}
                   </div>
                 ) : null}
 
-                <div className="relative">
-                  {onTargetSelection && selectionBubble ? (
-                    <div
-                      role="toolbar"
-                      aria-label="Selection actions"
-                      style={{ top: `${selectionBubble.top}px`, left: `${selectionBubble.left}px` }}
-                      className="absolute z-30 flex -translate-x-1/2 items-center gap-1 rounded-md border border-border-strong bg-panel/95 px-1.5 py-1 shadow-lg backdrop-blur-xs"
-                    >
-                      <button
-                        type="button"
-                        onMouseDown={event => event.preventDefault()}
-                        onClick={handleAskAiAboutRichSelection}
-                        className="inline-flex items-center gap-1.5 rounded-sm bg-accent-warm-soft px-2 py-1 text-xs font-medium text-accent-warm transition-colors hover:bg-accent-warm/25"
+                {mode === "preview" ? (
+                  <article
+                    ref={previewContainerRef}
+                    aria-label={`Markdown preview for ${filePath}`}
+                    data-loreloom-preview="true"
+                    className="loreloom-preview-md"
+                  >
+                    <SafeMarkdown localImageFromFilePath={filePath}>{splitDraft.body}</SafeMarkdown>
+                  </article>
+                ) : (
+                  <div className="relative">
+                    {onTargetSelection && selectionBubble ? (
+                      <div
+                        role="toolbar"
+                        aria-label="Selection actions"
+                        style={{ top: `${selectionBubble.top}px`, left: `${selectionBubble.left}px` }}
+                        className="absolute z-30 flex -translate-x-1/2 items-center gap-1 rounded-md border border-border-strong bg-panel/95 px-1.5 py-1 shadow-lg backdrop-blur-xs"
                       >
-                        <Sparkles className="size-3" />
-                        <span>Ask AI</span>
-                      </button>
-                      <div className="mx-0.5 h-4 w-px bg-border" />
-                      <button
-                        type="button"
-                        aria-label="Bold selection"
-                        onMouseDown={event => event.preventDefault()}
-                        onClick={() => richEditorRef.current?.runAction(milkdownCommands.toggleBold)}
-                        className={cn(
-                          "rounded p-1 text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground",
-                          toolbarState.bold && "bg-surface-hover text-foreground"
-                        )}
-                      >
-                        <Bold className="size-3" />
-                      </button>
-                      <button
-                        type="button"
-                        aria-label="Italic selection"
-                        onMouseDown={event => event.preventDefault()}
-                        onClick={() => richEditorRef.current?.runAction(milkdownCommands.toggleItalic)}
-                        className={cn(
-                          "rounded p-1 text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground",
-                          toolbarState.italic && "bg-surface-hover text-foreground"
-                        )}
-                      >
-                        <Italic className="size-3" />
-                      </button>
-                      <button
-                        type="button"
-                        aria-label="Inline code selection"
-                        onMouseDown={event => event.preventDefault()}
-                        onClick={() => richEditorRef.current?.runAction(milkdownCommands.toggleCode)}
-                        className={cn(
-                          "rounded p-1 text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground",
-                          toolbarState.code && "bg-surface-hover text-foreground"
-                        )}
-                      >
-                        <Code className="size-3" />
-                      </button>
-                    </div>
-                  ) : null}
+                        <button
+                          type="button"
+                          onMouseDown={event => event.preventDefault()}
+                          onClick={handleAskAiAboutRichSelection}
+                          className="inline-flex items-center gap-1.5 rounded-sm bg-accent-warm-soft px-2 py-1 text-xs font-medium text-accent-warm transition-colors hover:bg-accent-warm/25"
+                        >
+                          <Sparkles className="size-3" />
+                          <span>Ask AI</span>
+                        </button>
+                        <div className="mx-0.5 h-4 w-px bg-border" />
+                        <button
+                          type="button"
+                          aria-label="Bold selection"
+                          onMouseDown={event => event.preventDefault()}
+                          onClick={() => runRichCommand(milkdownCommands.toggleBold)}
+                          className={cn(
+                            "rounded p-1 text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground",
+                            toolbarState.bold && "bg-surface-hover text-foreground"
+                          )}
+                        >
+                          <Bold className="size-3" />
+                        </button>
+                        <button
+                          type="button"
+                          aria-label="Italic selection"
+                          onMouseDown={event => event.preventDefault()}
+                          onClick={() => runRichCommand(milkdownCommands.toggleItalic)}
+                          className={cn(
+                            "rounded p-1 text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground",
+                            toolbarState.italic && "bg-surface-hover text-foreground"
+                          )}
+                        >
+                          <Italic className="size-3" />
+                        </button>
+                        <button
+                          type="button"
+                          aria-label="Inline code selection"
+                          onMouseDown={event => event.preventDefault()}
+                          onClick={() => runRichCommand(milkdownCommands.toggleCode)}
+                          className={cn(
+                            "rounded p-1 text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground",
+                            toolbarState.code && "bg-surface-hover text-foreground"
+                          )}
+                        >
+                          <Code className="size-3" />
+                        </button>
+                      </div>
+                    ) : null}
 
-                  <MilkdownRichEditor
-                    ref={richEditorRef}
-                    initialBodyMarkdown={initialRichBody}
-                    filePath={filePath}
-                    themeId={activeThemeId}
-                    sectionHighlight={sectionHighlightInput}
-                    findHighlight={richFindHighlightInput}
-                    showSelectionBubble={Boolean(onTargetSelection)}
-                    onBodyMarkdownChange={handleRichBodyMarkdownChange}
-                    onToolbarStateChange={setToolbarState}
-                    onSelectionBubbleChange={setSelectionBubble}
-                    onFindMatchesChange={setRichFindMatches}
-                  />
-                </div>
+                    <MilkdownRichEditor
+                      ref={richEditorRef}
+                      initialBodyMarkdown={initialRichBody}
+                      filePath={filePath}
+                      sectionHighlight={sectionHighlightInput}
+                      findHighlight={richFindHighlightInput}
+                      showSelectionBubble={Boolean(onTargetSelection)}
+                      onBodyMarkdownChange={handleRichBodyMarkdownChange}
+                      onToolbarStateChange={setToolbarState}
+                      onSelectionBubbleChange={setSelectionBubble}
+                      onFindMatchesChange={setRichFindMatches}
+                    />
+                  </div>
+                )}
               </div>
             )}
           </div>

@@ -42,6 +42,12 @@ const HEX_ONLY_VARS = [
   "--status-warn",
   "--status-error",
   "--code-bg",
+  "--syntax-string",
+  "--syntax-keyword",
+  "--syntax-function",
+  "--syntax-type",
+  "--syntax-comment",
+  "--syntax-invalid",
 ] as const
 
 const RGBA_VARS = [
@@ -135,6 +141,23 @@ describe("shiki-theme-mapper & curated theme catalog", () => {
         contrastRatio(theme.tokens["--destructive-foreground"], theme.tokens["--destructive"]),
         `${theme.id} destructive contrast`
       ).toBeGreaterThanOrEqual(3.5)
+
+      for (const syntaxVar of [
+        "--syntax-string",
+        "--syntax-keyword",
+        "--syntax-function",
+        "--syntax-type",
+        "--syntax-invalid",
+      ] as const) {
+        expect(
+          contrastRatio(theme.tokens[syntaxVar], theme.tokens["--background"]),
+          `${theme.id} ${syntaxVar}/background contrast`
+        ).toBeGreaterThanOrEqual(3.2)
+      }
+      expect(
+        contrastRatio(theme.tokens["--syntax-comment"], theme.tokens["--background"]),
+        `${theme.id} --syntax-comment/background contrast`
+      ).toBeGreaterThanOrEqual(3)
     }
   })
 

@@ -37,6 +37,12 @@ export type ThemeCssVarName =
   | "--diff-remove-bg"
   | "--diff-remove-highlight"
   | "--code-bg"
+  | "--syntax-string"
+  | "--syntax-keyword"
+  | "--syntax-function"
+  | "--syntax-type"
+  | "--syntax-comment"
+  | "--syntax-invalid"
   | "--selection-bg"
   | "--scrollbar-thumb"
   | "--scrollbar-thumb-hover"
@@ -110,6 +116,12 @@ export const REQUIRED_THEME_CSS_VARS: readonly ThemeCssVarName[] = [
   "--diff-remove-bg",
   "--diff-remove-highlight",
   "--code-bg",
+  "--syntax-string",
+  "--syntax-keyword",
+  "--syntax-function",
+  "--syntax-type",
+  "--syntax-comment",
+  "--syntax-invalid",
   "--selection-bg",
   "--scrollbar-thumb",
   "--scrollbar-thumb-hover",
@@ -715,6 +727,63 @@ export function mapShikiWorkbenchToTokens(
   const rawCodeBg = pickOpaqueHex(colors["textCodeBlock.background"], 0.9)
   const codeBg = rawCodeBg && isVisuallyDistinct(rawCodeBg, background, 5) ? rawCodeBg : panel
 
+  // 9. Syntax highlight accents mapped from upstream `tokenAccents` with ANSI/semantic fallbacks and contrast floor.
+  const pickSyntaxHex = (raw: string | undefined, allowTranslucent = false): string | null => {
+    const opaque = pickOpaqueHex(raw, 0.85)
+    if (opaque) {
+      return opaque
+    }
+    if (allowTranslucent && raw && (parseHexColor(raw)?.a ?? 0) >= 0.4) {
+      return compositeOver(raw, background)
+    }
+    return null
+  }
+  const resolveSyntaxToken = (candidates: ReadonlyArray<string | null>, fallback: string, minRatio = 3.2): string => {
+    const chosen = candidates.find((hex): hex is string => hex !== null) ?? fallback
+    return ensureContrastAgainst(chosen, { backgroundHex: background, mode, minRatio })
+  }
+
+  const syntaxString = resolveSyntaxToken(
+    [pickSyntaxHex(tokenAccents.string), pickOpaqueHex(colors["terminal.ansiGreen"], 0.85), statusOk],
+    isDark ? "#98c379" : "#2f855a"
+  )
+  const syntaxKeyword = resolveSyntaxToken(
+    [pickSyntaxHex(tokenAccents.keyword), pickOpaqueHex(colors["terminal.ansiMagenta"], 0.85), accentWarm],
+    isDark ? "#c678dd" : "#a626a4"
+  )
+  const syntaxFunction = resolveSyntaxToken(
+    [
+      pickSyntaxHex(tokenAccents.function),
+      pickOpaqueHex(colors["textLink.foreground"], 0.85),
+      pickOpaqueHex(colors["terminal.ansiBlue"], 0.85),
+      accentWarm,
+    ],
+    isDark ? "#61afef" : "#4078f2"
+  )
+  const syntaxType = resolveSyntaxToken(
+    [
+      pickSyntaxHex(tokenAccents.type),
+      pickOpaqueHex(colors["terminal.ansiCyan"], 0.85),
+      pickOpaqueHex(colors["terminal.ansiYellow"], 0.85),
+      statusWarn,
+    ],
+    isDark ? "#e5c07b" : "#c18401"
+  )
+  const syntaxComment = resolveSyntaxToken(
+    [pickSyntaxHex(tokenAccents.comment, true), commentFg, mutedForeground],
+    foregroundSubtle,
+    3
+  )
+  const rawInvalidToken = pickSyntaxHex(tokenAccents.invalid)
+  const syntaxInvalid = resolveSyntaxToken(
+    [
+      // Skip achromatic upstream `invalid` overrides (e.g., white text on a red background badge) in favor of error ink.
+      rawInvalidToken && getSaturation(rawInvalidToken) >= 0.15 ? rawInvalidToken : null,
+      statusError,
+    ],
+    statusError
+  )
+
   const shadowBase = isDark ? "#000000" : foreground
   const shadowCard = isDark ? `0 1px 2px ${hexToRgba(shadowBase, 0.3)}` : `0 1px 2px ${hexToRgba(shadowBase, 0.05)}`
   const shadowElevated = isDark
@@ -757,6 +826,12 @@ export function mapShikiWorkbenchToTokens(
     "--diff-remove-bg": hexToRgba(diffRemovePigment, isDark ? 0.14 : 0.1),
     "--diff-remove-highlight": hexToRgba(diffRemovePigment, isDark ? 0.28 : 0.22),
     "--code-bg": codeBg,
+    "--syntax-string": syntaxString,
+    "--syntax-keyword": syntaxKeyword,
+    "--syntax-function": syntaxFunction,
+    "--syntax-type": syntaxType,
+    "--syntax-comment": syntaxComment,
+    "--syntax-invalid": syntaxInvalid,
     "--selection-bg": hexToRgba(accentWarm, isDark ? 0.26 : 0.2),
     "--scrollbar-thumb": hexToRgba(mutedForeground, 0.28),
     "--scrollbar-thumb-hover": hexToRgba(mutedForeground, 0.48),

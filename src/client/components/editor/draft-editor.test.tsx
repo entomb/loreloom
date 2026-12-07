@@ -1,11 +1,14 @@
 import { CrepeBuilder } from "@milkdown/crepe/builder"
-import { editorViewCtx } from "@milkdown/kit/core"
+import { editorViewCtx, remarkStringifyOptionsCtx } from "@milkdown/kit/core"
+import { listenerConfigCtx } from "@milkdown/kit/plugin/listener"
+import { trailingConfig } from "@milkdown/kit/plugin/trailing"
 import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react"
 import { StrictMode } from "react"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import type { SectionGutterItem, StudioSettingsPatch } from "@shared/domain-types"
 import { DraftEditor } from "@/components/editor/draft-editor"
 import type { DraftEditorProps } from "@/components/editor/draft-editor"
+import { CANONICAL_REMARK_STRINGIFY_OPTIONS } from "@/components/editor/milkdown-rich-editor"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { WorkspacePane } from "@/components/workspace/workspace-pane"
 import { ArticleDocumentSession } from "@/lib/article-document-session"
@@ -315,5 +318,253 @@ describe("DraftEditor CodeMirror 6 Source mode & Milkdown Rich mode", () => {
       expect(container.querySelectorAll(".milkdown")).toHaveLength(1)
       expect(container.querySelector(".ProseMirror")?.textContent).toContain("Beta prose.")
     })
+  })
+
+  it("preserves exact byte equality across view-only Rich / Source / Preview switches on LF and CRLF documents", async () => {
+    const richMarkdownLf = [
+      "---",
+      "title: Byte Equality",
+      "tags: [draft, milkdown]",
+      "---",
+      "",
+      "# Byte Equality",
+      "",
+      "<!-- section: Opening Note -->",
+      "",
+      "Intro paragraph with <kbd>Cmd</kbd> + <kbd>S</kbd> shortcut.",
+      "",
+      "<!-- author note: keep verbatim -->",
+      "",
+      "<details>",
+      "<summary>Details</summary>",
+      "",
+      "Hidden body.",
+      "</details>",
+      "",
+      "| Column | Value |",
+      "| :--- | ---: |",
+      "| Alpha | 42 |",
+      "",
+      "- [x] Ship Milkdown",
+      "- [ ] Celebrate",
+      "",
+      "Linked image [![Badge](./img/badge.png)](https://example.com).",
+      "",
+      "Reference[^note].",
+      "",
+      "[^note]: Footnote line one.",
+      "",
+      "    Footnote paragraph two.",
+      "",
+    ].join("\n")
+
+    for (const sample of [richMarkdownLf, richMarkdownLf.replace(/\n/g, "\r\n")]) {
+      const session = new ArticleDocumentSession({
+        writeFile: async (path, content) => ({ path, content, mtimeMs: 2, hash: "h_saved" }),
+      })
+      session.open(
+        { workspacePath: "/tmp/ws", filePath: "posts/roundtrip.md" },
+        { path: "posts/roundtrip.md", content: sample, mtimeMs: 1, hash: "h1" }
+      )
+
+      const { container, getByRole, unmount } = render(
+        <TooltipProvider>
+          <DraftEditor session={session} autosaveEnabled={false} />
+        </TooltipProvider>
+      )
+
+      await waitFor(() => {
+        expect(container.querySelector(".ProseMirror")?.textContent).toContain("Byte Equality")
+      })
+
+      fireEvent.click(getByRole("button", { name: "Source" }))
+      fireEvent.click(getByRole("button", { name: "Preview" }))
+      expect(container.querySelector('[data-loreloom-preview="true"]')).not.toBeNull()
+      fireEvent.click(getByRole("button", { name: "Rich" }))
+
+      await waitFor(() => {
+        expect(container.querySelector(".ProseMirror")?.textContent).toContain("Byte Equality")
+      })
+
+      expect(session.getSnapshot().draftContent).toBe(sample)
+      expect(session.getSnapshot().isDirty).toBe(false)
+      unmount()
+    }
+  })
+
+  it("keeps untouched blocks byte-for-byte identical when editing one paragraph and preserves CRLF line endings", async () => {
+    const crlfDoc = [
+      "---",
+      "title: Preserve Untouched",
+      "---",
+      "",
+      "Editable opening paragraph.",
+      "",
+      "<!-- section: Raw Block -->",
+      "",
+      "Inline <kbd>Esc</kbd> and [![Badge](./img/badge.png)](https://example.com).",
+      "",
+      "| Col A | Col B |",
+      "| :--- | ---: |",
+      "| One | Two |",
+      "",
+      "- [x] Kept task",
+      "",
+    ].join("\r\n")
+
+    const session = new ArticleDocumentSession({
+      writeFile: async (path, content) => ({ path, content, mtimeMs: 2, hash: "h_saved" }),
+    })
+    session.open(
+      { workspacePath: "/tmp/ws", filePath: "posts/crlf.md" },
+      { path: "posts/crlf.md", content: crlfDoc, mtimeMs: 1, hash: "h1" }
+    )
+
+    const { container } = render(
+      <TooltipProvider>
+        <DraftEditor session={session} autosaveEnabled={false} />
+      </TooltipProvider>
+    )
+
+    await waitFor(() => {
+      expect(container.querySelector(".ProseMirror")?.textContent).toContain("Editable opening paragraph.")
+    })
+
+    // Verify canonical remarkStringifyOptions pinning on edited blocks via CrepeBuilder directly.
+    const root = document.createElement("div")
+    document.body.appendChild(root)
+    const canonicalMarkdown = [
+      "Editable paragraph.",
+      "",
+      "<!-- author note -->",
+      "",
+      "| Col A | Col B |",
+      "| :--- | ---: |",
+      "| One | Two |",
+      "",
+      "* Untouched star list",
+      "",
+      "___",
+      "",
+    ].join("\n")
+
+    let lastSerialized = ""
+    const crepe = new CrepeBuilder({ root, defaultValue: canonicalMarkdown, preserveSource: true })
+    crepe.editor.config(ctx => {
+      ctx.update(remarkStringifyOptionsCtx, prev => ({
+        ...prev,
+        ...CANONICAL_REMARK_STRINGIFY_OPTIONS,
+      }))
+      ctx.set(listenerConfigCtx, { debounce: 0 })
+      ctx.set(trailingConfig.key, {
+        shouldAppend: () => false,
+        getNode: state => state.schema.nodes.paragraph?.create() ?? state.doc,
+      })
+    })
+    crepe.on(listener => {
+      listener.markdownUpdated((_ctx, markdown) => {
+        lastSerialized = markdown
+      })
+    })
+    await crepe.create()
+    try {
+      crepe.editor.action(ctx => {
+        const view = ctx.get(editorViewCtx)
+        view.dispatch(view.state.tr.insertText("Updated ", 1))
+      })
+      await waitFor(() => {
+        expect(lastSerialized).toContain("Updated Editable paragraph.")
+      })
+      // Untouched comment, aligned table, star bullet, and thematic break stay byte-identical!
+      expect(lastSerialized).toContain("<!-- author note -->")
+      expect(lastSerialized).toContain("| Col A | Col B |\n| :--- | ---: |\n| One | Two |")
+      expect(lastSerialized).toContain("* Untouched star list")
+      expect(lastSerialized).toContain("___")
+    } finally {
+      await crepe.destroy()
+      root.remove()
+    }
+
+    // Verify DraftEditor CRLF round-trip when editing via Find & Replace in Rich mode.
+    const findToggle = container.ownerDocument.querySelector('button[aria-label="Find and replace"]') as HTMLElement
+    fireEvent.click(findToggle)
+    const findInput = container.ownerDocument.querySelector('input[aria-label="Find in file"]') as HTMLInputElement
+    fireEvent.change(findInput, { target: { value: "Editable opening" } })
+    const showReplaceBtn = container.ownerDocument.querySelector('button[aria-label="Show replace"]') as HTMLElement
+    fireEvent.click(showReplaceBtn)
+    const replaceInput = container.ownerDocument.querySelector('input[aria-label="Replace text"]') as HTMLInputElement
+    fireEvent.change(replaceInput, { target: { value: "Revised opening" } })
+    const replaceBtn = [...container.ownerDocument.querySelectorAll("button")].find(
+      btn => btn.textContent?.trim() === "Replace"
+    ) as HTMLElement
+    fireEvent.click(replaceBtn)
+
+    await waitFor(() => {
+      expect(session.getSnapshot().draftContent).toContain("Revised opening paragraph.")
+    })
+    const updated = session.getSnapshot().draftContent
+    expect(updated.slice(0, 38)).toBe("---\r\ntitle: Preserve Untouched\r\n---\r\n\r")
+    expect(updated).toContain("---\r\ntitle: Preserve Untouched\r\n---\r\n\r\n")
+    expect(updated).toContain("<!-- section: Raw Block -->")
+    expect(updated).toContain("| Col A | Col B |\r\n| :--- | ---: |\r\n| One | Two |")
+    expect(updated).toContain("Inline <kbd>Esc</kbd> and [![Badge](./img/badge.png)](https://example.com).")
+    // Ensure zero stray bare LF lines were introduced in a CRLF file.
+    expect(updated.replace(/\r\n/g, "")).not.toContain("\n")
+  })
+
+  it("renders read-only Preview mode with preserved frontmatter bar, hidden section markers, safe local images, and blocked remote fetches", () => {
+    const jsScheme = "javascript"
+    const previewDoc = [
+      "---",
+      "title: Preview Article",
+      "draft: true",
+      "---",
+      "",
+      "# Preview Article",
+      "",
+      "<!-- section: Silent Marker -->",
+      "",
+      `Body with [Safe](https://example.com) and [Bad](${jsScheme}:alert(1)).`,
+      "",
+      "![Local](./img/hero.png)",
+      "",
+      "![Remote](https://example.com/remote.png)",
+      "",
+    ].join("\n")
+
+    const session = makeSession(previewDoc, "source")
+    const { container, getByRole, queryByRole } = render(
+      <TooltipProvider>
+        <DraftEditor session={session} autosaveEnabled={false} />
+      </TooltipProvider>
+    )
+
+    fireEvent.click(getByRole("button", { name: "Preview" }))
+
+    expect(session.getSnapshot().editorMode).toBe("preview")
+    expect(getByRole("button", { name: "Preview" }).getAttribute("aria-pressed")).toBe("true")
+    // Rich toolbar, Word Wrap, and Find & Replace are hidden in read-only Preview mode.
+    expect(queryByRole("toolbar", { name: "Rich text formatting" })).toBeNull()
+    expect(queryByRole("button", { name: "Toggle word wrap" })).toBeNull()
+    expect(queryByRole("button", { name: "Find and replace" })).toBeNull()
+
+    // Preserved YAML frontmatter bar is shown and raw YAML is omitted from Preview prose.
+    expect(getByRole("region", { name: "Preserved YAML front matter" })).not.toBeNull()
+    const previewEl = container.querySelector('[data-loreloom-preview="true"]')
+    expect(previewEl).not.toBeNull()
+    expect(previewEl?.textContent).not.toContain("draft: true")
+    expect(previewEl?.textContent).not.toContain("Silent Marker")
+    expect(previewEl?.textContent).toContain("Preview Article")
+
+    // Safe local image resolves through /api/workspace/asset; remote image never emits <img>.
+    const localImg = previewEl?.querySelector("img.loreloom-image")
+    expect(localImg?.getAttribute("src")).toBe("/api/workspace/asset?src=.%2Fimg%2Fhero.png&from=posts%2Fwrap.md")
+    expect(previewEl?.querySelector('img[src^="https://"]')).toBeNull()
+    expect(previewEl?.querySelector('[data-remote-src="https://example.com/remote.png"]')).not.toBeNull()
+
+    // Strict link protocol allowlist holds in Preview mode.
+    const safeLink = getByRole("link", { name: "Safe" })
+    expect(safeLink.getAttribute("href")).toBe("https://example.com")
+    expect(queryByRole("link", { name: "Bad" })).toBeNull()
   })
 })
