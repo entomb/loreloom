@@ -6,6 +6,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.8.1] - 2026-12-07
+
+### Added
+
+- **Home directory `~` path abbreviation**: Exposed `homePath` from `GET /api/health` and abbreviated leading `$HOME` / `%USERPROFILE%` prefixes to `~` across the status bar, Explorer recents, Open File or Folder recents, and Command Palette while keeping click-to-copy on the full absolute path.
+
+### Changed
+
+- **Bundled Help wiki accuracy sync**: Updated 12 help articles and regenerated `src/shared/docs.gen.ts` to match current `v0.8` behavior, including smart Blueprint section deletion, bidirectional cursor ↔ Blueprint sync, status bar save indicators, **Open File or Folder** / **Save As…** flows, Document view labels, Source wrap/find controls, and statically denied interactive OpenCode tools.
+- **Landing site & README showcase**: Refreshed all studio screenshots for `v0.8` in both **Loreloom Light** and **Obsidian** dark themes, added a 7-view Light/Dark switcher (**Blueprint**, **Split**, **Source**, **Diff Review**, **History**, **Zen Focus**, **Skills**), and replaced the AI section with four zoomed closeups (OpenCode providers, inline selection comments, clustered document-aware tool calls, and `#section` / `$skill` chat composer).
+
 ## [0.8.0] - 2026-12-07
 
 ### Added
@@ -200,7 +211,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - OpenCode runtime integration with custom Loreloom MCP tools, Agent Skills (`SKILL.md` / `skills.sh`), 24 themes, workspace search, Zen Focus mode, and isolated `.loreloom/history.git` revision timeline.
 - MIT License, CI workflow, and release workflow.
 
-[Unreleased]: https://github.com/entomb/loreloom/compare/v0.5.1...HEAD
+[Unreleased]: https://github.com/entomb/loreloom/compare/v0.8.1...HEAD
+[0.8.1]: https://github.com/entomb/loreloom/compare/v0.8.0...v0.8.1
+[0.8.0]: https://github.com/entomb/loreloom/compare/v0.7.0...v0.8.0
+[0.7.0]: https://github.com/entomb/loreloom/compare/v0.6.0...v0.7.0
+[0.6.0]: https://github.com/entomb/loreloom/compare/v0.5.1...v0.6.0
 [0.5.1]: https://github.com/entomb/loreloom/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/entomb/loreloom/compare/v0.4.6...v0.5.0
 [0.4.6]: https://github.com/entomb/loreloom/compare/v0.4.5...v0.4.6
