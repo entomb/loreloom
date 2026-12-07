@@ -12,16 +12,16 @@ Click **Initialize workspace** in the banner above the editor (or run **Initiali
 
 ## Open or switch a workspace
 
-Press `⌘O` (`Ctrl+O`), click the workspace name in the title bar or status bar, or run **Open Workspace Folder...** in the Command Palette (`⌘K`).
+Press `⌘O` (`Ctrl+O`), click the workspace name in the title bar, or run **Open File or Folder…** in the Command Palette (`⌘K`).
 
-In the **Open Workspace Folder** dialog you can:
+In the **Open File or Folder** dialog you can:
 
-- Paste or type a folder path and click **Open**.
-- Click **Browse OS Folder…** (Desktop app in Local mode) to use the system picker.
-- Navigate directories in the built-in folder browser and click **Use Current Folder** or **Open**. Folders already initialized by Loreloom show a **Loreloom** badge.
-- Pick from **Recent Workspaces** (Loreloom keeps your last 10 initialized workspaces).
+- Paste or type a folder or `.md` file path and press `Enter` (or click **Open Current Folder**).
+- Click **Open File…** or **Open Folder…** (Desktop app in Local mode) to use the system picker.
+- Navigate directories in the built-in browser (**Home** / **Up**) and click **Open Current Folder** or click a `.md` file directly. Folders already initialized by Loreloom show a **Loreloom** badge.
+- Pick from **Recent** on the right (Loreloom keeps your last 10 initialized workspaces).
 
-In the desktop app, opening a `.md` or `.markdown` file with Loreloom (from Finder, Explorer, or the CLI) finds the nearest `.loreloom/workspace.json` parent folder—or falls back to the file's directory in plain Markdown mode—and opens the file in **Draft** view.
+In the desktop app, opening a `.md` or `.markdown` file with Loreloom (from Finder, Explorer, or the CLI) finds the nearest `.loreloom/workspace.json` parent folder—or falls back to the file's directory in plain Markdown mode—and opens the file in **Document** view.
 
 ## Create, rename, move, and delete
 

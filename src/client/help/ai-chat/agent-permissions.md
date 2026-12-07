@@ -6,6 +6,7 @@ When Loreloom creates an OpenCode v2 session, these native actions are staticall
 
 - File mutations: `edit`, `write`, `patch`, `apply_patch`
 - Shell and sub-agent execution: `bash`, `shell`, `task`
+- Interactive and native workflow tools: `question`, `todowrite`, `todoread`, `plan_enter`, `plan_exit`, `skill`
 - Unrestricted external access: `external_directory`, `webfetch`
 
 Any other runtime permission prompt on a Loreloom-owned session defaults to deny.

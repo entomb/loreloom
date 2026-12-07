@@ -3,8 +3,8 @@ Loreloom writes directly to the plain `.md` file in your workspace. No export st
 ## Autosave and manual save
 
 - **Autosave** is on by default (1.2s delay). Configure or disable it in **Settings → Editor & Workflow → Autosave** and **Autosave Delay** (`800ms`, `1.2s`, or `3s`); see [Editor, layout, and diff review](../settings-and-data/editor-workflow.md).
-- Press `⌘S` (`Ctrl+S`) or click **Save** in the editor toolbar to save immediately.
-- The toolbar pill shows the current state: **Saved**, **Unsaved**, **Saving...**, or **Conflict**.
+- Press `⌘S` (`Ctrl+S`) or click **Unsaved** in the bottom status bar to save immediately.
+- The bottom-left status bar shows the current buffer state (**Saved**, **Unsaved**, **Saving**, or **Conflict**) beside the active file path (with your home directory abbreviated to `~`; click the path to copy the full path).
 
 If an external editor modifies the file on disk while you have unsaved edits, autosave pauses to protect your work. See [File conflicts](file-conflicts.md).
 
@@ -20,6 +20,7 @@ Open the **Export** menu in the workspace toolbar or search **Export** in the Co
 
 - **Copy Markdown:** copies the full Markdown document to your clipboard.
 - **Copy HTML:** renders the article as clean HTML and copies it to your clipboard.
+- **Save As…:** saves a copy of the active file to another path inside the current folder.
 - **Download .md:** downloads a `.md` copy of the active article.
 
 > **Tip:** Loreloom focuses on Markdown and HTML clipboard/file export; PDF, DOCX, and EPUB export are not built in.

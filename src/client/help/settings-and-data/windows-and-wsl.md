@@ -2,7 +2,7 @@ On Windows, the Loreloom desktop app can run its local backend either natively o
 
 ## Switch between Local and WSL
 
-1. Click the host pill in the bottom status bar (or in the **Open Workspace Folder** dialog header). It reads **Local (Windows)** or **WSL (<distro>)**.
+1. Click the host pill in the bottom status bar (or in the **Open File or Folder** dialog header). It reads **Local (Windows)** or **WSL (<distro>)**.
 2. Choose **Local (Windows)** or pick a discovered WSL distribution from the list (use the refresh icon if you just installed or started a distro).
 
 Loreloom starts the new backend on loopback, verifies it is ready before tearing down the old backend, saves your choice to `desktop-state.json`, and reloads the window.

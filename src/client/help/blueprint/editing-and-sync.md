@@ -6,7 +6,7 @@ You can reshape an article's structure in the Blueprint and keep your `.md` head
 - Click a card's `H2`/`P` badge to switch between a visible Markdown heading (`H2`–`H6`, derived from nesting depth) and a **Text only** (`P`) section delimited by `<!-- section: Title -->`.
 - Edit a card's title or notes inline; changes save automatically. Updating notes on a section that already has prose marks it `stale`.
 - Drag cards by their handle to reorder them or drop one onto another card to nest it. Use the indent (**Nest under previous section**) and outdent (**Move out one level**) icons for keyboard-friendly hierarchy edits.
-- Click the trash icon (**Remove from outline**) to remove a card from the Blueprint without deleting its prose from the `.md` file.
+- Click the trash icon (**Delete section**) on a card to remove it. Unlinked cards or empty heading/comment stubs are deleted right away (cleaning up empty stubs from `.md`); linked sections with drafted prose ask for confirmation and remove both the Blueprint card and its prose atomically after saving a history checkpoint.
 
 ## Keep Blueprint and Document in sync
 

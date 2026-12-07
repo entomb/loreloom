@@ -2,7 +2,7 @@ Loreloom keeps per-article version history in an isolated Git repository at `<wo
 
 ## Open Article History
 
-Press `⌘H` (`Ctrl+H`), click **History** in the workspace toolbar, click the revision counter in the status bar, or click the clock icon in the Activity rail.
+Press `⌘H` (`Ctrl+H`), click **History** in the file bar, or run **Toggle Article History** in the Command Palette (`⌘K`).
 
 ## Save a manual checkpoint
 

@@ -11,18 +11,18 @@ Change it with the `-` / `+` buttons or slider in Settings, the zoom group in th
 Three typefaces cover the whole app:
 
 - **UI Font** (default **Inter**): menus, sidebars, tabs, Blueprint cards, chat, and Help. **System UI** uses your OS font; **Monospace** reuses your monospace pick below.
-- **Markdown Font** (default **Editorial Serif**, bundled Newsreader): Rich Draft prose. Alternatives are **Clean Sans** (bundled Inter) and **Monospace**.
+- **Markdown Font** (default **Editorial Serif**, bundled Newsreader): Rich and Preview prose. Alternatives are **Clean Sans** (bundled Inter) and **Monospace**.
 - **Monospace Font** (default **JetBrains Mono**): Source mode, code blocks, and diffs. Alternatives are **System Mono** and a Courier-style **Typewriter**.
 
-Rich Draft prose and Source mode keep their own settings, so changing the UI font never touches your article text.
+Rich prose and Source mode keep their own settings, so changing the UI font never touches your article text.
 
 ## Content Font Size
 
-Sizes text inside content views without resizing buttons or sidebars: **Small** (`14px` prose), **Medium** (`16px`, default), or **Large** (`18px`). It scales Rich Draft prose and monospace surfaces (Source mode, diffs, front matter preview). To grow menus and sidebars too, use Interface Scale instead.
+Sizes text inside content views without resizing buttons or sidebars: **Small** (`14px` prose), **Medium** (`16px`, default), or **Large** (`18px`). It scales Rich and Preview prose as well as monospace surfaces (Source mode, diffs, front matter preview). To grow menus and sidebars too, use Interface Scale instead.
 
 ## Editor Width
 
-Caps the Rich Draft line width: **Comfortable** (a centered `72ch` reading column, default) or **Full** (edge-to-edge, handy for wide tables or Split view). Source mode, Blueprint, and diffs are unaffected.
+Caps the Rich and Preview line width: **Comfortable** (a centered `72ch` reading column, default) or **Full** (edge-to-edge, handy for wide tables or Split view). Source mode, Blueprint, and diffs are unaffected.
 
 ## Show Source Mode Line Numbers
 
@@ -30,13 +30,13 @@ On by default. Shows a line-number gutter in Source mode where each number maps 
 
 ## Wrap Lines in Source Mode
 
-On by default. Wraps long lines inside the Source pane width instead of scrolling horizontally, keeping each line's number on its first wrapped row with blank rows below it. Toggle it here or click **Wrap** in the Source toolbar next to **Outline**. Rich mode is unaffected.
+On by default. Wraps long lines inside the Source pane width instead of scrolling horizontally, keeping each line's number on its first wrapped row with blank rows below it. Toggle it here or click the **Wrap** icon on the right of the Document bar (next to Find). Rich mode is unaffected.
 
 ## Color Theme
 
 24 bundled palettes (16 dark, 8 light), all offline. Three Loreloom editorial themes (**Loreloom Light**, **Obsidian**, **Warm Paper**; defaults are **Nord** for dark and **Loreloom Light** for light) plus 21 Shiki / VS Code palettes such as **Dracula**, **Tokyo Night**, and **Catppuccin Mocha**.
 
-Pick one in Settings (filter with **All** / **Dark** / **Light** or search by name), from the moon/sun icon in the Activity rail or titlebar, or via Command Palette → **Switch Theme...**.
+Pick one in Settings (filter with **All** / **Dark** / **Light** or search by name), from the moon/sun icon in the Activity rail, or via Command Palette → **Switch Theme...**.
 
 ## Resetting defaults
 

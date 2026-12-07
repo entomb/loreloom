@@ -24,7 +24,7 @@ Use **Filter** and **Search** in the Blueprint toolbar to filter by status or se
 
 ## Follow a section in the Document
 
-Click a section card (or click into its title or notes) to highlight that section in the Document and scroll it into view. In **Split** view the two stay in step while you keep typing in the Blueprint.
+Click a section card (or click into its title or notes) to highlight that section in the Document and scroll it into view. Moving your cursor or clicking inside a section in **Rich**, **Source**, or **Preview** mode activates and scrolls the matching Blueprint card in return. In **Split** view the two stay in step while you write.
 
 In Blueprint-only view, click **Go to section** in a card's footer to switch to the Document with the cursor on that section.
 

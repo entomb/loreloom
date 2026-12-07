@@ -6,7 +6,7 @@ If another tool saves changes to the open file while your Loreloom buffer is cle
 
 ## When you have unsaved edits (Conflict guard)
 
-If the file changes on disk while you have unsaved edits in Loreloom—or if a save detects a newer hash on disk—Loreloom pauses autosave, switches the status pill to **Conflict**, and shows a banner:
+If the file changes on disk while you have unsaved edits in Loreloom—or if a save detects a newer hash on disk—Loreloom pauses autosave, switches the status bar indicator to **Conflict**, and shows a banner:
 
 `File changed on disk: <file>. Autosave is paused.`
 

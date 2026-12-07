@@ -61,13 +61,13 @@
         {
           "id": "blueprint-basics",
           "title": "Blueprint basics",
-          "summary": "Plan articles with a thesis, nested section cards, notes, word counts, and status filters.",
+          "summary": "Plan articles with a thesis, nested section cards, notes, and status filters.",
           "keywords": "outline cards nodes thesis status synced draft empty stale unlinked filter highlight follow scroll"
         },
         {
           "id": "editing-and-sync",
           "title": "Editing & syncing the Blueprint",
-          "summary": "Reorder and nest sections, sync heading order to Draft, handle unlinked cards, and draft with AI.",
+          "summary": "Reorder and nest sections, sync heading order to Document, handle unlinked cards, and draft with AI.",
           "keywords": "reorder indent outdent drag drop reconcile heading sync generate branch transitions"
         },
         {
@@ -146,7 +146,7 @@
           "id": "editor-workflow",
           "title": "Editor, layout, and diff review",
           "summary": "Autosave, save checkpoints, default center views, Side Drawer/Bottom/Modal diff review modes, Unified/Split diffs, and workspace layout controls.",
-          "keywords": "autosave delay checkpoint default view blueprint split draft diff review display side drawer bottom modal toggle unified split layout zen focus mode reset panes writing instructions"
+          "keywords": "autosave delay checkpoint default view blueprint split document draft diff review display side drawer bottom modal toggle unified split layout zen focus mode reset panes writing instructions"
         },
         {
           "id": "data-and-privacy",
