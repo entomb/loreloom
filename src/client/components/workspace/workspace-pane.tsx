@@ -1,5 +1,8 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import {
+  AlertTriangle,
+  ArrowDownUp,
+  Check,
   ChevronDown,
   Code2,
   Columns2,
@@ -11,6 +14,7 @@ import {
   History,
   Loader2,
   RefreshCw,
+  Save,
   Share,
 } from "lucide-react"
 import { Dialog as BaseDialog } from "@base-ui/react/dialog"
@@ -33,6 +37,7 @@ import { useArticleBlueprint, useArticleHistory, useArticleProposals } from "@/c
 import { useStudioSettings } from "@/context/studio-settings-context"
 import { useDirtyFilePath, useWorkspaceContext } from "@/context/workspace-context"
 import type { BlueprintJumpTarget } from "@/hooks/use-blueprint-controller"
+import type { ArticleDocumentSession } from "@/lib/article-document-session"
 import { useLoreloomApi } from "@/lib/api-context"
 import {
   CENTER_DIFF_REVIEW_PANEL_ID,
@@ -110,6 +115,67 @@ function WorkspaceEditorTabs({
   )
 }
 
+/** Isolates document save-state subscription so typing in Draft never re-renders `WorkspacePane`. */
+function WorkspaceFileSaveControl({
+  session,
+  isSavingArticle,
+}: {
+  session: ArticleDocumentSession
+  isSavingArticle: boolean
+}) {
+  const doc = useSyncExternalStore(
+    listener => session.subscribe(listener),
+    () => session.getSnapshot()
+  )
+
+  if (doc.conflictFile) {
+    return (
+      <span className="inline-flex items-center gap-1 font-mono text-xs font-medium text-status-warn">
+        <AlertTriangle className="size-3" />
+        <span>Conflict</span>
+      </span>
+    )
+  }
+
+  if (doc.isSaving || isSavingArticle) {
+    return (
+      <span className="inline-flex items-center gap-1 font-mono text-xs text-muted-foreground">
+        <Loader2 className="size-3 animate-spin" />
+        <span>Saving...</span>
+      </span>
+    )
+  }
+
+  if (doc.isDirty) {
+    return (
+      <div className="flex items-center gap-1.5">
+        <span className="inline-flex items-center gap-1.5 font-mono text-xs text-status-warn">
+          <span className="size-1.5 rounded-full bg-status-warn" />
+          <span className="hidden sm:inline">Unsaved</span>
+        </span>
+        <Tooltip content="Save to disk (⌘S)" side="bottom">
+          <Button
+            variant="secondary"
+            size="xs"
+            onClick={() => void session.flush({ saveSource: "manual" })}
+            className="h-6 px-2"
+          >
+            <Save className="size-3" />
+            <span>Save</span>
+          </Button>
+        </Tooltip>
+      </div>
+    )
+  }
+
+  return (
+    <span className="inline-flex items-center gap-1 font-mono text-xs text-status-ok/90">
+      <Check className="size-3" />
+      <span className="hidden sm:inline">Saved</span>
+    </span>
+  )
+}
+
 /** Isolates history context subscription to the toolbar button so loading history entries does not re-render `WorkspacePane`. */
 function WorkspaceHistoryToggleButton() {
   const { historyOpen, toggleHistory } = useArticleHistory()
@@ -142,7 +208,7 @@ export function WorkspacePane({
   onCloseAllTabs,
   onSaveAs,
 }: WorkspacePaneProps) {
-  const { workspace, openTabs, activeFile, documentSession, isLoadingFile, lastSyncedAt, acceptDiskFile, showToast } =
+  const { workspace, openTabs, activeFile, documentSession, isLoadingFile, acceptDiskFile, showToast } =
     useWorkspaceContext()
   const { settingsController } = useStudioSettings()
   const {
@@ -185,6 +251,7 @@ export function WorkspacePane({
     generateBranch,
     generateAll,
     smoothTransitions,
+    runArticleCommand,
   } = useArticleProposals()
 
   const {
@@ -477,6 +544,7 @@ export function WorkspacePane({
         onGenerateBranch={generateBranch}
         onGenerateAll={generateAll}
         onSmoothTransitions={smoothTransitions}
+        onRunArticleCommand={runArticleCommand}
         onReviewProposal={reviewProposal}
       />
     )
@@ -526,6 +594,7 @@ export function WorkspacePane({
         session={documentSession}
         sectionGutter={article?.sectionGutter ?? []}
         jumpTarget={activeJumpTarget}
+        allowOutline={!isWorkspaceInitialized || effectiveTab !== "split"}
         defaultGutterOpen={isWorkspaceInitialized && effectiveTab !== "split"}
         showBlueprintStatuses={isWorkspaceInitialized}
         autosaveEnabled={autosaveEnabled}
@@ -542,6 +611,20 @@ export function WorkspacePane({
       />
     )
   }
+
+  const handleFileSyncOrder = useCallback(async (): Promise<void> => {
+    if (!activeFile) {
+      return
+    }
+    const result = await reorderDraft()
+    if (result?.file) {
+      acceptDiskFile(result.file)
+    }
+  }, [acceptDiskFile, activeFile, reorderDraft])
+
+  const handleFileResync = useCallback(async (): Promise<void> => {
+    await reconcileArticle({ adoptDraftOrder: false })
+  }, [reconcileArticle])
 
   const handleReviseProposal = useCallback(
     (proposal: EditProposal, targetLabel: string): void => {
@@ -610,7 +693,7 @@ export function WorkspacePane({
         }}
         className="flex min-h-0 flex-1 flex-col"
       >
-        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-border/60 bg-background p-3">
+        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-border/60 bg-background px-3 py-2.5">
           <div className="flex min-w-0 items-center">
             {isWorkspaceInitialized ? (
               <TabsList aria-label="Workspace view">
@@ -624,7 +707,7 @@ export function WorkspacePane({
                 </TabsTrigger>
                 <TabsTrigger value="draft">
                   <FileText className="size-3.5" />
-                  <span>Draft</span>
+                  <span>Document</span>
                 </TabsTrigger>
               </TabsList>
             ) : (
@@ -639,11 +722,11 @@ export function WorkspacePane({
             {hasPendingProposals ? (
               <Tooltip content={diffReviewOpen ? "Hide pending diffs" : "Show pending diffs"} side="bottom">
                 <Button
-                  variant="accent"
+                  variant="ghost"
                   size="xs"
                   aria-pressed={diffReviewOpen}
                   onClick={() => setDiffReviewOpen(!diffReviewOpen)}
-                  className="h-6 gap-1 px-2 font-mono text-xs"
+                  className="h-6 gap-1 border border-status-warn/45 bg-status-warn/12 px-2 font-mono text-xs font-medium text-status-warn hover:bg-status-warn/20 hover:text-status-warn"
                 >
                   <FileDiff className="size-3" />
                   <span>
@@ -653,25 +736,45 @@ export function WorkspacePane({
               </Tooltip>
             ) : null}
 
-            {isWorkspaceInitialized &&
-            activeFile &&
-            effectiveTab === "draft" &&
-            article &&
-            !article.orderMatchesDraft ? (
-              <Badge variant="warm" className="hidden font-mono text-xs md:inline-flex">
-                Order out of sync
-              </Badge>
-            ) : null}
-
-            {activeFile && effectiveTab === "draft" && lastSyncedAt ? (
-              <span className="hidden items-center gap-1 font-mono text-xs text-status-ok lg:inline-flex">
-                <RefreshCw className="size-2.5" />
-                <span>Synced</span>
-              </span>
-            ) : null}
-
             {activeFile ? (
               <>
+                <WorkspaceFileSaveControl session={documentSession} isSavingArticle={isSavingArticle} />
+
+                {isWorkspaceInitialized && article && !article.orderMatchesDraft && article.sidecar.nodes.length > 0 ? (
+                  <Tooltip content="Reorder headings in Markdown to match outline" side="bottom">
+                    <Button
+                      variant="accent"
+                      size="xs"
+                      disabled={isReorderingDraft}
+                      onClick={() => void handleFileSyncOrder()}
+                      className="h-6 px-2"
+                    >
+                      {isReorderingDraft ? (
+                        <Loader2 className="size-3 animate-spin" />
+                      ) : (
+                        <ArrowDownUp className="size-3" />
+                      )}
+                      <span>Sync order</span>
+                    </Button>
+                  </Tooltip>
+                ) : null}
+
+                {isWorkspaceInitialized ? (
+                  <Tooltip content="Re-sync outline from file" side="bottom">
+                    <Button
+                      variant="ghost"
+                      size="icon-sm"
+                      aria-label="Re-sync outline from file"
+                      disabled={isReconcilingArticle}
+                      onClick={() => void handleFileResync()}
+                    >
+                      <RefreshCw className={cn("size-3.5", isReconcilingArticle && "animate-spin")} />
+                    </Button>
+                  </Tooltip>
+                ) : null}
+
+                <span aria-hidden="true" className="mx-0.5 h-3.5 w-px bg-border/60" />
+
                 <Menu>
                   <Tooltip content="Export" side="bottom">
                     <MenuTrigger
@@ -805,7 +908,9 @@ export function WorkspacePane({
               </Panel>
             ) : null}
           </Group>
-          {hasPendingProposals && !showExpandedDiffPanel ? renderDiffReview(false, "bottom") : null}
+          {hasPendingProposals && diffReviewDisplay === "bottom" && !showExpandedDiffPanel
+            ? renderDiffReview(false, "bottom")
+            : null}
         </div>
       </Tabs>
 

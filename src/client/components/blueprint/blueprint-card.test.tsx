@@ -162,17 +162,78 @@ describe("BlueprintCard Draft navigation and focus reporting", () => {
     expect(props.onToggleChatTargetNode).not.toHaveBeenCalled()
   })
 
-  it("keeps chat targeting explicit on the target dot and Chat about section buttons", () => {
+  it("keeps chat targeting explicit on the target dot without a duplicate chat-target icon", () => {
     const props = makeCardProps()
-    const { getByRole } = render(wrapCard(props))
+    const { getByRole, queryByRole } = render(wrapCard(props))
 
     fireEvent.click(getByRole("button", { name: "Target Opening in chat" }))
     expect(props.onFocusNode).toHaveBeenCalledExactlyOnceWith("sec_1")
     expect(props.onToggleChatTargetNode).toHaveBeenCalledExactlyOnceWith(NODE)
+    expect(queryByRole("button", { name: "Target Opening in Chat" })).toBeNull()
+  })
 
-    fireEvent.click(getByRole("button", { name: "Target Opening in Chat" }))
-    expect(props.onFocusNode).toHaveBeenCalledTimes(2)
-    expect(props.onTargetNodeInChat).toHaveBeenCalledExactlyOnceWith(NODE)
+  it("omits footer word and line counts while keeping prose preview and stacked collapsed group indicators", () => {
+    const expandSpy = vi.fn<() => void>()
+    const collapsedItem = {
+      ...makeItem(),
+      isExpanded: () => false,
+      expand: expandSpy,
+    } as unknown as ItemInstance<BlueprintTreeNodeRecord>
+    const props = makeCardProps({
+      item: collapsedItem,
+      hasChildren: true,
+      collapsedDescendantCount: 3,
+      isExpanded: false,
+      sectionBody: "Some drafted prose.",
+    })
+    const { getByRole, getByTestId, queryByText } = render(wrapCard(props))
+
+    expect(queryByText(/words/i)).toBeNull()
+    expect(queryByText(/Lines 3/i)).toBeNull()
+    expect(queryByText("synced")).toBeNull()
+    expect(getByRole("button", { name: "Preview" })).not.toBeNull()
+
+    const stack = getByTestId("collapsed-card-stack")
+    expect(stack.getAttribute("data-layers")).toBe("3")
+
+    fireEvent.click(getByRole("button", { name: "Expand 3 nested sections under Opening" }))
+    expect(expandSpy).toHaveBeenCalledExactlyOnceWith()
+  })
+
+  it("shows non-synced status pills and replaces status with Diff when a proposal is pending", () => {
+    const emptyNode: BlueprintNode = { ...NODE, status: "empty", anchor: null }
+    const onReviewProposal = vi.fn<(proposalId: string) => void>()
+    const { getByText, queryByText, rerender } = render(
+      wrapCard(makeCardProps({ node: emptyNode, gutterItem: null, sectionBody: "" }))
+    )
+
+    expect(getByText("empty")).not.toBeNull()
+
+    rerender(
+      wrapCard(
+        makeCardProps({
+          node: emptyNode,
+          gutterItem: null,
+          sectionBody: "",
+          pendingProposal: {
+            id: "prop_diff_1",
+            articleId: "art_1",
+            filePath: "posts/guide.md",
+            kind: "section",
+            nodeId: emptyNode.id,
+            originalText: "",
+            proposedText: "## Opening\n\nNew text",
+            rationale: "Draft opening",
+            status: "pending",
+            createdAt: "2026-01-01T00:00:00.000Z",
+          },
+          onReviewProposal,
+        })
+      )
+    )
+
+    expect(getByText("Diff")).not.toBeNull()
+    expect(queryByText("empty")).toBeNull()
   })
 
   it("clears the chat target from the dot when the section is already targeted", () => {

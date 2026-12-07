@@ -151,14 +151,14 @@ describe("DraftEditor Source mode word wrap", () => {
     vi.unstubAllGlobals()
   })
 
-  it("renders the Wrap toggle beside Outline and measures one gutter row per logical line while wrapping", () => {
+  it("renders the Wrap toggle beside Find on the right and measures one gutter row per logical line while wrapping", () => {
     const { measured } = mockMirrorLineHeights(HEIGHTS_BY_TEXT)
     const { getByRole, textarea, getGutter, getMirror } = renderSourceEditor(makeSession(MARKDOWN))
 
     const wrapToggle = getByRole("button", { name: "Toggle word wrap" })
-    const outlineToggle = getByRole("button", { name: "Toggle section outline" })
+    const findToggle = getByRole("button", { name: "Find and replace" })
     expect(wrapToggle.getAttribute("aria-pressed")).toBe("true")
-    expect(wrapToggle.parentElement).toBe(outlineToggle.parentElement)
+    expect(wrapToggle.parentElement).toBe(findToggle.parentElement)
 
     expect(textarea.getAttribute("wrap")).toBe("soft")
     expect(textarea.className).toContain("whitespace-pre-wrap")

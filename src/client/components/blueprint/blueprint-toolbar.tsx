@@ -1,18 +1,22 @@
 import {
   AlertTriangle,
-  ArrowDownUp,
   Check,
+  ChevronDown,
   ChevronsDownUp,
   ChevronsUpDown,
+  Eraser,
   Filter,
+  ListTree,
   Loader2,
-  MoreHorizontal,
   Plus,
-  RefreshCw,
+  ScanSearch,
+  Scissors,
+  Search,
   Sparkles,
   Wand2,
   X,
 } from "lucide-react"
+import type { BlueprintArticleCommandId } from "@/context/article-session-context"
 import { Button } from "@/components/ui/button"
 import {
   Menu,
@@ -32,208 +36,117 @@ export interface BlueprintToolbarProps {
   visibleItemCount: number
   generatableCount: number
   linkedSectionCount: number
-  isSaving: boolean
-  isReordering: boolean
-  isReconciling: boolean
   isAgentBusy: boolean
   canRunAgentActions: boolean
   agentDisabledReason: string
-  hasUnsavedText: boolean
-  revisionConflict: string | null
-  showOrderSyncAction: boolean
+  hasUnsavedText?: boolean
+  revisionConflict?: string | null
   isFiltered: boolean
   statusFilter: BlueprintStatusFilter
+  isSearchOpen?: boolean
+  hasSearchQuery?: boolean
   filterPills: readonly BlueprintFilterPill[]
   activeFilterMeta: BlueprintFilterPill | null
   hasGenerateAllAction: boolean
   hasSmoothTransitionsAction: boolean
+  hasArticleCommandAction?: boolean
   onGenerateAll: () => void
   onSmoothTransitions: () => void
+  onRunArticleCommand?: (commandId: BlueprintArticleCommandId) => void
   onAddRootSection: () => void
-  onSyncOrderToDraft: () => void
-  onResyncFromDraft: () => void
   onSelectStatusFilter: (filter: BlueprintStatusFilter) => void
+  onToggleSearch?: () => void
   onExpandAll: () => void
   onCollapseAll: () => void
 }
 
-/** Single-row Blueprint toolbar with authoring actions, sync status, status filter, and expand/collapse controls. */
+/** Single-row Blueprint view bar: section creation, filtering, collapse/expand, and subdued AI actions menu. */
 export function BlueprintToolbar({
   totalNodeCount,
   visibleItemCount,
   generatableCount,
   linkedSectionCount,
-  isSaving,
-  isReordering,
-  isReconciling,
   isAgentBusy,
   canRunAgentActions,
   agentDisabledReason,
-  hasUnsavedText,
-  revisionConflict,
-  showOrderSyncAction,
+  hasUnsavedText = false,
+  revisionConflict = null,
   isFiltered,
   statusFilter,
+  isSearchOpen = false,
+  hasSearchQuery = false,
   filterPills,
   activeFilterMeta,
   hasGenerateAllAction,
   hasSmoothTransitionsAction,
+  hasArticleCommandAction = false,
   onGenerateAll,
   onSmoothTransitions,
+  onRunArticleCommand,
   onAddRootSection,
-  onSyncOrderToDraft,
-  onResyncFromDraft,
   onSelectStatusFilter,
+  onToggleSearch,
   onExpandAll,
   onCollapseAll,
 }: BlueprintToolbarProps) {
-  return (
-    <div className="flex shrink-0 flex-wrap items-center justify-between gap-1.5 border-b border-border/60 bg-background px-2.5 py-1.5 @[480px]:gap-2 @[480px]:px-3">
-      {/* Left: Primary & Authoring Text+Icon Actions */}
-      <div className="flex min-w-0 flex-wrap items-center gap-1">
-        {hasGenerateAllAction ? (
-          <Tooltip
-            content={
-              !canRunAgentActions
-                ? agentDisabledReason
-                : generatableCount === 0
-                  ? "All sections are synced"
-                  : `Draft ${generatableCount} pending ${generatableCount === 1 ? "section" : "sections"}`
-            }
-            side="bottom"
-          >
-            <Button
-              variant={generatableCount > 0 && canRunAgentActions ? "accent" : "ghost"}
-              size="sm"
-              disabled={!canRunAgentActions || generatableCount === 0}
-              onClick={onGenerateAll}
-              className="h-7 px-2.5 text-sm font-medium"
-            >
-              {isAgentBusy ? <Loader2 className="size-3.5 animate-spin" /> : <Sparkles className="size-3.5" />}
-              <span>Generate all{generatableCount > 0 ? ` (${generatableCount})` : ""}</span>
-            </Button>
-          </Tooltip>
-        ) : null}
+  const showAiMenu = hasGenerateAllAction || hasSmoothTransitionsAction || hasArticleCommandAction
+  const isStatusFiltered = statusFilter !== "all"
 
-        <Button variant="ghost" size="xs" onClick={onAddRootSection}>
+  return (
+    <div className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-border/80 bg-panel/40 px-3">
+      {/* Left: Add Section & Expand/Collapse */}
+      <div className="flex min-w-0 items-center gap-1">
+        <Button variant="ghost" size="xs" onClick={onAddRootSection} className="h-6 px-2">
           <Plus className="size-3" />
           <span>Add section</span>
         </Button>
 
-        {hasSmoothTransitionsAction ? (
-          <div className="hidden items-center @[480px]:flex">
-            <Tooltip
-              content={
-                !canRunAgentActions
-                  ? agentDisabledReason
-                  : linkedSectionCount < 2
-                    ? "Draft at least two sections first"
-                    : "Smooth transitions between sections"
-              }
-              side="bottom"
-            >
-              <Button
-                variant="ghost"
-                size="xs"
-                disabled={!canRunAgentActions || linkedSectionCount < 2}
-                onClick={onSmoothTransitions}
-              >
-                <Wand2 className="size-3" />
-                <span>Smooth transitions</span>
-              </Button>
-            </Tooltip>
-          </div>
-        ) : null}
+        {totalNodeCount > 0 ? (
+          <>
+            <span aria-hidden="true" className="mx-0.5 h-3.5 w-px bg-border/60" />
 
-        {showOrderSyncAction ? (
-          <Tooltip content="Reorder headings in Markdown to match outline" side="bottom">
-            <Button variant="accent" size="xs" disabled={isReordering} onClick={onSyncOrderToDraft}>
-              {isReordering ? <Loader2 className="size-3 animate-spin" /> : <ArrowDownUp className="size-3" />}
-              <span>Sync order to Draft</span>
-            </Button>
-          </Tooltip>
-        ) : null}
-
-        {hasSmoothTransitionsAction ? (
-          <div className="inline-flex items-center @[480px]:hidden">
-            <Menu>
-              <Tooltip content="More actions" side="bottom">
-                <MenuTrigger
-                  aria-label="More blueprint actions"
-                  className="inline-flex h-6 w-6 items-center justify-center rounded-md border border-transparent text-muted-foreground/80 transition-colors outline-none hover:bg-surface-hover hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring"
-                >
-                  <MoreHorizontal className="size-3.5" />
-                </MenuTrigger>
+            <div className="flex items-center gap-0.5">
+              <Tooltip content="Expand all sections" side="bottom">
+                <Button variant="ghost" size="icon-sm" aria-label="Expand all sections" onClick={onExpandAll}>
+                  <ChevronsUpDown className="size-3.5" />
+                </Button>
               </Tooltip>
-
-              <MenuContent align="start" className="w-52">
-                <MenuItem
-                  disabled={!canRunAgentActions || linkedSectionCount < 2}
-                  title="Smooth transitions between sections"
-                  onClick={onSmoothTransitions}
+              <Tooltip content="Collapse all sections" side="bottom">
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label="Collapse all sections"
+                  disabled={isFiltered}
+                  onClick={onCollapseAll}
                 >
-                  <span className="flex items-center gap-2">
-                    <Wand2 className="size-3.5 text-muted-foreground" />
-                    <span>Smooth transitions</span>
-                  </span>
-                </MenuItem>
-              </MenuContent>
-            </Menu>
-          </div>
+                  <ChevronsDownUp className="size-3.5" />
+                </Button>
+              </Tooltip>
+            </div>
+          </>
         ) : null}
       </div>
 
-      {/* Right: Sync Status + Re-sync + Compact Filter Popover + Expand/Collapse Icons */}
+      {/* Right: Transient Status, AI Menu, Status Filter & Search */}
       <div className="flex shrink-0 items-center gap-1">
-        <div className="flex items-center gap-1">
-          {revisionConflict ? (
-            <span className="inline-flex items-center gap-1 font-mono text-xs font-medium text-status-warn">
-              <AlertTriangle className="size-2.5" />
-              <span>Conflict</span>
-            </span>
-          ) : isSaving ? (
-            <span className="inline-flex items-center gap-1 font-mono text-xs text-muted-foreground">
-              <Loader2 className="size-2.5 animate-spin" />
-              <span>Saving…</span>
-            </span>
-          ) : hasUnsavedText ? (
-            <span className="inline-flex items-center gap-1 font-mono text-xs text-status-warn">
-              <span className="size-1.5 rounded-full bg-status-warn" />
-              <span>Unsaved</span>
-            </span>
-          ) : showOrderSyncAction ? (
-            <span className="hidden items-center gap-1 font-mono text-xs text-accent-warm @[480px]:inline-flex">
-              <span className="size-1.5 rounded-full bg-accent-warm" />
-              <span>Order changed</span>
-            </span>
-          ) : (
-            <span className="hidden items-center gap-1 font-mono text-xs text-status-ok/90 @[480px]:inline-flex">
-              <span className="size-1.5 rounded-full bg-status-ok" />
-              <span>Synced</span>
-            </span>
-          )}
+        {revisionConflict ? (
+          <span className="mr-0.5 inline-flex items-center gap-1 font-mono text-xs font-medium text-status-warn">
+            <AlertTriangle className="size-2.5" />
+            <span>Conflict</span>
+          </span>
+        ) : hasUnsavedText ? (
+          <span className="mr-0.5 inline-flex items-center gap-1 font-mono text-xs text-status-warn">
+            <span className="size-1.5 rounded-full bg-status-warn" />
+            <span>Unsaved</span>
+          </span>
+        ) : null}
 
-          <Tooltip content="Reload outline from Draft" side="bottom">
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              aria-label="Re-sync from Draft"
-              disabled={isReconciling}
-              onClick={onResyncFromDraft}
-            >
-              <RefreshCw className={cn("size-3.5", isReconciling && "animate-spin")} />
-            </Button>
-          </Tooltip>
-        </div>
-
-        <span aria-hidden="true" className="mx-0.5 h-3.5 w-px bg-border/60" />
-
-        {isFiltered && activeFilterMeta ? (
+        {isStatusFiltered && activeFilterMeta ? (
           <button
             type="button"
             onClick={() => onSelectStatusFilter("all")}
-            title="Clear filter"
-            className="inline-flex h-6 shrink-0 items-center gap-1 rounded-full border border-accent-warm/40 bg-accent-warm-soft px-2 font-mono text-xs font-medium text-accent-warm transition-colors hover:bg-accent-warm/20"
+            title="Clear status filter"
+            className="inline-flex h-5 shrink-0 items-center gap-1 rounded-full border border-accent-warm/40 bg-accent-warm-soft px-2 font-mono text-xs font-medium text-accent-warm transition-colors hover:bg-accent-warm/20"
           >
             <span>
               {activeFilterMeta.label} ({visibleItemCount})
@@ -242,11 +155,120 @@ export function BlueprintToolbar({
           </button>
         ) : null}
 
+        {showAiMenu ? (
+          <Menu>
+            <Tooltip content={canRunAgentActions ? "Blueprint AI actions" : agentDisabledReason} side="bottom">
+              <MenuTrigger
+                aria-label="Blueprint AI actions"
+                disabled={!canRunAgentActions}
+                className="inline-flex h-6 items-center gap-1 rounded-md border border-border/60 bg-surface/65 px-2 text-xs font-medium text-foreground-muted transition-colors outline-none hover:border-border-strong hover:bg-surface-hover hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-45"
+              >
+                {isAgentBusy ? (
+                  <Loader2 className="size-3 animate-spin text-accent-warm" />
+                ) : (
+                  <Sparkles className="size-3 text-accent-warm" />
+                )}
+                <span>AI</span>
+                {generatableCount > 0 ? (
+                  <span className="font-mono text-xs text-muted-foreground">{generatableCount}</span>
+                ) : null}
+                <ChevronDown className="size-3 opacity-70" />
+              </MenuTrigger>
+            </Tooltip>
+
+            <MenuContent align="end" className="w-56">
+              {hasGenerateAllAction ? (
+                <MenuItem
+                  disabled={!canRunAgentActions || generatableCount === 0}
+                  title={
+                    !canRunAgentActions
+                      ? agentDisabledReason
+                      : generatableCount === 0
+                        ? "All sections are synced"
+                        : `Draft ${generatableCount} pending ${generatableCount === 1 ? "section" : "sections"}`
+                  }
+                  onClick={onGenerateAll}
+                >
+                  <span className="flex items-center gap-2">
+                    <Sparkles className="size-3.5 text-accent-warm" />
+                    <span>Generate all{generatableCount > 0 ? ` (${generatableCount})` : ""}</span>
+                  </span>
+                </MenuItem>
+              ) : null}
+              {hasArticleCommandAction && onRunArticleCommand ? (
+                <MenuItem
+                  disabled={!canRunAgentActions}
+                  title="Refine the Blueprint structure from thesis and context"
+                  onClick={() => onRunArticleCommand("outline")}
+                >
+                  <span className="flex items-center gap-2">
+                    <ListTree className="size-3.5 text-muted-foreground" />
+                    <span>Propose outline</span>
+                  </span>
+                </MenuItem>
+              ) : null}
+              {hasSmoothTransitionsAction ? (
+                <MenuItem
+                  disabled={!canRunAgentActions || linkedSectionCount < 2}
+                  title={
+                    !canRunAgentActions
+                      ? agentDisabledReason
+                      : linkedSectionCount < 2
+                        ? "Draft at least two sections first"
+                        : "Smooth transitions between sections"
+                  }
+                  onClick={onSmoothTransitions}
+                >
+                  <span className="flex items-center gap-2">
+                    <Wand2 className="size-3.5 text-muted-foreground" />
+                    <span>Smooth transitions</span>
+                  </span>
+                </MenuItem>
+              ) : null}
+              {hasArticleCommandAction && onRunArticleCommand ? (
+                <>
+                  <MenuSeparator />
+                  <MenuItem
+                    disabled={!canRunAgentActions}
+                    title="Critique argument flow, gaps, and weak claims"
+                    onClick={() => onRunArticleCommand("analyze")}
+                  >
+                    <span className="flex items-center gap-2">
+                      <ScanSearch className="size-3.5 text-muted-foreground" />
+                      <span>Analyze structure</span>
+                    </span>
+                  </MenuItem>
+                  <MenuItem
+                    disabled={!canRunAgentActions || linkedSectionCount === 0}
+                    title="Strip AI writing tells while keeping voice and facts"
+                    onClick={() => onRunArticleCommand("de-slop")}
+                  >
+                    <span className="flex items-center gap-2">
+                      <Eraser className="size-3.5 text-muted-foreground" />
+                      <span>De-slop prose</span>
+                    </span>
+                  </MenuItem>
+                  <MenuItem
+                    disabled={!canRunAgentActions || linkedSectionCount === 0}
+                    title="Trim filler by ~20–30% while keeping voice"
+                    onClick={() => onRunArticleCommand("tighten")}
+                  >
+                    <span className="flex items-center gap-2">
+                      <Scissors className="size-3.5 text-muted-foreground" />
+                      <span>Tighten prose</span>
+                    </span>
+                  </MenuItem>
+                </>
+              ) : null}
+            </MenuContent>
+          </Menu>
+        ) : null}
+
         {totalNodeCount > 0 ? (
           <Menu>
             <Tooltip
               content={
-                isFiltered && activeFilterMeta
+                isStatusFiltered && activeFilterMeta
                   ? `Filtered: ${activeFilterMeta.label} (${visibleItemCount}/${totalNodeCount})`
                   : "Filter by status"
               }
@@ -256,13 +278,13 @@ export function BlueprintToolbar({
                 aria-label="Filter blueprint sections by status"
                 className={cn(
                   "relative inline-flex size-6 items-center justify-center rounded-md transition-colors outline-none focus-visible:ring-1 focus-visible:ring-ring",
-                  isFiltered
+                  isStatusFiltered
                     ? "bg-accent-warm-soft text-accent-warm hover:bg-accent-warm/20"
                     : "text-muted-foreground/85 hover:bg-surface-hover/80 hover:text-foreground"
                 )}
               >
                 <Filter className="size-3.5" />
-                {isFiltered ? (
+                {isStatusFiltered ? (
                   <span
                     aria-hidden="true"
                     className="absolute top-0.5 right-0.5 size-1.5 rounded-full bg-accent-warm"
@@ -287,7 +309,7 @@ export function BlueprintToolbar({
                   )
                 })}
               </MenuGroup>
-              {isFiltered ? (
+              {isStatusFiltered ? (
                 <>
                   <MenuSeparator />
                   <MenuItem onClick={() => onSelectStatusFilter("all")}>
@@ -302,24 +324,23 @@ export function BlueprintToolbar({
           </Menu>
         ) : null}
 
-        <div className="flex items-center gap-0.5">
-          <Tooltip content="Expand all sections" side="bottom">
-            <Button variant="ghost" size="icon-sm" aria-label="Expand all sections" onClick={onExpandAll}>
-              <ChevronsUpDown className="size-3.5" />
-            </Button>
-          </Tooltip>
-          <Tooltip content="Collapse all sections" side="bottom">
+        {totalNodeCount > 0 && onToggleSearch ? (
+          <Tooltip content={isSearchOpen ? "Close section search" : "Search sections"} side="bottom">
             <Button
               variant="ghost"
               size="icon-sm"
-              aria-label="Collapse all sections"
-              disabled={isFiltered}
-              onClick={onCollapseAll}
+              aria-label="Search blueprint sections"
+              aria-pressed={isSearchOpen}
+              onClick={onToggleSearch}
+              className={cn("relative", (isSearchOpen || hasSearchQuery) && "bg-surface-hover text-foreground")}
             >
-              <ChevronsDownUp className="size-3.5" />
+              <Search className="size-3.5" />
+              {hasSearchQuery ? (
+                <span aria-hidden="true" className="absolute top-0.5 right-0.5 size-1.5 rounded-full bg-accent-warm" />
+              ) : null}
             </Button>
           </Tooltip>
-        </div>
+        ) : null}
       </div>
     </div>
   )

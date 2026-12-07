@@ -209,6 +209,7 @@ export function useBlueprintController({
   const [collapsedPrompts, setCollapsedPrompts] = useState<Set<string>>(() => new Set())
   const [expandedProsePreviews, setExpandedProsePreviews] = useState<Set<string>>(() => new Set())
   const [statusFilter, setStatusFilter] = useState<BlueprintStatusFilter>("all")
+  const [searchQuery, setSearchQuery] = useState("")
   const [clearedJumpNonce, setClearedJumpNonce] = useState<number | null>(null)
   const [draggingNodeId, setDraggingNodeId] = useState<string | null>(null)
   const [dropIntent, setDropIntent] = useState<BlueprintDropIntent | null>(null)
@@ -241,7 +242,8 @@ export function useBlueprintController({
   const cardRefs = useRef(new Map<string, HTMLDivElement>())
   const titleInputRefs = useRef(new Map<string, HTMLInputElement>())
 
-  const isFiltered = statusFilter !== "all"
+  const normalizedSearch = searchQuery.trim().toLowerCase()
+  const isFiltered = statusFilter !== "all" || normalizedSearch.length > 0
 
   useEffect(() => {
     localNodesRef.current = localNodes
@@ -510,6 +512,18 @@ export function useBlueprintController({
     () => new Map(article.sectionGutter.map(item => [item.nodeId, item])),
     [article.sectionGutter]
   )
+  const sectionByNodeId = useMemo(() => {
+    const map = new Map<string, ParsedMarkdownSection>()
+    for (const gutterItem of article.sectionGutter) {
+      if (gutterItem.sectionIndex !== null) {
+        const parsed = article.sections[gutterItem.sectionIndex]
+        if (parsed) {
+          map.set(gutterItem.nodeId, parsed)
+        }
+      }
+    }
+    return map
+  }, [article.sectionGutter, article.sections])
   const pendingProposalByNodeId = useMemo(() => {
     const map = new Map<string, EditProposal>()
     for (const proposal of pendingProposals) {
@@ -651,8 +665,23 @@ export function useBlueprintController({
     if (!isFiltered) {
       return items
     }
-    return items.filter(item => item.getItemData().node?.status === statusFilter)
-  }, [isFiltered, items, statusFilter])
+    return items.filter(item => {
+      const node = item.getItemData().node
+      if (!node) {
+        return false
+      }
+      if (statusFilter !== "all" && node.status !== statusFilter) {
+        return false
+      }
+      if (normalizedSearch.length > 0) {
+        const titleMatches = node.title.toLowerCase().includes(normalizedSearch)
+        const promptMatches = node.prompt.toLowerCase().includes(normalizedSearch)
+        const proseMatches = (sectionByNodeId.get(node.id)?.body ?? "").toLowerCase().includes(normalizedSearch)
+        return titleMatches || promptMatches || proseMatches
+      }
+      return true
+    })
+  }, [isFiltered, items, normalizedSearch, sectionByNodeId, statusFilter])
 
   // Only explicit Draft → Blueprint jumps scroll the Blueprint pane.
   // Passive card focus is tracked outside this hook so it can highlight the Draft without moving the pane.
@@ -955,6 +984,16 @@ export function useBlueprintController({
     [tree]
   )
 
+  const handleSearchQueryChange = useCallback(
+    (nextQuery: string) => {
+      if (nextQuery.trim().length > 0) {
+        tree.expandAll()
+      }
+      setSearchQuery(nextQuery)
+    },
+    [tree]
+  )
+
   const handleCardDragStart = useCallback(
     (event: DragEvent<HTMLButtonElement>, node: BlueprintNode, headingLevel: number): void => {
       if (isFilteredRef.current) {
@@ -1155,19 +1194,6 @@ export function useBlueprintController({
     [isFiltered, visibleItems]
   )
 
-  const sectionByNodeId = useMemo(() => {
-    const map = new Map<string, ParsedMarkdownSection>()
-    for (const gutterItem of article.sectionGutter) {
-      if (gutterItem.sectionIndex !== null) {
-        const parsed = article.sections[gutterItem.sectionIndex]
-        if (parsed) {
-          map.set(gutterItem.nodeId, parsed)
-        }
-      }
-    }
-    return map
-  }, [article.sectionGutter, article.sections])
-
   const statusCounts = useMemo(() => {
     const counts: Record<BlueprintStatusFilter, number> = {
       all: localNodes.length,
@@ -1214,6 +1240,7 @@ export function useBlueprintController({
     visibleItems,
     isFiltered,
     statusFilter,
+    searchQuery,
     filterPills,
     activeFilterMeta,
     collapsedPrompts,
@@ -1254,6 +1281,7 @@ export function useBlueprintController({
     handleToggleCollapseSection,
     toggleProsePreview,
     handleSelectStatusFilter,
+    handleSearchQueryChange,
     handleTriggerGenerateSection,
     handleTriggerGenerateBranch,
     handleTriggerGenerateAll,

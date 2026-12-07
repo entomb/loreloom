@@ -38,6 +38,9 @@ import {
   buildSmoothTransitionsPrompt,
 } from "@/lib/blueprint-prompts"
 import type { BlueprintGenerationNode } from "@/lib/blueprint-prompts"
+import { buildChatCommandSubmission, findChatCommand } from "@/lib/chat-commands"
+
+export type BlueprintArticleCommandId = "outline" | "analyze" | "de-slop" | "tighten"
 
 export interface ArticleBlueprintContextValue {
   article: ArticleSidecarResponse | null
@@ -87,6 +90,7 @@ export interface ArticleProposalsContextValue {
   generateBranch: (rootNode: BlueprintNode, branchNodes: BlueprintGenerationNode[]) => Promise<void>
   generateAll: (targetNodes: BlueprintGenerationNode[]) => Promise<void>
   smoothTransitions: (orderedNodes: BlueprintGenerationNode[]) => Promise<void>
+  runArticleCommand?: (commandId: BlueprintArticleCommandId) => Promise<void>
 }
 
 export interface ArticleHistoryContextValue {
@@ -776,6 +780,27 @@ function LiveArticleSessionProvider({ children }: { children: ReactNode }) {
     [requestOpenChat, sendAgentMessage]
   )
 
+  const runArticleCommand = useCallback(
+    async (commandId: BlueprintArticleCommandId): Promise<void> => {
+      const command = findChatCommand(commandId, { workspaceInitialized: isWorkspaceInitialized })
+      if (!command) {
+        return
+      }
+      requestOpenChat()
+      const submission = buildChatCommandSubmission({
+        command,
+        target: { kind: "article" },
+        workspaceInitialized: isWorkspaceInitialized,
+      })
+      try {
+        await sendAgentMessage(submission.prompt, { target: { kind: "article" }, action: submission.action })
+      } catch {
+        // Error surfaced in ChatPane error banner.
+      }
+    },
+    [isWorkspaceInitialized, requestOpenChat, sendAgentMessage]
+  )
+
   const pendingProposals = useMemo(() => proposals.filter(item => item.status === "pending"), [proposals])
 
   // Overlay active file's authoritative proposal list onto workspace-scoped SSE-tracked counts for background tabs.
@@ -867,6 +892,7 @@ function LiveArticleSessionProvider({ children }: { children: ReactNode }) {
       generateBranch,
       generateAll,
       smoothTransitions,
+      runArticleCommand,
     }),
     [
       acceptAllProposals,
@@ -889,6 +915,7 @@ function LiveArticleSessionProvider({ children }: { children: ReactNode }) {
       resetChatTarget,
       reviewProposal,
       reviseProposal,
+      runArticleCommand,
       selectedProposalId,
       smoothTransitions,
       targetNodeInChat,

@@ -26,7 +26,6 @@ import {
   ListOrdered,
   ListTodo,
   ListTree,
-  Loader2,
   Minus,
   PenLine,
   Quote,
@@ -38,6 +37,7 @@ import {
   Search,
   Sparkles,
   Table2,
+  Type,
   Undo2,
   Unlink,
   WrapText,
@@ -45,6 +45,7 @@ import {
 } from "lucide-react"
 import type { AutosaveDelayMs, NodeStatus, SectionGutterItem } from "@shared/domain-types"
 import { Button } from "@/components/ui/button"
+import { Menu, MenuContent, MenuItem, MenuTrigger } from "@/components/ui/menu"
 import { Tooltip } from "@/components/ui/tooltip"
 import type { ArticleDocumentSession, DocumentKey, EditorMode } from "@/lib/article-document-session"
 import { isSameDocumentKey } from "@/lib/article-document-session"
@@ -243,6 +244,8 @@ export interface DraftEditorProps {
   session: ArticleDocumentSession
   sectionGutter?: SectionGutterItem[]
   jumpTarget?: DraftJumpTarget | null
+  /** Enables the collapsible Section Outline gutter and its toolbar toggle (disabled in Split view). */
+  allowOutline?: boolean
   /** Controls the initial/auto-synced state of the Section Outline gutter (collapsed by default in Split view). */
   defaultGutterOpen?: boolean
   /** Shows Blueprint sync status dots and Blueprint labels in the outline gutter (false in plain Markdown mode). */
@@ -361,6 +364,7 @@ export function DraftEditor({
   session,
   sectionGutter = [],
   jumpTarget = null,
+  allowOutline = true,
   defaultGutterOpen = true,
   showBlueprintStatuses = true,
   autosaveEnabled = true,
@@ -1371,16 +1375,52 @@ export function DraftEditor({
     }
   }, [filePath, focusHeadingInEditor, jumpTarget])
 
+  const activeHeadingLabel = toolbarState.h1
+    ? "H1"
+    : toolbarState.h2
+      ? "H2"
+      : toolbarState.h3
+        ? "H3"
+        : toolbarState.h4
+          ? "H4"
+          : "Text"
+
+  const activeListKind: "bullet" | "ordered" | "task" | null = toolbarState.bulletList
+    ? "bullet"
+    : toolbarState.orderedList
+      ? "ordered"
+      : toolbarState.taskList
+        ? "task"
+        : null
+
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-      {/* Compact Formatting & Mode Toolbar */}
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border/80 bg-panel/40 px-3 py-1.5">
-        <div className="flex flex-wrap items-center gap-1">
+      {/* Draft View Layer Bar: Outline (Draft mode), Rich/Source, Wrap (Source), and Find */}
+      <div className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-border/80 bg-panel/40 px-3">
+        <div className="flex min-w-0 items-center gap-1.5">
+          {allowOutline ? (
+            <Tooltip content={gutterOpen ? "Hide Section Outline" : "Show Section Outline"} side="bottom">
+              <Button
+                variant="ghost"
+                size="xs"
+                aria-label="Toggle section outline"
+                aria-pressed={gutterOpen}
+                onClick={() => setGutterOpen(open => !open)}
+                className={cn("h-6 gap-1 px-1.5", gutterOpen && "bg-surface-hover text-foreground")}
+              >
+                <ListTree className="size-3.5" />
+                {sectionGutter.length > 0 ? (
+                  <span className="font-mono text-xs text-muted-foreground">{sectionGutter.length}</span>
+                ) : null}
+              </Button>
+            </Tooltip>
+          ) : null}
+
           {/* Rich / Source Segmented Toggle */}
           <div
             role="group"
             aria-label="Editor mode"
-            className="mr-1 flex items-center gap-0.5 rounded-md border border-border bg-panel p-0.5"
+            className="flex items-center gap-0.5 rounded-md border border-border bg-panel p-0.5"
           >
             <button
               type="button"
@@ -1409,332 +1449,51 @@ export function DraftEditor({
               <span>Source</span>
             </button>
           </div>
-
-          {mode === "rich" ? (
-            <>
-              <div className="mx-0.5 h-4 w-px bg-border" />
-
-              <Tooltip content="Heading 1" side="bottom">
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label="Heading 1"
-                  aria-pressed={toolbarState.h1}
-                  onClick={() => editor.chain().focus().toggleHeading({ level: 1 }).run()}
-                  className={cn(toolbarState.h1 && "bg-surface-hover text-foreground")}
-                >
-                  <Heading1 className="size-3.5" />
-                </Button>
-              </Tooltip>
-
-              <Tooltip content="Heading 2" side="bottom">
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label="Heading 2"
-                  aria-pressed={toolbarState.h2}
-                  onClick={() => editor.chain().focus().toggleHeading({ level: 2 }).run()}
-                  className={cn(toolbarState.h2 && "bg-surface-hover text-foreground")}
-                >
-                  <Heading2 className="size-3.5" />
-                </Button>
-              </Tooltip>
-
-              <Tooltip content="Heading 3" side="bottom">
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label="Heading 3"
-                  aria-pressed={toolbarState.h3}
-                  onClick={() => editor.chain().focus().toggleHeading({ level: 3 }).run()}
-                  className={cn(toolbarState.h3 && "bg-surface-hover text-foreground")}
-                >
-                  <Heading3 className="size-3.5" />
-                </Button>
-              </Tooltip>
-
-              <Tooltip content="Heading 4" side="bottom">
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label="Heading 4"
-                  aria-pressed={toolbarState.h4}
-                  onClick={() => editor.chain().focus().toggleHeading({ level: 4 }).run()}
-                  className={cn(toolbarState.h4 && "bg-surface-hover text-foreground")}
-                >
-                  <Heading4 className="size-3.5" />
-                </Button>
-              </Tooltip>
-
-              <div className="mx-0.5 h-4 w-px bg-border" />
-
-              <Tooltip content="Bold (⌘B)" side="bottom">
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label="Bold"
-                  aria-pressed={toolbarState.bold}
-                  onClick={() => editor.chain().focus().toggleBold().run()}
-                  className={cn(toolbarState.bold && "bg-surface-hover text-foreground")}
-                >
-                  <Bold className="size-3.5" />
-                </Button>
-              </Tooltip>
-
-              <Tooltip content="Italic (⌘I)" side="bottom">
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label="Italic"
-                  aria-pressed={toolbarState.italic}
-                  onClick={() => editor.chain().focus().toggleItalic().run()}
-                  className={cn(toolbarState.italic && "bg-surface-hover text-foreground")}
-                >
-                  <Italic className="size-3.5" />
-                </Button>
-              </Tooltip>
-
-              <Tooltip content="Inline Code (⌘E)" side="bottom">
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label="Inline code"
-                  aria-pressed={toolbarState.code}
-                  onClick={() => editor.chain().focus().toggleCode().run()}
-                  className={cn(toolbarState.code && "bg-surface-hover text-foreground")}
-                >
-                  <Code className="size-3.5" />
-                </Button>
-              </Tooltip>
-
-              <Tooltip content="Insert / Edit Link" side="bottom">
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label="Insert or edit link"
-                  aria-pressed={toolbarState.link || linkBarOpen}
-                  onClick={handleOpenLinkBar}
-                  className={cn((toolbarState.link || linkBarOpen) && "bg-surface-hover text-foreground")}
-                >
-                  <Link2 className="size-3.5" />
-                </Button>
-              </Tooltip>
-
-              <Tooltip content="Insert Image" side="bottom">
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label="Insert image"
-                  aria-pressed={imageBarOpen}
-                  onClick={handleOpenImageBar}
-                  className={cn(imageBarOpen && "bg-surface-hover text-foreground")}
-                >
-                  <ImageIcon className="size-3.5" />
-                </Button>
-              </Tooltip>
-
-              <div className="mx-0.5 h-4 w-px bg-border" />
-
-              <Tooltip content="Bullet List" side="bottom">
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label="Bullet list"
-                  aria-pressed={toolbarState.bulletList}
-                  onClick={() => editor.chain().focus().toggleBulletList().run()}
-                  className={cn(toolbarState.bulletList && "bg-surface-hover text-foreground")}
-                >
-                  <List className="size-3.5" />
-                </Button>
-              </Tooltip>
-
-              <Tooltip content="Numbered List" side="bottom">
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label="Ordered list"
-                  aria-pressed={toolbarState.orderedList}
-                  onClick={() => editor.chain().focus().toggleOrderedList().run()}
-                  className={cn(toolbarState.orderedList && "bg-surface-hover text-foreground")}
-                >
-                  <ListOrdered className="size-3.5" />
-                </Button>
-              </Tooltip>
-
-              <Tooltip content="Task List" side="bottom">
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label="Task list"
-                  aria-pressed={toolbarState.taskList}
-                  onClick={() => editor.chain().focus().toggleTaskList().run()}
-                  className={cn(toolbarState.taskList && "bg-surface-hover text-foreground")}
-                >
-                  <ListTodo className="size-3.5" />
-                </Button>
-              </Tooltip>
-
-              <Tooltip content="Blockquote" side="bottom">
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label="Blockquote"
-                  aria-pressed={toolbarState.blockquote}
-                  onClick={() => editor.chain().focus().toggleBlockquote().run()}
-                  className={cn(toolbarState.blockquote && "bg-surface-hover text-foreground")}
-                >
-                  <Quote className="size-3.5" />
-                </Button>
-              </Tooltip>
-
-              <Tooltip content="Code Block" side="bottom">
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label="Code block"
-                  aria-pressed={toolbarState.codeBlock}
-                  onClick={() => editor.chain().focus().toggleCodeBlock().run()}
-                  className={cn(toolbarState.codeBlock && "bg-surface-hover text-foreground")}
-                >
-                  <FileCode2 className="size-3.5" />
-                </Button>
-              </Tooltip>
-
-              <Tooltip content="Insert Table" side="bottom">
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label="Insert table"
-                  aria-pressed={toolbarState.table}
-                  onClick={() => editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()}
-                  className={cn(toolbarState.table && "bg-surface-hover text-foreground")}
-                >
-                  <Table2 className="size-3.5" />
-                </Button>
-              </Tooltip>
-
-              <Tooltip content="Horizontal Rule" side="bottom">
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label="Horizontal rule"
-                  onClick={() => editor.chain().focus().setHorizontalRule().run()}
-                >
-                  <Minus className="size-3.5" />
-                </Button>
-              </Tooltip>
-
-              <div className="mx-0.5 h-4 w-px bg-border" />
-
-              <Tooltip content="Undo (⌘Z)" side="bottom">
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label="Undo"
-                  disabled={!toolbarState.canUndo}
-                  onClick={() => editor.chain().focus().undo().run()}
-                >
-                  <Undo2 className="size-3.5" />
-                </Button>
-              </Tooltip>
-
-              <Tooltip content="Redo (⇧⌘Z)" side="bottom">
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label="Redo"
-                  disabled={!toolbarState.canRedo}
-                  onClick={() => editor.chain().focus().redo().run()}
-                >
-                  <Redo2 className="size-3.5" />
-                </Button>
-              </Tooltip>
-            </>
-          ) : (
-            <span className="ml-1 font-mono text-xs text-foreground-subtle/60">Markdown source</span>
-          )}
         </div>
 
-        {/* Find, Word Wrap (Source), Outline Toggle & Save Status */}
-        <div className="flex shrink-0 items-center gap-2">
-          <Tooltip content="Find & Replace (⌘F)" side="bottom">
-            <Button
-              variant="ghost"
-              size="xs"
-              aria-label="Find and replace"
-              aria-pressed={findOpen}
-              onClick={() => (findOpen ? closeFindBar() : openFindBar(false))}
-              className={cn(findOpen && "bg-surface-hover text-foreground")}
-            >
-              <Search className="size-3" />
-              <span className="hidden md:inline">Find</span>
-            </Button>
-          </Tooltip>
+        <div className="flex shrink-0 items-center gap-1">
+          {mode === "source" && sourceSelection.length > 0 && onTargetSelection ? (
+            <Tooltip content="Send selected text to chat (⇧⌘L)" side="bottom">
+              <Button
+                variant="accent"
+                size="xs"
+                onMouseDown={event => event.preventDefault()}
+                onClick={handleAskAiAboutSourceSelection}
+                className="h-6 px-2"
+              >
+                <Sparkles className="size-3" />
+                <span>Ask AI</span>
+              </Button>
+            </Tooltip>
+          ) : null}
 
           {mode === "source" ? (
             <Tooltip content={sourceWordWrap ? "Disable Word Wrap" : "Enable Word Wrap"} side="bottom">
               <Button
                 variant="ghost"
-                size="xs"
+                size="icon-sm"
                 aria-label="Toggle word wrap"
                 aria-pressed={sourceWordWrap}
                 onClick={handleToggleSourceWordWrap}
                 className={cn(sourceWordWrap && "bg-surface-hover text-foreground")}
               >
-                <WrapText className="size-3" />
-                <span className="hidden sm:inline">Wrap</span>
+                <WrapText className="size-3.5" />
               </Button>
             </Tooltip>
           ) : null}
 
-          <Tooltip content={gutterOpen ? "Hide Section Outline" : "Show Section Outline"} side="bottom">
+          <Tooltip content="Find & Replace (⌘F)" side="bottom">
             <Button
               variant="ghost"
-              size="xs"
-              aria-label="Toggle section outline"
-              aria-pressed={gutterOpen}
-              onClick={() => setGutterOpen(open => !open)}
-              className={cn(gutterOpen && "bg-surface-hover text-foreground")}
+              size="icon-sm"
+              aria-label="Find and replace"
+              aria-pressed={findOpen}
+              onClick={() => (findOpen ? closeFindBar() : openFindBar(false))}
+              className={cn(findOpen && "bg-surface-hover text-foreground")}
             >
-              <ListTree className="size-3" />
-              <span className="hidden sm:inline">Outline</span>
-              {sectionGutter.length > 0 ? (
-                <span className="font-mono text-xs text-muted-foreground">{sectionGutter.length}</span>
-              ) : null}
+              <Search className="size-3.5" />
             </Button>
           </Tooltip>
-
-          <div className="h-3.5 w-px bg-border" />
-
-          {conflictFile ? (
-            <span className="inline-flex items-center gap-1 font-mono text-xs font-medium text-status-warn">
-              <AlertTriangle className="size-3" />
-              <span>Conflict</span>
-            </span>
-          ) : isSaving ? (
-            <span className="inline-flex items-center gap-1 font-mono text-xs text-muted-foreground">
-              <Loader2 className="size-3 animate-spin" />
-              <span>Saving...</span>
-            </span>
-          ) : isDirty ? (
-            <>
-              <span className="inline-flex items-center gap-1.5 font-mono text-xs text-status-warn">
-                <span className="size-1.5 rounded-full bg-status-warn" />
-                <span>Unsaved</span>
-              </span>
-              <Tooltip content="Save to disk (⌘S)" side="bottom">
-                <Button variant="secondary" size="xs" onClick={() => void performSave()}>
-                  <Save className="size-3" />
-                  <span>Save</span>
-                </Button>
-              </Tooltip>
-            </>
-          ) : (
-            <span className="inline-flex items-center gap-1 font-mono text-xs text-status-ok">
-              <Check className="size-3" />
-              <span>Saved</span>
-            </span>
-          )}
         </div>
       </div>
 
@@ -2146,7 +1905,7 @@ export function DraftEditor({
 
       {/* Editor Surface + Collapsible Blueprint Section Gutter */}
       <div className="flex min-h-0 flex-1 overflow-hidden">
-        {gutterOpen ? (
+        {allowOutline && gutterOpen ? (
           <aside
             aria-label="Draft section outline"
             className="hidden w-52 shrink-0 flex-col border-r border-border bg-panel/45 sm:flex"
@@ -2231,194 +1990,421 @@ export function DraftEditor({
           </aside>
         ) : null}
 
-        <div className={cn("min-h-0 flex-1", mode === "source" ? "overflow-hidden" : "overflow-y-auto")}>
-          {mode === "source" ? (
-            <div className="relative flex h-full min-h-0 w-full flex-col">
-              {sourceSelection.length > 0 && onTargetSelection ? (
-                <div className="flex shrink-0 items-center justify-between gap-2 border-b border-accent-warm/40 bg-accent-warm-soft/80 px-3 py-1.5 text-sm">
-                  <span className="min-w-0 truncate font-mono text-xs text-foreground">
-                    Selected: &ldquo;
-                    {sourceSelection.replace(/\s+/g, " ").length > 56
-                      ? `${sourceSelection.replace(/\s+/g, " ").slice(0, 55)}…`
-                      : sourceSelection.replace(/\s+/g, " ")}
-                    &rdquo;
-                  </span>
-                  <Button
-                    variant="accent"
-                    size="xs"
-                    onMouseDown={event => event.preventDefault()}
-                    onClick={handleAskAiAboutSourceSelection}
-                    className="shrink-0"
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+          {/* Editing Layer Bar: Compact Single-Row WYSIWYG Controls (Rich Mode Only, inside editor column) */}
+          {mode === "rich" ? (
+            <div
+              role="toolbar"
+              aria-label="Rich text formatting"
+              className="flex h-8 shrink-0 items-center gap-0.5 overflow-x-auto border-b border-border/60 bg-background px-3"
+            >
+              <Menu>
+                <Tooltip content="Text style & headings" side="bottom">
+                  <MenuTrigger
+                    aria-label="Heading level"
+                    className={cn(
+                      "inline-flex h-6 shrink-0 items-center gap-1 rounded-md px-1.5 font-mono text-xs font-medium transition-colors outline-none hover:bg-surface-hover hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring",
+                      activeHeadingLabel !== "Text" ? "bg-surface-hover text-foreground" : "text-muted-foreground"
+                    )}
                   >
-                    <Sparkles className="size-3" />
-                    <span>Ask AI</span>
-                    <kbd className="ml-0.5 rounded border border-accent-warm/30 bg-background/60 px-1 font-mono text-xs">
-                      ⇧⌘L
-                    </kbd>
-                  </Button>
+                    <span>{activeHeadingLabel}</span>
+                    <ChevronDown className="size-3 opacity-70" />
+                  </MenuTrigger>
+                </Tooltip>
+
+                <MenuContent align="start" className="w-40">
+                  <MenuItem onClick={() => editor.chain().focus().setParagraph().run()}>
+                    <span className="flex items-center gap-2">
+                      <Type className="size-3.5 text-muted-foreground" />
+                      <span>Normal text</span>
+                    </span>
+                    {activeHeadingLabel === "Text" ? <Check className="size-3 text-accent-warm" /> : null}
+                  </MenuItem>
+                  <MenuItem onClick={() => editor.chain().focus().toggleHeading({ level: 1 }).run()}>
+                    <span className="flex items-center gap-2">
+                      <Heading1 className="size-3.5 text-muted-foreground" />
+                      <span>Heading 1</span>
+                    </span>
+                    {toolbarState.h1 ? <Check className="size-3 text-accent-warm" /> : null}
+                  </MenuItem>
+                  <MenuItem onClick={() => editor.chain().focus().toggleHeading({ level: 2 }).run()}>
+                    <span className="flex items-center gap-2">
+                      <Heading2 className="size-3.5 text-muted-foreground" />
+                      <span>Heading 2</span>
+                    </span>
+                    {toolbarState.h2 ? <Check className="size-3 text-accent-warm" /> : null}
+                  </MenuItem>
+                  <MenuItem onClick={() => editor.chain().focus().toggleHeading({ level: 3 }).run()}>
+                    <span className="flex items-center gap-2">
+                      <Heading3 className="size-3.5 text-muted-foreground" />
+                      <span>Heading 3</span>
+                    </span>
+                    {toolbarState.h3 ? <Check className="size-3 text-accent-warm" /> : null}
+                  </MenuItem>
+                  <MenuItem onClick={() => editor.chain().focus().toggleHeading({ level: 4 }).run()}>
+                    <span className="flex items-center gap-2">
+                      <Heading4 className="size-3.5 text-muted-foreground" />
+                      <span>Heading 4</span>
+                    </span>
+                    {toolbarState.h4 ? <Check className="size-3 text-accent-warm" /> : null}
+                  </MenuItem>
+                </MenuContent>
+              </Menu>
+
+              <div className="mx-1 h-3.5 w-px shrink-0 bg-border/70" />
+
+              <Tooltip content="Bold (⌘B)" side="bottom">
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label="Bold"
+                  aria-pressed={toolbarState.bold}
+                  onClick={() => editor.chain().focus().toggleBold().run()}
+                  className={cn(toolbarState.bold && "bg-surface-hover text-foreground")}
+                >
+                  <Bold className="size-3.5" />
+                </Button>
+              </Tooltip>
+
+              <Tooltip content="Italic (⌘I)" side="bottom">
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label="Italic"
+                  aria-pressed={toolbarState.italic}
+                  onClick={() => editor.chain().focus().toggleItalic().run()}
+                  className={cn(toolbarState.italic && "bg-surface-hover text-foreground")}
+                >
+                  <Italic className="size-3.5" />
+                </Button>
+              </Tooltip>
+
+              <Tooltip content="Inline Code (⌘E)" side="bottom">
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label="Inline code"
+                  aria-pressed={toolbarState.code}
+                  onClick={() => editor.chain().focus().toggleCode().run()}
+                  className={cn(toolbarState.code && "bg-surface-hover text-foreground")}
+                >
+                  <Code className="size-3.5" />
+                </Button>
+              </Tooltip>
+
+              <Tooltip content="Insert / Edit Link" side="bottom">
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label="Insert or edit link"
+                  aria-pressed={toolbarState.link || linkBarOpen}
+                  onClick={handleOpenLinkBar}
+                  className={cn((toolbarState.link || linkBarOpen) && "bg-surface-hover text-foreground")}
+                >
+                  <Link2 className="size-3.5" />
+                </Button>
+              </Tooltip>
+
+              <Tooltip content="Insert Image" side="bottom">
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label="Insert image"
+                  aria-pressed={imageBarOpen}
+                  onClick={handleOpenImageBar}
+                  className={cn(imageBarOpen && "bg-surface-hover text-foreground")}
+                >
+                  <ImageIcon className="size-3.5" />
+                </Button>
+              </Tooltip>
+
+              <div className="mx-1 h-3.5 w-px shrink-0 bg-border/70" />
+
+              <Menu>
+                <Tooltip content="Lists" side="bottom">
+                  <MenuTrigger
+                    aria-label="List style"
+                    className={cn(
+                      "inline-flex h-6 shrink-0 items-center gap-0.5 rounded-md px-1.5 transition-colors outline-none hover:bg-surface-hover hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring",
+                      activeListKind !== null ? "bg-surface-hover text-foreground" : "text-muted-foreground"
+                    )}
+                  >
+                    {activeListKind === "ordered" ? (
+                      <ListOrdered className="size-3.5" />
+                    ) : activeListKind === "task" ? (
+                      <ListTodo className="size-3.5" />
+                    ) : (
+                      <List className="size-3.5" />
+                    )}
+                    <ChevronDown className="size-3 opacity-70" />
+                  </MenuTrigger>
+                </Tooltip>
+
+                <MenuContent align="start" className="w-40">
+                  <MenuItem onClick={() => editor.chain().focus().toggleBulletList().run()}>
+                    <span className="flex items-center gap-2">
+                      <List className="size-3.5 text-muted-foreground" />
+                      <span>Bullet list</span>
+                    </span>
+                    {toolbarState.bulletList ? <Check className="size-3 text-accent-warm" /> : null}
+                  </MenuItem>
+                  <MenuItem onClick={() => editor.chain().focus().toggleOrderedList().run()}>
+                    <span className="flex items-center gap-2">
+                      <ListOrdered className="size-3.5 text-muted-foreground" />
+                      <span>Numbered list</span>
+                    </span>
+                    {toolbarState.orderedList ? <Check className="size-3 text-accent-warm" /> : null}
+                  </MenuItem>
+                  <MenuItem onClick={() => editor.chain().focus().toggleTaskList().run()}>
+                    <span className="flex items-center gap-2">
+                      <ListTodo className="size-3.5 text-muted-foreground" />
+                      <span>Task list</span>
+                    </span>
+                    {toolbarState.taskList ? <Check className="size-3 text-accent-warm" /> : null}
+                  </MenuItem>
+                </MenuContent>
+              </Menu>
+
+              <Tooltip content="Blockquote" side="bottom">
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label="Blockquote"
+                  aria-pressed={toolbarState.blockquote}
+                  onClick={() => editor.chain().focus().toggleBlockquote().run()}
+                  className={cn(toolbarState.blockquote && "bg-surface-hover text-foreground")}
+                >
+                  <Quote className="size-3.5" />
+                </Button>
+              </Tooltip>
+
+              <Tooltip content="Code Block" side="bottom">
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label="Code block"
+                  aria-pressed={toolbarState.codeBlock}
+                  onClick={() => editor.chain().focus().toggleCodeBlock().run()}
+                  className={cn(toolbarState.codeBlock && "bg-surface-hover text-foreground")}
+                >
+                  <FileCode2 className="size-3.5" />
+                </Button>
+              </Tooltip>
+
+              <Tooltip content="Insert Table" side="bottom">
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label="Insert table"
+                  aria-pressed={toolbarState.table}
+                  onClick={() => editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()}
+                  className={cn(toolbarState.table && "bg-surface-hover text-foreground")}
+                >
+                  <Table2 className="size-3.5" />
+                </Button>
+              </Tooltip>
+
+              <Tooltip content="Horizontal Rule" side="bottom">
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label="Horizontal rule"
+                  onClick={() => editor.chain().focus().setHorizontalRule().run()}
+                >
+                  <Minus className="size-3.5" />
+                </Button>
+              </Tooltip>
+
+              <div className="mx-1 h-3.5 w-px shrink-0 bg-border/70" />
+
+              <Tooltip content="Undo (⌘Z)" side="bottom">
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label="Undo"
+                  disabled={!toolbarState.canUndo}
+                  onClick={() => editor.chain().focus().undo().run()}
+                >
+                  <Undo2 className="size-3.5" />
+                </Button>
+              </Tooltip>
+
+              <Tooltip content="Redo (⇧⌘Z)" side="bottom">
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label="Redo"
+                  disabled={!toolbarState.canRedo}
+                  onClick={() => editor.chain().focus().redo().run()}
+                >
+                  <Redo2 className="size-3.5" />
+                </Button>
+              </Tooltip>
+            </div>
+          ) : null}
+
+          <div className={cn("min-h-0 flex-1", mode === "source" ? "overflow-hidden" : "overflow-y-auto")}>
+            {mode === "source" ? (
+              <div className="relative flex h-full min-h-0 w-full flex-col">
+                <div className="flex min-h-0 flex-1 overflow-hidden bg-surface/40">
+                  {/* Line-number gutter: while wrapping, each logical line gets its own block so measured heights can stretch it. */}
+                  {showSourceLineNumbers ? (
+                    <div
+                      ref={sourceLineNumbersRef}
+                      aria-hidden="true"
+                      className="w-11 shrink-0 select-none overflow-hidden border-r border-border/70 bg-panel/60 py-3 text-right loreloom-content-mono leading-relaxed text-muted-foreground/70"
+                    >
+                      {sourceLineNumberRows}
+                    </div>
+                  ) : null}
+                  <textarea
+                    ref={sourceTextareaRef}
+                    value={draftContent}
+                    onChange={event => handleSourceChange(event.target.value)}
+                    onScroll={event => {
+                      if (sourceLineNumbersRef.current) {
+                        sourceLineNumbersRef.current.scrollTop = event.currentTarget.scrollTop
+                      }
+                    }}
+                    onSelect={syncSourceSelection}
+                    onMouseUp={syncSourceSelection}
+                    onKeyUp={syncSourceSelection}
+                    wrap={sourceWordWrap ? "soft" : "off"}
+                    spellCheck={false}
+                    autoCapitalize="off"
+                    autoCorrect="off"
+                    aria-label={`Markdown source for ${filePath}`}
+                    placeholder="Start writing..."
+                    className={cn(
+                      "h-full w-full flex-1 resize-none bg-transparent px-4 py-3 loreloom-content-mono leading-relaxed text-foreground placeholder:text-foreground-subtle/50 outline-none",
+                      sourceWordWrap
+                        ? "whitespace-pre-wrap break-words overflow-x-hidden"
+                        : "whitespace-pre overflow-x-auto"
+                    )}
+                  />
                 </div>
-              ) : null}
-              <div className="flex min-h-0 flex-1 overflow-hidden bg-surface/40">
-                {/* Line-number gutter: while wrapping, each logical line gets its own block so measured heights can stretch it. */}
-                {showSourceLineNumbers ? (
+
+                {/* Hidden measurement mirror: sized to the textarea's scrollport, it lays out lines whose wrapped height
+                  is not known yet. The sentinel tracks the editor font's metrics for the ResizeObserver above. */}
+                {hasWrappedSourceGutter ? (
                   <div
-                    ref={sourceLineNumbersRef}
+                    ref={sourceWrapMirrorRef}
                     aria-hidden="true"
-                    className="w-11 shrink-0 select-none overflow-hidden border-r border-border/70 bg-panel/60 py-3 text-right loreloom-content-mono leading-relaxed text-muted-foreground/70"
+                    className="pointer-events-none invisible absolute top-0 left-0 -z-10 box-border overflow-hidden whitespace-pre-wrap break-words px-4 py-3 loreloom-content-mono leading-relaxed select-none"
                   >
-                    {sourceLineNumberRows}
+                    <div ref={sourceWrapSentinelRef} className="w-max">
+                      MM MM MM MM MM MM MM MM
+                    </div>
+                    <div ref={sourceWrapProbeRef} />
                   </div>
                 ) : null}
-                <textarea
-                  ref={sourceTextareaRef}
-                  value={draftContent}
-                  onChange={event => handleSourceChange(event.target.value)}
-                  onScroll={event => {
-                    if (sourceLineNumbersRef.current) {
-                      sourceLineNumbersRef.current.scrollTop = event.currentTarget.scrollTop
-                    }
-                  }}
-                  onSelect={syncSourceSelection}
-                  onMouseUp={syncSourceSelection}
-                  onKeyUp={syncSourceSelection}
-                  wrap={sourceWordWrap ? "soft" : "off"}
-                  spellCheck={false}
-                  autoCapitalize="off"
-                  autoCorrect="off"
-                  aria-label={`Markdown source for ${filePath}`}
-                  placeholder="Start writing..."
-                  className={cn(
-                    "h-full w-full flex-1 resize-none bg-transparent px-4 py-3 loreloom-content-mono leading-relaxed text-foreground placeholder:text-foreground-subtle/50 outline-none",
-                    sourceWordWrap
-                      ? "whitespace-pre-wrap break-words overflow-x-hidden"
-                      : "whitespace-pre overflow-x-auto"
-                  )}
-                />
               </div>
-
-              {/* Hidden measurement mirror: sized to the textarea's scrollport, it lays out lines whose wrapped height
-                  is not known yet. The sentinel tracks the editor font's metrics for the ResizeObserver above. */}
-              {hasWrappedSourceGutter ? (
-                <div
-                  ref={sourceWrapMirrorRef}
-                  aria-hidden="true"
-                  className="pointer-events-none invisible absolute top-0 left-0 -z-10 box-border overflow-hidden whitespace-pre-wrap break-words px-4 py-3 loreloom-content-mono leading-relaxed select-none"
-                >
-                  <div ref={sourceWrapSentinelRef} className="w-max">
-                    MM MM MM MM MM MM MM MM
-                  </div>
-                  <div ref={sourceWrapProbeRef} />
-                </div>
-              ) : null}
-            </div>
-          ) : (
-            <div className="loreloom-editor mx-auto w-full px-8 py-9">
-              {richFrontMatter !== null ? (
-                <div
-                  role="region"
-                  aria-label="Preserved YAML front matter"
-                  className="mb-5 rounded-md border border-border/60 bg-panel/35 text-xs text-foreground-subtle/75"
-                >
-                  <div className="flex items-center justify-between gap-2 px-2.5 py-1.5">
-                    <button
-                      type="button"
-                      aria-expanded={frontMatterExpanded}
-                      onClick={() => setFrontMatterExpanded(expanded => !expanded)}
-                      className="inline-flex items-center gap-1.5 text-left text-foreground-subtle/75 transition-colors hover:text-foreground-muted"
-                    >
-                      {frontMatterExpanded ? (
-                        <ChevronDown className="size-3 shrink-0" />
-                      ) : (
-                        <ChevronRight className="size-3 shrink-0" />
-                      )}
-                      <span>Front matter preserved</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleModeSwitch("source")}
-                      className="text-xs text-foreground-subtle/75 underline decoration-border-strong underline-offset-2 transition-colors hover:text-foreground-muted"
-                    >
-                      Edit in Source
-                    </button>
-                  </div>
-                  {frontMatterExpanded ? (
-                    <pre className="overflow-x-auto border-t border-border/50 px-3 py-2 loreloom-content-mono leading-relaxed text-foreground-subtle/80">
-                      {richFrontMatter.trimEnd()}
-                    </pre>
-                  ) : null}
-                </div>
-              ) : null}
-              {onTargetSelection ? (
-                <BubbleMenu
-                  editor={editor}
-                  options={{ placement: "top", offset: 8 }}
-                  shouldShow={({ editor: currentEditor, state, from, to }) => {
-                    if (!currentEditor.isEditable || state.selection.empty || from >= to) {
-                      return false
-                    }
-                    return state.doc.textBetween(from, to, " ").trim().length > 0
-                  }}
-                >
+            ) : (
+              <div className="loreloom-editor mx-auto w-full px-6 py-6 sm:px-9 sm:py-8">
+                {richFrontMatter !== null ? (
                   <div
-                    role="toolbar"
-                    aria-label="Selection actions"
-                    className="flex items-center gap-1 rounded-md border border-border-strong bg-panel/95 px-1.5 py-1 shadow-lg backdrop-blur-xs"
+                    role="region"
+                    aria-label="Preserved YAML front matter"
+                    className="mb-5 rounded-md border border-border/60 bg-panel/35 text-xs text-foreground-subtle/75"
                   >
-                    <button
-                      type="button"
-                      onMouseDown={event => event.preventDefault()}
-                      onClick={handleAskAiAboutRichSelection}
-                      className="inline-flex items-center gap-1.5 rounded-sm bg-accent-warm-soft px-2 py-1 text-xs font-medium text-accent-warm transition-colors hover:bg-accent-warm/25"
-                    >
-                      <Sparkles className="size-3" />
-                      <span>Ask AI</span>
-                      <kbd className="rounded border border-accent-warm/30 bg-background/70 px-1 font-mono text-xs text-accent-warm">
-                        ⇧⌘L
-                      </kbd>
-                    </button>
-                    <div className="mx-0.5 h-4 w-px bg-border" />
-                    <button
-                      type="button"
-                      aria-label="Bold selection"
-                      onMouseDown={event => event.preventDefault()}
-                      onClick={() => editor.chain().focus().toggleBold().run()}
-                      className={cn(
-                        "rounded p-1 text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground",
-                        toolbarState.bold && "bg-surface-hover text-foreground"
-                      )}
-                    >
-                      <Bold className="size-3" />
-                    </button>
-                    <button
-                      type="button"
-                      aria-label="Italic selection"
-                      onMouseDown={event => event.preventDefault()}
-                      onClick={() => editor.chain().focus().toggleItalic().run()}
-                      className={cn(
-                        "rounded p-1 text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground",
-                        toolbarState.italic && "bg-surface-hover text-foreground"
-                      )}
-                    >
-                      <Italic className="size-3" />
-                    </button>
-                    <button
-                      type="button"
-                      aria-label="Inline code selection"
-                      onMouseDown={event => event.preventDefault()}
-                      onClick={() => editor.chain().focus().toggleCode().run()}
-                      className={cn(
-                        "rounded p-1 text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground",
-                        toolbarState.code && "bg-surface-hover text-foreground"
-                      )}
-                    >
-                      <Code className="size-3" />
-                    </button>
+                    <div className="flex items-center justify-between gap-2 px-2.5 py-1.5">
+                      <button
+                        type="button"
+                        aria-expanded={frontMatterExpanded}
+                        onClick={() => setFrontMatterExpanded(expanded => !expanded)}
+                        className="inline-flex items-center gap-1.5 text-left text-foreground-subtle/75 transition-colors hover:text-foreground-muted"
+                      >
+                        {frontMatterExpanded ? (
+                          <ChevronDown className="size-3 shrink-0" />
+                        ) : (
+                          <ChevronRight className="size-3 shrink-0" />
+                        )}
+                        <span>Front matter preserved</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleModeSwitch("source")}
+                        className="text-xs text-foreground-subtle/75 underline decoration-border-strong underline-offset-2 transition-colors hover:text-foreground-muted"
+                      >
+                        Edit in Source
+                      </button>
+                    </div>
+                    {frontMatterExpanded ? (
+                      <pre className="overflow-x-auto border-t border-border/50 px-3 py-2 loreloom-content-mono leading-relaxed text-foreground-subtle/80">
+                        {richFrontMatter.trimEnd()}
+                      </pre>
+                    ) : null}
                   </div>
-                </BubbleMenu>
-              ) : null}
-              <EditorContent editor={editor} />
-            </div>
-          )}
+                ) : null}
+                {onTargetSelection ? (
+                  <BubbleMenu
+                    editor={editor}
+                    options={{ placement: "top", offset: 8 }}
+                    shouldShow={({ editor: currentEditor, state, from, to }) => {
+                      if (!currentEditor.isEditable || state.selection.empty || from >= to) {
+                        return false
+                      }
+                      return state.doc.textBetween(from, to, " ").trim().length > 0
+                    }}
+                  >
+                    <div
+                      role="toolbar"
+                      aria-label="Selection actions"
+                      className="flex items-center gap-1 rounded-md border border-border-strong bg-panel/95 px-1.5 py-1 shadow-lg backdrop-blur-xs"
+                    >
+                      <button
+                        type="button"
+                        onMouseDown={event => event.preventDefault()}
+                        onClick={handleAskAiAboutRichSelection}
+                        className="inline-flex items-center gap-1.5 rounded-sm bg-accent-warm-soft px-2 py-1 text-xs font-medium text-accent-warm transition-colors hover:bg-accent-warm/25"
+                      >
+                        <Sparkles className="size-3" />
+                        <span>Ask AI</span>
+                      </button>
+                      <div className="mx-0.5 h-4 w-px bg-border" />
+                      <button
+                        type="button"
+                        aria-label="Bold selection"
+                        onMouseDown={event => event.preventDefault()}
+                        onClick={() => editor.chain().focus().toggleBold().run()}
+                        className={cn(
+                          "rounded p-1 text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground",
+                          toolbarState.bold && "bg-surface-hover text-foreground"
+                        )}
+                      >
+                        <Bold className="size-3" />
+                      </button>
+                      <button
+                        type="button"
+                        aria-label="Italic selection"
+                        onMouseDown={event => event.preventDefault()}
+                        onClick={() => editor.chain().focus().toggleItalic().run()}
+                        className={cn(
+                          "rounded p-1 text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground",
+                          toolbarState.italic && "bg-surface-hover text-foreground"
+                        )}
+                      >
+                        <Italic className="size-3" />
+                      </button>
+                      <button
+                        type="button"
+                        aria-label="Inline code selection"
+                        onMouseDown={event => event.preventDefault()}
+                        onClick={() => editor.chain().focus().toggleCode().run()}
+                        className={cn(
+                          "rounded p-1 text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground",
+                          toolbarState.code && "bg-surface-hover text-foreground"
+                        )}
+                      >
+                        <Code className="size-3" />
+                      </button>
+                    </div>
+                  </BubbleMenu>
+                ) : null}
+                <EditorContent editor={editor} />
+              </div>
+            )}
+          </div>
         </div>
       </div>
     </div>

@@ -12,10 +12,8 @@ import {
   Eye,
   EyeOff,
   FileDiff,
-  FileText,
   GripVertical,
   Layers,
-  MessageSquarePlus,
   MessageSquareText,
   Plus,
   RotateCcw,
@@ -29,7 +27,6 @@ import { Badge } from "@/components/ui/badge"
 import { Tooltip } from "@/components/ui/tooltip"
 import type { BlueprintTreeConnectorGeometry, BlueprintTreeNodeRecord } from "@/hooks/use-blueprint-controller"
 import { BLUEPRINT_TREE_INDENT_PX, BLUEPRINT_TREE_RAIL_OFFSET_PX } from "@/hooks/use-blueprint-controller"
-import { countWords } from "@/lib/studio-format"
 import { cn } from "@/lib/utils"
 
 const STATUS_STYLE: Record<NodeStatus, { label: string; className: string; title: string }> = {
@@ -113,6 +110,8 @@ export interface BlueprintCardProps {
   level: number
   headingLevel: number
   hasChildren: boolean
+  /** Number of nested descendants currently hidden under this collapsed group card. */
+  collapsedDescendantCount?: number
   isExpanded: boolean
   isFiltered: boolean
   isPromptCollapsed: boolean
@@ -136,7 +135,7 @@ export interface BlueprintCardProps {
   connector?: BlueprintTreeConnectorGeometry
   hasGenerateSectionAction: boolean
   hasGenerateBranchAction: boolean
-  hasTargetInChatAction: boolean
+  hasTargetInChatAction?: boolean
   /** Reports this card as focused so the Draft can highlight and scroll to its section passively. */
   onFocusNode?: (nodeId: string) => void
   /** Keeps the footer "Open in Draft" link; hide it while the Draft is already visible side by side. */
@@ -179,6 +178,7 @@ function BlueprintCardInner({
   level,
   headingLevel,
   hasChildren,
+  collapsedDescendantCount = 0,
   isExpanded,
   isFiltered,
   isPromptCollapsed,
@@ -201,7 +201,6 @@ function BlueprintCardInner({
   connector,
   hasGenerateSectionAction,
   hasGenerateBranchAction,
-  hasTargetInChatAction,
   onFocusNode,
   showOpenInDraftAction = false,
   onRegisterCardRef,
@@ -231,10 +230,15 @@ function BlueprintCardInner({
   onDrop,
 }: BlueprintCardProps) {
   const statusMeta = STATUS_STYLE[node.status]
-  const sectionWordCount = countWords(sectionBody)
   const hasDraftedProse = sectionBody.length > 0
   const hasPendingDiff = Boolean(pendingProposal)
+  const showDiffBadge = Boolean(pendingProposal && onReviewProposal)
+  const showStatusBadge = !showDiffBadge && node.status !== "synced"
   const isLinkedToDraft = gutterItem?.startLine !== null && gutterItem?.startLine !== undefined
+  const showGoToSection = Boolean(showOpenInDraftAction && isLinkedToDraft && gutterItem)
+  const showFooter = showDiffBadge || showStatusBadge || hasDraftedProse || showGoToSection
+  const showCollapsedStack = hasChildren && !isExpanded && !isFiltered && collapsedDescendantCount > 0
+  const stackLayers = showCollapsedStack ? Math.min(collapsedDescendantCount, 3) : 0
   const itemProps = item.getProps()
 
   return (
@@ -247,7 +251,7 @@ function BlueprintCardInner({
       onClick={event => {
         itemProps.onClick?.(event)
         // Clicking or focusing a card only focuses its Draft section. Chat targeting stays explicit
-        // (target dot / "Chat about section") so editing a card never changes the AI chat scope.
+        // via the target dot so editing a card never changes the AI chat scope.
         onFocusNode?.(node.id)
       }}
       onFocusCapture={() => onFocusNode?.(node.id)}
@@ -257,6 +261,9 @@ function BlueprintCardInner({
       style={{ marginLeft: isFiltered ? "0px" : `${level * BLUEPRINT_TREE_INDENT_PX}px` }}
       className={cn(
         "group relative rounded-md border bg-surface transition-[border-color,background-color,box-shadow,transform,opacity] duration-150 outline-none focus-visible:ring-1 focus-visible:ring-ring/60",
+        stackLayers === 1 && "mb-3",
+        stackLayers === 2 && "mb-5",
+        stackLayers >= 3 && "mb-7",
         isDropInside
           ? "border-accent-warm bg-accent-warm-soft/55 ring-2 ring-accent-warm/50 shadow-sm"
           : isActiveChatTarget
@@ -460,29 +467,24 @@ function BlueprintCardInner({
             className="min-w-0 flex-1 rounded bg-transparent px-1.5 py-0.5 text-base font-medium text-foreground placeholder:text-foreground-subtle/50 hover:bg-background/50 focus:bg-background focus:ring-1 focus:ring-ring focus:outline-none"
           />
 
-          {pendingProposal && onReviewProposal ? (
-            <Tooltip content="Review pending diff" side="top">
+          {showCollapsedStack ? (
+            <Tooltip
+              content={`Expand ${collapsedDescendantCount} nested ${collapsedDescendantCount === 1 ? "section" : "sections"}`}
+              side="top"
+            >
               <button
                 type="button"
+                aria-label={`Expand ${collapsedDescendantCount} nested ${collapsedDescendantCount === 1 ? "section" : "sections"} under ${node.title}`}
                 onClick={event => {
                   event.stopPropagation()
-                  onReviewProposal(pendingProposal.id)
+                  item.expand()
                 }}
-                className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded border border-status-warn/45 bg-status-warn/12 px-1.5 py-0.5 font-mono text-xs font-medium text-status-warn transition-colors hover:bg-status-warn/20"
+                className="inline-flex shrink-0 items-center rounded border border-border-strong/70 bg-panel px-1.5 py-0.5 font-mono text-xs font-medium text-muted-foreground transition-colors hover:border-accent-warm/50 hover:text-foreground"
               >
-                <FileDiff className="size-2.5" />
-                <span>Diff</span>
+                +{collapsedDescendantCount}
               </button>
             </Tooltip>
           ) : null}
-
-          <Badge
-            variant="outline"
-            title={statusMeta.title}
-            className={cn("shrink-0 whitespace-nowrap font-mono text-xs", statusMeta.className)}
-          >
-            {statusMeta.label}
-          </Badge>
         </div>
 
         <div
@@ -519,28 +521,6 @@ function BlueprintCardInner({
                 className="rounded p-1 text-accent-warm transition-colors hover:bg-accent-warm-soft disabled:pointer-events-none disabled:opacity-40"
               >
                 <Layers className="size-3.5" />
-              </button>
-            </Tooltip>
-          ) : null}
-
-          {hasTargetInChatAction && onTargetNodeInChat ? (
-            <Tooltip content={isActiveChatTarget ? "Clear chat target" : "Chat about section"} side="top">
-              <button
-                type="button"
-                aria-label={isActiveChatTarget ? `Clear ${node.title} as Chat target` : `Target ${node.title} in Chat`}
-                aria-pressed={isActiveChatTarget}
-                onClick={() => {
-                  onFocusNode?.(node.id)
-                  onTargetNodeInChat(node)
-                }}
-                className={cn(
-                  "rounded p-1 transition-colors",
-                  isActiveChatTarget
-                    ? "bg-accent-warm-soft text-accent-warm hover:bg-accent-warm/20"
-                    : "text-muted-foreground/80 hover:bg-surface-hover hover:text-foreground"
-                )}
-              >
-                <MessageSquarePlus className="size-3.5" />
               </button>
             </Tooltip>
           ) : null}
@@ -681,51 +661,80 @@ function BlueprintCardInner({
         </div>
       ) : null}
 
-      {/* Card Metadata Footer */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/40 bg-panel/25 px-3 py-1.5 text-xs text-foreground-subtle/65">
-        <span className="inline-flex items-center gap-1.5 font-mono">
-          <FileText className="size-2.5 shrink-0" />
-          <span>
-            {sectionWordCount} {sectionWordCount === 1 ? "word" : "words"}
-          </span>
-          <span className="opacity-50">·</span>
-          <span>
-            {isLinkedToDraft && gutterItem
-              ? `Lines ${gutterItem.startLine}–${gutterItem.endLine}`
-              : node.status === "unlinked"
-                ? "Missing from Draft"
-                : "Not drafted yet"}
-          </span>
-        </span>
+      {/* Slim Card Footer: Diff (takes precedence) or non-synced status on left, Preview & Go to Section on right */}
+      {showFooter ? (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/40 bg-panel/25 px-3 py-1.5 text-xs">
+          <div className="flex items-center gap-1.5" onClick={event => event.stopPropagation()}>
+            {showDiffBadge && pendingProposal && onReviewProposal ? (
+              <Tooltip content="Review pending diff" side="top">
+                <button
+                  type="button"
+                  onClick={() => onReviewProposal(pendingProposal.id)}
+                  className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded border border-status-warn/45 bg-status-warn/12 px-1.5 py-0.5 font-mono text-xs font-medium text-status-warn transition-colors hover:bg-status-warn/20"
+                >
+                  <FileDiff className="size-2.5" />
+                  <span>Diff</span>
+                </button>
+              </Tooltip>
+            ) : showStatusBadge ? (
+              <Badge
+                variant="outline"
+                title={statusMeta.title}
+                className={cn("shrink-0 whitespace-nowrap font-mono text-xs", statusMeta.className)}
+              >
+                {statusMeta.label}
+              </Badge>
+            ) : null}
+          </div>
 
-        <div className="flex items-center gap-2.5" onClick={event => event.stopPropagation()}>
-          {hasDraftedProse ? (
-            <button
-              type="button"
-              aria-expanded={isProsePreviewOpen}
-              onClick={() => onToggleProsePreview(node.id)}
-              className={cn(
-                "inline-flex items-center gap-1 transition-colors",
-                isProsePreviewOpen ? "text-accent-warm" : "text-muted-foreground hover:text-foreground"
-              )}
-            >
-              {isProsePreviewOpen ? <EyeOff className="size-2.5" /> : <Eye className="size-2.5" />}
-              <span>{isProsePreviewOpen ? "Hide prose" : "Preview prose"}</span>
-            </button>
+          <div className="flex items-center gap-2.5" onClick={event => event.stopPropagation()}>
+            {hasDraftedProse ? (
+              <button
+                type="button"
+                aria-expanded={isProsePreviewOpen}
+                onClick={() => onToggleProsePreview(node.id)}
+                className={cn(
+                  "inline-flex items-center gap-1 transition-colors",
+                  isProsePreviewOpen ? "text-accent-warm" : "text-muted-foreground hover:text-foreground"
+                )}
+              >
+                {isProsePreviewOpen ? <EyeOff className="size-3" /> : <Eye className="size-3" />}
+                <span>{isProsePreviewOpen ? "Hide preview" : "Preview"}</span>
+              </button>
+            ) : null}
+
+            {showGoToSection && gutterItem ? (
+              <button
+                type="button"
+                aria-label={`Open in Draft: ${node.title}`}
+                onClick={() => onJumpToDraftSection(gutterItem)}
+                className="inline-flex items-center gap-0.5 text-muted-foreground transition-colors hover:text-accent-warm"
+              >
+                <span>Go to section</span>
+                <ArrowUpRight className="size-3" />
+              </button>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
+
+      {/* Stacked card edges offset cleanly below the parent card's bottom border */}
+      {showCollapsedStack ? (
+        <div
+          aria-hidden="true"
+          data-testid="collapsed-card-stack"
+          data-layers={stackLayers}
+          className="pointer-events-none absolute top-[calc(100%+1px)] right-0 left-0"
+        >
+          <div className="mx-2.5 h-[8px] rounded-b-md border-x border-b border-border-strong/80 bg-surface shadow-xs" />
+          {stackLayers >= 2 ? (
+            <div className="mx-5 h-[7px] rounded-b-md border-x border-b border-border-strong/65 bg-surface" />
           ) : null}
-
-          {showOpenInDraftAction && isLinkedToDraft && gutterItem ? (
-            <button
-              type="button"
-              onClick={() => onJumpToDraftSection(gutterItem)}
-              className="inline-flex items-center gap-0.5 text-muted-foreground transition-colors hover:text-accent-warm"
-            >
-              <span>Open in Draft</span>
-              <ArrowUpRight className="size-2.5" />
-            </button>
+          {stackLayers >= 3 ? (
+            <div className="mx-7 h-[6px] rounded-b-md border-x border-b border-border-strong/50 bg-surface" />
           ) : null}
         </div>
-      </div>
+      ) : null}
     </div>
   )
 }

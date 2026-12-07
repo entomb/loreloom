@@ -278,6 +278,7 @@ export function makeTestProposalsContext(
     generateBranch: noopAsync,
     generateAll: noopAsync,
     smoothTransitions: noopAsync,
+    runArticleCommand: noopAsync,
     ...overrides,
   }
 }

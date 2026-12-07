@@ -1,9 +1,11 @@
-import { AlertTriangle, ArrowDownUp, Loader2, Plus, RefreshCw, X } from "lucide-react"
+import { useState } from "react"
+import { AlertTriangle, Plus, RefreshCw, Search, X } from "lucide-react"
 import type { ArticleSidecarResponse, ReorderDraftResponse, WorkspaceFileResponse } from "@shared/api-contracts"
 import type { BlueprintNode, ChatTarget, EditProposal, SectionGutterItem } from "@shared/domain-types"
 import { AutoGrowTextarea, BlueprintCard } from "@/components/blueprint/blueprint-card"
 import { BlueprintToolbar } from "@/components/blueprint/blueprint-toolbar"
 import { Button } from "@/components/ui/button"
+import type { BlueprintArticleCommandId } from "@/context/article-session-context"
 import type { UpdateBlueprintOptions } from "@/hooks/use-article"
 import { useBlueprintController } from "@/hooks/use-blueprint-controller"
 import type { BlueprintJumpTarget } from "@/hooks/use-blueprint-controller"
@@ -17,7 +19,7 @@ export interface BlueprintTreeProps {
   activeFileHash: string
   isSaving: boolean
   isReordering: boolean
-  isReconciling: boolean
+  isReconciling?: boolean
   error: string | null
   /** Card clicked or focused inside the Blueprint; only drives the subtle focus cue. */
   focusedNodeId?: string | null
@@ -48,7 +50,23 @@ export interface BlueprintTreeProps {
   onGenerateBranch?: (rootNode: BlueprintNode, branchNodes: BlueprintGenerationNode[]) => Promise<void>
   onGenerateAll?: (targetNodes: BlueprintGenerationNode[]) => Promise<void>
   onSmoothTransitions?: (orderedNodes: BlueprintGenerationNode[]) => Promise<void>
+  onRunArticleCommand?: (commandId: BlueprintArticleCommandId) => Promise<void>
   onReviewProposal?: (proposalId: string) => void
+}
+
+function countBlueprintDescendants(
+  nodeId: string,
+  childrenById: ReadonlyMap<string | null, readonly string[]>
+): number {
+  const children = childrenById.get(nodeId)
+  if (!children || children.length === 0) {
+    return 0
+  }
+  let count = 0
+  for (const childId of children) {
+    count += 1 + countBlueprintDescendants(childId, childrenById)
+  }
+  return count
 }
 
 /**
@@ -60,8 +78,6 @@ export function BlueprintTree({
   workspacePath = null,
   activeFileHash,
   isSaving,
-  isReordering,
-  isReconciling,
   error,
   focusedNodeId = null,
   jumpTarget = null,
@@ -84,6 +100,7 @@ export function BlueprintTree({
   onGenerateBranch,
   onGenerateAll,
   onSmoothTransitions,
+  onRunArticleCommand,
   onReviewProposal,
 }: BlueprintTreeProps) {
   const controller = useBlueprintController({
@@ -113,10 +130,21 @@ export function BlueprintTree({
     resetDragState,
   } = controller
 
+  const [searchOpen, setSearchOpen] = useState(false)
   const canRunAgentActions = isAgentReady && !isAgentBusy
   const agentDisabledReason = !isAgentReady ? "Connect OpenCode in Chat first" : "Wait for the current reply to finish"
   const activeTargetNodeId =
     activeChatTarget?.kind === "node" || activeChatTarget?.kind === "branch" ? activeChatTarget.nodeId : null
+  const hasSearchQuery = controller.searchQuery.trim().length > 0
+
+  const handleToggleSearch = (): void => {
+    setSearchOpen(open => {
+      if (open && controller.searchQuery) {
+        controller.handleSearchQueryChange("")
+      }
+      return !open
+    })
+  }
 
   return (
     <div className="@container flex min-h-0 flex-1 flex-col overflow-hidden bg-background">
@@ -125,30 +153,76 @@ export function BlueprintTree({
         visibleItemCount={controller.visibleItems.length}
         generatableCount={controller.generatableCount}
         linkedSectionCount={controller.linkedSectionCount}
-        isSaving={isSaving}
-        isReordering={isReordering}
-        isReconciling={isReconciling}
         isAgentBusy={isAgentBusy}
         canRunAgentActions={canRunAgentActions}
         agentDisabledReason={agentDisabledReason}
         hasUnsavedText={controller.hasUnsavedText}
         revisionConflict={controller.revisionConflict}
-        showOrderSyncAction={controller.showOrderSyncAction}
         isFiltered={controller.isFiltered}
         statusFilter={controller.statusFilter}
+        isSearchOpen={searchOpen}
+        hasSearchQuery={hasSearchQuery}
         filterPills={controller.filterPills}
         activeFilterMeta={controller.activeFilterMeta}
         hasGenerateAllAction={Boolean(onGenerateAll)}
         hasSmoothTransitionsAction={Boolean(onSmoothTransitions)}
+        hasArticleCommandAction={Boolean(onRunArticleCommand)}
         onGenerateAll={() => void controller.handleTriggerGenerateAll()}
         onSmoothTransitions={() => void controller.handleTriggerSmoothTransitions()}
+        onRunArticleCommand={onRunArticleCommand ? commandId => void onRunArticleCommand(commandId) : undefined}
         onAddRootSection={() => controller.handleAddSection(null)}
-        onSyncOrderToDraft={() => void controller.handleSyncOrderToDraft()}
-        onResyncFromDraft={() => void controller.handleResyncFromDraft()}
         onSelectStatusFilter={controller.handleSelectStatusFilter}
+        onToggleSearch={handleToggleSearch}
         onExpandAll={() => controller.tree.expandAll()}
         onCollapseAll={() => controller.tree.collapseAll()}
       />
+
+      {/* Inline Blueprint Section Search Strip */}
+      {searchOpen ? (
+        <div
+          role="search"
+          aria-label="Filter blueprint sections"
+          className="flex shrink-0 items-center gap-1.5 border-b border-border bg-surface/95 px-3 py-1.5"
+        >
+          <div className="flex min-w-0 flex-1 items-center gap-1.5 rounded border border-border bg-background px-2 py-0.5 focus-within:border-accent-warm/70">
+            <Search className="size-3 shrink-0 text-muted-foreground" />
+            <input
+              type="text"
+              autoFocus
+              value={controller.searchQuery}
+              onChange={event => controller.handleSearchQueryChange(event.target.value)}
+              onKeyDown={event => {
+                if (event.key === "Escape") {
+                  event.preventDefault()
+                  controller.handleSearchQueryChange("")
+                  setSearchOpen(false)
+                }
+              }}
+              placeholder="Search titles, notes, or prose..."
+              aria-label="Search blueprint sections input"
+              className="h-6 min-w-0 flex-1 bg-transparent text-xs text-foreground placeholder:text-foreground-subtle/50 focus:outline-none"
+            />
+            {hasSearchQuery ? (
+              <span className="shrink-0 font-mono text-xs text-muted-foreground">
+                {controller.visibleItems.length}/{controller.localNodes.length}
+              </span>
+            ) : null}
+          </div>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            aria-label="Close blueprint search"
+            onClick={() => {
+              controller.handleSearchQueryChange("")
+              setSearchOpen(false)
+            }}
+            className="size-6"
+          >
+            <X className="size-3.5" />
+          </Button>
+        </div>
+      ) : null}
 
       {/* Concurrent Blueprint Revision Conflict Banner */}
       {controller.revisionConflict ? (
@@ -231,25 +305,6 @@ export function BlueprintTree({
             />
           </div>
 
-          {/* Pending Order Sync Callout */}
-          {!article.orderMatchesDraft && controller.localNodes.length > 0 ? (
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-accent-warm/35 bg-accent-warm-soft px-3.5 py-2 text-sm shadow-xs">
-              <span className="text-foreground">
-                Outline order differs from <code className="font-mono text-xs">{article.sidecar.filePath}</code>. Sync
-                to reorder headings without changing text.
-              </span>
-              <Button
-                variant="accent"
-                size="xs"
-                disabled={isReordering}
-                onClick={() => void controller.handleSyncOrderToDraft()}
-              >
-                {isReordering ? <Loader2 className="size-3 animate-spin" /> : <ArrowDownUp className="size-3" />}
-                <span>Sync order to Draft</span>
-              </Button>
-            </div>
-          ) : null}
-
           {/* Headless Tree Container */}
           <div
             {...controller.tree.getContainerProps("Blueprint sections")}
@@ -272,13 +327,28 @@ export function BlueprintTree({
               </div>
             ) : controller.visibleItems.length === 0 ? (
               <div className="rounded-md border border-dashed border-border/75 bg-surface/40 px-6 py-8 text-center">
-                <p className="text-sm font-medium text-foreground-muted">No {controller.statusFilter} sections</p>
+                <p className="text-sm font-medium text-foreground-muted">
+                  {hasSearchQuery ? "No matching sections" : `No ${controller.statusFilter} sections`}
+                </p>
                 <p className="mt-1 text-xs text-foreground-subtle/65">
-                  Clear the filter to show all {controller.localNodes.length}{" "}
+                  Clear{" "}
+                  {hasSearchQuery && controller.statusFilter !== "all"
+                    ? "search and filter"
+                    : hasSearchQuery
+                      ? "search"
+                      : "the filter"}{" "}
+                  to show all {controller.localNodes.length}{" "}
                   {controller.localNodes.length === 1 ? "section" : "sections"}.
                 </p>
                 <div className="mt-3 flex items-center justify-center">
-                  <Button variant="secondary" size="xs" onClick={() => controller.handleSelectStatusFilter("all")}>
+                  <Button
+                    variant="secondary"
+                    size="xs"
+                    onClick={() => {
+                      controller.handleSelectStatusFilter("all")
+                      controller.handleSearchQueryChange("")
+                    }}
+                  >
                     <X className="size-3" />
                     <span>Clear filter</span>
                   </Button>
@@ -296,6 +366,11 @@ export function BlueprintTree({
                   const level = item.getItemMeta().level
                   const headingLevel = Math.min(6, level + 2)
                   const hasChildren = record.childrenIds.length > 0
+                  const isExpanded = item.isExpanded()
+                  const collapsedDescendantCount =
+                    hasChildren && !isExpanded && !controller.isFiltered
+                      ? countBlueprintDescendants(node.id, controller.childrenById)
+                      : 0
                   const parsedSection = controller.sectionByNodeId.get(node.id) ?? null
                   const sectionBody = parsedSection?.body.trim() ?? ""
                   const isBeingDragged =
@@ -316,7 +391,8 @@ export function BlueprintTree({
                       level={level}
                       headingLevel={headingLevel}
                       hasChildren={hasChildren}
-                      isExpanded={item.isExpanded()}
+                      collapsedDescendantCount={collapsedDescendantCount}
+                      isExpanded={isExpanded}
                       isFiltered={controller.isFiltered}
                       isPromptCollapsed={controller.collapsedPrompts.has(node.id)}
                       isProsePreviewOpen={controller.expandedProsePreviews.has(node.id)}
@@ -391,17 +467,6 @@ export function BlueprintTree({
                     Drop here to make top-level (H2)
                   </div>
                 ) : null}
-
-                <button
-                  type="button"
-                  onClick={() => controller.handleAddSection(null)}
-                  className="group/add mt-0.5 flex w-full items-center gap-2 rounded-md border border-dashed border-border/60 bg-transparent px-3.5 py-2.5 text-left transition-colors hover:border-accent-warm/60 hover:bg-surface-hover/50 focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
-                >
-                  <Plus className="size-3.5 text-foreground-subtle/55 transition-colors group-hover/add:text-accent-warm" />
-                  <span className="text-sm text-foreground-subtle/65 transition-colors group-hover/add:text-foreground">
-                    Add section
-                  </span>
-                </button>
               </>
             )}
           </div>

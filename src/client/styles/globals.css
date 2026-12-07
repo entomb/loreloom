@@ -404,6 +404,11 @@
   max-width: var(--editor-prose-max-width, 72ch);
 }
 
+/* Zero-specificity baseline reset so top-level rhythm rules apply to paragraphs as well as blocks. */
+:where(.loreloom-editor .tiptap) :is(p, ul, ol, blockquote, pre, table, h1, h2, h3, h4, hr) {
+  margin: 0;
+}
+
 .loreloom-editor .tiptap {
   min-height: 60vh;
   font-family: var(--editor-font-family, var(--font-serif));
@@ -457,8 +462,8 @@
   margin-top: 1.1em;
 }
 
-.loreloom-editor .tiptap p {
-  margin: 0;
+.loreloom-editor .tiptap > :first-child {
+  margin-top: 0;
 }
 
 .loreloom-editor .tiptap p.is-editor-empty:first-child::before {
@@ -682,17 +687,36 @@
   user-select: none;
 }
 
-/* Blueprint → Draft section highlights (ProseMirror node decorations; view-only, never serialized) */
+/* Blueprint → Draft section highlights (ProseMirror node decorations; view-only, never serialized).
+   Outset into the horizontal gutter so the left accent stripe never touches prose text. */
+.loreloom-editor .tiptap :is(.loreloom-section-highlight-focus, .loreloom-section-highlight-target) {
+  margin-inline: -0.85rem;
+  padding-inline: 0.85rem;
+  padding-block: 0.25em;
+  border-radius: 3px;
+}
+
+.loreloom-editor .tiptap :is(ul, ol):is(.loreloom-section-highlight-focus, .loreloom-section-highlight-target) {
+  padding-left: calc(1.5rem + 0.85rem);
+}
+
+.loreloom-editor .tiptap blockquote:is(.loreloom-section-highlight-focus, .loreloom-section-highlight-target) {
+  padding-left: calc(1rem + 0.85rem);
+}
+
+.loreloom-editor .tiptap pre:is(.loreloom-section-highlight-focus, .loreloom-section-highlight-target) {
+  padding: 0.85rem 1rem;
+  margin-inline: -0.85rem;
+}
+
 .loreloom-editor .tiptap .loreloom-section-highlight-focus {
   background-color: color-mix(in srgb, var(--accent-warm) 5%, transparent);
   box-shadow: inset 2px 0 0 color-mix(in srgb, var(--accent-warm) 35%, transparent);
-  border-radius: 2px;
 }
 
 .loreloom-editor .tiptap .loreloom-section-highlight-target {
   background-color: var(--accent-warm-soft);
   box-shadow: inset 3px 0 0 var(--accent-warm);
-  border-radius: 2px;
 }
 
 /* Read-only Markdown typography shared by chat messages and help articles.

@@ -359,4 +359,47 @@ describe("WorkspacePane Blueprint ↔ Draft section highlighting", () => {
     expect(textarea.selectionStart).toBe(methodsLineStart)
     expect(textarea.selectionEnd).toBe(methodsLineStart + lines[6]!.length)
   })
+
+  it("separates File, Blueprint view, Draft view, and Rich editing bars cleanly in Split and Draft views", () => {
+    const fixture = makeFixture("rich")
+    const { getByRole, getByText, queryByRole, rerender } = render(<Harness tab="split" fixture={fixture} />)
+
+    // File layer: view switcher (with Document label), Save state, Re-sync, Export, History.
+    expect(getByRole("tab", { name: "Document" })).not.toBeNull()
+    expect(getByText("Saved")).not.toBeNull()
+    expect(getByRole("button", { name: "Re-sync outline from file" })).not.toBeNull()
+    expect(getByRole("button", { name: "Export article" })).not.toBeNull()
+    expect(getByRole("button", { name: "Toggle Article History" })).not.toBeNull()
+
+    // Blueprint view layer: single Add section button, AI actions, Filter, and inline Blueprint search.
+    expect(getByRole("button", { name: "Add section" })).not.toBeNull()
+    expect(getByRole("button", { name: "Blueprint AI actions" })).not.toBeNull()
+    fireEvent.click(getByRole("button", { name: "Search blueprint sections" }))
+    const bpSearchInput = getByRole("textbox", { name: "Search blueprint sections input" })
+    fireEvent.change(bpSearchInput, { target: { value: "Methods" } })
+    expect(queryByRole("textbox", { name: "Section title for Opening" })).toBeNull()
+    expect(getByRole("textbox", { name: "Section title for Methods" })).not.toBeNull()
+    fireEvent.keyDown(bpSearchInput, { key: "Escape" })
+    expect(getByRole("textbox", { name: "Section title for Opening" })).not.toBeNull()
+
+    // Split mode hides Outline completely to avoid duplicating the Blueprint pane.
+    expect(queryByRole("button", { name: "Toggle section outline" })).toBeNull()
+    expect(getByRole("button", { name: "Find and replace" })).not.toBeNull()
+    const formattingBar = getByRole("toolbar", { name: "Rich text formatting" })
+    expect(formattingBar).not.toBeNull()
+    expect(getByRole("button", { name: "Heading level" })).not.toBeNull()
+    expect(getByRole("button", { name: "List style" })).not.toBeNull()
+
+    // Draft-only mode shows the compact icon+count Outline button and places the Rich bar beside the Outline aside.
+    rerender(<Harness tab="draft" fixture={fixture} />)
+    const outlineButton = getByRole("button", { name: "Toggle section outline" })
+    expect(outlineButton.textContent?.trim()).toBe("2")
+    const outlineAside = document.querySelector('aside[aria-label="Draft section outline"]')
+    expect(outlineAside).not.toBeNull()
+    expect(outlineAside?.contains(getByRole("toolbar", { name: "Rich text formatting" }))).toBe(false)
+
+    // Switching to Source hides the Rich editing bar.
+    fireEvent.click(getByRole("button", { name: "Source" }))
+    expect(queryByRole("toolbar", { name: "Rich text formatting" })).toBeNull()
+  })
 })

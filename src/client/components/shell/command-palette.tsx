@@ -654,13 +654,13 @@ function CommandPaletteBody({
                   </Command.Item>
 
                   <Command.Item
-                    value="split view blueprint draft side by side"
+                    value="split view blueprint document draft side by side"
                     onSelect={() => runAndClose(() => onSelectTab("split"))}
                     className={ITEM_CLASS}
                   >
                     <span className="flex items-center gap-2">
                       <Columns2 className="size-3.5 text-accent-warm" />
-                      <span>Switch to Split View (Blueprint + Draft)</span>
+                      <span>Switch to Split View (Blueprint + Document)</span>
                     </span>
                     <span className="flex items-center gap-1.5">
                       {activeTab === "split" ? (
@@ -673,13 +673,13 @@ function CommandPaletteBody({
                   </Command.Item>
 
                   <Command.Item
-                    value="draft view markdown editor"
+                    value="document draft view markdown editor"
                     onSelect={() => runAndClose(() => onSelectTab("draft"))}
                     className={ITEM_CLASS}
                   >
                     <span className="flex items-center gap-2">
                       <FileText className="size-3.5 text-muted-foreground" />
-                      <span>Switch to Draft View</span>
+                      <span>Switch to Document View</span>
                     </span>
                     <span className="flex items-center gap-1.5">
                       {activeTab === "draft" ? (

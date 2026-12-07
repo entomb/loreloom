@@ -18,7 +18,7 @@ const AUTOSAVE_DELAY_OPTIONS: ReadonlyArray<{ value: AutosaveDelayMs; label: str
 const DEFAULT_VIEW_OPTIONS: ReadonlyArray<{ id: DefaultCenterView; label: string }> = [
   { id: "blueprint", label: "Blueprint" },
   { id: "split", label: "Split" },
-  { id: "draft", label: "Draft" },
+  { id: "draft", label: "Document" },
 ]
 
 const DIFF_LAYOUT_OPTIONS: ReadonlyArray<{ id: DefaultDiffLayout; label: string }> = [
