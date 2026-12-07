@@ -16,8 +16,10 @@ import { Tooltip } from "@/components/ui/tooltip"
 import { WorkspaceTree } from "@/components/workspace/workspace-tree"
 import type { PendingCreateRequest } from "@/components/workspace/workspace-tree"
 import { useArticleBlueprint } from "@/context/article-session-context"
+import { useStudioSettings } from "@/context/studio-settings-context"
 import { useWorkspaceContext } from "@/context/workspace-context"
 import { useLoreloomApi } from "@/lib/api-context"
+import { abbreviateHomePath } from "@/lib/studio-format"
 import type { WorkspaceTreeNode } from "@shared/domain-types"
 
 function collectTreePaths(nodes: WorkspaceTreeNode[], out = new Set<string>()): Set<string> {
@@ -57,6 +59,7 @@ export interface ExplorerPaneProps {
 /** Left IDE sidebar housing the local folder explorer and per-article attached context. */
 export function ExplorerPane({ onCollapse, onOpenWorkspacePicker, onSelectFile, onCreateFile }: ExplorerPaneProps) {
   const api = useLoreloomApi()
+  const { health } = useStudioSettings()
   const {
     workspace,
     tree,
@@ -253,7 +256,9 @@ export function ExplorerPane({ onCollapse, onOpenWorkspacePicker, onSelectFile, 
                       className="flex w-full flex-col rounded-md border border-transparent px-2 py-1.5 text-left transition-colors hover:border-border hover:bg-surface-hover"
                     >
                       <span className="truncate text-sm font-medium text-foreground">{recent.name}</span>
-                      <span className="truncate font-mono text-xs text-muted-foreground">{recent.path}</span>
+                      <span className="truncate font-mono text-xs text-muted-foreground">
+                        {abbreviateHomePath(recent.path, health?.homePath)}
+                      </span>
                     </button>
                   ))}
                 </div>

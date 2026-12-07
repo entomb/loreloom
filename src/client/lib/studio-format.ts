@@ -14,6 +14,39 @@ export function getDirname(filePath: string): string {
   return slashIndex === -1 ? "" : filePath.slice(0, slashIndex)
 }
 
+/** Abbreviates a leading user home directory prefix (`$HOME` / `%USERPROFILE%`) to `~` for display. */
+export function abbreviateHomePath(fullPath: string, homePath: string | null | undefined): string {
+  if (!fullPath || !homePath) {
+    return fullPath
+  }
+
+  const trimmedHome = homePath.replace(/[\\/]+$/, "")
+  if (trimmedHome.length <= 1 || trimmedHome.endsWith(":")) {
+    return fullPath
+  }
+
+  const isWindowsPath = trimmedHome.includes("\\") || /^[A-Za-z]:/.test(trimmedHome)
+  if (isWindowsPath) {
+    const normalizedHome = trimmedHome.replaceAll("/", "\\").toLowerCase()
+    const normalizedPath = fullPath.replaceAll("/", "\\").toLowerCase()
+    if (normalizedPath === normalizedHome) {
+      return "~"
+    }
+    if (normalizedPath.startsWith(`${normalizedHome}\\`)) {
+      return `~${fullPath.slice(trimmedHome.length)}`
+    }
+    return fullPath
+  }
+
+  if (fullPath === trimmedHome) {
+    return "~"
+  }
+  if (fullPath.startsWith(`${trimmedHome}/`)) {
+    return `~${fullPath.slice(trimmedHome.length)}`
+  }
+  return fullPath
+}
+
 /** Counts whitespace-delimited words in a Markdown or plain-text string. */
 export function countWords(text: string): number {
   const trimmed = text.trim()

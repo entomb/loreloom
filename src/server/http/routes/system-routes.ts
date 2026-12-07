@@ -1,3 +1,4 @@
+import os from "node:os"
 import { Router as createExpressRouter } from "express"
 import type { Request, Response, Router } from "express"
 import { z } from "zod"
@@ -78,6 +79,7 @@ export function createSystemRoutes(deps: SystemRoutesDeps): Router {
       platform: runtime.platform,
       isWsl: runtime.isWsl,
       wslDistro: runtime.wslDistro,
+      homePath: os.homedir(),
     })
   })
 

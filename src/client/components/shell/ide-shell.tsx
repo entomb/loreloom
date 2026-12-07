@@ -65,7 +65,7 @@ import {
 import { clearPersistedDiffReviewSplitLayout } from "@/lib/diff-review-layout"
 import type { ArticleDocumentSession } from "@/lib/article-document-session"
 import { copyArticleHtml, copyCleanMarkdown, copyTextToClipboard, downloadMarkdownFile } from "@/lib/export-article"
-import { formatVersionTag, getBasename } from "@/lib/studio-format"
+import { abbreviateHomePath, formatVersionTag, getBasename } from "@/lib/studio-format"
 import { cn } from "@/lib/utils"
 
 const DEFAULT_LAYOUT = {
@@ -895,7 +895,13 @@ export function IdeShell() {
               </div>
               <span className="text-border-strong/70">/</span>
 
-              <Tooltip content={workspace ? `${workspace.path} (Click to switch)` : "Open a local file or folder (⌘O)"}>
+              <Tooltip
+                content={
+                  workspace
+                    ? `${abbreviateHomePath(workspace.path, health?.homePath)} (Click to switch)`
+                    : "Open a local file or folder (⌘O)"
+                }
+              >
                 <button
                   type="button"
                   onClick={handleOpenWorkspacePicker}
@@ -1231,7 +1237,7 @@ export function IdeShell() {
                   <StatusBarSaveState session={documentSession} />
                   <span className="text-border-strong">|</span>
                   <Tooltip
-                    content={`${formatFullFilePath(workspace?.path ?? null, activeFile.path)} — click to copy`}
+                    content={`${abbreviateHomePath(formatFullFilePath(workspace?.path ?? null, activeFile.path), health?.homePath)} — click to copy`}
                     side="top"
                   >
                     <button
@@ -1239,27 +1245,32 @@ export function IdeShell() {
                       onClick={() => {
                         const fullPath = formatFullFilePath(workspace?.path ?? null, activeFile.path)
                         void copyTextToClipboard(fullPath)
-                          .then(() => showToast(`Copied path: ${fullPath}`))
+                          .then(() => showToast(`Copied path: ${abbreviateHomePath(fullPath, health?.homePath)}`))
                           .catch(() => showToast("Unable to copy path to clipboard"))
                       }}
                       className="flex min-w-0 cursor-pointer items-center gap-1 px-0.5 text-muted-foreground/60 transition-colors hover:text-muted-foreground hover:underline underline-offset-2 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
                     >
                       <FileText className="size-2.5 shrink-0 opacity-75" />
-                      <span className="truncate">{formatFullFilePath(workspace?.path ?? null, activeFile.path)}</span>
+                      <span className="truncate">
+                        {abbreviateHomePath(
+                          formatFullFilePath(workspace?.path ?? null, activeFile.path),
+                          health?.homePath
+                        )}
+                      </span>
                     </button>
                   </Tooltip>
                 </>
               ) : workspace ? (
                 <>
                   <span className="text-border-strong">|</span>
-                  <Tooltip content={workspace.path} side="top">
+                  <Tooltip content={abbreviateHomePath(workspace.path, health?.homePath)} side="top">
                     <button
                       type="button"
                       onClick={handleOpenWorkspacePicker}
                       className="flex min-w-0 items-center gap-1 rounded px-1.5 py-0.5 transition-colors hover:bg-surface-hover hover:text-foreground"
                     >
                       <FolderOpen className="size-2.5 shrink-0 text-accent-warm" />
-                      <span className="truncate">{workspace.path}</span>
+                      <span className="truncate">{abbreviateHomePath(workspace.path, health?.homePath)}</span>
                     </button>
                   </Tooltip>
                 </>
@@ -1526,6 +1537,7 @@ export function IdeShell() {
           activeTab={activeTab}
           tree={tree}
           recents={recents}
+          homePath={health?.homePath}
           onSelectTab={setActiveTab}
           onToggleExplorer={toggleExplorer}
           onOpenSearch={handleOpenSearch}

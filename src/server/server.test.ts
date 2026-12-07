@@ -1,4 +1,5 @@
 import http from "node:http"
+import os from "node:os"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import type { AcceptAllProposalsResponse, ApiErrorResponse, HealthResponse } from "../shared/api-contracts.js"
 import { parseServerCliArgs, startServer } from "./index.js"
@@ -39,6 +40,7 @@ describe("Loreloom Express server", () => {
     expect(payload.platform).toBe(process.platform)
     expect(typeof payload.isWsl).toBe("boolean")
     expect(payload.wslDistro).toBeNull()
+    expect(payload.homePath).toBe(os.homedir())
   })
 
   it("reports WSL metadata on GET /api/health when WSL_DISTRO_NAME is stubbed and parses CLI flags", async () => {

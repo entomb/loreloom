@@ -10,6 +10,7 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/compone
 import type { DesktopBackendController } from "@/hooks/use-desktop-backend"
 import type { LoreloomTransport } from "@/lib/api"
 import { useLoreloomApi } from "@/lib/api-context"
+import { abbreviateHomePath } from "@/lib/studio-format"
 import { cn } from "@/lib/utils"
 
 function abortControllerRef(ref: MutableRefObject<AbortController | null>): void {
@@ -563,7 +564,7 @@ function WorkspacePickerBody({
                         </span>
                       </div>
                       <span title={recent.path} className="truncate pl-5.5 font-mono text-xs text-muted-foreground/85">
-                        {recent.path}
+                        {abbreviateHomePath(recent.path, browseData?.homePath)}
                       </span>
                     </button>
                   )

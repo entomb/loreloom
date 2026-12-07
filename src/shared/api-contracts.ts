@@ -34,6 +34,7 @@ export interface HealthResponse {
   platform: string
   isWsl: boolean
   wslDistro: string | null
+  homePath?: string
 }
 
 /** Machine-readable API error codes returned alongside human-readable messages. */

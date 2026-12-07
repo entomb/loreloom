@@ -45,7 +45,7 @@ import type { SettingsSection } from "@/components/settings/settings-modal"
 import type { WorkspaceTab } from "@/components/workspace/workspace-pane"
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog"
 import { ZEN_MODE_SHORTCUT_LABEL } from "@/hooks/use-studio-shortcuts"
-import { getBasename, getDirname } from "@/lib/studio-format"
+import { abbreviateHomePath, getBasename, getDirname } from "@/lib/studio-format"
 import { DARK_THEMES, getThemeDefinition, LIGHT_THEMES, THEME_DEFINITIONS } from "@/lib/themes/themes"
 import { cn } from "@/lib/utils"
 
@@ -71,6 +71,7 @@ export interface CommandPaletteProps {
   activeTab: WorkspaceTab
   tree: WorkspaceTreeNode[]
   recents: RecentWorkspace[]
+  homePath?: string
   onSelectTab: (tab: WorkspaceTab) => void
   onToggleExplorer: () => void
   onOpenSearch: () => void
@@ -138,6 +139,7 @@ function CommandPaletteBody({
   activeTab,
   tree,
   recents,
+  homePath,
   onSelectTab,
   onToggleExplorer,
   onOpenSearch,
@@ -555,7 +557,9 @@ function CommandPaletteBody({
                     <Clock className="size-3.5 shrink-0 text-muted-foreground" />
                     <span className="truncate">Switch to {recent.name}</span>
                   </span>
-                  <span className="max-w-44 truncate font-mono text-xs text-muted-foreground">{recent.path}</span>
+                  <span className="max-w-44 truncate font-mono text-xs text-muted-foreground">
+                    {abbreviateHomePath(recent.path, homePath)}
+                  </span>
                 </Command.Item>
               ))}
             </Command.Group>
