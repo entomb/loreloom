@@ -329,20 +329,6 @@ function WorkspacePickerBody({
               type="button"
               variant="ghost"
               size="icon-sm"
-              aria-label="Parent directory"
-              disabled={!browseData?.parentPath || isBrowsing}
-              onClick={() => {
-                if (browseData?.parentPath) {
-                  void loadDirectory(browseData.parentPath)
-                }
-              }}
-            >
-              <ArrowUp className="size-3.5" />
-            </Button>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
               aria-label="Home directory"
               disabled={!browseData?.homePath || isBrowsing}
               onClick={() => {
@@ -352,6 +338,20 @@ function WorkspacePickerBody({
               }}
             >
               <Home className="size-3.5" />
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              aria-label="Parent directory"
+              disabled={!browseData?.parentPath || isBrowsing}
+              onClick={() => {
+                if (browseData?.parentPath) {
+                  void loadDirectory(browseData.parentPath)
+                }
+              }}
+            >
+              <ArrowUp className="size-3.5" />
             </Button>
             <input
               type="text"

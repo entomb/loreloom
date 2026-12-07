@@ -362,11 +362,11 @@ describe("WorkspacePane Blueprint ↔ Draft section highlighting", () => {
 
   it("separates File, Blueprint view, Draft view, and Rich editing bars cleanly in Split and Draft views", () => {
     const fixture = makeFixture("rich")
-    const { getByRole, getByText, queryByRole, rerender } = render(<Harness tab="split" fixture={fixture} />)
+    const { getByRole, queryByRole, rerender } = render(<Harness tab="split" fixture={fixture} />)
 
-    // File layer: view switcher (with Document label), Save state, Re-sync, Export, History.
+    // File layer: view switcher (with Document label), Re-sync, Export, History (save state moved to status bar; manual Save only when autosave is off).
     expect(getByRole("tab", { name: "Document" })).not.toBeNull()
-    expect(getByText("Saved")).not.toBeNull()
+    expect(queryByRole("button", { name: "Save" })).toBeNull()
     expect(getByRole("button", { name: "Re-sync outline from file" })).not.toBeNull()
     expect(getByRole("button", { name: "Export article" })).not.toBeNull()
     expect(getByRole("button", { name: "Toggle Article History" })).not.toBeNull()

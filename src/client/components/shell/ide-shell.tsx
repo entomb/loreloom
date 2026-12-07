@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import type { FormEvent } from "react"
 import {
   AlertTriangle,
@@ -7,7 +7,9 @@ import {
   ChevronDown,
   Cpu,
   Download,
+  FileText,
   FolderOpen,
+  Loader2,
   Minimize2,
   Minus,
   PanelLeft,
@@ -61,7 +63,8 @@ import {
   resolveBestWorkspaceForOpenFile,
 } from "@/lib/desktop-bridge"
 import { clearPersistedDiffReviewSplitLayout } from "@/lib/diff-review-layout"
-import { copyArticleHtml, copyCleanMarkdown, downloadMarkdownFile } from "@/lib/export-article"
+import type { ArticleDocumentSession } from "@/lib/article-document-session"
+import { copyArticleHtml, copyCleanMarkdown, copyTextToClipboard, downloadMarkdownFile } from "@/lib/export-article"
 import { formatVersionTag, getBasename } from "@/lib/studio-format"
 import { cn } from "@/lib/utils"
 
@@ -72,6 +75,74 @@ const DEFAULT_LAYOUT = {
 }
 
 type PendingTabCloseAction = { kind: "single"; path: string } | { kind: "others"; keepPath: string } | { kind: "all" }
+
+function formatFullFilePath(workspacePath: string | null, relativePath: string): string {
+  if (!workspacePath) {
+    return relativePath
+  }
+  const sep = workspacePath.includes("\\") ? "\\" : "/"
+  const cleanRoot = workspacePath.replace(/[\\/]+$/, "")
+  const cleanRel = relativePath.replace(/^[\\/]+/, "").replaceAll("/", sep)
+  return `${cleanRoot}${sep}${cleanRel}`
+}
+
+const STATUS_BAR_SAVE_SLOT_CLASS = "inline-flex w-[4.5rem] shrink-0 items-center gap-1 px-0.5"
+
+/** Leaf status-bar save indicator isolated from `IdeShell` so draft edits never re-render the shell. */
+function StatusBarSaveState({ session }: { session: ArticleDocumentSession }) {
+  const { isSaving: isSavingArticle } = useArticleBlueprint()
+  const doc = useSyncExternalStore(
+    listener => session.subscribe(listener),
+    () => session.getSnapshot()
+  )
+
+  if (doc.conflictFile) {
+    return (
+      <Tooltip content="File changed on disk — review conflict in the editor" side="top">
+        <span className={cn(STATUS_BAR_SAVE_SLOT_CLASS, "text-status-warn")}>
+          <AlertTriangle className="size-3 shrink-0" />
+          <span>Conflict</span>
+        </span>
+      </Tooltip>
+    )
+  }
+
+  if (doc.isSaving || isSavingArticle) {
+    return (
+      <span className={cn(STATUS_BAR_SAVE_SLOT_CLASS, "text-muted-foreground")}>
+        <Loader2 className="size-3 shrink-0 animate-spin" />
+        <span>Saving</span>
+      </span>
+    )
+  }
+
+  if (doc.isDirty) {
+    return (
+      <Tooltip content="Unsaved changes — click or press ⌘S to save" side="top">
+        <button
+          type="button"
+          onClick={() => void session.flush({ saveSource: "manual" })}
+          className={cn(
+            STATUS_BAR_SAVE_SLOT_CLASS,
+            "cursor-pointer text-status-warn transition-colors hover:underline underline-offset-2"
+          )}
+        >
+          <span className="size-1.5 shrink-0 rounded-full bg-status-warn" />
+          <span>Unsaved</span>
+        </button>
+      </Tooltip>
+    )
+  }
+
+  return (
+    <Tooltip content="All changes saved" side="top">
+      <span className={cn(STATUS_BAR_SAVE_SLOT_CLASS, "text-status-ok/90")}>
+        <Check className="size-3 shrink-0" />
+        <span>Saved</span>
+      </span>
+    </Tooltip>
+  )
+}
 
 /** Leaf status-bar counters isolated from `IdeShell` so debounced draft typing only updates this span. */
 function StatusBarDocumentMetrics({ isWorkspaceInitialized }: { isWorkspaceInitialized: boolean }) {
@@ -1154,24 +1225,48 @@ export function IdeShell() {
                 </>
               ) : null}
 
-              {workspace ? (
+              {activeFile ? (
+                <>
+                  <span className="text-border-strong">|</span>
+                  <StatusBarSaveState session={documentSession} />
+                  <span className="text-border-strong">|</span>
+                  <Tooltip
+                    content={`${formatFullFilePath(workspace?.path ?? null, activeFile.path)} — click to copy`}
+                    side="top"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const fullPath = formatFullFilePath(workspace?.path ?? null, activeFile.path)
+                        void copyTextToClipboard(fullPath)
+                          .then(() => showToast(`Copied path: ${fullPath}`))
+                          .catch(() => showToast("Unable to copy path to clipboard"))
+                      }}
+                      className="flex min-w-0 cursor-pointer items-center gap-1 px-0.5 text-muted-foreground/60 transition-colors hover:text-muted-foreground hover:underline underline-offset-2 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                    >
+                      <FileText className="size-2.5 shrink-0 opacity-75" />
+                      <span className="truncate">{formatFullFilePath(workspace?.path ?? null, activeFile.path)}</span>
+                    </button>
+                  </Tooltip>
+                </>
+              ) : workspace ? (
                 <>
                   <span className="text-border-strong">|</span>
                   <Tooltip content={workspace.path} side="top">
                     <button
                       type="button"
                       onClick={handleOpenWorkspacePicker}
-                      className="flex max-w-44 items-center gap-1 rounded px-1.5 py-0.5 transition-colors hover:bg-surface-hover hover:text-foreground"
+                      className="flex min-w-0 items-center gap-1 rounded px-1.5 py-0.5 transition-colors hover:bg-surface-hover hover:text-foreground"
                     >
                       <FolderOpen className="size-2.5 shrink-0 text-accent-warm" />
-                      <span className="truncate">{workspace.name}</span>
+                      <span className="truncate">{workspace.path}</span>
                     </button>
                   </Tooltip>
                 </>
               ) : null}
             </div>
 
-            {/* Right Group: Document Counters, Skills, Providers, Version/Updates & Zoom */}
+            {/* Right Group: Document Counters, Skills, Providers, Zoom & Version/Updates */}
             <div className="flex shrink-0 items-center gap-1.5">
               {activeFile ? <StatusBarDocumentMetrics isWorkspaceInitialized={isWorkspaceInitialized} /> : null}
 
@@ -1209,44 +1304,7 @@ export function IdeShell() {
 
               <span className="text-border-strong">|</span>
 
-              <Tooltip
-                content={
-                  updateController.hasAvailableUpdate && latestVersionTag
-                    ? `Loreloom ${latestVersionTag} is available (current ${currentVersionTag}) — open Settings → Updates`
-                    : `Loreloom ${currentVersionTag} — open Settings → Updates`
-                }
-                side="top"
-              >
-                <button
-                  type="button"
-                  onClick={() => handleOpenSettings("updates")}
-                  className={cn(
-                    "inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
-                    updateController.hasAvailableUpdate && latestVersionTag
-                      ? "text-accent-warm hover:bg-accent-warm-soft hover:text-accent-warm"
-                      : "text-muted-foreground/80 hover:bg-surface-hover hover:text-foreground"
-                  )}
-                >
-                  {updateController.hasAvailableUpdate && latestVersionTag ? (
-                    <>
-                      <Download className="size-2.5 shrink-0" />
-                      <span>
-                        {currentVersionTag} → {latestVersionTag}
-                      </span>
-                    </>
-                  ) : (
-                    <span>{currentVersionTag}</span>
-                  )}
-                </button>
-              </Tooltip>
-
-              <span className="text-border-strong">|</span>
-
-              <div
-                role="group"
-                aria-label="Interface zoom"
-                className="inline-flex shrink-0 items-center gap-0.5 rounded border border-border/50 bg-background/35 px-0.5 py-0.5"
-              >
+              <div role="group" aria-label="Interface zoom" className="inline-flex shrink-0 items-center gap-0.5">
                 <Tooltip content="Zoom out (⌘-)" side="top">
                   <button
                     type="button"
@@ -1292,6 +1350,39 @@ export function IdeShell() {
                   </button>
                 </Tooltip>
               </div>
+
+              <span className="text-border-strong">|</span>
+
+              <Tooltip
+                content={
+                  updateController.hasAvailableUpdate && latestVersionTag
+                    ? `Loreloom ${latestVersionTag} is available (current ${currentVersionTag}) — open Settings → Updates`
+                    : `Loreloom ${currentVersionTag} — open Settings → Updates`
+                }
+                side="top"
+              >
+                <button
+                  type="button"
+                  onClick={() => handleOpenSettings("updates")}
+                  className={cn(
+                    "inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
+                    updateController.hasAvailableUpdate && latestVersionTag
+                      ? "text-accent-warm hover:bg-accent-warm-soft hover:text-accent-warm"
+                      : "text-muted-foreground/80 hover:bg-surface-hover hover:text-foreground"
+                  )}
+                >
+                  {updateController.hasAvailableUpdate && latestVersionTag ? (
+                    <>
+                      <Download className="size-2.5 shrink-0" />
+                      <span>
+                        {currentVersionTag} → {latestVersionTag}
+                      </span>
+                    </>
+                  ) : (
+                    <span>{currentVersionTag}</span>
+                  )}
+                </button>
+              </Tooltip>
             </div>
           </footer>
         ) : null}

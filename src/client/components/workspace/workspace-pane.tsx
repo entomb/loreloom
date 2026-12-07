@@ -1,8 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import {
-  AlertTriangle,
   ArrowDownUp,
-  Check,
   ChevronDown,
   Code2,
   Columns2,
@@ -115,64 +113,36 @@ function WorkspaceEditorTabs({
   )
 }
 
-/** Isolates document save-state subscription so typing in Draft never re-renders `WorkspacePane`. */
+/** Isolates manual Save action so it only renders when autosave is disabled and local edits exist. */
 function WorkspaceFileSaveControl({
   session,
-  isSavingArticle,
+  autosaveEnabled,
 }: {
   session: ArticleDocumentSession
-  isSavingArticle: boolean
+  autosaveEnabled: boolean
 }) {
   const doc = useSyncExternalStore(
     listener => session.subscribe(listener),
     () => session.getSnapshot()
   )
 
-  if (doc.conflictFile) {
-    return (
-      <span className="inline-flex items-center gap-1 font-mono text-xs font-medium text-status-warn">
-        <AlertTriangle className="size-3" />
-        <span>Conflict</span>
-      </span>
-    )
-  }
-
-  if (doc.isSaving || isSavingArticle) {
-    return (
-      <span className="inline-flex items-center gap-1 font-mono text-xs text-muted-foreground">
-        <Loader2 className="size-3 animate-spin" />
-        <span>Saving...</span>
-      </span>
-    )
-  }
-
-  if (doc.isDirty) {
-    return (
-      <div className="flex items-center gap-1.5">
-        <span className="inline-flex items-center gap-1.5 font-mono text-xs text-status-warn">
-          <span className="size-1.5 rounded-full bg-status-warn" />
-          <span className="hidden sm:inline">Unsaved</span>
-        </span>
-        <Tooltip content="Save to disk (⌘S)" side="bottom">
-          <Button
-            variant="secondary"
-            size="xs"
-            onClick={() => void session.flush({ saveSource: "manual" })}
-            className="h-6 px-2"
-          >
-            <Save className="size-3" />
-            <span>Save</span>
-          </Button>
-        </Tooltip>
-      </div>
-    )
+  if (autosaveEnabled || (!doc.isDirty && !doc.isSaving)) {
+    return null
   }
 
   return (
-    <span className="inline-flex items-center gap-1 font-mono text-xs text-status-ok/90">
-      <Check className="size-3" />
-      <span className="hidden sm:inline">Saved</span>
-    </span>
+    <Tooltip content="Save to disk (⌘S)" side="bottom">
+      <Button
+        variant="secondary"
+        size="xs"
+        disabled={doc.isSaving}
+        onClick={() => void session.flush({ saveSource: "manual" })}
+        className="h-6 px-2"
+      >
+        {doc.isSaving ? <Loader2 className="size-3 animate-spin" /> : <Save className="size-3" />}
+        <span>{doc.isSaving ? "Saving..." : "Save"}</span>
+      </Button>
+    </Tooltip>
   )
 }
 
@@ -738,7 +708,7 @@ export function WorkspacePane({
 
             {activeFile ? (
               <>
-                <WorkspaceFileSaveControl session={documentSession} isSavingArticle={isSavingArticle} />
+                <WorkspaceFileSaveControl session={documentSession} autosaveEnabled={autosaveEnabled} />
 
                 {isWorkspaceInitialized && article && !article.orderMatchesDraft && article.sidecar.nodes.length > 0 ? (
                   <Tooltip content="Reorder headings in Markdown to match outline" side="bottom">
@@ -774,6 +744,8 @@ export function WorkspacePane({
                 ) : null}
 
                 <span aria-hidden="true" className="mx-0.5 h-3.5 w-px bg-border/60" />
+
+                {isWorkspaceInitialized ? <WorkspaceHistoryToggleButton /> : null}
 
                 <Menu>
                   <Tooltip content="Export" side="bottom">
@@ -817,8 +789,6 @@ export function WorkspacePane({
                     </MenuItem>
                   </MenuContent>
                 </Menu>
-
-                {isWorkspaceInitialized ? <WorkspaceHistoryToggleButton /> : null}
               </>
             ) : (
               <Badge variant="muted" className="font-mono text-xs">
