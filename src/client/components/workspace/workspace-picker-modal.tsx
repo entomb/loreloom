@@ -1,20 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import type { FormEvent, MutableRefObject } from "react"
-import {
-  ArrowUp,
-  Check,
-  ChevronDown,
-  ChevronRight,
-  Clock,
-  FileText,
-  Folder,
-  FolderOpen,
-  Home,
-  Loader2,
-  Search,
-  Sparkles,
-  X,
-} from "lucide-react"
+import { ArrowUp, Check, Clock, FileText, Folder, FolderOpen, Home, Loader2, Search, Sparkles, X } from "lucide-react"
 import type { DirectoryBrowseResponse } from "@shared/api-contracts"
 import type { RecentWorkspace, WorkspaceInfo } from "@shared/domain-types"
 import { BackendSwitcher } from "@/components/shell/backend-switcher"
@@ -131,12 +117,10 @@ function WorkspacePickerBody({
 }: WorkspacePickerBodyProps) {
   const api = useLoreloomApi()
   const hasNativeDialogs = Boolean(desktopBackend?.isElectron && desktopBackend.backendState?.target.kind === "local")
-  const [showPathBrowserInDesktop, setShowPathBrowserInDesktop] = useState(false)
-  const showPathBrowser = !hasNativeDialogs || showPathBrowserInDesktop
   const [recentFilter, setRecentFilter] = useState("")
   const [pathInput, setPathInput] = useState(currentWorkspace?.path ?? "")
   const [browseData, setBrowseData] = useState<DirectoryBrowseResponse | null>(null)
-  const [isBrowsing, setIsBrowsing] = useState(false)
+  const [isBrowsing, setIsBrowsing] = useState(true)
   const [isOpening, setIsOpening] = useState(false)
   const [isPickingOsDialog, setIsPickingOsDialog] = useState<"file" | "folder" | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -184,9 +168,6 @@ function WorkspacePickerBody({
   )
 
   useEffect(() => {
-    if (!showPathBrowser) {
-      return
-    }
     const { controller } = executeDirectoryBrowse({
       api,
       targetPath: currentWorkspace?.path,
@@ -200,7 +181,7 @@ function WorkspacePickerBody({
     return () => {
       controller.abort()
     }
-  }, [api, currentWorkspace?.path, handleBrowseLoaded, handleBrowseSettled, showPathBrowser])
+  }, [api, currentWorkspace?.path, handleBrowseLoaded, handleBrowseSettled])
 
   const openResolvedSelection = useCallback(
     async (selection: OpenTargetSelection): Promise<void> => {
@@ -319,286 +300,281 @@ function WorkspacePickerBody({
   const browseFiles = browseData?.files ?? []
 
   return (
-    <div className="flex flex-col gap-3.5 p-4">
-      {/* Native OS Actions (Electron Local mode) */}
-      {hasNativeDialogs ? (
-        <div className="flex flex-wrap items-center gap-2">
-          <Button
-            type="button"
-            variant="default"
-            size="sm"
-            className="flex-1"
-            disabled={busy}
-            onClick={() => void handlePickOsFile()}
-          >
-            {isPickingOsDialog === "file" ? (
-              <Loader2 className="size-3.5 animate-spin" />
-            ) : (
-              <FileText className="size-3.5" />
-            )}
-            <span>Open File…</span>
-          </Button>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            className="flex-1"
-            disabled={busy}
-            onClick={() => void handlePickOsFolder()}
-          >
-            {isPickingOsDialog === "folder" ? (
-              <Loader2 className="size-3.5 animate-spin" />
-            ) : (
-              <FolderOpen className="size-3.5" />
-            )}
-            <span>Open Folder…</span>
-          </Button>
-        </div>
-      ) : null}
-
+    <div className="flex flex-col">
       {displayedError ? (
         <div
           role="alert"
-          className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
+          className="border-b border-destructive/40 bg-destructive/10 px-4 py-2 text-sm text-destructive"
         >
           {displayedError}
         </div>
       ) : null}
 
-      {/* Recent Workspaces */}
-      {recents.length > 0 ? (
-        <div className="space-y-2">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5 text-xs font-semibold tracking-[0.07em] text-muted-foreground uppercase">
-              <Clock className="size-3" />
-              <span>Recent</span>
-            </div>
-            {recents.length >= 4 ? (
-              <div className="flex items-center gap-1 rounded-md border border-border/70 bg-background/75 px-2 py-0.5 focus-within:border-accent-warm/60">
-                <Search className="size-3 text-muted-foreground" />
-                <input
-                  type="text"
-                  value={recentFilter}
-                  onChange={event => setRecentFilter(event.target.value)}
-                  placeholder="Filter recent…"
-                  aria-label="Filter recent folders"
-                  className="w-36 bg-transparent text-xs text-foreground placeholder:text-foreground-subtle/50 focus:outline-none"
-                />
-              </div>
-            ) : null}
-          </div>
-
-          <div className="max-h-48 space-y-1 overflow-y-auto">
-            {filteredRecents.length > 0 ? (
-              filteredRecents.map(recent => {
-                const isCurrent = currentWorkspace?.path === recent.path
-                return (
-                  <button
-                    key={recent.path}
-                    type="button"
-                    disabled={busy}
-                    onClick={() => void handleOpenFolder(recent.path)}
-                    className={cn(
-                      "flex w-full items-center justify-between gap-3 rounded-md border border-border/70 bg-background/60 px-2.5 py-1.5 text-left transition-colors hover:border-border-strong hover:bg-surface-hover",
-                      isCurrent && "border-accent-warm/50 bg-accent-warm-soft/30"
-                    )}
-                  >
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-1.5 text-sm font-medium text-foreground">
-                        <Folder className="size-3.5 shrink-0 text-accent-warm" />
-                        <span className="truncate">{recent.name}</span>
-                        {isCurrent ? (
-                          <Badge variant="warm" className="font-mono text-xs">
-                            Current
-                          </Badge>
-                        ) : null}
-                      </div>
-                      <div className="truncate pl-5 font-mono text-xs text-muted-foreground">{recent.path}</div>
-                    </div>
-                    <span className="shrink-0 font-mono text-xs text-muted-foreground">
-                      {formatRecentTime(recent.lastOpenedAt)}
-                    </span>
-                  </button>
-                )
-              })
-            ) : (
-              <div className="py-4 text-center text-xs text-muted-foreground">No matching recent folders.</div>
-            )}
-          </div>
-        </div>
-      ) : null}
-
-      {/* Secondary Toggle for Direct Path / Server Browser in Native Desktop Mode */}
-      {hasNativeDialogs ? (
-        <button
-          type="button"
-          onClick={() => setShowPathBrowserInDesktop(open => !open)}
-          className="flex w-fit items-center gap-1 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
-        >
-          {showPathBrowserInDesktop ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
-          <span>{showPathBrowserInDesktop ? "Hide path browser" : "Open by path…"}</span>
-        </button>
-      ) : null}
-
-      {/* Direct Path Input & Server Directory/File Browser */}
-      {showPathBrowser ? (
-        <div className="space-y-3">
-          <form onSubmit={handleSubmitPath} className="flex items-center gap-2">
+      {/* Two-Column Layout: Folder Browser + Actions (Left / Top) | Full-Height Recent (Right / Bottom) */}
+      <div className="grid grid-cols-1 md:h-[27rem] md:grid-cols-[minmax(0,1fr)_19rem]">
+        {/* Left Main Pane: Current Folder Browser + Open/Cancel Actions */}
+        <div className="flex min-h-0 min-w-0 flex-col">
+          <form
+            onSubmit={handleSubmitPath}
+            className="flex items-center gap-1.5 border-b border-border/70 bg-panel/55 px-3.5 py-2.5"
+          >
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              aria-label="Parent directory"
+              disabled={!browseData?.parentPath || isBrowsing}
+              onClick={() => {
+                if (browseData?.parentPath) {
+                  void loadDirectory(browseData.parentPath)
+                }
+              }}
+            >
+              <ArrowUp className="size-3.5" />
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              aria-label="Home directory"
+              disabled={!browseData?.homePath || isBrowsing}
+              onClick={() => {
+                if (browseData?.homePath) {
+                  void loadDirectory(browseData.homePath)
+                }
+              }}
+            >
+              <Home className="size-3.5" />
+            </Button>
             <input
               type="text"
               value={pathInput}
               onChange={event => setPathInput(event.target.value)}
               placeholder="/path/to/folder or /path/to/file.md"
               aria-label="Folder or Markdown file path"
-              className="h-8 flex-1 rounded-md border border-border-strong bg-background px-2.5 font-mono text-sm text-foreground placeholder:text-foreground-subtle/50 focus:border-accent-warm focus:outline-none"
+              className="h-7 min-w-0 flex-1 rounded-md border border-border-strong bg-background px-2.5 font-mono text-xs text-foreground placeholder:text-foreground-subtle/50 focus:border-accent-warm focus:outline-none"
             />
-            <Button type="submit" variant="default" size="sm" disabled={busy || !pathInput.trim()}>
-              {isOpening ? <Loader2 className="size-3.5 animate-spin" /> : null}
+            <Button type="submit" variant="secondary" size="xs" disabled={busy || !pathInput.trim()}>
+              {isOpening ? <Loader2 className="size-3 animate-spin" /> : null}
               <span>Open</span>
             </Button>
           </form>
 
-          <div className="overflow-hidden rounded-md border border-border bg-background/70">
-            <div className="flex items-center justify-between gap-2 border-b border-border bg-panel/70 px-2.5 py-1.5">
-              <div className="flex min-w-0 items-center gap-1">
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label="Parent directory"
-                  disabled={!browseData?.parentPath || isBrowsing}
-                  onClick={() => {
-                    if (browseData?.parentPath) {
-                      void loadDirectory(browseData.parentPath)
-                    }
-                  }}
-                >
-                  <ArrowUp className="size-3.5" />
-                </Button>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label="Home directory"
-                  disabled={!browseData?.homePath || isBrowsing}
-                  onClick={() => {
-                    if (browseData?.homePath) {
-                      void loadDirectory(browseData.homePath)
-                    }
-                  }}
-                >
-                  <Home className="size-3.5" />
-                </Button>
-                <span title={browseData?.currentPath} className="ml-1 truncate font-mono text-xs text-muted-foreground">
-                  {browseData?.currentPath ?? "Loading..."}
-                </span>
+          <div className="h-72 min-h-0 flex-1 overflow-y-auto bg-background/50 p-2 md:h-auto">
+            {isBrowsing ? (
+              <div className="flex h-full items-center justify-center gap-2 text-sm text-foreground-subtle/65">
+                <Loader2 className="size-3.5 animate-spin" />
+                <span>Loading…</span>
               </div>
-
-              <Button
-                type="button"
-                variant="outline"
-                size="xs"
-                disabled={!browseData?.currentPath || busy}
-                onClick={() => {
-                  if (browseData?.currentPath) {
-                    void handleOpenFolder(browseData.currentPath)
-                  }
-                }}
-              >
-                Open Folder
-              </Button>
-            </div>
-
-            <div className="max-h-56 overflow-y-auto p-1">
-              {isBrowsing ? (
-                <div className="flex items-center justify-center gap-2 py-8 text-sm text-foreground-subtle/65">
-                  <Loader2 className="size-3.5 animate-spin" />
-                  <span>Loading…</span>
-                </div>
-              ) : browseData && (browseData.directories.length > 0 || browseFiles.length > 0) ? (
-                <ul className="space-y-0.5">
-                  {browseData.directories.map(dir => {
-                    const isCurrent = currentWorkspace?.path === dir.path
-                    return (
-                      <li
-                        key={dir.path}
-                        className="group flex items-center justify-between gap-2 rounded-sm px-2 py-1.5 text-sm transition-colors hover:bg-surface-hover"
-                      >
-                        <button
-                          type="button"
-                          onClick={() => void loadDirectory(dir.path)}
-                          className="flex min-w-0 flex-1 items-center gap-2 text-left"
-                        >
-                          <Folder
-                            className={cn(
-                              "size-3.5 shrink-0",
-                              dir.isWorkspace ? "text-accent-warm" : "text-muted-foreground"
-                            )}
-                          />
-                          <span className="truncate text-foreground">{dir.name}</span>
-                          {dir.isWorkspace ? (
-                            <Badge variant="warm" className="shrink-0 px-1.5 py-0 font-mono text-xs">
-                              <Sparkles className="mr-0.5 size-2.5" />
-                              Loreloom
-                            </Badge>
-                          ) : null}
-                          {isCurrent ? (
-                            <span className="inline-flex shrink-0 items-center gap-0.5 font-mono text-xs text-status-ok">
-                              <Check className="size-3" />
-                              Open
-                            </span>
-                          ) : null}
-                        </button>
-
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="xs"
-                          disabled={busy}
-                          onClick={() => void handleOpenFolder(dir.path)}
-                          className="h-5 px-2 text-xs opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100"
-                        >
-                          Open
-                        </Button>
-                      </li>
-                    )
-                  })}
-                  {browseFiles.map(file => (
+            ) : browseData && (browseData.directories.length > 0 || browseFiles.length > 0) ? (
+              <ul className="space-y-0.5">
+                {browseData.directories.map(dir => {
+                  const isCurrent = currentWorkspace?.path === dir.path
+                  return (
                     <li
-                      key={file.path}
-                      className="group flex items-center justify-between gap-2 rounded-sm px-2 py-1.5 text-sm transition-colors hover:bg-surface-hover"
+                      key={dir.path}
+                      className="group flex items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-sm transition-colors hover:bg-surface-hover"
                     >
                       <button
                         type="button"
-                        disabled={busy}
-                        onClick={() => void handleOpenPathInput(file.path)}
+                        onClick={() => void loadDirectory(dir.path)}
                         className="flex min-w-0 flex-1 items-center gap-2 text-left"
                       >
-                        <FileText className="size-3.5 shrink-0 text-muted-foreground" />
-                        <span className="truncate text-foreground">{file.name}</span>
+                        <Folder
+                          className={cn(
+                            "size-3.5 shrink-0",
+                            dir.isWorkspace ? "text-accent-warm" : "text-muted-foreground"
+                          )}
+                        />
+                        <span className="truncate text-foreground">{dir.name}</span>
+                        {dir.isWorkspace ? (
+                          <Badge variant="warm" className="shrink-0 px-1.5 py-0 font-mono text-xs">
+                            <Sparkles className="mr-0.5 size-2.5" />
+                            Loreloom
+                          </Badge>
+                        ) : null}
+                        {isCurrent ? (
+                          <span className="inline-flex shrink-0 items-center gap-0.5 font-mono text-xs text-status-ok">
+                            <Check className="size-3" />
+                            Open
+                          </span>
+                        ) : null}
                       </button>
-                      <span className="shrink-0 font-mono text-xs text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100">
-                        File
-                      </span>
+
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="xs"
+                        disabled={busy}
+                        onClick={() => void handleOpenFolder(dir.path)}
+                        className="h-5 px-2 text-xs opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100"
+                      >
+                        Open
+                      </Button>
                     </li>
-                  ))}
-                </ul>
-              ) : (
-                <div className="py-8 text-center text-sm text-foreground-subtle/65">
-                  No subfolders or Markdown files here.
-                </div>
-              )}
+                  )
+                })}
+                {browseFiles.map(file => (
+                  <li
+                    key={file.path}
+                    className="group flex items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-sm transition-colors hover:bg-surface-hover"
+                  >
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void handleOpenPathInput(file.path)}
+                      className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                    >
+                      <FileText className="size-3.5 shrink-0 text-muted-foreground" />
+                      <span className="truncate text-foreground">{file.name}</span>
+                    </button>
+                    <span className="shrink-0 font-mono text-xs text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100">
+                      Open file
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <div className="flex h-full items-center justify-center text-sm text-foreground-subtle/65">
+                No subfolders or Markdown files here.
+              </div>
+            )}
+          </div>
+
+          {/* Left-Pane Footer: Cancel (left) + Optional Native OS Dialogs + Open Current Folder (right) */}
+          <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-border/70 bg-panel/60 px-3.5 py-2.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={onClose}>
+                Cancel
+              </Button>
+              {hasNativeDialogs ? (
+                <>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="xs"
+                    disabled={busy}
+                    onClick={() => void handlePickOsFile()}
+                  >
+                    {isPickingOsDialog === "file" ? (
+                      <Loader2 className="size-3 animate-spin" />
+                    ) : (
+                      <FileText className="size-3" />
+                    )}
+                    <span>Open File…</span>
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="xs"
+                    disabled={busy}
+                    onClick={() => void handlePickOsFolder()}
+                  >
+                    {isPickingOsDialog === "folder" ? (
+                      <Loader2 className="size-3 animate-spin" />
+                    ) : (
+                      <FolderOpen className="size-3" />
+                    )}
+                    <span>Open Folder…</span>
+                  </Button>
+                </>
+              ) : null}
             </div>
+
+            <Button
+              type="button"
+              variant="default"
+              size="sm"
+              disabled={!browseData?.currentPath || busy}
+              onClick={() => {
+                if (browseData?.currentPath) {
+                  void handleOpenFolder(browseData.currentPath)
+                }
+              }}
+            >
+              {isOpening ? <Loader2 className="size-3.5 animate-spin" /> : <FolderOpen className="size-3.5" />}
+              <span>Open Current Folder</span>
+            </Button>
           </div>
         </div>
-      ) : null}
+
+        {/* Right Sidebar: Full-Height Recent Workspaces */}
+        <aside className="flex min-h-0 min-w-0 flex-col border-t border-border/70 bg-panel/35 md:border-t-0 md:border-l">
+          <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border/60 px-4 py-3">
+            <div className="flex items-center gap-1.5 text-xs font-semibold tracking-[0.07em] text-muted-foreground uppercase">
+              <Clock className="size-3" />
+              <span>Recent</span>
+            </div>
+            {recents.length > 0 ? (
+              <span className="font-mono text-xs text-muted-foreground tabular-nums">{recents.length}</span>
+            ) : null}
+          </div>
+
+          {recents.length >= 4 ? (
+            <div className="border-b border-border/50 px-3 py-2">
+              <div className="flex items-center gap-1.5 rounded-md border border-border/70 bg-background/75 px-2.5 py-1.5 focus-within:border-accent-warm/60">
+                <Search className="size-3 shrink-0 text-muted-foreground" />
+                <input
+                  type="text"
+                  value={recentFilter}
+                  onChange={event => setRecentFilter(event.target.value)}
+                  placeholder="Filter recent…"
+                  aria-label="Filter recent folders"
+                  className="min-w-0 flex-1 bg-transparent text-xs text-foreground placeholder:text-foreground-subtle/50 focus:outline-none"
+                />
+              </div>
+            </div>
+          ) : null}
+
+          <div className="max-h-52 min-h-0 flex-1 overflow-y-auto p-3 md:max-h-none">
+            {recents.length === 0 ? (
+              <div className="flex h-full min-h-28 items-center justify-center px-4 text-center text-xs leading-relaxed text-foreground-subtle/65">
+                Recent Loreloom workspaces will appear here.
+              </div>
+            ) : filteredRecents.length > 0 ? (
+              <div className="space-y-1.5">
+                {filteredRecents.map(recent => {
+                  const isCurrent = currentWorkspace?.path === recent.path
+                  return (
+                    <button
+                      key={recent.path}
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void handleOpenFolder(recent.path)}
+                      className={cn(
+                        "flex w-full flex-col gap-1 rounded-md px-3 py-2.5 text-left transition-colors hover:bg-surface-hover",
+                        isCurrent && "bg-accent-warm-soft/35"
+                      )}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="flex min-w-0 items-center gap-2 text-sm font-medium text-foreground">
+                          <Folder className="size-3.5 shrink-0 text-accent-warm" />
+                          <span className="truncate">{recent.name}</span>
+                        </span>
+                        <span className="shrink-0 font-mono text-xs text-muted-foreground">
+                          {isCurrent ? "Open" : formatRecentTime(recent.lastOpenedAt)}
+                        </span>
+                      </div>
+                      <span title={recent.path} className="truncate pl-5.5 font-mono text-xs text-muted-foreground/85">
+                        {recent.path}
+                      </span>
+                    </button>
+                  )
+                })}
+              </div>
+            ) : (
+              <div className="py-8 text-center text-xs text-muted-foreground">No matching recent folders.</div>
+            )}
+          </div>
+        </aside>
+      </div>
     </div>
   )
 }
 
 /**
- * File and folder launcher prioritizing native OS dialogs and recent projects in Electron
- * while keeping direct path entry and server directory/file browsing available on localhost or WSL.
+ * Two-column file and folder picker (current folder browser + actions on the left,
+ * full-height recent workspaces on the right) with native OS actions in Electron Local mode.
  */
 export function WorkspacePickerModal({
   open,
@@ -611,7 +587,7 @@ export function WorkspacePickerModal({
 }: WorkspacePickerModalProps) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-xl p-0" aria-label="Open File or Folder">
+      <DialogContent className="max-w-4xl overflow-hidden p-0" aria-label="Open File or Folder">
         <div className="flex items-center justify-between gap-2 border-b border-border px-4 py-3">
           <div className="flex min-w-0 items-center gap-2">
             <FolderOpen className="size-4 shrink-0 text-accent-warm" />
