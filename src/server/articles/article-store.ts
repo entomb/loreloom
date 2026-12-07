@@ -4,7 +4,13 @@ import type {
   ContextPathResolution,
   SseWorkspaceChangedPayload,
 } from "../../shared/api-contracts.js"
-import type { ArticleSidecar, BlueprintNode, NodeStatus, SectionAnchor } from "../../shared/domain-types.js"
+import type {
+  ArticleSidecar,
+  BlueprintNode,
+  ChatSessionSummary,
+  NodeStatus,
+  SectionAnchor,
+} from "../../shared/domain-types.js"
 import { SerialQueue } from "../lib/serial-queue.js"
 import type { BlueprintOperation } from "./blueprint-operations.js"
 import { applyBlueprintOperations, orderBlueprintNodesPreOrder } from "./blueprint-operations.js"
@@ -35,6 +41,7 @@ export interface ArticleSidecarPatch {
   thesis?: string
   contextPaths?: string[]
   opencodeSessionId?: string | null
+  chatSessions?: ChatSessionSummary[]
   nodes?: BlueprintNode[]
 }
 
@@ -135,6 +142,20 @@ function matchesDeletedPath(candidatePath: string, deletedPath: string, isDirect
   return candidatePath === deletedPath || (isDirectory && candidatePath.startsWith(`${deletedPath}/`))
 }
 
+function isValidChatSessionSummary(value: unknown): value is ChatSessionSummary {
+  if (typeof value !== "object" || value === null) {
+    return false
+  }
+  const candidate = value as Partial<ChatSessionSummary>
+  return (
+    typeof candidate.id === "string" &&
+    candidate.id.trim().length > 0 &&
+    typeof candidate.title === "string" &&
+    typeof candidate.createdAt === "string" &&
+    typeof candidate.updatedAt === "string"
+  )
+}
+
 function isValidSidecarShape(value: unknown): value is ArticleSidecar {
   if (typeof value !== "object" || value === null) {
     return false
@@ -147,6 +168,8 @@ function isValidSidecarShape(value: unknown): value is ArticleSidecar {
     typeof candidate.thesis === "string" &&
     Array.isArray(candidate.contextPaths) &&
     (candidate.opencodeSessionId === null || typeof candidate.opencodeSessionId === "string") &&
+    (candidate.chatSessions === undefined ||
+      (Array.isArray(candidate.chatSessions) && candidate.chatSessions.every(isValidChatSessionSummary))) &&
     Array.isArray(candidate.nodes) &&
     typeof candidate.updatedAt === "string"
   )
@@ -397,14 +420,19 @@ export class ArticleStore {
     })
   }
 
-  /** Lazily persists the per-article OpenCode session ID in `.loreloom/articles/<id>.json`. */
-  async setOpencodeSessionId(filePath: string, sessionId: string | null): Promise<ArticleSidecarResponse> {
+  /** Lazily persists the per-article OpenCode session ID and optional session history list in `.loreloom/articles/<id>.json`. */
+  async setOpencodeSessionId(
+    filePath: string,
+    sessionId: string | null,
+    chatSessions?: ChatSessionSummary[]
+  ): Promise<ArticleSidecarResponse> {
     this.workspaceService.requireInitialized("Persistent chat sessions")
     if (sessionId !== null && (typeof sessionId !== "string" || sessionId.trim().length === 0)) {
       throw new WorkspaceError("sessionId must be a non-empty string or null.", 400)
     }
     return this.updateSidecar(filePath, {
       opencodeSessionId: sessionId === null ? null : sessionId.trim(),
+      ...(chatSessions !== undefined ? { chatSessions } : {}),
     })
   }
 
@@ -690,6 +718,7 @@ export class ArticleStore {
           ...(patch.thesis !== undefined ? { thesis: patch.thesis } : {}),
           ...(normalizedContextPaths !== undefined ? { contextPaths: normalizedContextPaths } : {}),
           ...(patch.opencodeSessionId !== undefined ? { opencodeSessionId: patch.opencodeSessionId } : {}),
+          ...(patch.chatSessions !== undefined ? { chatSessions: patch.chatSessions } : {}),
           nodes: reconciled.nodes,
         },
       })
@@ -1116,6 +1145,7 @@ export class ArticleStore {
     const now = nextMonotonicTimestamp(existing?.updatedAt)
     const existingId = existing?.articleId || config.articles[posixPath]
     const articleId = isValidArticleId(existingId) ? existingId : generateArticleId()
+    const nextChatSessions = patch.chatSessions !== undefined ? patch.chatSessions : existing?.chatSessions
     const nextSidecar: ArticleSidecar = {
       version: 1,
       articleId,
@@ -1124,6 +1154,7 @@ export class ArticleStore {
       contextPaths: patch.contextPaths !== undefined ? patch.contextPaths : (existing?.contextPaths ?? []),
       opencodeSessionId:
         patch.opencodeSessionId !== undefined ? patch.opencodeSessionId : (existing?.opencodeSessionId ?? null),
+      ...(nextChatSessions && nextChatSessions.length > 0 ? { chatSessions: nextChatSessions } : {}),
       nodes: patch.nodes !== undefined ? patch.nodes : (existing?.nodes ?? []),
       updatedAt: now,
     }

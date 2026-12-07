@@ -4,6 +4,7 @@ import type {
   ArticleSidecar,
   BlueprintNode,
   ChatMessage,
+  ChatSessionSummary,
   ChatTarget,
   ChatToolActivity,
   ChatUserAction,
@@ -370,6 +371,7 @@ export interface AgentChatResponse {
   path: string
   articleId: string | null
   sessionId: string | null
+  sessions?: ChatSessionSummary[]
   isBusy: boolean
   activeMessageId: string | null
   messages: ChatMessage[]
@@ -417,6 +419,20 @@ export interface ResetChatResponse {
   path: string
   previousSessionId: string | null
   reset: true
+}
+
+/** Request payload for POST /api/agent/session/select. */
+export interface SelectChatSessionRequest {
+  path: string
+  sessionId: string
+}
+
+/** Response returned by DELETE /api/agent/session when removing a saved per-file chat session. */
+export interface DeleteChatSessionResponse {
+  path: string
+  sessionId: string
+  activeSessionId: string | null
+  sessions: ChatSessionSummary[]
 }
 
 /** Response returned by GET /api/proposals. */

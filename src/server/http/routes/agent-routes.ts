@@ -5,6 +5,7 @@ import type {
   AgentChatResponse,
   AgentStatusResponse,
   CancelChatResponse,
+  DeleteChatSessionResponse,
   ResetChatResponse,
   SendChatResponse,
 } from "../../../shared/api-contracts.js"
@@ -86,6 +87,16 @@ const agentPathBodySchema = z.object({
   path: nonEmptyTrimmedString,
 })
 
+const selectSessionBodySchema = z.object({
+  path: nonEmptyTrimmedString,
+  sessionId: nonEmptyTrimmedString,
+})
+
+const deleteSessionQuerySchema = z.object({
+  path: nonEmptyTrimmedString,
+  sessionId: nonEmptyTrimmedString,
+})
+
 export interface AgentRoutesDeps {
   agentService: AgentService
   mcpServer: LoreloomMcpServer
@@ -153,6 +164,24 @@ export function createAgentRoutes(deps: AgentRoutesDeps): Router {
     asyncRoute<ResetChatResponse>(async (req, res) => {
       const body = agentPathBodySchema.parse(req.body ?? {})
       const response = await deps.agentService.resetSession(body.path)
+      res.status(200).json(response)
+    })
+  )
+
+  router.post(
+    "/api/agent/session/select",
+    asyncRoute<AgentChatResponse>(async (req, res) => {
+      const body = selectSessionBodySchema.parse(req.body ?? {})
+      const response = await deps.agentService.selectSession(body.path, body.sessionId)
+      res.status(200).json(response)
+    })
+  )
+
+  router.delete(
+    "/api/agent/session",
+    asyncRoute<DeleteChatSessionResponse>(async (req, res) => {
+      const query = deleteSessionQuerySchema.parse(req.query)
+      const response = await deps.agentService.deleteSession(query.path, query.sessionId)
       res.status(200).json(response)
     })
   )

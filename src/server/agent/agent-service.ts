@@ -3,6 +3,7 @@ import type {
   AgentChatResponse,
   AgentStatusResponse,
   CancelChatResponse,
+  DeleteChatSessionResponse,
   ResetChatResponse,
   SendChatRequest,
   SendChatResponse,
@@ -11,7 +12,9 @@ import type {
   AgentModelOption,
   AgentModelRef,
   AgentSettings,
+  ArticleSidecar,
   ChatMessage,
+  ChatSessionSummary,
   ChatTarget,
 } from "../../shared/domain-types.js"
 import {
@@ -36,6 +39,56 @@ import type { WorkspaceLifecycleEvent, WorkspaceService } from "../workspace/wor
 
 const DEFAULT_TURN_INACTIVITY_TIMEOUT_MS = 120_000
 const MAX_TRACKED_MESSAGE_ROLES = 2_000
+const MAX_CHAT_SESSIONS_PER_ARTICLE = 20
+const MAX_SESSION_TITLE_CHARS = 64
+const FALLBACK_SESSION_TITLE = "Untitled chat"
+
+function formatSessionTitle(rawText: string, fallback = FALLBACK_SESSION_TITLE): string {
+  const collapsed = rawText.replace(/\s+/g, " ").trim()
+  if (!collapsed) return fallback
+  return collapsed.length > MAX_SESSION_TITLE_CHARS
+    ? `${collapsed.slice(0, MAX_SESSION_TITLE_CHARS - 1).trimEnd()}…`
+    : collapsed
+}
+
+function deriveSessionTitleFromMessages(messages: readonly ChatMessage[], fallback = FALLBACK_SESSION_TITLE): string {
+  const firstUser = messages.find(msg => msg.role === "user")
+  if (!firstUser) return fallback
+  if (firstUser.action) {
+    const actionLabel = firstUser.action.subject
+      ? `${firstUser.action.label}: ${firstUser.action.subject}`
+      : firstUser.action.label
+    return formatSessionTitle(actionLabel, fallback)
+  }
+  return formatSessionTitle(firstUser.text, fallback)
+}
+
+function mergeSessionSummaries(
+  existing: readonly ChatSessionSummary[],
+  incoming?: ChatSessionSummary
+): ChatSessionSummary[] {
+  const byId = new Map<string, ChatSessionSummary>()
+  for (const item of existing) {
+    byId.set(item.id, { ...item })
+  }
+  if (incoming) {
+    const prev = byId.get(incoming.id)
+    const shouldKeepPrevTitle =
+      prev !== undefined &&
+      prev.title.trim().length > 0 &&
+      prev.title !== FALLBACK_SESSION_TITLE &&
+      prev.title !== "Previous chat"
+    byId.set(incoming.id, {
+      id: incoming.id,
+      title: shouldKeepPrevTitle ? prev.title : incoming.title,
+      createdAt: prev ? prev.createdAt : incoming.createdAt,
+      updatedAt: incoming.updatedAt,
+    })
+  }
+  return [...byId.values()]
+    .toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+    .slice(0, MAX_CHAT_SESSIONS_PER_ARTICLE)
+}
 
 export interface AgentServiceOptions {
   workspaceService: WorkspaceService
@@ -107,6 +160,8 @@ export class AgentService {
   private unsubscribeWorkspace: (() => void) | null = null
   private activeWorkspacePath: string | null = null
   private readonly threads = new Map<string, ArticleThreadState>()
+  private readonly sessionHistoryByPath = new Map<string, ChatSessionSummary[]>()
+  private readonly archivedMessagesBySessionId = new Map<string, ChatMessage[]>()
   private readonly activeTurns = new Map<string, ActiveTurnState>()
   private readonly pendingTurnPaths = new Set<string>()
   private readonly sessionToArticlePath = new Map<string, string>()
@@ -193,10 +248,13 @@ export class AgentService {
 
     const proposals = await this.proposalStore.listProposals(article.sidecar.articleId || posixPath)
     const activeTurn = this.activeTurns.get(posixPath) ?? null
+    const effectiveSessionId = thread.sessionId ?? sessionId
+    const sessions = this.resolveSessionsForArticle(posixPath, article.sidecar, effectiveSessionId, thread.messages)
     return {
       path: posixPath,
       articleId: article.sidecar.articleId || null,
-      sessionId: thread.sessionId ?? sessionId,
+      sessionId: effectiveSessionId,
+      sessions,
       isBusy: activeTurn !== null,
       activeMessageId: activeTurn?.assistantMessageId ?? null,
       messages: thread.messages.map(cloneChatMessage),
@@ -278,6 +336,17 @@ export class AgentService {
       this.sessionToArticlePath.set(sessionId, posixPath)
 
       const now = new Date().toISOString()
+      const sessionTitle = formatSessionTitle(
+        action ? (action.subject ? `${action.label}: ${action.subject}` : action.label) : messageText
+      )
+      const nextSessions = mergeSessionSummaries(
+        this.resolveSessionsForArticle(posixPath, article.sidecar, sessionId, thread.messages),
+        { id: sessionId, title: sessionTitle, createdAt: now, updatedAt: now }
+      )
+      this.sessionHistoryByPath.set(posixPath, nextSessions)
+      if (workspaceInitialized) {
+        await this.articleStore.setOpencodeSessionId(posixPath, sessionId, nextSessions)
+      }
       const assistantMessageId = generateLocalId("msg_a")
       const userMessage: ChatMessage = {
         id: generateLocalId("msg_u"),
@@ -385,11 +454,27 @@ export class AgentService {
 
     const existingThread = this.threads.get(posixPath)
     const previousSessionId = article.sidecar.opencodeSessionId ?? existingThread?.sessionId ?? null
-    if (this.workspaceService.isInitialized() && (article.persisted || article.sidecar.opencodeSessionId !== null)) {
+    if (previousSessionId) {
+      if (existingThread && existingThread.messages.length > 0) {
+        this.archivedMessagesBySessionId.set(previousSessionId, existingThread.messages.map(cloneChatMessage))
+      }
+      const existingSessions = this.resolveSessionsForArticle(
+        posixPath,
+        article.sidecar,
+        previousSessionId,
+        existingThread?.messages ?? []
+      )
+      this.sessionHistoryByPath.set(posixPath, existingSessions)
+      if (this.workspaceService.isInitialized() && (article.persisted || article.sidecar.opencodeSessionId !== null)) {
+        await this.articleStore.setOpencodeSessionId(posixPath, null, existingSessions)
+      }
+    } else if (
+      this.workspaceService.isInitialized() &&
+      (article.persisted || article.sidecar.opencodeSessionId !== null)
+    ) {
       await this.articleStore.setOpencodeSessionId(posixPath, null)
     }
 
-    this.evictSessions(new Set([previousSessionId, existingThread?.sessionId].filter(Boolean) as string[]))
     if (this.activeTurns.size === 0) this.messageRoles.clear()
     this.threads.delete(posixPath)
 
@@ -402,6 +487,146 @@ export class AgentService {
       timestamp: new Date().toISOString(),
     })
     return { path: posixPath, previousSessionId, reset: true }
+  }
+
+  /** Switches the active per-article chat thread to a previously saved session and hydrates its messages. */
+  async selectSession(articlePath: string, targetSessionId: string): Promise<AgentChatResponse> {
+    this.syncWorkspaceScope()
+    const normalizedId = typeof targetSessionId === "string" ? targetSessionId.trim() : ""
+    if (!normalizedId) throw new AppError("sessionId is required.", 400)
+
+    const article = await this.articleStore.getSidecar(articlePath)
+    const posixPath = article.sidecar.filePath
+
+    if (this.activeTurns.has(posixPath) || this.pendingTurnPaths.has(posixPath)) {
+      throw new AppError(
+        "Cannot switch chat sessions while an agent turn is active. Cancel or wait for it to finish.",
+        409
+      )
+    }
+
+    const existingThread = this.threads.get(posixPath)
+    const currentSessionId = article.sidecar.opencodeSessionId ?? existingThread?.sessionId ?? null
+    const sessions = this.resolveSessionsForArticle(
+      posixPath,
+      article.sidecar,
+      currentSessionId,
+      existingThread?.messages ?? []
+    )
+    if (!sessions.some(item => item.id === normalizedId)) {
+      throw new AppError(`Chat session not found for ${posixPath}.`, 404)
+    }
+
+    if (currentSessionId && currentSessionId !== normalizedId && existingThread && existingThread.messages.length > 0) {
+      this.archivedMessagesBySessionId.set(currentSessionId, existingThread.messages.map(cloneChatMessage))
+    }
+
+    this.sessionHistoryByPath.set(posixPath, sessions)
+    if (this.workspaceService.isInitialized()) {
+      await this.articleStore.setOpencodeSessionId(posixPath, normalizedId, sessions)
+    }
+
+    const cachedMessages = this.archivedMessagesBySessionId.get(normalizedId)
+    const nextThread: ArticleThreadState = {
+      sessionId: normalizedId,
+      hydratedFromSessionId: cachedMessages ? normalizedId : null,
+      messages: cachedMessages ? cachedMessages.map(cloneChatMessage) : [],
+    }
+    this.threads.set(posixPath, nextThread)
+    this.sessionToArticlePath.set(normalizedId, posixPath)
+
+    if (nextThread.hydratedFromSessionId !== normalizedId) {
+      await this.runtimeHost.ensureStarted()
+      if (this.runtimeHost.getRuntime()) {
+        await this.hydrateThreadFromSession(posixPath, normalizedId, nextThread)
+      }
+    }
+
+    this.sseHub.broadcast("agent:status", {
+      path: posixPath,
+      sessionId: normalizedId,
+      isBusy: false,
+      messageId: null,
+      status: "idle",
+      timestamp: new Date().toISOString(),
+    })
+
+    const proposals = await this.proposalStore.listProposals(article.sidecar.articleId || posixPath)
+    return {
+      path: posixPath,
+      articleId: article.sidecar.articleId || null,
+      sessionId: normalizedId,
+      sessions,
+      isBusy: false,
+      activeMessageId: null,
+      messages: nextThread.messages.map(cloneChatMessage),
+      proposals,
+    }
+  }
+
+  /** Removes a saved chat session from an article's session history, clearing the active thread if selected. */
+  async deleteSession(articlePath: string, targetSessionId: string): Promise<DeleteChatSessionResponse> {
+    this.syncWorkspaceScope()
+    const normalizedId = typeof targetSessionId === "string" ? targetSessionId.trim() : ""
+    if (!normalizedId) throw new AppError("sessionId is required.", 400)
+
+    const article = await this.articleStore.getSidecar(articlePath)
+    const posixPath = article.sidecar.filePath
+
+    if (this.activeTurns.has(posixPath) || this.pendingTurnPaths.has(posixPath)) {
+      throw new AppError(
+        "Cannot delete a chat session while an agent turn is active. Cancel or wait for it to finish.",
+        409
+      )
+    }
+
+    const existingThread = this.threads.get(posixPath)
+    const currentSessionId = article.sidecar.opencodeSessionId ?? existingThread?.sessionId ?? null
+    const existingSessions = this.resolveSessionsForArticle(
+      posixPath,
+      article.sidecar,
+      currentSessionId,
+      existingThread?.messages ?? []
+    )
+    const nextSessions = existingSessions.filter(item => item.id !== normalizedId)
+    const deletingActive = currentSessionId === normalizedId
+    const nextActiveSessionId = deletingActive ? null : currentSessionId
+
+    this.archivedMessagesBySessionId.delete(normalizedId)
+    this.evictSessions([normalizedId])
+    this.sessionHistoryByPath.set(posixPath, nextSessions)
+
+    if (deletingActive) {
+      this.threads.delete(posixPath)
+      if (this.activeTurns.size === 0) this.messageRoles.clear()
+    }
+
+    if (
+      this.workspaceService.isInitialized() &&
+      (article.persisted ||
+        article.sidecar.opencodeSessionId !== null ||
+        (article.sidecar.chatSessions?.length ?? 0) > 0)
+    ) {
+      await this.articleStore.setOpencodeSessionId(posixPath, nextActiveSessionId, nextSessions)
+    }
+
+    if (deletingActive) {
+      this.sseHub.broadcast("agent:status", {
+        path: posixPath,
+        sessionId: null,
+        isBusy: false,
+        messageId: null,
+        status: "reset",
+        timestamp: new Date().toISOString(),
+      })
+    }
+
+    return {
+      path: posixPath,
+      sessionId: normalizedId,
+      activeSessionId: nextActiveSessionId,
+      sessions: nextSessions,
+    }
   }
 
   /** Aborts active turns and clears workspace-scoped session/thread caches on workspace switch. */
@@ -467,6 +692,7 @@ export class AgentService {
       return isDirectory && p.startsWith(`${from}/`) ? `${to}${p.slice(from.length)}` : null
     }
     remapMapKeys(this.threads, remap)
+    remapMapKeys(this.sessionHistoryByPath, remap)
     remapMapKeys(this.activeTurns, remap, (turn, nextPath) => {
       turn.articlePath = nextPath
     })
@@ -502,6 +728,14 @@ export class AgentService {
       if (thread.sessionId) sessionsToEvict.add(thread.sessionId)
       this.threads.delete(articlePath)
     }
+    for (const [articlePath, history] of this.sessionHistoryByPath.entries()) {
+      if (!matches(articlePath)) continue
+      for (const item of history) {
+        sessionsToEvict.add(item.id)
+        this.archivedMessagesBySessionId.delete(item.id)
+      }
+      this.sessionHistoryByPath.delete(articlePath)
+    }
     for (const [sessionId, articlePath] of this.sessionToArticlePath.entries()) {
       if (matches(articlePath)) sessionsToEvict.add(sessionId)
     }
@@ -533,6 +767,8 @@ export class AgentService {
       this.finalizeTurn(turn, "cancelled")
     }
     this.threads.clear()
+    this.sessionHistoryByPath.clear()
+    this.archivedMessagesBySessionId.clear()
     this.activeTurns.clear()
     this.pendingTurnPaths.clear()
     this.sessionToArticlePath.clear()
@@ -546,6 +782,30 @@ export class AgentService {
         })
       )
     )
+  }
+
+  private resolveSessionsForArticle(
+    posixPath: string,
+    sidecar: ArticleSidecar,
+    activeSessionId: string | null,
+    activeMessages: readonly ChatMessage[]
+  ): ChatSessionSummary[] {
+    const base =
+      sidecar.chatSessions && sidecar.chatSessions.length > 0
+        ? sidecar.chatSessions
+        : (this.sessionHistoryByPath.get(posixPath) ?? [])
+    let merged = mergeSessionSummaries(base)
+    if (activeSessionId && !merged.some(item => item.id === activeSessionId)) {
+      const firstTimestamp = (activeMessages[0]?.createdAt ?? sidecar.updatedAt) || new Date().toISOString()
+      const lastTimestamp = activeMessages.at(-1)?.createdAt ?? firstTimestamp
+      merged = mergeSessionSummaries(merged, {
+        id: activeSessionId,
+        title: deriveSessionTitleFromMessages(activeMessages, "Previous chat"),
+        createdAt: firstTimestamp,
+        updatedAt: lastTimestamp,
+      })
+    }
+    return merged
   }
 
   private getOrCreateThread(posixPath: string, sessionId: string | null): ArticleThreadState {
@@ -619,14 +879,30 @@ export class AgentService {
       } catch (firstError) {
         if (!isAgentNotFoundError(firstError) || turn.cancelled) throw firstError
         // Recover cleanly when a previously persisted OpenCode session no longer exists on the server.
+        const staleSessionId = turn.sessionId
         const freshSessionId = await this.createAndPersistSession(turn.articlePath, params.workspacePath)
-        this.sessionToArticlePath.delete(turn.sessionId)
+        this.sessionToArticlePath.delete(staleSessionId)
         turn.sessionId = freshSessionId
         this.sessionToArticlePath.set(freshSessionId, turn.articlePath)
         const thread = this.threads.get(turn.articlePath)
         if (thread) {
           thread.sessionId = freshSessionId
           thread.hydratedFromSessionId = freshSessionId
+        }
+        const existingHistory = this.sessionHistoryByPath.get(turn.articlePath) ?? []
+        const staleEntry = existingHistory.find(item => item.id === staleSessionId)
+        const rotatedHistory = mergeSessionSummaries(
+          existingHistory.filter(item => item.id !== staleSessionId),
+          {
+            id: freshSessionId,
+            title: staleEntry?.title ?? deriveSessionTitleFromMessages(thread?.messages ?? []),
+            createdAt: staleEntry?.createdAt ?? new Date().toISOString(),
+            updatedAt: new Date().toISOString(),
+          }
+        )
+        this.sessionHistoryByPath.set(turn.articlePath, rotatedHistory)
+        if (this.workspaceService.isInitialized()) {
+          await this.articleStore.setOpencodeSessionId(turn.articlePath, freshSessionId, rotatedHistory)
         }
         await sendWithSession(freshSessionId)
       }

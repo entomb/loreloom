@@ -1128,4 +1128,112 @@ describe("AgentService runtime boundaries, turns, reset, skills, and reliability
     expect(persisted).toMatchObject({ persisted: true })
     expect(persisted.sidecar.opencodeSessionId).toBe(first.sessionId)
   })
+
+  it("persists per-file chat session history, switches sessions, and deletes sessions cleanly", async () => {
+    const harness = await createTempWorkspaceHarness({
+      prefix: "loreloom-agent-sessions-",
+      files: LAUNCH_ARTICLE_FILES,
+    })
+    cleanups.add(harness.cleanup)
+
+    const queue = new MockEventQueue<AgentRuntimeEvent>()
+    const stub = createStubAgentRuntime({
+      sessionIdPrefix: "ses_hist",
+      subscribeEvents: signal => queue.stream(signal),
+      sendPrompt: async input => {
+        const reply = input.sessionId === "ses_hist_1" ? "First session reply" : "Second session reply"
+        const msgId = `op_${input.sessionId}`
+        queue.push({ type: "message.started", sessionId: input.sessionId, messageId: msgId, role: "assistant" })
+        queue.push({
+          type: "text.completed",
+          sessionId: input.sessionId,
+          messageId: msgId,
+          partId: "p1",
+          text: reply,
+        })
+        queue.push({ type: "session.idle", sessionId: input.sessionId })
+      },
+      onClose: () => queue.close(),
+    })
+    const agentService = new AgentService({
+      workspaceService: harness.workspaceService,
+      articleStore: harness.articleStore,
+      proposalStore: harness.proposalStore,
+      sseHub: harness.sseHub,
+      getMcpEndpoint: () => ({ url: "http://127.0.0.1:3141/api/mcp", token: "tok" }),
+      binaryResolver: async () => "/mock/bin/opencode",
+      opencodeUrl: null,
+      runtimeFactory: async () => stub.runtime,
+    })
+    cleanups.add(() => agentService.close())
+
+    const httpHandle = await startTestHttpServer({
+      sseHub: harness.sseHub,
+      workspaceService: harness.workspaceService,
+      articleStore: harness.articleStore,
+      proposalStore: harness.proposalStore,
+      mcpServer: harness.mcpServer,
+      agentService,
+    })
+    cleanups.add(httpHandle.close)
+
+    // Session 1
+    await agentService.sendMessage({ path: "posts/launch.md", message: "Outline the launch post" })
+    await vi.waitFor(async () => {
+      const chat = await agentService.getChatState("posts/launch.md")
+      expect(chat.isBusy).toBe(false)
+    })
+
+    // Start new chat -> preserves ses_hist_1 in saved sessions while clearing active sessionId.
+    await agentService.resetSession("posts/launch.md")
+    const afterReset = await agentService.getChatState("posts/launch.md")
+    expect(afterReset.sessionId).toBeNull()
+    expect(afterReset.messages).toHaveLength(0)
+    expect(afterReset.sessions).toHaveLength(1)
+    expect(afterReset.sessions?.[0]).toMatchObject({ id: "ses_hist_1", title: "Outline the launch post" })
+
+    // Session 2
+    await agentService.sendMessage({ path: "posts/launch.md", message: "Tighten the conclusion" })
+    await vi.waitFor(async () => {
+      const chat = await agentService.getChatState("posts/launch.md")
+      expect(chat.isBusy).toBe(false)
+    })
+    const withTwo = await agentService.getChatState("posts/launch.md")
+    expect(withTwo.sessionId).toBe("ses_hist_2")
+    expect(withTwo.sessions?.map(item => item.id)).toEqual(["ses_hist_2", "ses_hist_1"])
+
+    // Unknown session ID must be rejected with 404.
+    const missingRes = await httpHandle.fetchApi("/api/agent/session/select", {
+      method: "POST",
+      body: JSON.stringify({ path: "posts/launch.md", sessionId: "ses_unknown" }),
+    })
+    expect(missingRes.status).toBe(404)
+
+    // Switch back to Session 1 via HTTP -> restores original messages and persists opencodeSessionId.
+    const selectRes = await httpHandle.fetchApi("/api/agent/session/select", {
+      method: "POST",
+      body: JSON.stringify({ path: "posts/launch.md", sessionId: "ses_hist_1" }),
+    })
+    expect(selectRes.status).toBe(200)
+    const selectedChat = (await selectRes.json()) as AgentChatResponse
+    expect(selectedChat.sessionId).toBe("ses_hist_1")
+    expect(selectedChat.messages.map(msg => msg.text)).toEqual(["Outline the launch post", "First session reply"])
+
+    const sidecarAfterSelect = await harness.articleStore.getSidecar("posts/launch.md")
+    expect(sidecarAfterSelect.sidecar.opencodeSessionId).toBe("ses_hist_1")
+    expect(sidecarAfterSelect.sidecar.chatSessions?.map(item => item.id)).toEqual(["ses_hist_2", "ses_hist_1"])
+
+    // Delete active Session 1 via HTTP -> clears active session and leaves only Session 2.
+    const deleteRes = await httpHandle.fetchApi(
+      `/api/agent/session?path=${encodeURIComponent("posts/launch.md")}&sessionId=ses_hist_1`,
+      { method: "DELETE" }
+    )
+    expect(deleteRes.status).toBe(200)
+    expect(await deleteRes.json()).toMatchObject({
+      path: "posts/launch.md",
+      sessionId: "ses_hist_1",
+      activeSessionId: null,
+      sessions: [expect.objectContaining({ id: "ses_hist_2", title: "Tighten the conclusion" })],
+    })
+  })
 })

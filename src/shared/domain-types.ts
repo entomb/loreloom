@@ -59,6 +59,14 @@ export interface BlueprintNode {
   anchor: SectionAnchor | null
 }
 
+/** Persisted or in-memory summary of one per-article OpenCode chat session. */
+export interface ChatSessionSummary {
+  id: string
+  title: string
+  createdAt: string
+  updatedAt: string
+}
+
 /** Sidecar metadata persisted under .loreloom/articles/<article-id>.json. */
 export interface ArticleSidecar {
   version: 1
@@ -67,6 +75,7 @@ export interface ArticleSidecar {
   thesis: string
   contextPaths: string[]
   opencodeSessionId: string | null
+  chatSessions?: ChatSessionSummary[]
   nodes: BlueprintNode[]
   updatedAt: string
 }
