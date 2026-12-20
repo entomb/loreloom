@@ -6,6 +6,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.8.2] - 2026-12-20
+
+### Fixed
+
+- **Windows WSL startup blank window**: Wait for the WSL backend loopback URL to pass a host-side `GET /api/health` probe before loading the Electron window, so slow WSL2 localhost forwarding no longer navigates to an unreachable port and leaves a blank error page; unreachable WSL ports now terminate the child and fall back to Local mode.
+- **Window load recovery**: Retry failed main-frame loads with backoff and recover from unexpected renderer process crashes instead of leaving an empty window.
+
+### Added
+
+- **Crash recovery screen & persistent diagnostics**: Added an in-window error harness with copyable logs, retry, open log folder, and quit actions, backed by `%APPDATA%/loreloom/logs/loreloom-main.log`, plus renderer error reporting and a 20-second boot watchdog overlay for pre-mount failures.
+
 ## [0.8.1] - 2026-12-07
 
 ### Added
@@ -211,7 +222,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - OpenCode runtime integration with custom Loreloom MCP tools, Agent Skills (`SKILL.md` / `skills.sh`), 24 themes, workspace search, Zen Focus mode, and isolated `.loreloom/history.git` revision timeline.
 - MIT License, CI workflow, and release workflow.
 
-[Unreleased]: https://github.com/entomb/loreloom/compare/v0.8.1...HEAD
+[Unreleased]: https://github.com/entomb/loreloom/compare/v0.8.2...HEAD
+[0.8.2]: https://github.com/entomb/loreloom/compare/v0.8.1...v0.8.2
 [0.8.1]: https://github.com/entomb/loreloom/compare/v0.8.0...v0.8.1
 [0.8.0]: https://github.com/entomb/loreloom/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/entomb/loreloom/compare/v0.6.0...v0.7.0
