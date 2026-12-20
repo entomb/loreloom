@@ -5,8 +5,11 @@ import type {
   BackendTarget,
   CliPathStatus,
   DesktopBridge,
+  DesktopErrorReport,
   DesktopIpcChannelMap,
   DesktopOpenFileTarget,
+  DesktopRendererErrorReport,
+  DesktopRetryResult,
   WslDistroListResult,
 } from "../shared/desktop-types.js"
 
@@ -26,6 +29,12 @@ const CHANNELS: DesktopIpcChannelMap = {
   openFile: "loreloom:open-file",
   getCliPathStatus: "loreloom:get-cli-path-status",
   installCliInPath: "loreloom:install-cli-in-path",
+  reportRendererError: "loreloom:report-renderer-error",
+  getErrorReport: "loreloom:get-error-report",
+  retryFromErrorScreen: "loreloom:retry-from-error-screen",
+  copyToClipboard: "loreloom:copy-to-clipboard",
+  openLogsFolder: "loreloom:open-logs-folder",
+  quitApp: "loreloom:quit-app",
 }
 
 const desktopBridge: DesktopBridge = {
@@ -41,6 +50,14 @@ const desktopBridge: DesktopBridge = {
     ipcRenderer.invoke(CHANNELS.consumePendingOpenFile) as Promise<DesktopOpenFileTarget | null>,
   getCliPathStatus: () => ipcRenderer.invoke(CHANNELS.getCliPathStatus) as Promise<CliPathStatus>,
   installCliInPath: () => ipcRenderer.invoke(CHANNELS.installCliInPath) as Promise<CliPathStatus>,
+  reportRendererError: (entry: DesktopRendererErrorReport) => {
+    ipcRenderer.send(CHANNELS.reportRendererError, entry)
+  },
+  getErrorReport: () => ipcRenderer.invoke(CHANNELS.getErrorReport) as Promise<DesktopErrorReport>,
+  retryFromErrorScreen: () => ipcRenderer.invoke(CHANNELS.retryFromErrorScreen) as Promise<DesktopRetryResult>,
+  copyToClipboard: (text: string) => ipcRenderer.invoke(CHANNELS.copyToClipboard, text) as Promise<void>,
+  openLogsFolder: () => ipcRenderer.invoke(CHANNELS.openLogsFolder) as Promise<void>,
+  quitApp: () => ipcRenderer.invoke(CHANNELS.quitApp) as Promise<void>,
   onOpenFile: (listener: (target: DesktopOpenFileTarget) => void) => {
     const wrapped = (_event: IpcRendererEvent, target: DesktopOpenFileTarget): void => {
       listener(target)

@@ -139,6 +139,234 @@
         }
       })()
     </script>
+    <script>
+      ;(function () {
+        var BOOT_TIMEOUT_MS = 20000
+        var errors = []
+        var failureShown = false
+        var MAX_REPORTED_ERRORS = 20
+
+        function getBridge() {
+          var bridge = window.loreloomDesktop
+          return bridge && bridge.isElectron === true ? bridge : null
+        }
+
+        function safeText(value, max) {
+          var text = ""
+          try {
+            text = typeof value === "string" ? value : String(value)
+          } catch (_err) {
+            text = "(unprintable value)"
+          }
+          return max && text.length > max ? text.slice(0, max) + "... (truncated)" : text
+        }
+
+        function reportToMain(entry) {
+          try {
+            var bridge = getBridge()
+            if (bridge && typeof bridge.reportRendererError === "function") {
+              bridge.reportRendererError(entry)
+            }
+          } catch (_err) {
+            // Reporting must never cause additional failures.
+          }
+        }
+
+        function recordError(kind, message, stack, source, reportToMainProcess) {
+          var entry = {
+            kind: kind,
+            message: safeText(message, 4000) || "Unknown error",
+            stack: safeText(stack || "", 16000),
+            source: safeText(source || "", 500),
+          }
+          if (errors.length < MAX_REPORTED_ERRORS) {
+            errors.push(entry)
+          }
+          if (reportToMainProcess !== false) {
+            reportToMain(entry)
+          }
+          if (failureShown) {
+            updateFailureLog()
+          }
+          return entry
+        }
+
+        window.addEventListener("error", function (event) {
+          var target = event && event.target
+          if (target && target !== window && (target.tagName === "SCRIPT" || target.tagName === "LINK")) {
+            var resource = target.src || target.href || target.tagName
+            recordError("error", "Failed to load " + safeText(resource, 500), "", "resource-load")
+            return
+          }
+          var err = event && event.error
+          var message = (event && event.message) || (err && err.message) || "Unknown window error"
+          var stack = err && err.stack ? err.stack : ""
+          var source = (event && event.filename ? event.filename : "") + ":" + ((event && event.lineno) || 0)
+          recordError("error", message, stack, source)
+        })
+
+        window.addEventListener("unhandledrejection", function (event) {
+          var reason = event ? event.reason : null
+          var message = reason && reason.message ? reason.message : reason
+          var stack = reason && reason.stack ? reason.stack : ""
+          recordError("unhandledrejection", message, stack, "unhandledrejection")
+        })
+
+        function buildDiagnosticsText(reason) {
+          var lines = [
+            "Loreloom failed to finish booting",
+            "Reason: " + reason,
+            "Time: " + new Date().toISOString(),
+            "URL: " + safeText(window.location ? window.location.href : "", 500),
+            "User agent: " + safeText(navigator.userAgent || "", 500),
+            "",
+            "Captured errors (" + errors.length + "):",
+          ]
+          if (errors.length === 0) {
+            lines.push("(no window errors captured)")
+          }
+          for (var i = 0; i < errors.length; i += 1) {
+            var entry = errors[i]
+            lines.push("")
+            lines.push("#" + (i + 1) + " [" + entry.kind + "] " + entry.message)
+            if (entry.source) {
+              lines.push("  source: " + entry.source)
+            }
+            if (entry.stack) {
+              lines.push(entry.stack)
+            }
+          }
+          return lines.join("\n")
+        }
+
+        window.__loreloomBootFailure = { errors: errors, buildDiagnosticsText: buildDiagnosticsText }
+
+        function updateFailureLog() {
+          var pre = document.getElementById("loreloom-boot-log")
+          if (!pre) {
+            return
+          }
+          var reason = pre.getAttribute("data-reason") || "The app did not mount."
+          pre.textContent = buildDiagnosticsText(reason)
+        }
+
+        function copyText(text, statusEl) {
+          function done(ok) {
+            if (statusEl) {
+              statusEl.textContent = ok ? "Copied to clipboard" : "Copy failed. Select the text and copy manually."
+            }
+          }
+          var bridge = getBridge()
+          if (bridge && typeof bridge.copyToClipboard === "function") {
+            bridge
+              .copyToClipboard(text)
+              .then(function () {
+                done(true)
+              })
+              .catch(function () {
+                done(false)
+              })
+            return
+          }
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard
+              .writeText(text)
+              .then(function () {
+                done(true)
+              })
+              .catch(function () {
+                done(false)
+              })
+            return
+          }
+          done(false)
+        }
+
+        function showBootFailure(reason) {
+          if (failureShown) {
+            return
+          }
+          var root = document.getElementById("root")
+          if (root && root.childElementCount > 0) {
+            return
+          }
+          failureShown = true
+          var overlay = document.createElement("div")
+          overlay.id = "loreloom-boot-failure"
+          overlay.setAttribute("role", "alert")
+          overlay.style.cssText =
+            "position:fixed;inset:0;z-index:2147483647;overflow:auto;background:#141210;color:#f2ede6;font-family:ui-sans-serif,system-ui,-apple-system,'Segoe UI',sans-serif;padding:32px 20px;box-sizing:border-box;"
+          var card = document.createElement("div")
+          card.style.cssText =
+            "max-width:900px;margin:0 auto;border:1px solid #3a342d;background:#1c1916;border-radius:12px;padding:22px;box-shadow:0 18px 50px rgba(0,0,0,0.45);"
+          var title = document.createElement("h1")
+          title.textContent = "Loreloom failed to finish loading"
+          title.style.cssText = "margin:0;font-size:18px;line-height:1.35;"
+          var subtitle = document.createElement("p")
+          subtitle.textContent =
+            "The window opened but the app did not start. Copy the diagnostics below into a bug report so this can be debugged."
+          subtitle.style.cssText = "margin:6px 0 0;color:#b6aca0;font-size:13px;line-height:1.5;"
+          var reasonEl = document.createElement("div")
+          reasonEl.textContent = reason
+          reasonEl.style.cssText =
+            "margin-top:14px;padding:10px 12px;border:1px solid #4a3527;border-radius:8px;background:#241b15;color:#f4c08a;font-size:13px;white-space:pre-wrap;word-break:break-word;"
+          var actions = document.createElement("div")
+          actions.style.cssText = "margin-top:14px;display:flex;flex-wrap:wrap;gap:8px;align-items:center;"
+          var copyBtn = document.createElement("button")
+          copyBtn.type = "button"
+          copyBtn.textContent = "Copy error details"
+          copyBtn.style.cssText =
+            "appearance:none;border:1px solid #d6953f;background:#d6953f;color:#1a1410;border-radius:8px;padding:7px 12px;font-size:13px;font-weight:600;cursor:pointer;"
+          var reloadBtn = document.createElement("button")
+          reloadBtn.type = "button"
+          reloadBtn.textContent = "Reload"
+          reloadBtn.style.cssText =
+            "appearance:none;border:1px solid #4a4239;background:#2a2520;color:#f2ede6;border-radius:8px;padding:7px 12px;font-size:13px;cursor:pointer;"
+          var status = document.createElement("span")
+          status.style.cssText = "color:#b6aca0;font-size:12px;margin-left:4px;"
+          var pre = document.createElement("pre")
+          pre.id = "loreloom-boot-log"
+          pre.setAttribute("data-reason", reason)
+          pre.style.cssText =
+            "margin:16px 0 0;max-height:46vh;overflow:auto;padding:12px;border:1px solid #332e28;border-radius:8px;background:#0f0d0b;color:#d8d0c5;font-family:ui-monospace,'Cascadia Mono',Consolas,monospace;font-size:11.5px;line-height:1.5;white-space:pre-wrap;word-break:break-word;user-select:text;"
+          copyBtn.addEventListener("click", function () {
+            copyText(buildDiagnosticsText(reason), status)
+          })
+          reloadBtn.addEventListener("click", function () {
+            window.location.reload()
+          })
+          actions.appendChild(copyBtn)
+          actions.appendChild(reloadBtn)
+          actions.appendChild(status)
+          card.appendChild(title)
+          card.appendChild(subtitle)
+          card.appendChild(reasonEl)
+          card.appendChild(actions)
+          card.appendChild(pre)
+          overlay.appendChild(card)
+          document.body.appendChild(overlay)
+          updateFailureLog()
+        }
+
+        window.setTimeout(function () {
+          var root = document.getElementById("root")
+          if (root && root.childElementCount === 0) {
+            var reason = "The app did not mount within " + Math.round(BOOT_TIMEOUT_MS / 1000) + " seconds."
+            recordError(
+              "boot-timeout",
+              reason,
+              errors
+                .map(function (entry) {
+                  return "[" + entry.kind + "] " + entry.message
+                })
+                .join("\n"),
+              "boot-watchdog"
+            )
+            showBootFailure(reason)
+          }
+        }, BOOT_TIMEOUT_MS)
+      })()
+    </script>
   </head>
   <body class="bg-background text-foreground antialiased selection:bg-accent-warm/25 selection:text-foreground">
     <div id="root"></div>

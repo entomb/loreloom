@@ -45,6 +45,30 @@ export interface CliPathStatus {
   needsPathExport: boolean
 }
 
+/** Structured diagnostics shown by the Electron crash recovery screen. */
+export interface DesktopErrorReport {
+  title: string
+  message: string
+  details: string
+  timestamp: string
+  logFilePath: string | null
+  logs: string
+}
+
+/** Result returned when the crash recovery screen asks the shell to retry startup. */
+export interface DesktopRetryResult {
+  ok: boolean
+  error?: string
+}
+
+/** Renderer-originated diagnostic forwarded to the Electron main-process log. */
+export interface DesktopRendererErrorReport {
+  kind: "error" | "unhandledrejection" | "boot-timeout"
+  message: string
+  stack?: string
+  source?: string
+}
+
 /** Canonical IPC channel names shared between Electron main and preload. */
 export const DESKTOP_IPC_CHANNELS = {
   pickFolder: "loreloom:pick-folder",
@@ -58,6 +82,12 @@ export const DESKTOP_IPC_CHANNELS = {
   openFile: "loreloom:open-file",
   getCliPathStatus: "loreloom:get-cli-path-status",
   installCliInPath: "loreloom:install-cli-in-path",
+  reportRendererError: "loreloom:report-renderer-error",
+  getErrorReport: "loreloom:get-error-report",
+  retryFromErrorScreen: "loreloom:retry-from-error-screen",
+  copyToClipboard: "loreloom:copy-to-clipboard",
+  openLogsFolder: "loreloom:open-logs-folder",
+  quitApp: "loreloom:quit-app",
 } as const
 
 export type DesktopIpcChannelMap = typeof DESKTOP_IPC_CHANNELS
@@ -77,4 +107,16 @@ export interface DesktopBridge {
   onBackendStateChanged: (listener: (state: BackendState) => void) => () => void
   getCliPathStatus?: () => Promise<CliPathStatus>
   installCliInPath?: () => Promise<CliPathStatus>
+  /** Reports an uncaught renderer error or boot timeout to the main-process diagnostic log. */
+  reportRendererError?: (entry: DesktopRendererErrorReport) => void
+  /** Returns the current fatal error details and full diagnostic log for the crash screen. */
+  getErrorReport?: () => Promise<DesktopErrorReport>
+  /** Retries backend startup / page load after a fatal error. */
+  retryFromErrorScreen?: () => Promise<DesktopRetryResult>
+  /** Writes text to the OS clipboard from the main process (bypasses renderer permission prompts). */
+  copyToClipboard?: (text: string) => Promise<void>
+  /** Reveals the main-process log file in the OS file manager. */
+  openLogsFolder?: () => Promise<void>
+  /** Quits the desktop shell from the crash recovery screen. */
+  quitApp?: () => Promise<void>
 }

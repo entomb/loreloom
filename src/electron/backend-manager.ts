@@ -1,6 +1,7 @@
 import { execFile, spawn } from "node:child_process"
 import type { ChildProcess } from "node:child_process"
 import fs from "node:fs"
+import http from "node:http"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 import type { ServerMode } from "../shared/api-contracts.js"
@@ -17,9 +18,64 @@ import {
 } from "./wsl-utils.js"
 
 const DEFAULT_WSL_STARTUP_TIMEOUT_MS = 20_000
+const DEFAULT_WSL_REACHABILITY_TIMEOUT_MS = 15_000
+const DEFAULT_PROBE_TIMEOUT_MS = 1_500
+const DEFAULT_PROBE_INTERVAL_MS = 200
 const WSL_LIST_TIMEOUT_MS = 8_000
 export const CHILD_SHUTDOWN_GRACE_MS = 5_000
 const MAX_STDERR_CAPTURE_BYTES = 4_096
+const MAX_FORWARDED_CHUNK_CHARS = 1_000
+
+export type BackendLogLevel = "info" | "warn" | "error"
+
+function delay(ms: number): Promise<void> {
+  return new Promise(resolve => {
+    setTimeout(resolve, ms)
+  })
+}
+
+/**
+ * Probes `GET /api/health` on the loopback backend URL from the Electron host process.
+ * Used after a WSL server announces readiness because WSL2 localhost forwarding (especially
+ * in NAT mode with dynamic ports) can lag behind the in-distro listener or fail for Windows-reserved ports.
+ */
+export function probeBackendHealth(url: string, timeoutMs: number): Promise<boolean> {
+  return new Promise(resolve => {
+    let parsed: URL
+    try {
+      parsed = new URL("/api/health", url)
+    } catch {
+      resolve(false)
+      return
+    }
+    if (parsed.protocol !== "http:") {
+      resolve(false)
+      return
+    }
+    let settled = false
+    const finish = (ok: boolean): void => {
+      if (settled) {
+        return
+      }
+      settled = true
+      resolve(ok)
+    }
+    const request = http.get(
+      parsed,
+      { agent: false, timeout: timeoutMs, headers: { Accept: "application/json" } },
+      response => {
+        response.resume()
+        response.once("end", () => finish(response.statusCode === 200))
+        response.once("error", () => finish(false))
+      }
+    )
+    request.once("timeout", () => {
+      request.destroy()
+      finish(false)
+    })
+    request.once("error", () => finish(false))
+  })
+}
 
 /** Lifecycle notification emitted by `BackendManager` on state transitions and unexpected exits. */
 export type BackendLifecycleEvent =
@@ -35,6 +91,16 @@ export interface BackendManagerOptions {
   spawnProcess?: typeof spawn
   startupTimeoutMs?: number
   shutdownGraceMs?: number
+  /** Per-attempt timeout for the post-start host reachability probe (`GET /api/health`). */
+  probeTimeoutMs?: number
+  /** Delay between post-start reachability probe attempts. */
+  probeIntervalMs?: number
+  /** Total time to wait for a WSL server to become reachable from Windows after LORELOOM_READY. */
+  reachabilityTimeoutMs?: number
+  /** Injectable reachability probe used by tests. */
+  checkBackendReachable?: (url: string, timeoutMs: number) => Promise<boolean>
+  /** Optional diagnostics sink for backend lifecycle and child output. */
+  onLog?: (level: BackendLogLevel, message: string) => void
   onBackendEvent?: (event: BackendLifecycleEvent) => void
 }
 
@@ -313,6 +379,11 @@ export class BackendManager {
   private readonly spawnProcess: typeof spawn
   private readonly startupTimeoutMs: number
   private readonly shutdownGraceMs: number
+  private readonly probeTimeoutMs: number
+  private readonly probeIntervalMs: number
+  private readonly reachabilityTimeoutMs: number
+  private readonly checkBackendReachable: (url: string, timeoutMs: number) => Promise<boolean>
+  private readonly onLog: (level: BackendLogLevel, message: string) => void
 
   private activeBackend: ActiveBackendHandle | null = null
   private lastTarget: BackendTarget = { kind: "local" }
@@ -331,8 +402,21 @@ export class BackendManager {
     this.spawnProcess = options.spawnProcess ?? spawn
     this.startupTimeoutMs = options.startupTimeoutMs ?? DEFAULT_WSL_STARTUP_TIMEOUT_MS
     this.shutdownGraceMs = options.shutdownGraceMs ?? CHILD_SHUTDOWN_GRACE_MS
+    this.probeTimeoutMs = options.probeTimeoutMs ?? DEFAULT_PROBE_TIMEOUT_MS
+    this.probeIntervalMs = options.probeIntervalMs ?? DEFAULT_PROBE_INTERVAL_MS
+    this.reachabilityTimeoutMs = options.reachabilityTimeoutMs ?? DEFAULT_WSL_REACHABILITY_TIMEOUT_MS
+    this.checkBackendReachable = options.checkBackendReachable ?? probeBackendHealth
+    this.onLog = options.onLog ?? (() => undefined)
     if (options.onBackendEvent) {
       this.listeners.add(options.onBackendEvent)
+    }
+  }
+
+  private log(level: BackendLogLevel, message: string): void {
+    try {
+      this.onLog(level, message)
+    } catch {
+      // Diagnostics must never break backend lifecycle handling.
     }
   }
 
@@ -620,6 +704,33 @@ export class BackendManager {
       throw formatWslStartupError(distro, exitDetail, "")
     }
 
+    /*
+     * WSL2 localhost forwarding (NAT mode) is asynchronous and can reject Windows-reserved ports.
+     * Poll `/api/health` from the Windows host before handing the URL to Electron so the window
+     * never navigates to a loopback port that is not reachable yet (which produced a blank error page).
+     */
+    try {
+      const attempts = await this.waitForBackendReachable(distro, child, ready.url)
+      if (attempts > 1) {
+        this.log("info", `WSL backend (${distro}) reachable after ${attempts} probe attempts: ${ready.url}`)
+      }
+    } catch (error) {
+      await terminateChildProcess(child, this.platform, this.shutdownGraceMs)
+      throw error
+    }
+
+    // Forward post-startup child output into the main diagnostic log so crash reports retain server context.
+    const forwardChunk = (streamLabel: string, level: BackendLogLevel, chunk: Buffer): void => {
+      const text = chunk.toString("utf8").trim()
+      if (!text) {
+        return
+      }
+      const clipped = text.length > MAX_FORWARDED_CHUNK_CHARS ? `${text.slice(0, MAX_FORWARDED_CHUNK_CHARS)}...` : text
+      this.log(level, `[wsl:${distro} ${streamLabel}] ${clipped}`)
+    }
+    child.stdout?.on("data", (chunk: Buffer) => forwardChunk("stdout", "info", chunk))
+    child.stderr?.on("data", (chunk: Buffer) => forwardChunk("stderr", "warn", chunk))
+
     let intentionalClose = false
     const handle: ActiveBackendHandle = {
       target: { kind: "wsl", distro },
@@ -644,6 +755,7 @@ export class BackendManager {
           ? `WSL backend (${distro}) terminated by signal ${signal}.`
           : `WSL backend (${distro}) exited unexpectedly (code ${code ?? "unknown"}).`
         this.crashError = reason
+        this.log("error", reason)
         this.emitEvent({
           type: "crashed",
           target: handle.target,
@@ -654,5 +766,40 @@ export class BackendManager {
     })
 
     return handle
+  }
+
+  /**
+   * Polls the announced backend URL from the Electron host until `/api/health` responds, the child
+   * exits, or the reachability deadline elapses.
+   */
+  private async waitForBackendReachable(distro: string, child: ChildProcess, url: string): Promise<number> {
+    const deadline = Date.now() + this.reachabilityTimeoutMs
+    let attempts = 0
+    for (;;) {
+      if (child.exitCode !== null || child.signalCode !== null) {
+        const exitDetail = child.signalCode
+          ? `terminated by signal ${child.signalCode}`
+          : `exited with code ${child.exitCode ?? "unknown"}`
+        throw formatWslStartupError(distro, exitDetail, "")
+      }
+      attempts += 1
+      let reachable = false
+      try {
+        reachable = await this.checkBackendReachable(url, this.probeTimeoutMs)
+      } catch {
+        reachable = false
+      }
+      if (reachable) {
+        return attempts
+      }
+      if (Date.now() >= deadline) {
+        throw formatWslStartupError(
+          distro,
+          `server announced ${url} but it did not become reachable from Windows after ${Math.round(this.reachabilityTimeoutMs / 1000)}s (WSL localhost forwarding may be disabled or the port may be reserved by Windows)`,
+          ""
+        )
+      }
+      await delay(Math.max(0, Math.min(this.probeIntervalMs, deadline - Date.now())))
+    }
   }
 }

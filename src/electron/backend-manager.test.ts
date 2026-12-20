@@ -2,6 +2,7 @@ import type { ChildProcess, spawn as nodeSpawn } from "node:child_process"
 import { spawnSync } from "node:child_process"
 import { EventEmitter } from "node:events"
 import fs from "node:fs/promises"
+import http from "node:http"
 import os from "node:os"
 import path from "node:path"
 import { PassThrough } from "node:stream"
@@ -26,7 +27,12 @@ vi.mock(import("node:child_process"), async importOriginal => {
 })
 
 import type { BackendLifecycleEvent } from "./backend-manager.js"
-import { BackendManager, CHILD_SHUTDOWN_GRACE_MS, buildWslBootstrapScript } from "./backend-manager.js"
+import {
+  BackendManager,
+  CHILD_SHUTDOWN_GRACE_MS,
+  buildWslBootstrapScript,
+  probeBackendHealth,
+} from "./backend-manager.js"
 
 function encodeUtf16LeWithBom(text: string): Buffer {
   return Buffer.concat([Buffer.from([255, 254]), Buffer.from(text, "utf16le")])
@@ -174,6 +180,7 @@ describe("Electron BackendManager lifecycle, hardening, timeouts, escalation, an
       execWslList: async () => encodeUtf16LeWithBom("Ubuntu\r\nDebian\r\ndocker-desktop\r\n"),
       spawnProcess: spawnProcess as unknown as typeof nodeSpawn,
       startupTimeoutMs: 5_000,
+      checkBackendReachable: async () => true,
       onBackendEvent: event => events.push(event),
     })
 
@@ -255,6 +262,7 @@ describe("Electron BackendManager lifecycle, hardening, timeouts, escalation, an
         return deadChild.asChildProcess()
       }) as unknown as typeof nodeSpawn,
       startupTimeoutMs: 5_000,
+      checkBackendReachable: async () => true,
     })
 
     await expect(manager.switchBackend({ kind: "wsl", distro: "Ubuntu" })).rejects.toThrow(/exited with code 1/)
@@ -275,6 +283,7 @@ describe("Electron BackendManager lifecycle, hardening, timeouts, escalation, an
         return noisyChild.asChildProcess()
       }) as unknown as typeof nodeSpawn,
       startupTimeoutMs: 5_000,
+      checkBackendReachable: async () => true,
     })
 
     const state = await manager.switchBackend({ kind: "wsl", distro: "Ubuntu" })
@@ -331,6 +340,7 @@ describe("Electron BackendManager lifecycle, hardening, timeouts, escalation, an
       serverEntryPath: String.raw`C:\Loreloom\dist\server\index.js`,
       spawnProcess: spawnProcess as unknown as typeof nodeSpawn,
       startupTimeoutMs: 5_000,
+      checkBackendReachable: async () => true,
     })
     manager.subscribe(event => {
       if (event.type === "crashed") {
@@ -429,6 +439,7 @@ describe("Electron BackendManager lifecycle, hardening, timeouts, escalation, an
         return nonResponsiveChild.asChildProcess()
       }) as unknown as typeof nodeSpawn,
       startupTimeoutMs: 5_000,
+      checkBackendReachable: async () => true,
     })
 
     await manager.switchBackend({ kind: "wsl", distro: "Ubuntu" })
@@ -504,6 +515,7 @@ describe("Electron BackendManager lifecycle, hardening, timeouts, escalation, an
       startLocalServer,
       spawnProcess: spawnProcess as unknown as typeof nodeSpawn,
       startupTimeoutMs: 5_000,
+      checkBackendReachable: async () => true,
     })
 
     // Enqueue 3 overlapping switches: local -> local (idempotent) -> wsl.
@@ -612,4 +624,93 @@ describe("Electron BackendManager lifecycle, hardening, timeouts, escalation, an
       }
     }
   )
+})
+
+describe("WSL host reachability gate", () => {
+  it("polls until the WSL backend is reachable from Windows before resolving startup", async () => {
+    const child = new ControllableFakeChild({ pid: 9101, exitOnStdinEnd: true })
+    let probeCount = 0
+    const checkBackendReachable = vi.fn<(url: string, timeoutMs: number) => Promise<boolean>>(async () => {
+      probeCount += 1
+      return probeCount >= 3
+    })
+    const logs: string[] = []
+    const manager = new BackendManager({
+      platform: "win32",
+      serverEntryPath: String.raw`C:\Loreloom\dist\server\index.js`,
+      spawnProcess: (() => {
+        queueMicrotask(() => {
+          child.stdout.write('LORELOOM_READY {"url":"http://127.0.0.1:47001","port":47001,"mode":"production"}\n')
+        })
+        return child.asChildProcess()
+      }) as unknown as typeof nodeSpawn,
+      startupTimeoutMs: 5_000,
+      probeTimeoutMs: 5,
+      probeIntervalMs: 1,
+      reachabilityTimeoutMs: 1_000,
+      checkBackendReachable,
+      onLog: (level, message) => logs.push(`${level}:${message}`),
+    })
+
+    const state = await manager.switchBackend({ kind: "wsl", distro: "Ubuntu" })
+    expect(state).toMatchObject({ url: "http://127.0.0.1:47001", port: 47001, status: "running" })
+    expect(checkBackendReachable).toHaveBeenCalledTimes(3)
+    expect(checkBackendReachable).toHaveBeenCalledWith("http://127.0.0.1:47001", 5)
+    expect(logs.some(line => line.includes("reachable after 3 probe attempts"))).toBeTruthy()
+    await manager.close()
+    expect(child.stdinEnded).toBeTruthy()
+  })
+
+  it("terminates the WSL child and reports a clear error when localhost forwarding never becomes reachable", async () => {
+    const child = new ControllableFakeChild({ pid: 9102, exitOnStdinEnd: true })
+    const checkBackendReachable = vi.fn<(url: string, timeoutMs: number) => Promise<boolean>>(async () => false)
+    const manager = new BackendManager({
+      platform: "win32",
+      serverEntryPath: String.raw`C:\Loreloom\dist\server\index.js`,
+      spawnProcess: (() => {
+        queueMicrotask(() => {
+          child.stdout.write('LORELOOM_READY {"url":"http://127.0.0.1:47002","port":47002,"mode":"production"}\n')
+        })
+        return child.asChildProcess()
+      }) as unknown as typeof nodeSpawn,
+      startupTimeoutMs: 5_000,
+      probeTimeoutMs: 5,
+      probeIntervalMs: 2,
+      reachabilityTimeoutMs: 25,
+      checkBackendReachable,
+    })
+
+    await expect(manager.switchBackend({ kind: "wsl", distro: "Ubuntu" })).rejects.toThrow(
+      /did not become reachable from Windows/
+    )
+    expect(checkBackendReachable.mock.calls.length).toBeGreaterThan(1)
+    expect(child.stdinEnded).toBeTruthy()
+    expect(manager.getState()).toMatchObject({ url: "", port: 0 })
+  })
+
+  it("probeBackendHealth returns true only when GET /api/health answers 200", async () => {
+    const server = http.createServer((req, res) => {
+      if (req.url === "/api/health") {
+        res.writeHead(200, { "Content-Type": "application/json" })
+        res.end('{"status":"ok"}')
+        return
+      }
+      res.writeHead(404)
+      res.end()
+    })
+    await new Promise<void>(resolve => {
+      server.listen(0, "127.0.0.1", () => resolve())
+    })
+    const address = server.address()
+    const port = typeof address === "object" && address ? address.port : 0
+    try {
+      expect(await probeBackendHealth(`http://127.0.0.1:${port}`, 1_000)).toBeTruthy()
+    } finally {
+      await new Promise<void>(resolve => {
+        server.close(() => resolve())
+      })
+    }
+    expect(await probeBackendHealth(`http://127.0.0.1:${port}`, 300)).toBe(false)
+    expect(await probeBackendHealth("not-a-url", 300)).toBe(false)
+  })
 })
