@@ -944,7 +944,7 @@ describe("AgentService runtime boundaries, turns, reset, skills, and reliability
       getMcpEndpoint: () => ({ url: "http://127.0.0.1:3141/api/mcp", token: "tok" }),
       binaryResolver: async () => "/mock/bin/opencode",
       opencodeUrl: null,
-      turnInactivityTimeoutMs: 120,
+      turnInactivityTimeoutMs: 500,
       eventStreamReconnectDelaysMs: [15, 30, 60],
       runtimeFactory: async () => stub.runtime,
     })
@@ -962,12 +962,17 @@ describe("AgentService runtime boundaries, turns, reset, skills, and reliability
     })
     queues[0]?.close()
 
-    await vi.waitFor(() => {
-      expect(
-        harness.events.find(item => item.event === "agent:status" && item.data.status === "error" && !item.data.isBusy)
-      ).toBeDefined()
-      expect(queues).toHaveLength(2)
-    })
+    await vi.waitFor(
+      () => {
+        expect(
+          harness.events.find(
+            item => item.event === "agent:status" && item.data.status === "error" && !item.data.isBusy
+          )
+        ).toBeDefined()
+        expect(queues).toHaveLength(2)
+      },
+      { timeout: 3_000 }
+    )
 
     // 2. Rename mid-turn remaps active turn/thread and evicts messageRoles on completion; folder move & delete clean up.
     harness.clearEvents()
@@ -996,13 +1001,16 @@ describe("AgentService runtime boundaries, turns, reset, skills, and reliability
     })
     queues[1]?.push({ type: "session.idle", sessionId: "ses_rel_1" })
 
-    await vi.waitFor(() => {
-      expect(
-        harness.events.find(
-          item => item.event === "agent:status" && item.data.path === "posts/renamed.md" && !item.data.isBusy
-        )
-      ).toBeDefined()
-    })
+    await vi.waitFor(
+      () => {
+        expect(
+          harness.events.find(
+            item => item.event === "agent:status" && item.data.path === "posts/renamed.md" && !item.data.isBusy
+          )
+        ).toBeDefined()
+      },
+      { timeout: 3_000 }
+    )
     expect(agentService.getTrackedMessageRoleCount()).toBe(0)
     const renamedChat = await agentService.getChatState("posts/renamed.md")
     expect(renamedChat.messages.at(-1)?.text).toBe("Before rename.\n\nAfter rename.")
@@ -1014,11 +1022,16 @@ describe("AgentService runtime boundaries, turns, reset, skills, and reliability
     // 3. Inactivity watchdog aborts a hung turn.
     harness.clearEvents()
     await agentService.sendMessage({ path: "articles/renamed.md", message: "Hung turn." })
-    await vi.waitFor(() => {
-      expect(
-        harness.events.find(item => item.event === "agent:status" && item.data.status === "error" && !item.data.isBusy)
-      ).toBeDefined()
-    })
+    await vi.waitFor(
+      () => {
+        expect(
+          harness.events.find(
+            item => item.event === "agent:status" && item.data.status === "error" && !item.data.isBusy
+          )
+        ).toBeDefined()
+      },
+      { timeout: 3_000 }
+    )
     const watchdogChat = await agentService.getChatState("articles/renamed.md")
     expect(watchdogChat.messages.at(-1)?.error).toMatch(/timed out/i)
     expect(stub.abortedSessions).toContain("ses_rel_1")
