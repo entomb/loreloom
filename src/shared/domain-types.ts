@@ -145,7 +145,43 @@ export interface EditProposal {
 /** Kind of visible node inside the local workspace Explorer tree. */
 export type WorkspaceEntryKind = "folder" | "file"
 
-/** Folder or Markdown file node in the workspace Explorer hierarchy. */
+/** Raster image extensions shown in the workspace Explorer and image viewer (SVG excluded intentionally). */
+export const VIEWABLE_IMAGE_EXTENSIONS = [
+  ".png",
+  ".jpg",
+  ".jpeg",
+  ".gif",
+  ".webp",
+  ".avif",
+  ".bmp",
+  ".ico",
+  ".tif",
+  ".tiff",
+] as const
+
+const VIEWABLE_IMAGE_EXTENSION_SET = new Set<string>(VIEWABLE_IMAGE_EXTENSIONS)
+
+/** Returns true when a file path has a supported Markdown extension (`.md` or `.markdown`). */
+export function isMarkdownFilePath(filePath: string): boolean {
+  const lower = filePath.trim().toLowerCase()
+  return lower.endsWith(".md") || lower.endsWith(".markdown")
+}
+
+/** Returns true when a file path has a supported viewable raster image extension (excluding SVG). */
+export function isImageFilePath(filePath: string): boolean {
+  const trimmed = filePath.trim().toLowerCase()
+  const dotIndex = trimmed.lastIndexOf(".")
+  if (dotIndex === -1) {
+    return false
+  }
+  const slashIndex = Math.max(trimmed.lastIndexOf("/"), trimmed.lastIndexOf("\\"))
+  if (dotIndex < slashIndex) {
+    return false
+  }
+  return VIEWABLE_IMAGE_EXTENSION_SET.has(trimmed.slice(dotIndex))
+}
+
+/** Folder or file node (Markdown or supported raster image) in the workspace Explorer hierarchy. */
 export interface WorkspaceTreeNode {
   /** Workspace-relative POSIX path, e.g. "posts/launch-post.md" or "posts". */
   path: string

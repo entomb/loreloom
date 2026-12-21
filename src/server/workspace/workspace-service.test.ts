@@ -692,4 +692,46 @@ describe("WorkspaceService filesystem and API operations", () => {
     const file = await service.readFile("notes.md")
     expect(file.content).toBe("# Notes\n")
   })
+
+  it("lists raster images while excluding SVG, skips images in search/context, and allows image moves", async () => {
+    const harness = await createTempWorkspaceHarness({ prefix: "loreloom-images-" })
+    cleanups.add(harness.cleanup)
+    const { workspaceService: service, workspaceDir } = harness
+
+    await fs.mkdir(path.join(workspaceDir, "assets"), { recursive: true })
+    await fs.writeFile(path.join(workspaceDir, "post.md"), "# Post\n\nhello\n", "utf8")
+    await fs.writeFile(path.join(workspaceDir, "assets/hero.png"), Buffer.from([0x89, 0x50, 0x4e, 0x47]))
+    await fs.writeFile(path.join(workspaceDir, "assets/photo.tiff"), Buffer.from([0x49, 0x49, 0x2a, 0x00]))
+    await fs.writeFile(path.join(workspaceDir, "assets/icon.svg"), "<svg></svg>", "utf8")
+    await fs.writeFile(path.join(workspaceDir, "assets/readme.txt"), "hello", "utf8")
+
+    expect(await service.listTree()).toEqual([
+      {
+        path: "assets",
+        name: "assets",
+        kind: "folder",
+        parentPath: null,
+        children: [
+          { path: "assets/hero.png", name: "hero.png", kind: "file", parentPath: "assets" },
+          { path: "assets/photo.tiff", name: "photo.tiff", kind: "file", parentPath: "assets" },
+        ],
+      },
+      { path: "post.md", name: "post.md", kind: "file", parentPath: null },
+    ])
+
+    const search = await service.searchWorkspace("hello")
+    expect(search.files.map(file => file.path)).toEqual(["post.md"])
+    expect(await service.listMarkdownFilesUnder("assets")).toEqual([])
+
+    const tiffAsset = await service.resolveImageAsset("assets/photo.tiff")
+    expect(tiffAsset.contentType).toBe("image/tiff")
+    expect(tiffAsset.isSvg).toBe(false)
+
+    await expect(service.moveEntry("assets/hero.png", "assets/hero.md")).rejects.toMatchObject({ statusCode: 400 })
+    await expect(service.moveEntry("assets/hero.png", "assets/hero.svg")).rejects.toMatchObject({ statusCode: 400 })
+    expect(await service.moveEntry("assets/hero.png", "assets/banner.jpg")).toEqual({
+      from: "assets/hero.png",
+      to: "assets/banner.jpg",
+    })
+  })
 })

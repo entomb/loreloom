@@ -22,6 +22,7 @@ import type {
   WorkspaceSearchResponse,
   WorkspaceStateResponse,
 } from "../../shared/api-contracts.js"
+import { isImageFilePath, isMarkdownFilePath } from "../../shared/domain-types.js"
 import type {
   RecentWorkspace,
   WorkspaceConfigFile,
@@ -62,6 +63,8 @@ const IMAGE_MIME_TYPES: Record<string, string> = {
   ".avif": "image/avif",
   ".bmp": "image/bmp",
   ".ico": "image/x-icon",
+  ".tif": "image/tiff",
+  ".tiff": "image/tiff",
   ".svg": "image/svg+xml",
 }
 
@@ -207,8 +210,11 @@ function toPosixPath(relPath: string): string {
 }
 
 function isMarkdownFile(filePath: string): boolean {
-  const lower = filePath.toLowerCase()
-  return lower.endsWith(".md") || lower.endsWith(".markdown")
+  return isMarkdownFilePath(filePath)
+}
+
+function isSupportedTreeFile(filePath: string): boolean {
+  return isMarkdownFilePath(filePath) || isImageFilePath(filePath)
 }
 
 function isIgnoredSegment(segment: string): boolean {
@@ -748,7 +754,7 @@ export class WorkspaceService {
     const markdownFiles: Array<{ path: string; name: string }> = []
     const collectFiles = (nodes: WorkspaceTreeNode[]): void => {
       for (const node of nodes) {
-        if (node.kind === "file") {
+        if (node.kind === "file" && isMarkdownFile(node.path)) {
           markdownFiles.push({ path: node.path, name: node.name })
         } else if (node.children) {
           collectFiles(node.children)
@@ -1028,7 +1034,7 @@ export class WorkspaceService {
     const collected: string[] = []
     const flatten = (entries: WorkspaceTreeNode[]): void => {
       for (const entry of entries) {
-        if (entry.kind === "file") {
+        if (entry.kind === "file" && isMarkdownFile(entry.path)) {
           collected.push(entry.path)
         } else if (entry.children) {
           flatten(entry.children)
@@ -1262,7 +1268,11 @@ export class WorkspaceService {
       }
 
       if (sourceStats.isFile()) {
-        this.assertMarkdownExtension(toRelPath)
+        if (isImageFilePath(fromRelPath)) {
+          this.assertImageExtension(toRelPath)
+        } else {
+          this.assertMarkdownExtension(toRelPath)
+        }
       }
 
       const fromPosix = this.toWorkspaceRelativePosix(fromTarget)
@@ -1436,6 +1446,12 @@ export class WorkspaceService {
     }
   }
 
+  private assertImageExtension(relPath: string): void {
+    if (typeof relPath !== "string" || !isImageFilePath(relPath.trim())) {
+      throw new WorkspaceError("Destination must keep a supported image extension.", 400)
+    }
+  }
+
   private assertInsideRealRoot(candidateRealPath: string, realRoot: string): void {
     const rel = path.relative(realRoot, candidateRealPath)
     if (rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) {
@@ -1576,7 +1592,7 @@ export class WorkspaceService {
             parentPath: parentPosix,
             children,
           })
-        } else if (targetStats.isFile() && isMarkdownFile(entry.name)) {
+        } else if (targetStats.isFile() && isSupportedTreeFile(entry.name)) {
           counters.nodes += 1
           nodes.push({
             path: relPosix,
@@ -1611,7 +1627,7 @@ export class WorkspaceService {
           parentPath: parentPosix,
           children,
         })
-      } else if (entry.isFile() && isMarkdownFile(entry.name)) {
+      } else if (entry.isFile() && isSupportedTreeFile(entry.name)) {
         counters.nodes += 1
         nodes.push({
           path: relPosix,
@@ -1676,7 +1692,7 @@ export class WorkspaceService {
         if (candidatePath.endsWith(".tmp")) {
           return true
         }
-        if (stats?.isFile() && !isMarkdownFile(candidatePath)) {
+        if (stats?.isFile() && !isSupportedTreeFile(candidatePath)) {
           return true
         }
         return false
@@ -1702,7 +1718,10 @@ export class WorkspaceService {
       if (segments.some(segment => isIgnoredSegment(segment)) || changedPath.endsWith(".tmp")) {
         return
       }
-      if ((eventName === "add" || eventName === "change" || eventName === "unlink") && !isMarkdownFile(changedPath)) {
+      if (
+        (eventName === "add" || eventName === "change" || eventName === "unlink") &&
+        !isSupportedTreeFile(changedPath)
+      ) {
         return
       }
 
