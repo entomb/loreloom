@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-21
+
 ### Added
 
 - **Workspace image viewing**: Show supported raster images (`.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.avif`, `.bmp`, `.ico`, `.tif`, `.tiff`, excluding `.svg`) with image icons across the Explorer, tabs, Command Palette, and status bar, plus a built-in pan-and-zoom viewer with `-` / slider / `+` zoom controls (10%–800%), `100%` reset, drag panning, wheel zoom, auto-fit on load, dimensions readout, and a faded theme-aware checkerboard backdrop. Images stay excluded from text search and Attach Context, preserve their extensions on rename, and refresh when modified on disk.
@@ -226,7 +228,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - OpenCode runtime integration with custom Loreloom MCP tools, Agent Skills (`SKILL.md` / `skills.sh`), 24 themes, workspace search, Zen Focus mode, and isolated `.loreloom/history.git` revision timeline.
 - MIT License, CI workflow, and release workflow.
 
-[Unreleased]: https://github.com/entomb/loreloom/compare/v0.8.2...HEAD
+[Unreleased]: https://github.com/entomb/loreloom/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/entomb/loreloom/compare/v0.8.2...v0.9.0
 [0.8.2]: https://github.com/entomb/loreloom/compare/v0.8.1...v0.8.2
 [0.8.1]: https://github.com/entomb/loreloom/compare/v0.8.0...v0.8.1
 [0.8.0]: https://github.com/entomb/loreloom/compare/v0.7.0...v0.8.0
