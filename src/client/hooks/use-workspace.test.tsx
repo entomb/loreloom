@@ -375,4 +375,43 @@ describe("WorkspacePickerModal directory navigation sequencing (NEW-7)", () => {
     expect(browsedPaths).toContain("/tmp/projects")
     expect(onOpenWorkspace).not.toHaveBeenCalled()
   })
+
+  it("opens raster images without calling readFile and preserves extensions on rename", async () => {
+    const readFileCalls: string[] = []
+    const moveCalls: Array<{ from: string; to: string }> = []
+    const transport = createFakeTransport({
+      getWorkspace: async () => makeWorkspaceState("/ws", ["note.md", "hero.png"]),
+      readFile: async filePath => {
+        readFileCalls.push(filePath)
+        return makeFile(filePath, "# Note\n", "h_note")
+      },
+      moveEntry: async (from, to) => {
+        moveCalls.push({ from, to })
+        return { from, to }
+      },
+    })
+    const wrapper = createClientTestWrapper({ transport, autoStartSse: false })
+
+    const { result } = renderHook(() => useWorkspace(), { wrapper })
+    await waitFor(() => {
+      expect(result.current.isLoadingWorkspace).toBe(false)
+    })
+
+    await act(async () => {
+      await result.current.selectFile("hero.png")
+    })
+
+    expect(result.current.activeFilePath).toBe("hero.png")
+    expect(result.current.activeFile).toBeNull()
+    expect(result.current.openTabs).toContain("hero.png")
+    expect(readFileCalls).toEqual([])
+
+    await act(async () => {
+      await result.current.renameEntry("hero.png", "banner")
+    })
+
+    expect(moveCalls).toEqual([{ from: "hero.png", to: "banner.png" }])
+    expect(result.current.activeFilePath).toBe("banner.png")
+    expect(result.current.activeFile).toBeNull()
+  })
 })

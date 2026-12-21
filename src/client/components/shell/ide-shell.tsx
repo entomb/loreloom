@@ -9,6 +9,7 @@ import {
   Download,
   FileText,
   FolderOpen,
+  Image as ImageIcon,
   Loader2,
   Minimize2,
   Minus,
@@ -23,6 +24,7 @@ import {
 } from "lucide-react"
 import { Group, Panel, Separator, useGroupRef, usePanelRef } from "react-resizable-panels"
 import type { DesktopOpenFileTarget } from "@shared/desktop-types"
+import { isImageFilePath } from "@shared/domain-types"
 import type { ThemeId } from "@shared/domain-types"
 import { DEFAULT_UI_SCALE, MAX_UI_SCALE, MIN_UI_SCALE } from "@shared/settings-schema"
 import { ActivityRail } from "@/components/shell/activity-rail"
@@ -619,7 +621,9 @@ export function IdeShell() {
     async (filePath: string): Promise<void> => {
       try {
         await selectFile(filePath)
-        setActiveTab(current => (current === "blueprint" ? "draft" : current))
+        if (!isImageFilePath(filePath)) {
+          setActiveTab(current => (current === "blueprint" ? "draft" : current))
+        }
       } catch (selectError) {
         showToast(selectError instanceof Error ? selectError.message : "Could not switch files")
       }
@@ -1260,6 +1264,33 @@ export function IdeShell() {
                     </button>
                   </Tooltip>
                 </>
+              ) : activeFilePath && isImageFilePath(activeFilePath) ? (
+                <>
+                  <span className="text-border-strong">|</span>
+                  <Tooltip
+                    content={`${abbreviateHomePath(formatFullFilePath(workspace?.path ?? null, activeFilePath), health?.homePath)} — click to copy`}
+                    side="top"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const fullPath = formatFullFilePath(workspace?.path ?? null, activeFilePath)
+                        void copyTextToClipboard(fullPath)
+                          .then(() => showToast(`Copied path: ${abbreviateHomePath(fullPath, health?.homePath)}`))
+                          .catch(() => showToast("Unable to copy path to clipboard"))
+                      }}
+                      className="flex min-w-0 cursor-pointer items-center gap-1 px-0.5 text-muted-foreground/60 transition-colors hover:text-muted-foreground hover:underline underline-offset-2 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                    >
+                      <ImageIcon className="size-2.5 shrink-0 opacity-75" />
+                      <span className="truncate">
+                        {abbreviateHomePath(
+                          formatFullFilePath(workspace?.path ?? null, activeFilePath),
+                          health?.homePath
+                        )}
+                      </span>
+                    </button>
+                  </Tooltip>
+                </>
               ) : workspace ? (
                 <>
                   <span className="text-border-strong">|</span>
@@ -1530,7 +1561,7 @@ export function IdeShell() {
           isWorkspaceInitialized={isWorkspaceInitialized}
           canInitializeWorkspace={Boolean(workspace && !workspace.initialized)}
           isZenMode={isZenMode}
-          hasActiveFile={Boolean(activeFilePath)}
+          hasActiveFile={Boolean(activeFile)}
           activeFilePath={activeFilePath}
           openTabs={openTabs}
           recentFilePaths={recentFilePaths}

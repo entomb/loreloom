@@ -19,9 +19,11 @@ import {
   Folder,
   FolderOpen,
   FolderPlus,
+  Image as ImageIcon,
   Pencil,
   Trash2,
 } from "lucide-react"
+import { isImageFilePath } from "@shared/domain-types"
 import type { WorkspaceTreeNode } from "@shared/domain-types"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog"
@@ -414,6 +416,7 @@ export function WorkspaceTree({
             const data = item.getItemData()
             const isFolder = item.isFolder()
             const isExpanded = item.isExpanded()
+            const isImage = !isFolder && isImageFilePath(data.id)
             const isActiveFile = !isFolder && activeFilePath === data.id
             const isRenaming = item.isRenaming()
             const isDropTarget = item.isDragTarget() && isFolder
@@ -454,9 +457,21 @@ export function WorkspaceTree({
                   ) : (
                     <>
                       <span className="size-3.5 shrink-0" />
-                      <FileText
-                        className={cn("size-3.5 shrink-0", isActiveFile ? "text-accent-warm" : "text-muted-foreground")}
-                      />
+                      {isImage ? (
+                        <ImageIcon
+                          className={cn(
+                            "size-3.5 shrink-0",
+                            isActiveFile ? "text-accent-warm" : "text-muted-foreground"
+                          )}
+                        />
+                      ) : (
+                        <FileText
+                          className={cn(
+                            "size-3.5 shrink-0",
+                            isActiveFile ? "text-accent-warm" : "text-muted-foreground"
+                          )}
+                        />
+                      )}
                     </>
                   )}
 
@@ -487,7 +502,7 @@ export function WorkspaceTree({
                       >
                         <FilePlus className="size-3" />
                       </button>
-                    ) : onDuplicateFile ? (
+                    ) : onDuplicateFile && !isImage ? (
                       <button
                         type="button"
                         title={`Duplicate ${data.name}`}

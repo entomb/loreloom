@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react"
 import { AlertCircle, AlertTriangle, BookMarked, Check, FileText, Folder, Loader2, Plus, Search, X } from "lucide-react"
 import type { ArticleSidecarResponse, ContextPathResolution } from "@shared/api-contracts"
+import { isMarkdownFilePath } from "@shared/domain-types"
 import type { WorkspaceTreeNode } from "@shared/domain-types"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -30,7 +31,7 @@ interface SelectableContextEntry {
 
 function countMarkdownFilesInNode(node: WorkspaceTreeNode, excludePath: string | null): number {
   if (node.kind === "file") {
-    return node.path === excludePath ? 0 : 1
+    return isMarkdownFilePath(node.path) && node.path !== excludePath ? 1 : 0
   }
   let count = 0
   for (const child of node.children ?? []) {
@@ -48,7 +49,7 @@ function flattenSelectableEntries(
 
   for (const node of nodes) {
     if (node.kind === "file") {
-      if (node.path === activeFilePath) {
+      if (!isMarkdownFilePath(node.path) || node.path === activeFilePath) {
         continue
       }
       entries.push({

@@ -15,6 +15,7 @@ import {
   FolderOpen,
   GitBranch,
   History,
+  Image as ImageIcon,
   Info,
   Keyboard,
   LayoutGrid,
@@ -33,6 +34,7 @@ import {
   Sun,
   X,
 } from "lucide-react"
+import { isImageFilePath } from "@shared/domain-types"
 import type { RecentWorkspace, ThemeId, UiScale, WorkspaceTreeNode } from "@shared/domain-types"
 import {
   DEFAULT_LIGHT_THEME_ID,
@@ -350,9 +352,15 @@ function CommandPaletteBody({
                       className={ITEM_CLASS}
                     >
                       <span className="flex min-w-0 items-center gap-2">
-                        <FileText
-                          className={cn("size-3.5 shrink-0", isActive ? "text-accent-warm" : "text-muted-foreground")}
-                        />
+                        {isImageFilePath(file.path) ? (
+                          <ImageIcon
+                            className={cn("size-3.5 shrink-0", isActive ? "text-accent-warm" : "text-muted-foreground")}
+                          />
+                        ) : (
+                          <FileText
+                            className={cn("size-3.5 shrink-0", isActive ? "text-accent-warm" : "text-muted-foreground")}
+                          />
+                        )}
                         <span className={cn("truncate", isActive && "font-medium")}>{getBasename(file.path)}</span>
                         {parentDir ? (
                           <span className="truncate font-mono text-xs text-muted-foreground">{parentDir}</span>
@@ -368,10 +376,7 @@ function CommandPaletteBody({
             ) : null}
 
             {otherFileEntries.length > 0 ? (
-              <Command.Group
-                heading={recentFileEntries.length > 0 ? "Workspace Files" : "Markdown Files"}
-                className={GROUP_CLASS}
-              >
+              <Command.Group heading="Workspace Files" className={GROUP_CLASS}>
                 {otherFileEntries.map(file => {
                   const parentDir = getDirname(file.path)
                   return (
@@ -382,7 +387,11 @@ function CommandPaletteBody({
                       className={ITEM_CLASS}
                     >
                       <span className="flex min-w-0 items-center gap-2">
-                        <FileText className="size-3.5 shrink-0 text-muted-foreground" />
+                        {isImageFilePath(file.path) ? (
+                          <ImageIcon className="size-3.5 shrink-0 text-muted-foreground" />
+                        ) : (
+                          <FileText className="size-3.5 shrink-0 text-muted-foreground" />
+                        )}
                         <span className="truncate">{file.name}</span>
                       </span>
                       <span className="max-w-52 truncate font-mono text-xs text-muted-foreground">
@@ -574,7 +583,11 @@ function CommandPaletteBody({
                     className={ITEM_CLASS}
                   >
                     <span className="flex min-w-0 items-center gap-2">
-                      <FileText className="size-3.5 shrink-0 text-muted-foreground" />
+                      {isImageFilePath(file.path) ? (
+                        <ImageIcon className="size-3.5 shrink-0 text-muted-foreground" />
+                      ) : (
+                        <FileText className="size-3.5 shrink-0 text-muted-foreground" />
+                      )}
                       <span className="truncate">{file.name}</span>
                     </span>
                     <span className="max-w-48 truncate font-mono text-xs text-muted-foreground">{file.path}</span>
@@ -714,7 +727,7 @@ function CommandPaletteBody({
 
               <Command.Item
                 value="close active tab editor file"
-                disabled={!hasActiveFile}
+                disabled={!activeFilePath}
                 onSelect={() => runAndClose(onCloseActiveTab)}
                 className={ITEM_CLASS}
               >

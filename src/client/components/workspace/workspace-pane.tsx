@@ -10,6 +10,7 @@ import {
   FileText,
   GitBranch,
   History,
+  Image as ImageIcon,
   Loader2,
   RefreshCw,
   Save,
@@ -18,10 +19,12 @@ import {
 import { Dialog as BaseDialog } from "@base-ui/react/dialog"
 import { Group, Panel, Separator, useGroupRef } from "react-resizable-panels"
 import type { Layout, LayoutChangedMeta } from "react-resizable-panels"
+import { isImageFilePath } from "@shared/domain-types"
 import type { DiffReviewDisplay, EditProposal, SectionGutterItem } from "@shared/domain-types"
 import { BlueprintTree } from "@/components/blueprint/blueprint-tree"
 import { DraftEditor } from "@/components/editor/draft-editor"
 import type { DraftJumpTarget } from "@/components/editor/draft-editor"
+import { ImageViewer } from "@/components/editor/image-viewer"
 import { EditorTabs } from "@/components/shell/editor-tabs"
 import { ErrorBoundary } from "@/components/shell/error-boundary"
 import { ProposalDiffReview } from "@/components/editor/proposal-diff-review"
@@ -36,7 +39,7 @@ import { useStudioSettings } from "@/context/studio-settings-context"
 import { useDirtyFilePath, useWorkspaceContext } from "@/context/workspace-context"
 import type { BlueprintJumpTarget } from "@/hooks/use-blueprint-controller"
 import type { ArticleDocumentSession } from "@/lib/article-document-session"
-import { useLoreloomApi } from "@/lib/api-context"
+import { useLoreloomApi, useSseEvent } from "@/lib/api-context"
 import {
   CENTER_DIFF_REVIEW_PANEL_ID,
   CENTER_EDITOR_PANEL_ID,
@@ -50,6 +53,7 @@ import {
   normalizeDiffReviewSplitLayout,
 } from "@/lib/diff-review-layout"
 import type { DiffReviewSplitLayout } from "@/lib/diff-review-layout"
+import { resolveWorkspaceLocalImageUrl } from "@/lib/markdown/sanitize"
 import { createDebouncedUiStatePatcher } from "@/lib/ui-state-persistence"
 import { copyArticleHtml, copyCleanMarkdown, copyTextToClipboard, downloadMarkdownFile } from "@/lib/export-article"
 import { getBasename } from "@/lib/studio-format"
@@ -178,8 +182,16 @@ export function WorkspacePane({
   onCloseAllTabs,
   onSaveAs,
 }: WorkspacePaneProps) {
-  const { workspace, openTabs, activeFile, documentSession, isLoadingFile, acceptDiskFile, showToast } =
-    useWorkspaceContext()
+  const {
+    workspace,
+    openTabs,
+    activeFilePath: workspaceActiveFilePath,
+    activeFile,
+    documentSession,
+    isLoadingFile,
+    acceptDiskFile,
+    showToast,
+  } = useWorkspaceContext()
   const { settingsController } = useStudioSettings()
   const {
     article,
@@ -271,8 +283,22 @@ export function WorkspacePane({
 
   const workspacePath = workspace?.path ?? null
   const isWorkspaceInitialized = Boolean(workspace?.initialized)
+  const isActiveImage = Boolean(workspaceActiveFilePath && isImageFilePath(workspaceActiveFilePath))
   const effectiveTab: WorkspaceTab = isWorkspaceInitialized ? activeTab : "draft"
-  const activeFilePath = activeFile?.path ?? null
+  const activeFilePath = workspaceActiveFilePath
+  const activeMarkdownPath = activeFile?.path ?? null
+  const [imageReloadNonce, setImageReloadNonce] = useState(0)
+
+  // Bust the browser image cache when the open image file is modified externally on disk.
+  useSseEvent("workspace:changed", payload => {
+    if (!isActiveImage || !activeFilePath || (workspacePath && payload.workspacePath !== workspacePath)) {
+      return
+    }
+    if (payload.events.some(event => event.type === "change" && event.path === activeFilePath)) {
+      setImageReloadNonce(nonce => nonce + 1)
+    }
+  })
+
   const hasPendingProposals = Boolean(activeFile && pendingProposals.length > 0)
   const showExpandedDiffPanel = hasPendingProposals && diffReviewOpen && diffReviewDisplay === "bottom"
   const showOverlayDiffDialog = hasPendingProposals && diffReviewOpen && diffReviewDisplay !== "bottom"
@@ -285,14 +311,14 @@ export function WorkspacePane({
       : null
 
   // A newly opened file starts with no focused section or pending Blueprint jump.
-  const prevActiveFilePathRef = useRef(activeFilePath)
+  const prevActiveFilePathRef = useRef(activeMarkdownPath)
   useEffect(() => {
-    if (prevActiveFilePathRef.current !== activeFilePath) {
-      prevActiveFilePathRef.current = activeFilePath
+    if (prevActiveFilePathRef.current !== activeMarkdownPath) {
+      prevActiveFilePathRef.current = activeMarkdownPath
       setFocusedSection({ nodeId: null, origin: "blueprint" })
       setBlueprintJumpTarget(null)
     }
-  }, [activeFilePath])
+  }, [activeMarkdownPath])
 
   useEffect(() => {
     if (resetLayoutNonce === lastResetNonceRef.current) {
@@ -376,7 +402,7 @@ export function WorkspacePane({
 
   const handleAttachContextPath = useCallback(
     (filePath: string): void => {
-      if (!article || !activeFilePath || filePath === activeFilePath) {
+      if (!article || !activeMarkdownPath || filePath === activeMarkdownPath || isImageFilePath(filePath)) {
         return
       }
       const existing = article.sidecar.contextPaths
@@ -388,7 +414,7 @@ export function WorkspacePane({
         .then(() => showToast(`Attached ${getBasename(filePath)} as context`))
         .catch(() => showToast("Failed to attach context file"))
     },
-    [activeFilePath, article, showToast, updateContextPaths]
+    [activeMarkdownPath, article, showToast, updateContextPaths]
   )
 
   const readCurrentDraftContent = useCallback((): string => {
@@ -652,6 +678,14 @@ export function WorkspacePane({
     />
   )
 
+  const activeImageSrc = useMemo(() => {
+    if (!isActiveImage || !activeFilePath) {
+      return null
+    }
+    const base = resolveWorkspaceLocalImageUrl(activeFilePath, null)
+    return imageReloadNonce > 0 ? `${base}&v=${imageReloadNonce}` : base
+  }, [activeFilePath, imageReloadNonce, isActiveImage])
+
   return (
     <main className="flex h-full min-w-0 flex-col bg-background text-foreground">
       {/* Multi-File Editor Tab Bar */}
@@ -659,247 +693,278 @@ export function WorkspacePane({
         openTabs={openTabs}
         activeFilePath={activeFilePath}
         pendingProposalsByPath={pendingProposalsByPath}
-        attachedContextPaths={isWorkspaceInitialized ? (article?.sidecar.contextPaths ?? []) : []}
+        attachedContextPaths={isWorkspaceInitialized && !isActiveImage ? (article?.sidecar.contextPaths ?? []) : []}
         onSelectTab={onSelectTab}
         onCloseTab={onCloseTab}
         onCloseOtherTabs={onCloseOtherTabs}
         onCloseAllTabs={onCloseAllTabs}
         onCopyRelativePath={handleCopyRelativePath}
-        onAttachAsContext={isWorkspaceInitialized ? handleAttachContextPath : undefined}
+        onAttachAsContext={isWorkspaceInitialized && !isActiveImage ? handleAttachContextPath : undefined}
       />
 
-      <Tabs
-        value={effectiveTab}
-        onValueChange={value => {
-          if (!isWorkspaceInitialized) {
-            return
-          }
-          if (value === "blueprint" || value === "draft" || value === "split") {
-            onTabChange(value)
-          }
-        }}
-        className="flex min-h-0 flex-1 flex-col"
-      >
-        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-border/60 bg-background px-3 py-2.5">
-          <div className="flex min-w-0 items-center">
-            {isWorkspaceInitialized ? (
-              <TabsList aria-label="Workspace view">
-                <TabsTrigger value="blueprint">
-                  <GitBranch className="size-3.5" />
-                  <span>Blueprint</span>
-                </TabsTrigger>
-                <TabsTrigger value="split">
-                  <Columns2 className="size-3.5" />
-                  <span>Split</span>
-                </TabsTrigger>
-                <TabsTrigger value="draft">
-                  <FileText className="size-3.5" />
-                  <span>Document</span>
-                </TabsTrigger>
-              </TabsList>
-            ) : (
-              <span className="inline-flex items-center gap-1.5 px-1 text-sm font-medium text-muted-foreground">
-                <FileText className="size-3.5 text-accent-warm" />
-                <span>Markdown</span>
-              </span>
-            )}
+      {isActiveImage && activeFilePath && activeImageSrc ? (
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+          <div className="flex shrink-0 items-center justify-between gap-3 border-b border-border/60 bg-background px-3 py-2.5">
+            <span className="inline-flex min-w-0 items-center gap-1.5 px-1 text-sm font-medium text-muted-foreground">
+              <ImageIcon className="size-3.5 shrink-0 text-accent-warm" />
+              <span className="truncate">{getBasename(activeFilePath)}</span>
+            </span>
+            <Badge variant="muted" className="shrink-0 font-mono text-xs">
+              Image
+            </Badge>
           </div>
+          <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+            <ErrorBoundary name="Image Viewer" resetKey={activeFilePath}>
+              <ImageViewer
+                key={activeFilePath}
+                src={activeImageSrc}
+                alt={getBasename(activeFilePath)}
+                filePath={activeFilePath}
+              />
+            </ErrorBoundary>
+          </div>
+        </div>
+      ) : (
+        <Tabs
+          value={effectiveTab}
+          onValueChange={value => {
+            if (!isWorkspaceInitialized) {
+              return
+            }
+            if (value === "blueprint" || value === "draft" || value === "split") {
+              onTabChange(value)
+            }
+          }}
+          className="flex min-h-0 flex-1 flex-col"
+        >
+          <div className="flex shrink-0 items-center justify-between gap-3 border-b border-border/60 bg-background px-3 py-2.5">
+            <div className="flex min-w-0 items-center">
+              {isWorkspaceInitialized ? (
+                <TabsList aria-label="Workspace view">
+                  <TabsTrigger value="blueprint">
+                    <GitBranch className="size-3.5" />
+                    <span>Blueprint</span>
+                  </TabsTrigger>
+                  <TabsTrigger value="split">
+                    <Columns2 className="size-3.5" />
+                    <span>Split</span>
+                  </TabsTrigger>
+                  <TabsTrigger value="draft">
+                    <FileText className="size-3.5" />
+                    <span>Document</span>
+                  </TabsTrigger>
+                </TabsList>
+              ) : (
+                <span className="inline-flex items-center gap-1.5 px-1 text-sm font-medium text-muted-foreground">
+                  <FileText className="size-3.5 text-accent-warm" />
+                  <span>Markdown</span>
+                </span>
+              )}
+            </div>
 
-          <div className="flex shrink-0 items-center gap-1.5">
-            {hasPendingProposals ? (
-              <Tooltip content={diffReviewOpen ? "Hide pending diffs" : "Show pending diffs"} side="bottom">
-                <Button
-                  variant="ghost"
-                  size="xs"
-                  aria-pressed={diffReviewOpen}
-                  onClick={() => setDiffReviewOpen(!diffReviewOpen)}
-                  className="h-6 gap-1 border border-status-warn/45 bg-status-warn/12 px-2 font-mono text-xs font-medium text-status-warn hover:bg-status-warn/20 hover:text-status-warn"
-                >
-                  <FileDiff className="size-3" />
-                  <span>
-                    {pendingProposals.length} pending {pendingProposals.length === 1 ? "diff" : "diffs"}
-                  </span>
-                </Button>
-              </Tooltip>
-            ) : null}
+            <div className="flex shrink-0 items-center gap-1.5">
+              {hasPendingProposals ? (
+                <Tooltip content={diffReviewOpen ? "Hide pending diffs" : "Show pending diffs"} side="bottom">
+                  <Button
+                    variant="ghost"
+                    size="xs"
+                    aria-pressed={diffReviewOpen}
+                    onClick={() => setDiffReviewOpen(!diffReviewOpen)}
+                    className="h-6 gap-1 border border-status-warn/45 bg-status-warn/12 px-2 font-mono text-xs font-medium text-status-warn hover:bg-status-warn/20 hover:text-status-warn"
+                  >
+                    <FileDiff className="size-3" />
+                    <span>
+                      {pendingProposals.length} pending {pendingProposals.length === 1 ? "diff" : "diffs"}
+                    </span>
+                  </Button>
+                </Tooltip>
+              ) : null}
 
-            {activeFile ? (
-              <>
-                <WorkspaceFileSaveControl session={documentSession} autosaveEnabled={autosaveEnabled} />
+              {activeFile ? (
+                <>
+                  <WorkspaceFileSaveControl session={documentSession} autosaveEnabled={autosaveEnabled} />
 
-                {isWorkspaceInitialized && article && !article.orderMatchesDraft && article.sidecar.nodes.length > 0 ? (
-                  <Tooltip content="Reorder headings in Markdown to match outline" side="bottom">
-                    <Button
-                      variant="accent"
-                      size="xs"
-                      disabled={isReorderingDraft}
-                      onClick={() => void handleFileSyncOrder()}
-                      className="h-6 px-2"
-                    >
-                      {isReorderingDraft ? (
-                        <Loader2 className="size-3 animate-spin" />
-                      ) : (
-                        <ArrowDownUp className="size-3" />
-                      )}
-                      <span>Sync order</span>
-                    </Button>
-                  </Tooltip>
-                ) : null}
+                  {isWorkspaceInitialized &&
+                  article &&
+                  !article.orderMatchesDraft &&
+                  article.sidecar.nodes.length > 0 ? (
+                    <Tooltip content="Reorder headings in Markdown to match outline" side="bottom">
+                      <Button
+                        variant="accent"
+                        size="xs"
+                        disabled={isReorderingDraft}
+                        onClick={() => void handleFileSyncOrder()}
+                        className="h-6 px-2"
+                      >
+                        {isReorderingDraft ? (
+                          <Loader2 className="size-3 animate-spin" />
+                        ) : (
+                          <ArrowDownUp className="size-3" />
+                        )}
+                        <span>Sync order</span>
+                      </Button>
+                    </Tooltip>
+                  ) : null}
 
-                {isWorkspaceInitialized ? (
-                  <Tooltip content="Re-sync outline from file" side="bottom">
-                    <Button
-                      variant="ghost"
-                      size="icon-sm"
-                      aria-label="Re-sync outline from file"
-                      disabled={isReconcilingArticle}
-                      onClick={() => void handleFileResync()}
-                    >
-                      <RefreshCw className={cn("size-3.5", isReconcilingArticle && "animate-spin")} />
-                    </Button>
-                  </Tooltip>
-                ) : null}
+                  {isWorkspaceInitialized ? (
+                    <Tooltip content="Re-sync outline from file" side="bottom">
+                      <Button
+                        variant="ghost"
+                        size="icon-sm"
+                        aria-label="Re-sync outline from file"
+                        disabled={isReconcilingArticle}
+                        onClick={() => void handleFileResync()}
+                      >
+                        <RefreshCw className={cn("size-3.5", isReconcilingArticle && "animate-spin")} />
+                      </Button>
+                    </Tooltip>
+                  ) : null}
 
-                <span aria-hidden="true" className="mx-0.5 h-3.5 w-px bg-border/60" />
+                  <span aria-hidden="true" className="mx-0.5 h-3.5 w-px bg-border/60" />
 
-                {isWorkspaceInitialized ? <WorkspaceHistoryToggleButton /> : null}
+                  {isWorkspaceInitialized ? <WorkspaceHistoryToggleButton /> : null}
 
-                <Menu>
-                  <Tooltip content="Export" side="bottom">
-                    <MenuTrigger
-                      aria-label="Export article"
-                      className="inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-sm font-medium text-muted-foreground/85 transition-colors outline-none hover:bg-surface-hover/80 hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring"
-                    >
-                      <Share className="size-3.5" />
-                      <span className="hidden sm:inline">Export</span>
-                      <ChevronDown className="size-3 opacity-70" />
-                    </MenuTrigger>
-                  </Tooltip>
+                  <Menu>
+                    <Tooltip content="Export" side="bottom">
+                      <MenuTrigger
+                        aria-label="Export article"
+                        className="inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-sm font-medium text-muted-foreground/85 transition-colors outline-none hover:bg-surface-hover/80 hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring"
+                      >
+                        <Share className="size-3.5" />
+                        <span className="hidden sm:inline">Export</span>
+                        <ChevronDown className="size-3 opacity-70" />
+                      </MenuTrigger>
+                    </Tooltip>
 
-                  <MenuContent align="end" className="w-48">
-                    <MenuItem onClick={handleExportMarkdown}>
-                      <span className="flex items-center gap-2">
-                        <Copy className="size-3.5 text-muted-foreground" />
-                        <span>Copy Markdown</span>
-                      </span>
-                    </MenuItem>
-                    <MenuItem onClick={handleExportHtml}>
-                      <span className="flex items-center gap-2">
-                        <Code2 className="size-3.5 text-muted-foreground" />
-                        <span>Copy HTML</span>
-                      </span>
-                    </MenuItem>
-                    <MenuSeparator />
-                    {onSaveAs ? (
-                      <MenuItem onClick={onSaveAs}>
+                    <MenuContent align="end" className="w-48">
+                      <MenuItem onClick={handleExportMarkdown}>
                         <span className="flex items-center gap-2">
-                          <FileText className="size-3.5 text-muted-foreground" />
-                          <span>Save As…</span>
+                          <Copy className="size-3.5 text-muted-foreground" />
+                          <span>Copy Markdown</span>
                         </span>
                       </MenuItem>
-                    ) : null}
-                    <MenuItem onClick={handleDownloadMarkdown}>
-                      <span className="flex items-center gap-2">
-                        <Download className="size-3.5 text-accent-warm" />
-                        <span>Download .md</span>
-                      </span>
-                    </MenuItem>
-                  </MenuContent>
-                </Menu>
-              </>
-            ) : (
-              <Badge variant="muted" className="font-mono text-xs">
-                {isWorkspaceInitialized ? "Workspace" : "Folder"}
-              </Badge>
-            )}
+                      <MenuItem onClick={handleExportHtml}>
+                        <span className="flex items-center gap-2">
+                          <Code2 className="size-3.5 text-muted-foreground" />
+                          <span>Copy HTML</span>
+                        </span>
+                      </MenuItem>
+                      <MenuSeparator />
+                      {onSaveAs ? (
+                        <MenuItem onClick={onSaveAs}>
+                          <span className="flex items-center gap-2">
+                            <FileText className="size-3.5 text-muted-foreground" />
+                            <span>Save As…</span>
+                          </span>
+                        </MenuItem>
+                      ) : null}
+                      <MenuItem onClick={handleDownloadMarkdown}>
+                        <span className="flex items-center gap-2">
+                          <Download className="size-3.5 text-accent-warm" />
+                          <span>Download .md</span>
+                        </span>
+                      </MenuItem>
+                    </MenuContent>
+                  </Menu>
+                </>
+              ) : (
+                <Badge variant="muted" className="font-mono text-xs">
+                  {isWorkspaceInitialized ? "Workspace" : "Folder"}
+                </Badge>
+              )}
+            </div>
           </div>
-        </div>
 
-        {/* Stable Center Surface + Vertical Diff Review Split (never unmounts DraftEditor/BlueprintTree on toggle) */}
-        <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-          <Group
-            id="loreloom-center-diff-split"
-            orientation="vertical"
-            groupRef={diffSplitGroupRef}
-            defaultLayout={showExpandedDiffPanel ? diffSplitLayout : undefined}
-            onLayoutChanged={handleDiffSplitLayoutChanged}
-            className="min-h-0 flex-1 w-full"
-          >
-            <Panel
-              key={CENTER_EDITOR_PANEL_ID}
-              id={CENTER_EDITOR_PANEL_ID}
-              defaultSize={showExpandedDiffPanel ? `${diffSplitLayout[CENTER_EDITOR_PANEL_ID]}%` : "100%"}
-              minSize={`${MIN_DIFF_EDITOR_PERCENT}%`}
+          {/* Stable Center Surface + Vertical Diff Review Split (never unmounts DraftEditor/BlueprintTree on toggle) */}
+          <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+            <Group
+              id="loreloom-center-diff-split"
+              orientation="vertical"
+              groupRef={diffSplitGroupRef}
+              defaultLayout={showExpandedDiffPanel ? diffSplitLayout : undefined}
+              onLayoutChanged={handleDiffSplitLayoutChanged}
+              className="min-h-0 flex-1 w-full"
             >
-              <div className="flex h-full min-h-0 flex-col overflow-hidden">
-                <Group
-                  id="loreloom-center-split"
-                  orientation="horizontal"
-                  groupRef={centerSplitGroupRef}
-                  className="h-full min-h-0 w-full"
-                >
-                  {showBlueprint ? (
-                    <Panel
-                      key="split-blueprint"
-                      id="split-blueprint"
-                      defaultSize={showDraft ? "44%" : "100%"}
-                      minSize="28%"
-                    >
-                      <div className="flex h-full min-h-0 flex-col overflow-hidden">
-                        <ErrorBoundary name="Blueprint" resetKey={activeFilePath}>
-                          {renderBlueprintContent()}
-                        </ErrorBoundary>
-                      </div>
-                    </Panel>
-                  ) : null}
-                  {showBlueprint && showDraft ? (
-                    <Separator
-                      key="split-separator"
-                      className="ide-resize-handle"
-                      aria-label="Resize Blueprint and Draft split"
-                    />
-                  ) : null}
-                  {showDraft ? (
-                    <Panel
-                      key="split-draft"
-                      id="split-draft"
-                      defaultSize={showBlueprint ? "56%" : "100%"}
-                      minSize="32%"
-                    >
-                      <div className="flex h-full min-h-0 flex-col overflow-hidden">
-                        <ErrorBoundary name="Draft Editor" resetKey={activeFilePath} documentSession={documentSession}>
-                          {renderDraftContent()}
-                        </ErrorBoundary>
-                      </div>
-                    </Panel>
-                  ) : null}
-                </Group>
-              </div>
-            </Panel>
-            {showExpandedDiffPanel ? (
-              <Separator
-                key="center-diff-separator"
-                className="ide-resize-handle-horizontal"
-                aria-label="Resize editor and diff review split"
-              />
-            ) : null}
-            {showExpandedDiffPanel ? (
               <Panel
-                key={CENTER_DIFF_REVIEW_PANEL_ID}
-                id={CENTER_DIFF_REVIEW_PANEL_ID}
-                defaultSize={`${diffSplitLayout[CENTER_DIFF_REVIEW_PANEL_ID]}%`}
-                minSize={`${MIN_DIFF_REVIEW_PERCENT}%`}
-                maxSize={`${MAX_DIFF_REVIEW_PERCENT}%`}
+                key={CENTER_EDITOR_PANEL_ID}
+                id={CENTER_EDITOR_PANEL_ID}
+                defaultSize={showExpandedDiffPanel ? `${diffSplitLayout[CENTER_EDITOR_PANEL_ID]}%` : "100%"}
+                minSize={`${MIN_DIFF_EDITOR_PERCENT}%`}
               >
-                <div className="flex h-full min-h-0 flex-col overflow-hidden">{renderDiffReview(true, "bottom")}</div>
+                <div className="flex h-full min-h-0 flex-col overflow-hidden">
+                  <Group
+                    id="loreloom-center-split"
+                    orientation="horizontal"
+                    groupRef={centerSplitGroupRef}
+                    className="h-full min-h-0 w-full"
+                  >
+                    {showBlueprint ? (
+                      <Panel
+                        key="split-blueprint"
+                        id="split-blueprint"
+                        defaultSize={showDraft ? "44%" : "100%"}
+                        minSize="28%"
+                      >
+                        <div className="flex h-full min-h-0 flex-col overflow-hidden">
+                          <ErrorBoundary name="Blueprint" resetKey={activeFilePath}>
+                            {renderBlueprintContent()}
+                          </ErrorBoundary>
+                        </div>
+                      </Panel>
+                    ) : null}
+                    {showBlueprint && showDraft ? (
+                      <Separator
+                        key="split-separator"
+                        className="ide-resize-handle"
+                        aria-label="Resize Blueprint and Draft split"
+                      />
+                    ) : null}
+                    {showDraft ? (
+                      <Panel
+                        key="split-draft"
+                        id="split-draft"
+                        defaultSize={showBlueprint ? "56%" : "100%"}
+                        minSize="32%"
+                      >
+                        <div className="flex h-full min-h-0 flex-col overflow-hidden">
+                          <ErrorBoundary
+                            name="Draft Editor"
+                            resetKey={activeFilePath}
+                            documentSession={documentSession}
+                          >
+                            {renderDraftContent()}
+                          </ErrorBoundary>
+                        </div>
+                      </Panel>
+                    ) : null}
+                  </Group>
+                </div>
               </Panel>
-            ) : null}
-          </Group>
-          {hasPendingProposals && diffReviewDisplay === "bottom" && !showExpandedDiffPanel
-            ? renderDiffReview(false, "bottom")
-            : null}
-        </div>
-      </Tabs>
+              {showExpandedDiffPanel ? (
+                <Separator
+                  key="center-diff-separator"
+                  className="ide-resize-handle-horizontal"
+                  aria-label="Resize editor and diff review split"
+                />
+              ) : null}
+              {showExpandedDiffPanel ? (
+                <Panel
+                  key={CENTER_DIFF_REVIEW_PANEL_ID}
+                  id={CENTER_DIFF_REVIEW_PANEL_ID}
+                  defaultSize={`${diffSplitLayout[CENTER_DIFF_REVIEW_PANEL_ID]}%`}
+                  minSize={`${MIN_DIFF_REVIEW_PERCENT}%`}
+                  maxSize={`${MAX_DIFF_REVIEW_PERCENT}%`}
+                >
+                  <div className="flex h-full min-h-0 flex-col overflow-hidden">{renderDiffReview(true, "bottom")}</div>
+                </Panel>
+              ) : null}
+            </Group>
+            {hasPendingProposals && diffReviewDisplay === "bottom" && !showExpandedDiffPanel
+              ? renderDiffReview(false, "bottom")
+              : null}
+          </div>
+        </Tabs>
+      )}
 
       {/* Modal Diff Review Overlay */}
       {diffReviewDisplay === "modal" ? (

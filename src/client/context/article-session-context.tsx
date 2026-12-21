@@ -13,6 +13,7 @@ import type {
   SseProposalCreatedPayload,
   SseProposalUpdatedPayload,
 } from "@shared/api-contracts"
+import { isImageFilePath } from "@shared/domain-types"
 import type {
   AgentModelRef,
   BlueprintNode,
@@ -172,13 +173,15 @@ export interface ArticleSessionProviderProps {
 function LiveArticleSessionProvider({ children }: { children: ReactNode }) {
   const {
     workspace,
-    activeFilePath,
+    activeFilePath: rawActiveFilePath,
     activeFile,
     documentSession,
     acceptDiskFile,
     registerDocumentLifecycleCallbacks,
     showToast,
   } = useWorkspaceContext()
+  // Image tabs have no article sidecar, history timeline, or chat thread.
+  const activeFilePath = rawActiveFilePath && !isImageFilePath(rawActiveFilePath) ? rawActiveFilePath : null
   const { settingsController } = useStudioSettings()
   const { settings, updateSettings } = settingsController
 

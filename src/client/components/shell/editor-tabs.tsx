@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 import type { KeyboardEvent as ReactKeyboardEvent } from "react"
-import { ChevronDown, Copy, FileText, MoreHorizontal, Paperclip, X } from "lucide-react"
+import { ChevronDown, Copy, FileText, Image as ImageIcon, MoreHorizontal, Paperclip, X } from "lucide-react"
+import { isImageFilePath } from "@shared/domain-types"
 import {
   Menu,
   MenuContent,
@@ -193,7 +194,7 @@ export function EditorTabs({
     : CONTEXT_MENU_MIN_OFFSET_PX
 
   const canAttachContextFor = (tabPath: string): boolean =>
-    Boolean(onAttachAsContext && activeFilePath && tabPath !== activeFilePath)
+    Boolean(onAttachAsContext && activeFilePath && tabPath !== activeFilePath && !isImageFilePath(tabPath))
   const isAlreadyAttached = (tabPath: string): boolean => attachedContextPaths.includes(tabPath)
 
   return (
@@ -201,7 +202,7 @@ export function EditorTabs({
       {/* Scrollable Tab Strip */}
       <div
         role="tablist"
-        aria-label="Open Markdown files"
+        aria-label="Open files"
         className="flex min-w-0 flex-1 items-stretch overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
       >
         {openTabs.map((tabPath, index) => {
@@ -258,9 +259,15 @@ export function EditorTabs({
                 }}
                 className="flex h-full min-w-0 flex-1 items-center gap-1.5 py-0 pr-1 pl-2.5 text-left text-sm outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
               >
-                <FileText
-                  className={cn("size-3.5 shrink-0", isActive ? "text-accent-warm" : "text-muted-foreground/75")}
-                />
+                {isImageFilePath(tabPath) ? (
+                  <ImageIcon
+                    className={cn("size-3.5 shrink-0", isActive ? "text-accent-warm" : "text-muted-foreground/75")}
+                  />
+                ) : (
+                  <FileText
+                    className={cn("size-3.5 shrink-0", isActive ? "text-accent-warm" : "text-muted-foreground/75")}
+                  />
+                )}
 
                 <span className="truncate font-medium">{fileName}</span>
 
@@ -341,9 +348,15 @@ export function EditorTabs({
                     return (
                       <MenuItem key={tabPath} onClick={() => onSelectTab(tabPath)}>
                         <span className="flex min-w-0 items-center gap-1.5">
-                          <FileText
-                            className={cn("size-3 shrink-0", isActive ? "text-accent-warm" : "text-muted-foreground")}
-                          />
+                          {isImageFilePath(tabPath) ? (
+                            <ImageIcon
+                              className={cn("size-3 shrink-0", isActive ? "text-accent-warm" : "text-muted-foreground")}
+                            />
+                          ) : (
+                            <FileText
+                              className={cn("size-3 shrink-0", isActive ? "text-accent-warm" : "text-muted-foreground")}
+                            />
+                          )}
                           <span className={cn("truncate", isActive && "font-medium")}>{getBasename(tabPath)}</span>
                           {isDirty ? <span className="size-1.5 shrink-0 rounded-full bg-accent-warm" /> : null}
                         </span>

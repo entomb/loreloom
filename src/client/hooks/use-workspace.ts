@@ -8,6 +8,7 @@ import type {
   WorkspaceUiState,
   WorkspaceUiStatePatch,
 } from "@shared/api-contracts"
+import { isImageFilePath } from "@shared/domain-types"
 import type { RecentWorkspace, WorkspaceInfo, WorkspaceTreeNode } from "@shared/domain-types"
 import type { WriteFileApiOptions } from "@/lib/api"
 import { useLoreloomApi, useSseReconnect } from "@/lib/api-context"
@@ -348,9 +349,24 @@ export function useWorkspace(options: UseWorkspaceOptions = {}): WorkspaceContro
       const targetWorkspacePath =
         loadOptions.workspacePath !== undefined ? loadOptions.workspacePath : workspacePathRef.current
       fileAbortRef.current?.abort()
+      const requestSeq = ++fileRequestSeqRef.current
+
+      if (isImageFilePath(filePath)) {
+        documentSession.close()
+        activeFilePathRef.current = filePath
+        activeFileHashRef.current = null
+        setActiveFilePath(filePath)
+        setActiveFile(null)
+        setIsLoadingFile(false)
+        if (!loadOptions.externalReload) {
+          recordFileActivated(filePath, targetWorkspacePath)
+        }
+        setError(null)
+        return
+      }
+
       const controller = new AbortController()
       fileAbortRef.current = controller
-      const requestSeq = ++fileRequestSeqRef.current
       if (!loadOptions.silent) {
         setIsLoadingFile(true)
       }
@@ -733,7 +749,10 @@ export function useWorkspace(options: UseWorkspaceOptions = {}): WorkspaceContro
 
   const selectFile = useCallback(
     async (filePath: string): Promise<void> => {
-      if (activeFilePathRef.current === filePath && documentSession.getSnapshot().key?.filePath === filePath) {
+      if (
+        activeFilePathRef.current === filePath &&
+        (isImageFilePath(filePath) || documentSession.getSnapshot().key?.filePath === filePath)
+      ) {
         return
       }
       if (documentSession.getSnapshot().key !== null) {
@@ -919,8 +938,9 @@ export function useWorkspace(options: UseWorkspaceOptions = {}): WorkspaceContro
     async (fromPath: string, toPath: string): Promise<void> => {
       const currentActive = activeFilePathRef.current
       const affectsActive = Boolean(currentActive && isEntryOrDescendant(currentActive, fromPath))
+      const affectsActiveDocument = Boolean(affectsActive && currentActive && !isImageFilePath(currentActive))
 
-      if (affectsActive) {
+      if (affectsActiveDocument) {
         // Flush dirty buffer before renaming/moving on disk so unsaved keystrokes are preserved (§6-C3).
         const flushResult = await documentSession.flush({ saveSource: "autosave" })
         if (flushResult.status === "conflict") {
@@ -938,7 +958,9 @@ export function useWorkspace(options: UseWorkspaceOptions = {}): WorkspaceContro
 
       if (affectsActive && currentActive) {
         const remapped = remapPath(currentActive, fromPath, toPath)
-        documentSession.remapPath(fromPath, toPath)
+        if (affectsActiveDocument) {
+          documentSession.remapPath(fromPath, toPath)
+        }
         activeFilePathRef.current = remapped
         setActiveFilePath(remapped)
         setActiveFile(prev => (prev ? { ...prev, path: remapped } : prev))
@@ -961,8 +983,18 @@ export function useWorkspace(options: UseWorkspaceOptions = {}): WorkspaceContro
       }
 
       const existingNode = findNodeInTree(treeRef.current, oldPath)
-      const finalName =
-        existingNode?.kind === "file" && !cleaned.toLowerCase().endsWith(".md") ? `${cleaned}.md` : cleaned
+      let finalName = cleaned
+      if (existingNode?.kind === "file") {
+        if (isImageFilePath(oldPath)) {
+          if (!isImageFilePath(cleaned)) {
+            const dotIndex = oldPath.lastIndexOf(".")
+            const originalExt = dotIndex === -1 ? "" : oldPath.slice(dotIndex)
+            finalName = `${cleaned}${originalExt}`
+          }
+        } else if (!cleaned.toLowerCase().endsWith(".md") && !cleaned.toLowerCase().endsWith(".markdown")) {
+          finalName = `${cleaned}.md`
+        }
+      }
       const parent = getParentPosixPath(oldPath)
       const nextPath = parent ? `${parent}/${finalName}` : finalName
 
@@ -1074,6 +1106,9 @@ export function useWorkspace(options: UseWorkspaceOptions = {}): WorkspaceContro
 
       for (const event of events) {
         if (event.path === currentActive) {
+          if (isImageFilePath(event.path)) {
+            continue
+          }
           if (documentSession.consumeSelfWriteEcho(currentWorkspacePath, event.path)) {
             continue
           }
